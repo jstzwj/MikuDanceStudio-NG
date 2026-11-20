@@ -354,7 +354,62 @@ The empty-carrier run with no generated inputs reaches `ShadowMapGen`
 and reports `sample_before_write` for the missing GBuffer producers.
 Ray's `material_2.0.fx` draws those buffers in its material turn. The
 `skylighting_none.fx` object script clears the three auxiliary lighting
-targets. Full-scene qualification still requires those real producers,
-cascade and visibility turns with actual geometry, and a reference
-full-frame comparison. The local DX9 HAL returned `0x8876086C` during
-device creation, and Metal execution remains unverified for this case.
+targets. The real scene below exercises those producers, the shadow
+cascades and the visibility turns with actual geometry.
+
+### Real PMX scene and point-light execution
+
+The opt-in `mme_ray_scene_test` runs the editor's scene producer and effect
+assembler on the original Ray assets. The scene uses Sour Miku, the
+`ray.x` carrier, `Main/main.fx` in the main material slot and the supplied
+sky hemisphere PMX. `DefaultEffect` selects `material_2.0.fx`, four PSSM
+casters, SSAO visibility and `skylighting_none.fx`. The material emits two
+four-output draws per subset. The sky effect clears the auxiliary lights
+in its object script. The root runs all 31 original buffer passes and
+produces a 320 × 240 final image. This path uses the GBuffer and shadow
+textures written by the scene's original shaders.
+
+The test checks that seven GBuffer attachments, all four cascades and the
+SSAO visibility attachment have producers before `ShadowMapGen`. All
+seven GBuffer readbacks show material coverage on the three tested
+backends. Raw readback shows geometry in the two near cascades in this
+scene. The far cascades remain at their clear value. The SSAO alpha reads
+back as 255 with the original visibility shader configured to one.
+
+The point-light variant uses the supplied `PointLight.pmx`, a position of
+{0, 15, -8}, and the PMX's `R+` morph to control the lamp. Ray selects the
+default point-light effect for its light turn. Its original material pass
+writes diffuse, specular and transparent light into three RGBA16F targets
+with additive color blending. Their measured peak values on all three
+Windows backends were 6.015625, 0.372802734375 and 3.046875. Finite values
+read back zero with the lamp off. The original specular pass produced
+48 NaN components across 16 transparent-only pixels on all three backends.
+The test retains and compares that mask through the lamp toggle. DX9
+comparison is pending for those pixels.
+
+| Windows hardware at 320 × 240 | DX12 versus DX11 | Vulkan versus DX11 |
+| --- | --- | --- |
+| Original PMX scene, 261 passes | Byte-identical RGB | 262 RGB channels exceed 2/255, maximum difference 58/255 |
+| Point light on, 270 passes | Byte-identical RGBA | 145 channels exceed 2/255, maximum difference 32/255 |
+
+Side-by-side frames, including enlarged crops of the model, show the same
+composition and lighting response. On/off changes 6,030 final channel
+values on DX11 and DX12 and 6,002 on Vulkan. The comparisons leave the
+raw difference counts in the report. Turning the light off again
+restored the original image byte for byte on each device. The local
+evidence is under `out/evidence/c3-real-*` and `out/evidence/c3-toggle-*`.
+
+Build the opt-in `mme_ray_scene_test` target from the portable editor
+build directory. Run it as
+`mme_ray_scene_test <dx11|dx12|vulkan|metal> <dxc> <res/assets> <ray-dir> <model.pmx> <evidence-dir> [toggle]`.
+`toggle` runs the same prepared scene on one device through light off,
+on and off again. The app's source loader also checks a missing assigned
+effect and the test verifies that a failed build preserves the scene
+cursor and the caller's previously prepared frame. The evidence contains
+schedule reports, raw attachments and final PPM previews.
+
+The production Metal path selects the native attachment-only
+depth/stencil format for these FX depth surfaces. Metal execution still
+requires a macOS device. The isolated DX9 HAL still reports
+`0x8876086C`, so the DX9 frame oracle and native same-frame fallback
+remain unverified in this run.
