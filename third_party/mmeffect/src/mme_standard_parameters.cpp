@@ -45,6 +45,9 @@ bool MmeStandardClassify(const MmeLegacyVariable& v, MmeStandardBinding& out, st
         } else if (name == "TRANSP") {
             b.kind = K::BoolFlag;
             b.index = 4;
+        } else if (name == "OPADD") {
+            b.kind = K::BoolFlag;
+            b.index = 5;
         } else if (name == "VERTEXCOUNT")
             b.kind = K::Count;
         else if (name == "SUBSETCOUNT") {
@@ -52,7 +55,7 @@ bool MmeStandardClassify(const MmeLegacyVariable& v, MmeStandardBinding& out, st
             b.index = 1;
         } else if (name == "MATLIGHTVIEWPROJ" || name == "MATROTATE" || name == "EGCOLOR" ||
                    name == "TOONCOLOR" || name == "SPCCOLOR" || name == "DIFCOLOR" ||
-                   name == "PARTHF" || name == "SPADD" || name == "OPADD" || name == "TEXCADD" ||
+                   name == "PARTHF" || name == "SPADD" || name == "TEXCADD" ||
                    name == "TEXCMUL" || name == "SPHCADD" || name == "SPHCMUL")
             return fail("MME_legacy_named_draw_parameter");
         // Place has no native setter. Preserve its instance value.
@@ -168,18 +171,25 @@ bool MmeStandardEvaluate(const MmeStandardBinding& b, const MmeStandardInputs& s
     if (b.kind == K::Matrix) {
         if (!math.multiply || !math.inverse || b.index > 5)
             return fail("MME_standard_math_missing");
-        auto m = b.index == 0   ? s.world
-                 : b.index == 1 ? s.view
-                 : b.index == 2 ? s.projection
-                 : b.index == 3 ? math.multiply(s.world, s.view)
-                 : b.index == 4 ? math.multiply(s.view, s.projection)
-                                : math.multiply(s.world, math.multiply(s.view, s.projection));
+        using Matrix = MmeStandardInputs::Matrix;
+        std::array<const Matrix*, 3> factors{&s.world, &s.view, &s.projection};
+        constexpr unsigned begin[] = {0, 1, 2, 0, 1, 0};
+        constexpr unsigned end[] = {1, 2, 3, 2, 3, 3};
+        auto first = begin[b.index], last = end[b.index];
+        std::array<Matrix, 3> inverses;
         if (b.inverse) {
-            MmeStandardInputs::Matrix inverse;
-            if (!math.inverse(m, inverse))
-                return fail("MME_standard_singular_matrix");
-            m = inverse;
+            // Invert camera factors before multiplying. A composed projection
+            // can lose precision in its translated rows before inversion.
+            for (unsigned i = first; i < last; ++i) {
+                if (!math.inverse(*factors[i], inverses[i]))
+                    return fail("MME_standard_singular_matrix");
+                factors[i] = &inverses[i];
+            }
+            std::reverse(factors.begin() + first, factors.begin() + last);
         }
+        auto m = *factors[--last];
+        while (last > first)
+            m = math.multiply(*factors[--last], m);
         if (b.transpose)
             for (unsigned i = 0; i < 4; ++i)
                 for (unsigned j = i + 1; j < 4; ++j)

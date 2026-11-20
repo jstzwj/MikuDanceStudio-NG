@@ -102,17 +102,17 @@ struct Builder {
             ScheduleError(reason);
         return snapshot;
     }
-    int Technique(const ScheduleDescription& effect, int subset, unsigned flags) {
+    int Technique(const ScheduleDescription& effect, int subset, unsigned flags, int mode = 0) {
         auto valid = input.techniqueValidity.find(effect.binding.id);
         if (valid == input.techniqueValidity.end())
             ScheduleError("technique_capabilities_missing");
         int selected = -1;
-        if (!SelectTechnique(effect, input.mode, subset, flags, valid->second, selected, reason))
+        if (!SelectTechnique(effect, mode, subset, flags, valid->second, selected, reason))
             ScheduleError(reason);
         return selected;
     }
     void Add(PlannedStep step, bool initializeUnwrittenColors = false) {
-        if (state.steps.size() >= 4096)
+        if (state.steps.size() >= FramePassLimit)
             ScheduleError("frame_work_budget");
         for (auto& attachment : step.resources.colors) {
             if (initializeUnwrittenColors && !initializedColors.count(attachment.target)) {
@@ -165,7 +165,7 @@ struct Builder {
         const auto stencil = pass.states.find("STENCILENABLE");
         if (test != pass.states.end() && write != pass.states.end() && test->second == "FALSE" &&
             write->second == "FALSE" &&
-            (stencil == pass.states.end() || stencil->second == "FALSE"))
+            (stencil == pass.states.end() ? effect.scene : stencil->second == "FALSE"))
             resources.depthStencil.reset();
         const auto& p = effect.binding.instance->Definition().metadata;
         if (!MmeLegacySamplers(p, pass, true).empty())
@@ -343,41 +343,65 @@ struct Builder {
                 const auto& e = Effect(a.effect);
                 if (e.scene)
                     continue;
-                const auto selected = Technique(e, int(subset), object->flags[subset]);
+                const bool selfShadow =
+                    subset < object->selfShadow.size() && object->selfShadow[subset];
+                // Existing portable effects can declare only object. Use the
+                // shadow-specific technique when the effect supplies one.
+                const int mode =
+                    selfShadow && std::any_of(e.techniques.begin(), e.techniques.end(),
+                                              [](const auto& rule) { return rule.mode == 1; })
+                        ? 1
+                        : 0;
+                const auto selected = Technique(e, int(subset), object->flags[subset], mode);
                 if (selected < 0) {
                     if (outputs.size() > 1)
                         ScheduleError("host_mrt_not_supported");
                     Host(*object, int(subset), turn, color, depth);
                     continue;
                 }
-                if (e.binding.instance->Definition()
-                        .metadata.techniques.at(selected)
-                        .passes.empty())
+                if (e.techniques.at(selected).script.empty())
                     continue;
                 auto snapshot = Snapshot(e, object->id, int(subset), turn.owner, color);
                 auto layout = Layout(e, unsigned(selected), snapshot);
                 for (const auto& step : layout.steps) {
                     PlannedStep s;
-                    s.kind = PlannedStep::Kind::Material;
+                    s.kind = step.kind == MmePortableStep::Kind::Clear
+                                 ? PlannedStep::Kind::Clear
+                                 : PlannedStep::Kind::Material;
                     s.scope = turn.scope;
                     s.object = object->id;
                     s.subset = int(subset);
                     s.effect = e.binding.id;
                     s.technique = unsigned(selected);
-                    s.pass =
-                        e.binding.instance->Definition().metadata.techniques.at(selected).passes.at(
-                            step.pass);
                     s.parameters = snapshot;
                     s.resources = Attach(e, step, color, depth);
                     if (s.resources.colors.empty())
                         ScheduleError("material_output_missing");
+                    if (s.kind == PlannedStep::Kind::Clear) {
+                        Add(std::move(s));
+                        continue;
+                    }
                     if (s.resources.colors.size() == 1 &&
                         s.resources.colors.front().target == color)
                         s.resources.colors = outputs;
                     if (depth && !s.resources.depthStencil)
                         s.resources.depthStencil = FrameAttachment{depth, AttachmentLoad::Load};
-                    Samples(e, e.binding.instance->Definition().metadata.passes.at(s.pass),
-                            s.resources);
+                    const auto& metadata = e.binding.instance->Definition().metadata;
+                    s.pass = metadata.techniques.at(selected).passes.at(step.pass);
+                    const auto& pass = metadata.passes.at(s.pass);
+                    Samples(e, pass, s.resources);
+                    // An MRT producer owns the first write to an uninitialized
+                    // shared secondary target. Untouched pixels start at zero.
+                    if (pass.states.count("ALPHABLENDENABLE") &&
+                        pass.states.at("ALPHABLENDENABLE") == "FALSE")
+                        for (auto& attachment : s.resources.colors)
+                            if (attachment.target != color &&
+                                !initializedColors.count(attachment.target) &&
+                                std::any_of(e.targets.begin(), e.targets.end(), [&](const auto& t) {
+                                    return t.shared && !t.target.offscreen &&
+                                           Target(e, t.name) == attachment.target;
+                                }))
+                                attachment.load = AttachmentLoad::Clear;
                     Add(std::move(s));
                 }
             }

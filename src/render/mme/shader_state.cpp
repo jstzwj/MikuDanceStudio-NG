@@ -145,20 +145,32 @@ bool Raster(const MmeLegacyPass& pass, ShaderPipeline& pipeline, std::string& re
     }
     return states.empty() || fail();
 }
-bool Inherited(const MmeLegacyPass& pass, const ModelPipeline& host, const BatchRasterState& raster,
+bool Inherited(const MmeLegacyPass& pass, const ModelPipeline& host, ShaderPipeline& pipeline,
                std::string& reason) {
     // The CPU geometry contract already rejects wireframe, bias and sRGB.
-    // Generic shaders cannot inherit native alpha test/stencil or arbitrary
-    // color writes. Separate alpha and blend operations matter only when the
-    // effect leaves blending enabled.
+    // Inherited alpha test and separate blend operations need explicit lowering.
     const auto missing = [&](const char* key) { return !pass.states.count(key); };
     if ((missing("ALPHATESTENABLE") && host.shader.alphaTest) ||
-        (missing("STENCILENABLE") && host.stencil) ||
-        (missing("COLORWRITEENABLE") && host.colorWriteMask != 15) ||
-        (raster.alphaBlend && ((missing("SEPARATEALPHABLENDENABLE") && host.separateAlpha) ||
-                               (missing("BLENDOP") && host.colorOperation != ModelBlendOp::Add)))) {
+        (pipeline.raster.alphaBlend &&
+         ((missing("SEPARATEALPHABLENDENABLE") && host.separateAlpha) ||
+          (missing("BLENDOP") && host.colorOperation != ModelBlendOp::Add)))) {
         reason = "MME_legacy_inherited_material_state";
         return false;
+    }
+    if (missing("COLORWRITEENABLE"))
+        pipeline.colorWriteMask = host.colorWriteMask;
+    if (missing("STENCILENABLE") && host.stencil) {
+        if (host.stencilReference > 255) {
+            reason = "MME_legacy_stencil_reference";
+            return false;
+        }
+        pipeline.stencil = ShaderStencilState{std::uint8_t(host.stencilReference),
+                                              host.stencilReadMask,
+                                              host.stencilWriteMask,
+                                              host.stencilCompare,
+                                              host.stencilFail,
+                                              host.stencilDepthFail,
+                                              host.stencilPass};
     }
     return true;
 }
@@ -186,7 +198,7 @@ bool ShaderState(const MmeLegacyPass& pass, bool material, const ModelPipeline& 
     if (!Raster(pass, pipeline, reason))
         return false;
     if (material)
-        return Inherited(pass, host, raster, reason);
+        return Inherited(pass, host, pipeline, reason);
     if (!pass.states.count("CULLMODE"))
         raster.cull = BatchCull::None;
     if (!pass.states.count("ALPHABLENDENABLE") ||

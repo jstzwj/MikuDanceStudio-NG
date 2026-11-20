@@ -52,6 +52,7 @@ struct SceneEffects::Impl {
     std::uint64_t revision = 0, nextFrame = 1, deviceRevision = 1;
     std::map<std::filesystem::path, std::uint64_t> ids;
     SourceOptions source;
+    std::map<std::uint8_t, std::filesystem::path> modelPaths, accessoryPaths;
 };
 SceneEffects::SceneEffects() : impl_(new Impl) {
     impl_->source.preprocessor = DefaultSpirvCompiler()->Executable();
@@ -59,6 +60,8 @@ SceneEffects::SceneEffects() : impl_(new Impl) {
 SceneEffects::~SceneEffects() = default;
 void SceneEffects::SetSourceOptions(SourceOptions options) {
     impl_->source = std::move(options);
+    impl_->pending.reset();
+    impl_->compiler.reset();
     impl_->revision = 0;
     impl_->inspectedRevision = 0;
 }
@@ -133,14 +136,20 @@ bool SceneEffects::Build(const editor::EffectDocument& document, std::uint64_t r
         return true;
     }
     if (!s.compiler || s.backend != backend) {
-        s.compiler = std::make_unique<EffectCompiler>(
-            EffectCompilerOptions{DefaultSpirvCompiler(), backend});
+        auto tool = DefaultSpirvCompiler();
+        if (!s.source.preprocessor.empty() && s.source.preprocessor != tool->Executable())
+            tool = CreateDxcSpirvCompiler({s.source.preprocessor});
+        s.compiler =
+            std::make_unique<EffectCompiler>(EffectCompilerOptions{std::move(tool), backend});
         s.backend = backend;
         s.revision = 0;
         ++s.deviceRevision;
     }
-    if (s.revision != revision) {
+    if (s.revision != revision || s.modelPaths != sources.models ||
+        s.accessoryPaths != sources.accessories) {
         s.revision = revision;
+        s.modelPaths = sources.models;
+        s.accessoryPaths = sources.accessories;
         s.failed.clear();
         s.definitions.clear();
         s.input = {};
@@ -150,47 +159,65 @@ bool SceneEffects::Build(const editor::EffectDocument& document, std::uint64_t r
         s.clock = FrameClock{};
         s.nextFrame = 1;
         std::set<std::filesystem::path> loading;
-        std::function<std::uint64_t(const std::filesystem::path&, std::uint64_t,
+        std::set<std::pair<std::uint64_t, std::uint64_t>> expanded;
+        std::function<std::uint64_t(const std::filesystem::path&, std::uint64_t, std::uint64_t,
                                     const std::map<std::string, ParameterValue>*)>
             load;
-        load = [&](const auto& path, std::uint64_t reload, const auto* overrides) -> std::uint64_t {
+        load = [&](const auto& path, std::uint64_t reload, std::uint64_t owner,
+                   const auto* overrides) -> std::uint64_t {
             const auto canonical = std::filesystem::absolute(path).lexically_normal();
             if (loading.count(canonical))
                 Fail("effect-dependency-cycle");
-            auto found = s.ids.find(canonical);
-            if (!overrides && found != s.ids.end())
-                return found->second;
-            if (s.input.effects.size() >= 64 || !loading.insert(canonical).second)
-                Fail("effect-dependency-budget-or-cycle");
-            std::shared_ptr<const EffectDefinition> def;
-            if (!LoadEffectDefinition(canonical, s.source, def, reason))
-                Fail(canonical.u8string() + ":" + reason);
-            std::shared_ptr<EffectInstance> instance;
-            if (!EffectInstance::Create(def, s.pool, instance, reason))
-                Fail(reason);
-            if (overrides)
-                for (const auto& [name, value] : *overrides)
-                    if (!instance->Write(name, value, reason))
-                        Fail(name + ":" + reason);
-            const auto id = std::uint64_t(s.input.effects.size() + 1);
-            s.ids.emplace(canonical, id);
-            ScheduleDescription description;
-            if (!DescribeSchedule({id, reload, canonical, instance}, description, reason))
-                Fail(reason);
-            std::shared_ptr<const CompiledEffect> compiled;
-            if (!s.compiler->Compile(description, compiled, reason))
-                Fail(reason);
-            s.input.techniqueValidity[id] = compiled->techniques;
-            s.compiled[id] = compiled;
-            s.input.effects.push_back(description);
-            for (const auto& target : description.targets)
-                for (const auto& entry : target.defaults) {
-                    if (entry.second == "hide" || entry.second == "none" ||
-                        entry.second == "main_default")
-                        continue;
-                    load(canonical.parent_path() / std::filesystem::u8path(entry.second), reload,
-                         nullptr);
-                }
+            const auto found = s.ids.find(canonical);
+            std::uint64_t id;
+            if (!overrides && found != s.ids.end()) {
+                id = found->second;
+            } else {
+                if (s.input.effects.size() >= 64)
+                    Fail("effect-dependency-budget");
+                std::shared_ptr<const EffectDefinition> def;
+                if (!LoadEffectDefinition(canonical, s.source, def, reason))
+                    Fail(canonical.u8string() + ":" + reason);
+                std::shared_ptr<EffectInstance> instance;
+                if (!EffectInstance::Create(def, s.pool, instance, reason))
+                    Fail(reason);
+                if (overrides)
+                    for (const auto& [name, value] : *overrides)
+                        if (!instance->Write(name, value, reason))
+                            Fail(name + ":" + reason);
+                id = std::uint64_t(s.input.effects.size() + 1);
+                ScheduleDescription description;
+                if (!DescribeSchedule({id, reload, canonical, instance}, description, reason))
+                    Fail(reason);
+                std::shared_ptr<const CompiledEffect> compiled;
+                if (!s.compiler->Compile(description, compiled, reason))
+                    Fail(reason);
+                s.input.techniqueValidity[id] = compiled->techniques;
+                s.compiled[id] = compiled;
+                s.input.effects.push_back(std::move(description));
+                s.ids.emplace(canonical, id);
+            }
+            if (!expanded.emplace(id, owner).second)
+                return id;
+            loading.insert(canonical);
+            // Recursion may grow the inventory and move its descriptions.
+            const auto targets = s.input.effects.at(id - 1).targets;
+            for (const auto& target : targets) {
+                if (!target.target.offscreen || target.defaults.empty())
+                    continue;
+                const auto loadFor = [&](const auto& paths, bool accessory) {
+                    for (const auto& [slot, objectPath] : paths) {
+                        const auto object = editor::EffectObjectId(accessory, slot);
+                        const auto* selection =
+                            MatchDefaultEffect(objectPath, object == owner, target.defaults);
+                        if (selection && *selection != "hide" && *selection != "none" &&
+                            *selection != "main_default")
+                            load(std::filesystem::u8path(*selection), reload, object, nullptr);
+                    }
+                };
+                loadFor(sources.models, false);
+                loadFor(sources.accessories, true);
+            }
             loading.erase(canonical);
             return id;
         };
@@ -198,8 +225,8 @@ bool SceneEffects::Build(const editor::EffectDocument& document, std::uint64_t r
             for (const auto& [address, e] : document.assignments) {
                 if (!e.enabled)
                     continue;
-                const auto id = load(e.source, e.reload, &e.parameters);
                 const auto object = editor::EffectObjectId(address.accessory, address.slot);
+                const auto id = load(e.source, e.reload, object, &e.parameters);
                 s.input.assignments.effects[{0, object, address.subset}] = {
                     Assignment::Kind::Effect, id};
                 s.definitions[address] = s.compiled.at(id)->definition;
@@ -259,6 +286,7 @@ bool SceneEffects::Build(const editor::EffectDocument& document, std::uint64_t r
         object.order = order;
         object.accessory = accessory;
         object.flags.resize(subsets);
+        object.selfShadow.resize(subsets);
         object.visible = false;
         for (const auto& control : controls)
             if (control.id == object.id)
@@ -267,6 +295,8 @@ bool SceneEffects::Build(const editor::EffectDocument& document, std::uint64_t r
             s.input.assignments.shown.erase({0, object.id, int(n)});
             const auto draw = geometry.draws.find({object.id, int(n)});
             if (draw != geometry.draws.end()) {
+                object.selfShadow[n] =
+                    draw->second.pipeline.shadow.mode == BuiltinShadowMode::Material;
                 auto context = Context(draw->second, settings.width, settings.height);
                 object.flags[n] = (context.standard.flags[0] ? 1 : 0) |
                                   (context.standard.flags[1] ? 2 : 0) |
@@ -331,13 +361,25 @@ bool SceneEffects::Build(const editor::EffectDocument& document, std::uint64_t r
         }
         if (object > 0 && object < 256)
             c.standard.flags[4] = settings.display.Transparent(std::uint8_t(object - 1));
+        if (object > 0 && object < 256)
+            for (const auto& model : doc.models)
+                if (model.slot == object - 1)
+                    c.standard.flags[5] = model.postLoadFlag != 0;
+        if (object >= 257 && object < 512)
+            for (const auto& accessory : doc.accessories)
+                if (accessory.slot == object - 257)
+                    c.standard.flags[5] = accessory.state.additiveBlend != 0;
         return c;
     };
     s.input.hostSceneDraws = true;
     s.input.hostDepthFormat = TextureFormat::DepthStencil;
     s.input.clearColor = main->color ? main->color->clear : ClearColor{};
+    // The FX depth surface is attachment-only. Apple GPUs expose their native
+    // depth/stencil format instead of D24S8; sampled color depth remains R32F.
+    const auto fxDepth = options.backend == Backend::Metal ? TextureFormat::DepthStencil
+                                                           : TextureFormat::Depth24Stencil8;
     if (!s.targets.Reconcile(s.input.effects, settings.width, settings.height, s.deviceRevision,
-                             reason))
+                             reason, fxDepth))
         Fail(reason);
     const auto tick = std::uint32_t(std::chrono::duration_cast<std::chrono::milliseconds>(
                                         std::chrono::steady_clock::now().time_since_epoch())

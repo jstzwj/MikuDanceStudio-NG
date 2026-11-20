@@ -140,7 +140,8 @@ ModelReplayResult ApplyFrameMultisampling(RenderFrame& frame, unsigned samples) 
 }
 ModelReplayResult ValidateRenderFrame(const RenderFrame& f) {
     const auto fail = [](const char* why) { return ModelReplayResult{false, 0, 0, why}; };
-    if (f.targets.empty() || f.targets.size() > 64 || f.passes.empty() || f.passes.size() > 64)
+    if (f.targets.empty() || f.targets.size() > 64 || f.passes.empty() ||
+        f.passes.size() > FramePassLimit)
         return fail("invalid_frame_target_or_pass_count");
     std::map<std::uint64_t, Handle> handles;
     RenderPassState state;

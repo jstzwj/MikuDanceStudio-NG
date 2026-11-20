@@ -45,6 +45,9 @@ int main(int argc, char** argv) try {
     Write(directory / "guard.fxsub", "#ifndef MY_GUARD\n#define MY_GUARD\n"
                                      "#include \"guard.fxsub\"\nfloat Guarded=4;\n#endif\n");
     Write(directory / "search/global.fxsub", "float Global=5;\n");
+    Write(directory / "scene/entry.fx", "#include \"../parts/child.fxsub\"\n");
+    Write(directory / "parts/child.fxsub", "#include \"assets/texture.fxsub\"\n");
+    Write(directory / "scene/Assets/Texture.fxsub", "float foundFromEntry = 1;\n");
     std::shared_ptr<const EffectDefinition> definition;
     std::string reason;
     MmeLegacyDiagnostic diagnostic;
@@ -71,6 +74,9 @@ int main(int argc, char** argv) try {
           "loaded source revision survives file changes");
     Write(directory / "cycle.fx", "#include \"cycle.fx\"\n");
     EffectSource source;
+    Check(PreprocessEffect(directory / "scene/entry.fx", options, source, reason) &&
+              source.expanded.find("foundFromEntry") != std::string::npos,
+          "quoted includes can resolve relative to the entry effect");
     Check(!PreprocessEffect(directory / "cycle.fx", options, source, reason), "unguarded cycle");
     Write(directory / "macro.fx", "#define FILE \"guard.fxsub\"\n#include FILE\n");
     Check(!PreprocessEffect(directory / "macro.fx", options, source, reason) &&

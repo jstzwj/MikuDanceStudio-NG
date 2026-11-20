@@ -32,7 +32,7 @@ bool MmePortableMaterialLayout(MmePortableEffect& effect, std::string& reason) {
         reason = text;
         return false;
     };
-    if (effect.post || effect.script.empty() || effect.passes.empty())
+    if (effect.post || effect.script.empty())
         return fail("MME_material_script_missing");
     std::set<std::string> targets;
     for (const auto& target : effect.targets)
@@ -40,6 +40,7 @@ bool MmePortableMaterialLayout(MmePortableEffect& effect, std::string& reason) {
             !targets.insert(target.name).second)
             return fail("MME_material_script_target");
     std::array<std::string, 4> colors{"DrawColor", "", "", ""};
+    auto clear = effect.scriptClearColor;
     std::vector<MmePortableStep> steps;
     for (const auto& command : effect.script) {
         if (command.kind == MmePortableCommand::Kind::ColorTarget) {
@@ -48,6 +49,32 @@ bool MmePortableMaterialLayout(MmePortableEffect& effect, std::string& reason) {
                 return fail("MME_material_script_target");
             colors[command.value] =
                 command.parameter.empty() && command.value == 0 ? "DrawColor" : command.parameter;
+        } else if (command.kind == MmePortableCommand::Kind::ClearColorValue) {
+            const auto parameter = std::find_if(
+                effect.parameters.begin(), effect.parameters.end(),
+                [&](const auto& p) { return p.name == command.parameter; });
+            if (parameter == effect.parameters.end() ||
+                parameter->type != MmePortableParameter::Type::Float ||
+                parameter->value.size() != sizeof(clear))
+                return fail("MME_material_script_clear_parameter");
+            std::memcpy(clear.data(), parameter->value.data(), sizeof(clear));
+            for (auto& component : clear) {
+                if (!std::isfinite(component))
+                    return fail("MME_material_script_clear_parameter");
+                component = float(int(std::clamp(component, 0.f, 1.f) * 255)) / 255;
+            }
+        } else if (command.kind == MmePortableCommand::Kind::Clear && command.value == 1) {
+            if (steps.size() >= 32)
+                return fail("MME_material_script_pass");
+            MmePortableStep step;
+            step.kind = MmePortableStep::Kind::Clear;
+            step.clearColor = true;
+            step.color = clear;
+            for (const auto& name : colors)
+                if (!name.empty() &&
+                    std::find(step.colors.begin(), step.colors.end(), name) == step.colors.end())
+                    step.colors.push_back(name);
+            steps.push_back(std::move(step));
         } else if (command.kind == MmePortableCommand::Kind::Pass) {
             if (command.value < 0 || unsigned(command.value) >= effect.passes.size() ||
                 steps.size() >= 32)

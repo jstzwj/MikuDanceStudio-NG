@@ -2,6 +2,7 @@
 #include "rhi_model_replay.hpp"
 #include "rhi_render_pass.hpp"
 namespace mikudancestudio::rhi {
+inline constexpr unsigned FramePassLimit = 4096;
 struct FrameTarget {
     std::uint64_t id = 0;
     RenderTextureDesc description;

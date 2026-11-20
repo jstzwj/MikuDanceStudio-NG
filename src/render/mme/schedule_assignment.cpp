@@ -22,6 +22,25 @@ Assignment Value(const std::string& value, const std::vector<ScheduleDescription
     return {Assignment::Kind::Effect, id};
 }
 }
+const std::string*
+MatchDefaultEffect(const std::filesystem::path& object, bool owner,
+                   const std::vector<std::pair<std::string, std::string>>& defaults) {
+    auto base = object.generic_u8string();
+    std::replace(base.begin(), base.end(), '\\', '/');
+    if (const auto slash = base.find_last_of('/'); slash != base.npos)
+        base.erase(0, slash + 1);
+    if (base.size() > 4096)
+        ScheduleError("object_name_budget");
+    for (const auto& [key, value] : defaults) {
+        if (key.size() > 512)
+            ScheduleError("pattern_budget");
+        if (key == "self" ? owner
+                          : mme_rules::WildcardMatch(base.c_str(), base.size(), key.c_str(),
+                                                     key.size(), true))
+            return &value;
+    }
+    return nullptr;
+}
 static bool ResolveImpl(const ScheduledObject& object, int subset, std::uint64_t scope,
                         std::uint64_t owner,
                         const std::vector<std::pair<std::string, std::string>>& defaults,
@@ -44,27 +63,9 @@ static bool ResolveImpl(const ScheduledObject& object, int subset, std::uint64_t
         resolved = true;
     }
     if (!resolved && scope) {
-        auto base = object.path.generic_u8string();
-        std::replace(base.begin(), base.end(), '\\', '/');
-        base = base.substr(base.find_last_of('/') == base.npos ? 0 : base.find_last_of('/') + 1);
-        if (base.size() > 4096)
-            ScheduleError("object_name_budget");
-        for (const auto& row : defaults) {
-            const auto& key = row.first;
-            if (key.size() > 512)
-                ScheduleError("pattern_budget");
-            if (key == "self" ? object.id == owner
-                              : mme_rules::WildcardMatch(base.c_str(), base.size(), key.c_str(),
-                                                         key.size(), true)) {
-                next = Value(row.second, effects);
-                resolved = true;
-                break;
-            }
-        }
-        if (!resolved) {
-            next.kind = Assignment::Kind::Host;
-            resolved = true;
-        }
+        const auto* value = MatchDefaultEffect(object.path, object.id == owner, defaults);
+        next = value ? Value(*value, effects) : Assignment{Assignment::Kind::Host};
+        resolved = true;
     }
     if (next.kind == Assignment::Kind::MainDefault) {
         if (!scope)

@@ -39,7 +39,7 @@ struct MmeStandardInputs {
     std::array<float, 4> clock{}; // time, elapsed, time2, elapsed2
     bool clockReady = false;
     float power = 0;
-    std::array<bool, 5> flags{}; // base, sphere, subtexture, toon, transparent
+    std::array<bool, 6> flags{}; // base, sphere, subtexture, toon, transparent, additive
     std::array<int, 2> counts{-1, -1}; // vertices, subsets; negative means unavailable
 };
 struct MmeStandardMath {

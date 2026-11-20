@@ -2,6 +2,7 @@
 #include "mikudancestudio/rhi_builtin_programs.hpp"
 #include "shader_state.hpp"
 #include <algorithm>
+#include <cctype>
 #include <cstring>
 #include <set>
 #include <stdexcept>
@@ -50,6 +51,25 @@ SnapshotBytes Bytes(const void* data, std::size_t size) {
     bytes.resize(size);
     std::memcpy(bytes.data(), data, size);
     return bytes;
+}
+ReplayResourceKey UnboundMaterialTexture(RenderFrame& frame) {
+    const ReplayResourceKey key{UINT64_MAX - (std::uint64_t(1) << 48), 1};
+    const auto found =
+        std::find_if(frame.resources.begin(), frame.resources.end(),
+                     [&](const auto& resource) { return resource.key.id == key.id; });
+    const RgbaImage image{1, 1, {0, 0, 0, 0}};
+    if (found == frame.resources.end()) {
+        ModelReplayResource resource;
+        resource.key = key;
+        resource.kind = ReplayResourceKind::Texture;
+        resource.texture.levels = {image};
+        frame.resources.push_back(std::move(resource));
+    } else if (found->key.version != key.version || found->kind != ReplayResourceKind::Texture ||
+               found->texture.levels.size() != 1 || found->texture.levels[0].width != 1 ||
+               found->texture.levels[0].height != 1 ||
+               found->texture.levels[0].pixels != image.pixels)
+        Fail("MME_render_unbound_texture_resource_collision");
+    return key;
 }
 ModelReplayDraw Quad(RenderFrame& frame, unsigned width, unsigned height) {
     // Match the native FX9 Draw=Buffer quad; the wrapper applies the API's
@@ -107,7 +127,7 @@ void Constants(const CompiledEffect& effect, const ParameterSnapshot& snapshot,
     shader.constants.push_back(std::move(block));
 }
 void Textures(std::uint64_t id, const CompiledEffect& effect, const CompiledPass& program,
-              const TargetRegistry& registry, const RenderFrame& frame, const ModelReplayDraw& host,
+              const TargetRegistry& registry, RenderFrame& frame, const ModelReplayDraw& host,
               const PlannedStep& step, ReplayShader& shader) {
     std::array<std::uint32_t, 4> formats{};
     for (unsigned slot = 0; slot < program.samplers.size(); ++slot) {
@@ -158,22 +178,32 @@ void Textures(std::uint64_t id, const CompiledEffect& effect, const CompiledPass
             for (unsigned n = 0; n < 3; ++n)
                 if (host.pipeline.shader.layout.stages[n].role == role)
                     index = n;
-            if (index == 3 || host.pipeline.shader.srgbSample[index])
-                Fail("MME_render_material_texture_missing");
-            binding.texture = host.textures[index];
-            binding.target = host.targetTextures[index];
+            if (index == 3) {
+                const std::string flag = role == MaterialTextureRole::Base     ? "USE_TEXTURE"
+                                         : role == MaterialTextureRole::Sphere ? "USE_SPHEREMAP"
+                                                                               : "USE_TOON";
+                const auto disabled = std::any_of(
+                    step.parameters.values.begin(), step.parameters.values.end(),
+                    [&](const auto& parameter) {
+                        auto name = parameter.first;
+                        for (auto& character : name)
+                            character = char(std::toupper(static_cast<unsigned char>(character)));
+                        const auto& value = parameter.second;
+                        return name == flag && value.type == ParameterValue::Type::Bool &&
+                               value.words.size() == 1 && value.words.front() == 0;
+                    });
+                if (!disabled)
+                    Fail("MME_render_material_texture_missing/" + t->name);
+                binding.texture = UnboundMaterialTexture(frame);
+            } else {
+                if (host.pipeline.shader.srgbSample[index])
+                    Fail("MME_render_material_texture_srgb/" + t->name);
+                binding.texture = host.textures[index];
+                binding.target = host.targetTextures[index];
+            }
             if (sampler.mipNone && binding.target.target &&
                 Target(frame, binding.target.target).description.mips != 1)
                 Fail("MME_render_mipped_sampler_none");
-            if (sampler.mipNone && binding.texture.id) {
-                const auto upload = std::find_if(
-                    frame.resources.begin(), frame.resources.end(), [&](const auto& r) {
-                        return r.key.id == binding.texture.id &&
-                               r.key.version == binding.texture.version;
-                    });
-                if (upload != frame.resources.end() && upload->texture.levels.size() != 1)
-                    Fail("MME_render_mipped_sampler_none");
-            }
         }
         shader.textures.push_back(binding);
         shader.samplers.push_back({slot, detail::ShaderSampler(sampler)});
@@ -267,7 +297,7 @@ bool AssembleRenderFrame(const ScheduledFrame& schedule, const CompiledEffects& 
             }
             if (!detail::ShaderState(effect.definition->metadata.passes.at(step.pass), material,
                                      draw.pipeline, shader.pipeline, reason))
-                return false;
+                Fail(reason + "/" + program.program->description.name);
             shader.pipeline.colorFormats.clear();
             for (const auto& a : pass.colors)
                 shader.pipeline.colorFormats.push_back(Target(next, a.target).description.format);

@@ -12,6 +12,45 @@
 namespace mikudancestudio::mme {
 namespace {
 namespace fs = std::filesystem;
+fs::path EffectFile(const fs::path& requested) {
+    std::error_code error;
+    auto path = fs::canonical(requested, error);
+    if (!error && fs::is_regular_file(path, error))
+        return path;
+    const auto absolute = fs::absolute(requested, error).lexically_normal();
+    if (error)
+        return {};
+    path = absolute.root_path();
+    const auto lower = [](std::string value) {
+        for (auto& c : value)
+            if (c >= 'A' && c <= 'Z')
+                c += 'a' - 'A';
+        return value;
+    };
+    // FX paths inherit Windows' case-insensitive lookup. Prefer an exact
+    // component and require a unique folded name when spelling differs.
+    for (const auto& component : absolute.relative_path()) {
+        if (fs::exists(path / component, error)) {
+            path /= component;
+            continue;
+        }
+        const auto name = lower(component.u8string());
+        fs::path match;
+        for (fs::directory_iterator i(path, error), end; !error && i != end; i.increment(error))
+            if (lower(i->path().filename().u8string()) == name) {
+                if (!match.empty())
+                    return {};
+                match = i->path();
+            }
+        if (error || match.empty())
+            return {};
+        path = match;
+    }
+    if (!fs::is_regular_file(path, error))
+        return {};
+    auto resolved = fs::canonical(path, error);
+    return error ? fs::path{} : resolved;
+}
 std::size_t Utf8Width(const std::string& text, std::size_t at) {
     const auto c = static_cast<unsigned char>(text[at++]);
     if (c < 128)
@@ -124,9 +163,8 @@ struct Bundle {
     std::string failureFile;
     unsigned failureLine = 1;
     unsigned Load(const fs::path& requested) {
-        std::error_code error;
-        const auto path = fs::canonical(requested, error);
-        if (error || !fs::is_regular_file(path, error)) {
+        const auto path = EffectFile(requested);
+        if (path.empty()) {
             failureFile = requested.u8string();
             failureLine = 1;
             throw std::runtime_error("MME_source_not_found");
@@ -211,14 +249,18 @@ struct Bundle {
                     const auto relative = fs::u8path(name);
                     fs::path found;
                     std::vector<fs::path> roots = options.includeDirectories;
-                    if (include[1] == "\"")
+                    if (include[1] == "\"") {
                         roots.insert(roots.begin(), file.path.parent_path());
+                        if (id != 0)
+                            roots.insert(roots.begin() + 1,
+                                         source.files.front().path.parent_path());
+                    }
                     if (!relative.is_absolute() && !relative.has_root_name())
-                        for (const auto& root : roots)
-                            if (fs::is_regular_file(root / relative)) {
-                                found = root / relative;
+                        for (const auto& root : roots) {
+                            found = EffectFile(root / relative);
+                            if (!found.empty())
                                 break;
-                            }
+                        }
                     if (found.empty())
                         output += "#error MME_include_missing_or_absolute\n";
                     else {

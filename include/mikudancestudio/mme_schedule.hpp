@@ -54,7 +54,8 @@ public:
     // Reconcile a complete live inventory atomically. Viewport/device changes
     // rebuild identities. Reader-only shared declarations require a publisher.
     bool Reconcile(const std::vector<ScheduleDescription>&, unsigned width, unsigned height,
-                   std::uint64_t deviceRevision, std::string&);
+                   std::uint64_t deviceRevision, std::string&,
+                   rhi::TextureFormat depthStorage = rhi::TextureFormat::Depth24Stencil8);
     bool Resolve(std::uint64_t effect, const std::string&, TargetLease&, rhi::FrameTarget&,
                  std::string&, MmePortableFormat* logicalFormat = nullptr) const;
     bool Validate(TargetLease, std::string&) const;
@@ -71,6 +72,7 @@ struct ScheduledObject {
     // Per-subset base/sphere/toon presence, in bits 0..2.
     std::vector<unsigned> flags;
     bool sceneCarrier = false;
+    std::vector<bool> selfShadow;
 };
 struct Assignment {
     enum class Kind {
@@ -96,6 +98,9 @@ struct AssignmentTable {
 };
 // Stable host scope, independent of allocation IDs and viewport rebuilding.
 std::uint64_t TargetScope(std::uint64_t effect, unsigned target);
+const std::string*
+MatchDefaultEffect(const std::filesystem::path& object, bool owner,
+                   const std::vector<std::pair<std::string, std::string>>& defaults);
 // First explicit subset, then explicit whole object, then ordered DefaultEffect,
 // then same-name .fx. Absence and explicit Host/Hidden are distinct.
 bool ResolveAssignment(const ScheduledObject&, int subset, std::uint64_t scope, std::uint64_t owner,

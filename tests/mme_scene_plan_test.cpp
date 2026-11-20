@@ -174,6 +174,16 @@ int main() try {
     material.passes[0].sampled.clear();
     material.script.push_back({K::Capture});
     CHECK(!MmePortableMaterialLayout(material, reason) && reason == "MME_material_script_command");
+    material.passes.clear();
+    material.parameters = {Fixture().parameters.back()};
+    material.parameters.front().name = "Color";
+    material.script = {{K::ClearColorValue, "Color"}, {K::ColorTarget, "B", 0}, {K::Clear, "", 1},
+                       {K::ColorTarget, "", 0},       {K::ColorTarget, "B", 2}, {K::Clear, "", 1}};
+    CHECK(MmePortableMaterialLayout(material, reason) && material.steps.size() == 2 &&
+          material.steps[0].kind == MmePortableStep::Kind::Clear &&
+          material.steps[0].color[0] == 127.f / 255 &&
+          material.steps[0].colors == std::vector<std::string>{"B"} &&
+          material.steps[1].colors == (std::vector<std::string>{"DrawColor", "B"}));
     relative.viewportRatio[0] = -1;
     CHECK(!MmePortableExtent(relative, 55, 37, width, height, reason));
     relative.viewportRatio[0] = 1;

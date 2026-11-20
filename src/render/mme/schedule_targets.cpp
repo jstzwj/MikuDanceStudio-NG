@@ -20,8 +20,10 @@ rhi::TextureFormat StorageFormat(MmePortableFormat format) {
 TargetRegistry::TargetRegistry() : state_(std::make_shared<TargetRegistryState>()) {
 }
 bool TargetRegistry::Reconcile(const std::vector<ScheduleDescription>& effects, unsigned width,
-                               unsigned height, std::uint64_t device, std::string& reason) try {
-    if (!device || effects.size() > 256 || !width || !height || width > 4096 || height > 4096)
+                               unsigned height, std::uint64_t device, std::string& reason,
+                               rhi::TextureFormat depthStorage) try {
+    if (!device || effects.size() > 256 || !width || !height || width > 4096 || height > 4096 ||
+        !rhi::IsDepthStencil(depthStorage))
         ScheduleError("registry_extent_or_inventory");
     auto next = *state_;
     next.entries.clear();
@@ -50,8 +52,7 @@ bool TargetRegistry::Reconcile(const std::vector<ScheduleDescription>& effects, 
                 std::string why;
                 if (!MmePortableExtent(d.target, width, height, desc.width, desc.height, why))
                     ScheduleError(why);
-                desc.format = d.target.depth ? rhi::TextureFormat::Depth24Stencil8
-                                             : StorageFormat(d.target.format);
+                desc.format = d.target.depth ? depthStorage : StorageFormat(d.target.format);
                 desc.access = d.target.depth ? unsigned(rhi::TextureAccess::DepthStencilAttachment)
                                              : rhi::TextureAccess::ColorAttachment |
                                                    rhi::TextureAccess::Sampled |

@@ -264,16 +264,17 @@ public:
             !filter("MAGFILTER", sampler.linearMag, sampler.anisotropicMag, false) ||
             !filter("MIPFILTER", sampler.linearMip, sampler.anisotropicMip, true))
             return "sampler_filter";
-        if ((sampler.anisotropicMin || sampler.anisotropicMag || sampler.anisotropicMip) &&
-            !states.count("MAXANISOTROPY"))
+        const bool anisotropic =
+            sampler.anisotropicMin || sampler.anisotropicMag || sampler.anisotropicMip;
+        if (anisotropic && !states.count("MAXANISOTROPY"))
             return "sampler_anisotropy_missing";
         if (auto it = states.find("MAXANISOTROPY"); it != states.end()) {
             const auto& v = it->second;
             if (v.empty() || v.size() > 2 ||
                 !std::all_of(v.begin(), v.end(), [](unsigned char c) { return std::isdigit(c); }) ||
-                std::stoul(v) < 1 || std::stoul(v) > 16)
+                std::stoul(v) < (portable && !anisotropic ? 0u : 1u) || std::stoul(v) > 16)
                 return "sampler_anisotropy";
-            sampler.maxAnisotropy = unsigned(std::stoul(v));
+            sampler.maxAnisotropy = std::max(1u, unsigned(std::stoul(v)));
             states.erase(it);
         }
         const auto address = [&](const char* name, bool& clamp, bool& border) {
@@ -1076,6 +1077,9 @@ bool MmeLegacyShader(const MmeLegacyProgram& program, const MmeLegacyPass& pass,
                         expression += ".xy";
                     else if (provided == "float4" && requested == "float3")
                         expression += ".xyz";
+                    else if (program.passLocalBindings && provided == "float3" &&
+                             requested == "float4")
+                        expression = "float4(" + expression + ",1)";
                     else if (program.passLocalBindings && provided == "float2" &&
                              (requested == "float3" || requested == "float4"))
                         expression = requested + "(" + expression +
