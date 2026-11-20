@@ -148,17 +148,20 @@ bool Raster(const MmeLegacyPass& pass, ShaderPipeline& pipeline, std::string& re
 bool Inherited(const MmeLegacyPass& pass, const ModelPipeline& host, ShaderPipeline& pipeline,
                std::string& reason) {
     // The CPU geometry contract already rejects wireframe, bias and sRGB.
-    // Inherited alpha test and separate blend operations need explicit lowering.
+    // Native fixed-function alpha test and color blend operations still
+    // require explicit lowering when inherited by the effect.
     const auto missing = [&](const char* key) { return !pass.states.count(key); };
     if ((missing("ALPHATESTENABLE") && host.shader.alphaTest) ||
-        (pipeline.raster.alphaBlend &&
-         ((missing("SEPARATEALPHABLENDENABLE") && host.separateAlpha) ||
-          (missing("BLENDOP") && host.colorOperation != ModelBlendOp::Add)))) {
+        (pipeline.raster.alphaBlend && missing("BLENDOP") &&
+         host.colorOperation != ModelBlendOp::Add)) {
         reason = "MME_legacy_inherited_material_state";
         return false;
     }
     if (missing("COLORWRITEENABLE"))
         pipeline.colorWriteMask = host.colorWriteMask;
+    if (pipeline.raster.alphaBlend && missing("SEPARATEALPHABLENDENABLE") && host.separateAlpha)
+        pipeline.alphaBlend =
+            ShaderAlphaBlend{host.sourceAlpha, host.destinationAlpha, host.alphaOperation};
     if (missing("STENCILENABLE") && host.stencil) {
         if (host.stencilReference > 255) {
             reason = "MME_legacy_stencil_reference";

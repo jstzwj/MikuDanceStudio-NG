@@ -77,6 +77,10 @@ struct ShaderStencilState {
     ModelStencilOp fail = ModelStencilOp::Keep, depthFail = ModelStencilOp::Keep,
                    pass = ModelStencilOp::Keep;
 };
+struct ShaderAlphaBlend {
+    BlendFactor source, destination;
+    ModelBlendOp operation;
+};
 struct ShaderPipeline {
     std::shared_ptr<const ShaderProgram> program;
     VertexLayout vertexLayout = VertexLayout::PositionNormalUv;
@@ -86,6 +90,7 @@ struct ShaderPipeline {
     std::uint8_t colorWriteMask = 15;
     std::vector<TextureFormat> colorFormats{TextureFormat::Rgba8};
     std::optional<ShaderStencilState> stencil;
+    std::optional<ShaderAlphaBlend> alphaBlend;
 };
 struct ShaderConstantBinding {
     unsigned slot = 0;

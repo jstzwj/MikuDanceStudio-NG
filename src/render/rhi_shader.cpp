@@ -144,6 +144,11 @@ ModelPipeline ShaderRasterAdapter(const ShaderPipeline& p) {
     state.separateAlpha = true;
     state.sourceAlpha = alpha(p.raster.sourceBlend);
     state.destinationAlpha = alpha(p.raster.destinationBlend);
+    if (p.alphaBlend) {
+        state.sourceAlpha = p.alphaBlend->source;
+        state.destinationAlpha = p.alphaBlend->destination;
+        state.alphaOperation = p.alphaBlend->operation;
+    }
     if (p.stencil) {
         state.stencil = true;
         state.stencilReference = p.stencil->reference;
@@ -195,6 +200,17 @@ ShaderResult ValidateShaderPipeline(const ShaderPipeline& p, ShaderCapabilities 
     if (p.raster.alphaBlend && (p.raster.sourceBlend == BlendFactor::SourceAlphaSaturate ||
                                 p.raster.destinationBlend == BlendFactor::SourceAlphaSaturate))
         return Fail("unsupported_alpha_blend");
+    if (p.alphaBlend) {
+        const auto validAlpha = [](BlendFactor factor) {
+            return factor == BlendFactor::Zero || factor == BlendFactor::One ||
+                   (factor >= BlendFactor::SourceAlpha &&
+                    factor <= BlendFactor::InvDestinationAlpha);
+        };
+        if (!validAlpha(p.alphaBlend->source) || !validAlpha(p.alphaBlend->destination) ||
+            p.alphaBlend->operation < ModelBlendOp::Add ||
+            p.alphaBlend->operation > ModelBlendOp::Max)
+            return Fail("unsupported_alpha_blend");
+    }
     if (p.stencil) {
         if (unsigned(p.stencil->compare) > unsigned(DepthComparison::Always))
             return Fail("shader_stencil_state_not_supported");
