@@ -21,6 +21,8 @@ MTLPixelFormat PixelFormat(TextureFormat f) {
     switch (f) {
     case TextureFormat::Rgba8:
         return MTLPixelFormatRGBA8Unorm;
+    case TextureFormat::R8Unorm:
+        return MTLPixelFormatR8Unorm;
     case TextureFormat::Rgba16Float:
         return MTLPixelFormatRGBA16Float;
     case TextureFormat::R32Float:
@@ -211,7 +213,8 @@ public:
             c = {bool(native.depth24Stencil8PixelFormatSupported), false, false, false};
         else if (f == TextureFormat::Rgba8)
             c = {true, true, true, true, true};
-        else if (f == TextureFormat::Rgba16Float || f == TextureFormat::R32Float)
+        else if (f == TextureFormat::Rgba16Float || f == TextureFormat::R32Float ||
+                 f == TextureFormat::R8Unorm)
             c = {true, true, true, true};
         if (c.render)
             for (unsigned samples : {2u, 4u, 8u})
@@ -1026,7 +1029,7 @@ public:
         if (!ValidModelViewport(
                 p.viewport.value_or(ModelViewport{0, 0, RenderWidth(), RenderHeight(), 0, 1}),
                 RenderWidth(), RenderHeight()) ||
-            ((p.raster.depthTest || p.raster.depthWrite) && !ActiveDepth()) ||
+            ((p.raster.depthTest || p.raster.depthWrite || p.stencil) && !ActiveDepth()) ||
             !Select(raster, p.program.get()))
             return false;
         generic = p;
@@ -1091,10 +1094,13 @@ public:
                                                           : MTLSamplerMipFilterLinear;
             if (!d.mipmaps)
                 s.lodMaxClamp = 0;
-            s.sAddressMode = d.u == SamplerAddress::Wrap ? MTLSamplerAddressModeRepeat
-                                                         : MTLSamplerAddressModeClampToEdge;
-            s.tAddressMode = d.v == SamplerAddress::Wrap ? MTLSamplerAddressModeRepeat
-                                                         : MTLSamplerAddressModeClampToEdge;
+            const auto address = [](SamplerAddress mode) {
+                return mode == SamplerAddress::Wrap    ? MTLSamplerAddressModeRepeat
+                       : mode == SamplerAddress::Clamp ? MTLSamplerAddressModeClampToEdge
+                                                       : MTLSamplerAddressModeClampToZero;
+            };
+            s.sAddressMode = address(d.u);
+            s.tAddressMode = address(d.v);
             s.maxAnisotropy =
                 d.min == SamplerFilter::Anisotropic || d.mag == SamplerFilter::Anisotropic
                     ? d.maxAnisotropy

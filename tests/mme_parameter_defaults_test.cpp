@@ -13,6 +13,9 @@ int main() try {
         float Mixed=16777217 + 1.0f;
         float Zero;
         static float Derived=lerp(0.25, 0.75, Zero);
+        float2 ViewSize:VIEWPORTPIXELSIZE;
+        static const float2 ScaleFromViewport=float2(ViewSize.x / ViewSize.y, 1);
+        static const float HorizontalScale=ScaleFromViewport.x;
         string Caption="line\n\"quoted\"";
     )");
     std::map<std::string, ParameterValue> values;
@@ -27,12 +30,15 @@ int main() try {
     Check(Number(values.at("Mixed")) == 16777218.f && Number(values.at("Zero")) == 0,
           "float32 promotion and implicit zero");
     Check(!values.count("Derived"), "shader-private initializers have no host defaults");
+    Check(!values.count("ScaleFromViewport") && !values.count("HorizontalScale"),
+          "chained viewport-dependent constants are shader-private");
     Check(values.at("Caption").text == "line\n\"quoted\"", "string escapes");
     const auto saved = values;
     for (const auto* source :
          {"float Bad=1/0;", "float Bad=sqrt(4);", "float Bad=Later; static const float Later=2;",
           "float2 Bad={1,2,3};", "int Bad=2147483647+1;", "float Bad=1e100;", "float Bad=010;",
-          "float Bad=Other; float Other=1;"}) {
+          "float Bad=Other; float Other=1;",
+          "float Live=1; static const float Derived=Live; float Bad=Derived;"}) {
         Check(!EvaluateDefaults(*Definition(source), values, reason) && values == saved &&
                   reason.find("Bad/") != reason.npos,
               "unsupported/invalid default is atomic: " + std::string(source) + reason);

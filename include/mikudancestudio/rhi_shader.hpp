@@ -52,6 +52,8 @@ struct ShaderModule {
     ShaderStage stage = ShaderStage::Vertex;
     std::string entry = "main", hlsl;
     SnapshotBytes spirv;
+    // FX9 expressions use the legacy component-wise conditional operators.
+    bool legacyHlsl = false;
 };
 struct ShaderProgramDesc {
     std::string name;
@@ -69,6 +71,12 @@ public:
     const ShaderProgramDesc description;
     const std::string key;
 };
+struct ShaderStencilState {
+    std::uint8_t reference = 0, readMask = 255, writeMask = 255;
+    DepthComparison compare = DepthComparison::Always;
+    ModelStencilOp fail = ModelStencilOp::Keep, depthFail = ModelStencilOp::Keep,
+                   pass = ModelStencilOp::Keep;
+};
 struct ShaderPipeline {
     std::shared_ptr<const ShaderProgram> program;
     VertexLayout vertexLayout = VertexLayout::PositionNormalUv;
@@ -77,6 +85,7 @@ struct ShaderPipeline {
     std::optional<ModelViewport> viewport;
     std::uint8_t colorWriteMask = 15;
     std::vector<TextureFormat> colorFormats{TextureFormat::Rgba8};
+    std::optional<ShaderStencilState> stencil;
 };
 struct ShaderConstantBinding {
     unsigned slot = 0;

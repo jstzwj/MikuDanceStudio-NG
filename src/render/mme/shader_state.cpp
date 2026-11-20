@@ -1,9 +1,10 @@
 #include "shader_state.hpp"
+#include <charconv>
 #include <map>
 namespace mikudancestudio::mme::detail {
 using namespace rhi;
-bool Raster(const MmeLegacyPass& pass, BatchRasterState& raster, std::string& reason,
-            bool material = false) {
+bool Raster(const MmeLegacyPass& pass, ShaderPipeline& pipeline, std::string& reason) {
+    auto& raster = pipeline.raster;
     auto states = pass.states;
     const auto fail = [&] {
         reason = "MME_legacy_render_state";
@@ -11,21 +12,43 @@ bool Raster(const MmeLegacyPass& pass, BatchRasterState& raster, std::string& re
     };
     // These host-dependent features have no implicit native approximation.
     static const std::map<std::string, std::string> fixed = {{"ALPHATESTENABLE", "FALSE"},
-                                                             {"STENCILENABLE", "FALSE"},
                                                              {"FILLMODE", "SOLID"},
                                                              {"DEPTHBIAS", "0"},
                                                              {"SLOPESCALEDEPTHBIAS", "0"},
                                                              {"SRGBWRITEENABLE", "FALSE"},
-                                                             {"COLORWRITEENABLE", "15"},
                                                              {"SEPARATEALPHABLENDENABLE", "FALSE"},
                                                              {"BLENDOP", "ADD"}};
     for (const auto& [key, value] : fixed) {
-        if (material && !states.count(key))
-            continue; // Validated against the explicit CPU draw before binding.
+        if (!states.count(key))
+            continue; // Buffer draws establish these defaults. Material draws validate inheritance.
         if (states[key] != value)
             return fail();
         states.erase(key);
     }
+    const auto readByte = [&](const char* name, std::uint8_t& output, unsigned max) {
+        const auto it = states.find(name);
+        if (it == states.end())
+            return true;
+        const auto& text = it->second;
+        const bool hex = text.rfind("0X", 0) == 0;
+        unsigned value = 0;
+        if (text == "TRUE" || text == "FALSE") {
+            value = text == "TRUE" ? 1 : 0;
+        } else {
+            const auto end = text.data() + text.size();
+            const auto result =
+                std::from_chars(text.data() + (hex ? 2 : 0), end, value, hex ? 16 : 10);
+            if (result.ec != std::errc{} || result.ptr != end)
+                return false;
+        }
+        if (value > max)
+            return false;
+        output = std::uint8_t(value);
+        states.erase(it);
+        return true;
+    };
+    if (!readByte("COLORWRITEENABLE", pipeline.colorWriteMask, 15))
+        return fail();
     if (pass.states.count("FILLMODE"))
         raster.wireframe = false;
     for (const auto* key : {"ZENABLE", "ZWRITEENABLE", "ALPHABLENDENABLE"}) {
@@ -63,13 +86,54 @@ bool Raster(const MmeLegacyPass& pass, BatchRasterState& raster, std::string& re
         raster.depthCompare = comparisons.at(states.at("ZFUNC"));
         states.erase("ZFUNC");
     }
+    if (auto it = states.find("STENCILENABLE"); it != states.end()) {
+        if (it->second == "TRUE")
+            pipeline.stencil.emplace();
+        else if (it->second != "FALSE")
+            return fail();
+        states.erase(it);
+    }
+    if (pipeline.stencil) {
+        auto& stencil = *pipeline.stencil;
+        if (!readByte("STENCILREF", stencil.reference, 255) ||
+            !readByte("STENCILMASK", stencil.readMask, 255) ||
+            !readByte("STENCILWRITEMASK", stencil.writeMask, 255))
+            return fail();
+        if (auto it = states.find("STENCILFUNC"); it != states.end()) {
+            const auto compare = comparisons.find(it->second);
+            if (compare == comparisons.end())
+                return fail();
+            stencil.compare = compare->second;
+            states.erase(it);
+        }
+        static const std::map<std::string, ModelStencilOp> operations = {
+            {"KEEP", ModelStencilOp::Keep},
+            {"ZERO", ModelStencilOp::Zero},
+            {"REPLACE", ModelStencilOp::Replace}};
+        for (const auto& [key, op] : {std::pair{"STENCILFAIL", &stencil.fail},
+                                      std::pair{"STENCILZFAIL", &stencil.depthFail},
+                                      std::pair{"STENCILPASS", &stencil.pass}}) {
+            const auto it = states.find(key);
+            if (it == states.end())
+                continue;
+            const auto value = operations.find(it->second);
+            if (value == operations.end())
+                return fail();
+            *op = value->second;
+            states.erase(it);
+        }
+    }
     static const std::map<std::string, BlendFactor> factors = {
         {"ZERO", BlendFactor::Zero},
         {"ONE", BlendFactor::One},
         {"SRCALPHA", BlendFactor::SourceAlpha},
         {"INVSRCALPHA", BlendFactor::InvSourceAlpha},
         {"DESTALPHA", BlendFactor::DestinationAlpha},
-        {"INVDESTALPHA", BlendFactor::InvDestinationAlpha}};
+        {"INVDESTALPHA", BlendFactor::InvDestinationAlpha},
+        {"SRCCOLOR", BlendFactor::SourceColor},
+        {"INVSRCCOLOR", BlendFactor::InvSourceColor},
+        {"DESTCOLOR", BlendFactor::DestinationColor},
+        {"INVDESTCOLOR", BlendFactor::InvDestinationColor}};
     for (const auto* key : {"SRCBLEND", "DESTBLEND"}) {
         if (!states.count(key))
             continue;
@@ -103,20 +167,29 @@ SamplerDesc ShaderSampler(const MmeLegacySampler& s) {
     const auto filter = [](bool linear, bool anisotropic) {
         return linear || anisotropic ? SamplerFilter::Linear : SamplerFilter::Point;
     };
+    const auto address = [](bool clamp, bool border) {
+        return border  ? SamplerAddress::TransparentBorder
+               : clamp ? SamplerAddress::Clamp
+                       : SamplerAddress::Wrap;
+    };
     return {filter(s.linearMin, s.anisotropicMin),
             filter(s.linearMag, s.anisotropicMag),
             filter(s.linearMip, s.anisotropicMip),
-            s.clampU ? SamplerAddress::Clamp : SamplerAddress::Wrap,
-            s.clampV ? SamplerAddress::Clamp : SamplerAddress::Wrap,
-            1};
+            address(s.clampU, s.borderU),
+            address(s.clampV, s.borderV),
+            1,
+            !s.mipNone};
 }
 bool ShaderState(const MmeLegacyPass& pass, bool material, const ModelPipeline& host,
-                 BatchRasterState& raster, std::string& reason) {
-    if (!Raster(pass, raster, reason, material))
+                 ShaderPipeline& pipeline, std::string& reason) {
+    auto& raster = pipeline.raster;
+    if (!Raster(pass, pipeline, reason))
         return false;
     if (material)
         return Inherited(pass, host, raster, reason);
-    if (!pass.states.count("CULLMODE") || !pass.states.count("ALPHABLENDENABLE") ||
+    if (!pass.states.count("CULLMODE"))
+        raster.cull = BatchCull::None;
+    if (!pass.states.count("ALPHABLENDENABLE") ||
         (raster.alphaBlend &&
          (!pass.states.count("SRCBLEND") || !pass.states.count("DESTBLEND"))) ||
         (raster.depthTest && (!pass.states.count("ZWRITEENABLE") || !pass.states.count("ZFUNC")))) {

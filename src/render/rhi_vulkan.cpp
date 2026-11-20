@@ -159,6 +159,8 @@ struct Frame {
 VkFormat ExactFormat(TextureFormat f) {
     if (f == TextureFormat::Rgba16Float)
         return VK_FORMAT_R16G16B16A16_SFLOAT;
+    if (f == TextureFormat::R8Unorm)
+        return VK_FORMAT_R8_UNORM;
     return f == TextureFormat::Rgba8      ? VK_FORMAT_R8G8B8A8_UNORM
            : f == TextureFormat::R32Float ? VK_FORMAT_R32_SFLOAT
                                           : VK_FORMAT_D24_UNORM_S8_UINT;
@@ -2526,7 +2528,7 @@ bool VulkanDevice::SetShaderPipeline(const ShaderPipeline& p) {
     const auto view = p.viewport.value_or(ModelViewport{0, 0, RenderWidth(), RenderHeight(), 0, 1});
     if (!result || !Live() || !inFrame ||
         !ValidModelViewport(view, RenderWidth(), RenderHeight()) ||
-        ((p.raster.depthTest || p.raster.depthWrite) && !ActiveDepth()))
+        ((p.raster.depthTest || p.raster.depthWrite || p.stencil) && !ActiveDepth()))
         return false;
     const auto layout = ValidateShaderAttachments(
         p,
@@ -2555,7 +2557,7 @@ bool VulkanDevice::SetShaderPipeline(const ShaderPipeline& p) {
     const VkRect2D scissor{{0, 0}, {RenderWidth(), RenderHeight()}};
     vkCmdSetViewport(cmd, 0, 1, &nativeView);
     vkCmdSetScissor(cmd, 0, 1, &scissor);
-    vkCmdSetStencilReference(cmd, VK_STENCIL_FACE_FRONT_AND_BACK, 0);
+    vkCmdSetStencilReference(cmd, VK_STENCIL_FACE_FRONT_AND_BACK, adapter.stencilReference);
     pipeline = adapter;
     viewport = view;
     genericPipeline = p;
@@ -2727,10 +2729,14 @@ VkSampler VulkanDevice::Sampler(const SamplerDesc& d) {
     s.minFilter = d.min == SamplerFilter::Point ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
     s.mipmapMode = d.mip == SamplerFilter::Point ? VK_SAMPLER_MIPMAP_MODE_NEAREST
                                                  : VK_SAMPLER_MIPMAP_MODE_LINEAR;
-    s.addressModeU = d.u == SamplerAddress::Wrap ? VK_SAMPLER_ADDRESS_MODE_REPEAT
-                                                 : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    s.addressModeV = d.v == SamplerAddress::Wrap ? VK_SAMPLER_ADDRESS_MODE_REPEAT
-                                                 : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    const auto address = [](SamplerAddress mode) {
+        return mode == SamplerAddress::Wrap    ? VK_SAMPLER_ADDRESS_MODE_REPEAT
+               : mode == SamplerAddress::Clamp ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE
+                                               : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
+    };
+    s.addressModeU = address(d.u);
+    s.addressModeV = address(d.v);
+    s.borderColor = VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK;
     s.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     s.anisotropyEnable = d.min == SamplerFilter::Anisotropic || d.mag == SamplerFilter::Anisotropic;
     s.maxAnisotropy = float(d.maxAnisotropy);

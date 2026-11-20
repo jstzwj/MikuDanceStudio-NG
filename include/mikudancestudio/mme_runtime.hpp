@@ -19,7 +19,8 @@ struct ParameterValue {
     bool operator==(const ParameterValue&) const;
 };
 // Bounded supported expression subset. Failure preserves output and names the
-// offending declaration. References may name earlier static const declarations.
+// offending declaration. Host defaults can reference earlier CPU-resolvable
+// static const declarations. Shader-only initializers are evaluated on the GPU.
 bool EvaluateDefaults(const EffectDefinition&, std::map<std::string, ParameterValue>&,
                       std::string& reason);
 

@@ -8,8 +8,9 @@
 Windows ARM64 原生流式 WAV、视频定位及导出通过，音频输出端点待实机补验。Android
 通过 API 35 模拟器上的媒体交互和两种 ABI 的打包检查。候选范围、包校验值和符号对应关系
 见 [P7.1 记录](docs/releases/p7.1-candidate-qualification.md)。
-Ray／C3 已建立当前根效果的 DX9 与跨平台清单，仍需完成根效果执行、灯光及最终画面对照。
-[Ray 兼容记录](docs/RHI_MME_RAY_MATERIAL.md#c3-root-effect-baseline-2026-11-19)
+Ray／C3 的原始 31 个根效果 Pass 已用生成的 GBuffer 和灯光输入在 DX11、DX12、
+Vulkan 渲染到最终颜色。真实材质与灯光生产链、Metal 执行及 DX9 整帧对照仍待验收。
+[Ray 兼容记录](docs/RHI_MME_RAY_MATERIAL.md#root-rendering-with-generated-inputs)
 
 **P6 最新状态（2026-11-18）**。P6.1～P6.6 桌面范围已验收。新增媒体故障暂停与
 原位重试、解码和编码资源预算、版本化配置迁移、损坏备份及版本化离屏导出接口。

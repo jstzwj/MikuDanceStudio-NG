@@ -1,4 +1,4 @@
-#include "mikudancestudio/mme_runtime.hpp"
+#include "parameter_runtime_internal.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -312,6 +312,24 @@ std::string String(const std::string& source) {
     return value;
 }
 }
+bool detail::ParseConstantFloats(const std::string& expression, float* output,
+                                 std::size_t count) try {
+    const std::map<std::string, Values> constants;
+    Parser parser(expression, constants);
+    auto values = parser.Expression();
+    if (!parser.token.empty() || values.size() != count)
+        return false;
+    if (std::any_of(values.begin(), values.end(), [](const auto& number) {
+            return std::abs(number.value) > std::numeric_limits<float>::max();
+        }))
+        return false;
+    std::transform(values.begin(), values.end(), output,
+                   [](const auto& number) { return float(number.value); });
+    return true;
+} catch (const std::runtime_error&) {
+    return false;
+}
+
 bool EvaluateDefaults(const EffectDefinition& def, std::map<std::string, ParameterValue>& output,
                       std::string& reason) {
     std::map<std::string, ParameterValue> next;
@@ -344,10 +362,19 @@ bool EvaluateDefaults(const EffectDefinition& def, std::map<std::string, Paramet
                     Fail("parameter_shape");
                 Values values(count * v.elements);
                 if (!v.initializer.empty()) {
-                    Parser parser(v.initializer, constants);
-                    values = parser.Expression();
-                    if (!parser.token.empty())
-                        Fail("default_unsupported_expression");
+                    try {
+                        Parser parser(v.initializer, constants);
+                        values = parser.Expression();
+                        if (!parser.token.empty())
+                            Fail("default_unsupported_expression");
+                    } catch (const std::runtime_error&) {
+                        // An FX9 static const can depend on live shader inputs.
+                        // Keep CPU-resolvable constants for later host defaults.
+                        // The shader compiler validates the remaining expressions.
+                        if (v.immutable)
+                            continue;
+                        throw;
+                    }
                     if (values.size() == 1 && v.elements == 1)
                         values.resize(count, values[0]);
                     if (values.size() != count * v.elements)

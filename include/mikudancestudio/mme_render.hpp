@@ -5,6 +5,7 @@
 namespace mikudancestudio::mme {
 struct CompiledPass {
     std::shared_ptr<const rhi::ShaderProgram> program;
+    // Indexed by pass-local tN/sN. Each value refers to an FX declaration.
     std::vector<unsigned> samplers;
     std::string diagnostic;
 };

@@ -27,6 +27,12 @@ ScheduleInput Input(EffectPool& pool, const std::filesystem::path& dxc, unsigned
     if (kind == 1)
         return NestedInput(pool, dxc);
     ScheduleInput input;
+    if (kind == 3) {
+        input.effects.push_back(RenderEffect(pool, 12, "execution/ChannelTargets.fx", dxc));
+        input.objects = {{1, "/scene.x", 30, true, true, {0}, true}};
+        input.assignments.effects[{0, 1, -1}] = {Assignment::Kind::Effect, 12};
+        return input;
+    }
     input.effects.push_back(RenderEffect(
         pool, 10, kind == 0 ? "execution/LayoutMaterial.fx" : "portable/LegacyMrtMaterial.fx",
         dxc));
@@ -39,9 +45,91 @@ ScheduleInput Input(EffectPool& pool, const std::filesystem::path& dxc, unsigned
     }
     return input;
 }
+void RenderRayRoot(const std::filesystem::path& path, const std::filesystem::path& dxc,
+                   const std::filesystem::path& directory, const BackendOptions& options,
+                   EffectCompiler& compiler) {
+    EffectPool pool;
+    FrameClock clock;
+    TargetRegistry registry;
+    ScheduleInput input;
+    input.effects.push_back(RenderEffect(pool, 1, std::filesystem::absolute(path), dxc));
+    input.objects = {{1, "/ray.x", 0, true, true, {0}, true}};
+    input.assignments.effects[{0, 1, -1}] = {Assignment::Kind::Effect, 1};
+    const auto compiled = CompileEffects(input, compiler);
+    const auto& effect = *compiled.at(1);
+    auto& script = input.effects.front().techniques.front().script;
+    using Command = MmePortableCommand::Kind;
+    const auto capture = std::find_if(script.begin(), script.end(), [](const auto& step) {
+        return step.kind == Command::Capture;
+    });
+    Check(capture != script.end(), "Ray root capture");
+    const auto draws = std::count_if(script.begin(), script.end(),
+                                     [](const auto& step) { return step.kind == Command::Pass; });
+    Check(draws == 31 && effect.passes.size() == 31,
+          "Ray root pass count for the tested configuration");
+    const auto& passes = effect.definition->metadata.passes;
+    const auto transparency = std::find_if(passes.begin(), passes.end(), [](const auto& pass) {
+        return pass.name == "ShadingTransparent";
+    });
+    Check(transparency != passes.end() &&
+              effect.passes.at(transparency - passes.begin()).samplers.size() == 13,
+          "Ray root transparent lighting sampler layout");
+
+    // Separate child effects normally produce these attachments. Seed them
+    // after the capture so this case runs the root's original draw sequence.
+    std::vector<MmePortableCommand> seed;
+    for (const auto* name :
+         {"Gbuffer2RT", "Gbuffer3RT", "Gbuffer4RT", "Gbuffer5RT", "Gbuffer6RT", "Gbuffer7RT",
+          "Gbuffer8RT", "LightSpecMap", "LightAlphaMap", "EnvLightAlphaMap"}) {
+        seed.push_back({Command::ColorTarget, name, 0});
+        seed.push_back({Command::Clear, "", 1});
+    }
+    seed.push_back({Command::ColorTarget, "ScnMap", 0});
+    script.insert(capture + 1, seed.begin(), seed.end());
+    std::string reason;
+    Check(registry.Reconcile(input.effects, 64, 48, 1, reason), reason);
+    std::unique_ptr<ScheduledFrame> scheduled;
+    Check(ScheduledFrame::Prepare(input, registry, pool, clock, 1, 0, 0, true, scheduled, reason),
+          reason);
+    unsigned bufferDraws = 0, snapshots = 0;
+    for (const auto& step : scheduled->Steps()) {
+        bufferDraws += step.kind == PlannedStep::Kind::Buffer;
+        snapshots += step.kind == PlannedStep::Kind::CopyColor;
+    }
+    Check(bufferDraws == 31 && snapshots == 1, "Ray root draw and snapshot count");
+    RenderFrame frame;
+    Check(AssembleRenderFrame(*scheduled, compiled, registry, {}, frame, reason), reason);
+    auto native = CreateOffscreenBackendDevice(64, 48, options);
+    Check(bool(native), native.reason);
+    SceneRenderer renderer(*native.device);
+    AttachmentReadback first;
+    for (unsigned repeat = 0; repeat < 2; ++repeat) {
+        PreparedModelFrame prepared;
+        CompletionToken token;
+        const auto ready = renderer.Prepare(1, frame, prepared);
+        Check(bool(ready), ready.reason);
+        const auto submitted = renderer.Submit(prepared, token);
+        Check(bool(submitted), submitted.reason);
+        AttachmentReadback final;
+        Check(renderer.ReadTarget(1, frame.finalColor, final), "Ray root finalColor readback");
+        if (!repeat)
+            first = std::move(final);
+        else
+            Check(first.bytes == final.bytes, "Ray root repeat comparison");
+    }
+    Check(first.description.width == 64 && first.description.height == 48 &&
+              first.description.format == TextureFormat::Rgba8 && first.bytes.size() == 64 * 48 * 4,
+          "Ray root finalColor extent and format");
+    for (std::size_t pixel = 0; pixel < first.bytes.size(); pixel += 4)
+        Check(first.bytes[pixel + 3] == 255, "Ray root finalColor alpha");
+    Save(directory / "ray-root.rgba", first);
+    std::cout << "Ray root rendered " << bufferDraws << " original passes, " << frame.passes.size()
+              << " total passes, " << first.bytes.size() << " finalColor bytes\n";
+    Check(scheduled->Commit(reason), reason);
+}
 }
 int main(int argc, char** argv) try {
-    Check(argc == 4, "usage: mme_render_gpu_test api dxc evidence-directory");
+    Check(argc == 4 || argc == 5, "usage: mme_render_gpu_test api dxc evidence-directory [ray.fx]");
     const std::string api = argv[1];
     const std::filesystem::path directory = argv[3];
     std::filesystem::create_directories(directory);
@@ -53,8 +141,12 @@ int main(int argc, char** argv) try {
     auto tool = CreateDxcSpirvCompiler({argv[2]});
     Check(tool->Available(), tool->Identity());
     EffectCompiler compiler({tool, api});
+    if (argc == 5) {
+        RenderRayRoot(std::filesystem::u8path(argv[4]), argv[2], directory, options, compiler);
+        return 0;
+    }
     unsigned draws = 0, submissions = 0, mips = 0;
-    for (unsigned kind = 0; kind < 3; ++kind) {
+    for (unsigned kind = 0; kind < 4; ++kind) {
         EffectPool pool;
         FrameClock clock;
         TargetRegistry registry;
@@ -120,12 +212,43 @@ int main(int argc, char** argv) try {
                     Check(image.bytes == first.bytes, "strict repeated submission comparison");
             }
             if (kind < 2) {
+                const float control = iteration == 2 ? .75f : .5f;
+                const auto alpha = std::lround(
+                    (.25f + .5f * control + (float(width) / float(height) - 1.25f)) * 255.f);
                 const int expected[4] = {kind == 0 ? 128 : 64, kind == 0 ? 96 : 128, 191,
-                                         kind == 0 ? (iteration == 2 ? 159 : 128) : 255};
+                                         kind == 0 ? int(alpha) : 255};
                 for (std::size_t p = 0; p < first.bytes.size(); ++p)
                     Check(std::abs(int(first.bytes[p]) - expected[p % 4]) <= 1,
                           "layout/nested pixel " + std::to_string(p) + "=" +
                               std::to_string(first.bytes[p]));
+            } else if (kind == 3) {
+                const std::uint8_t expected[] = {127, 127, 64, 255};
+                for (std::size_t p = 0; p < first.bytes.size(); ++p)
+                    Check(first.bytes[p] == expected[p % 4],
+                          "FX9 scalar target channel mismatch at byte " + std::to_string(p));
+                for (const auto* name : {"Shadow", "Cascade"}) {
+                    TargetLease lease;
+                    FrameTarget target;
+                    Check(registry.Resolve(12, name, lease, target, reason), reason);
+                    AttachmentReadback scalar;
+                    Check(renderer.ReadTarget(1, target.id, scalar), "scalar readback");
+                    if (std::string(name) == "Shadow") {
+                        Check(scalar.description.format == TextureFormat::R8Unorm &&
+                                  scalar.bytes.size() == std::size_t(width) * height &&
+                                  std::all_of(scalar.bytes.begin(), scalar.bytes.end(),
+                                              [](auto value) { return value == 127; }),
+                              "L8 stores one luminance byte per pixel");
+                    } else {
+                        Check(scalar.description.format == TextureFormat::R32Float &&
+                                  scalar.description.width == 32 && scalar.description.height == 24,
+                              "R32F uses its fixed cascade extent");
+                        for (std::size_t offset = 0; offset < scalar.bytes.size(); offset += 4) {
+                            float value;
+                            std::memcpy(&value, scalar.bytes.data() + offset, sizeof(value));
+                            Check(value == .25f, "R32F readback preserves the scalar value");
+                        }
+                    }
+                }
             } else {
                 TargetLease lease;
                 FrameTarget target;
@@ -209,7 +332,7 @@ int main(int argc, char** argv) try {
            << ",\"strictCopy\":true,\"strictRepeat\":true,\"passed\":true}\n";
     std::cout
         << api
-        << ": raw FX layout/material, shared nested/mips, MRT/HDR/relative targets, strict copy/repeat, resize/device/unload passed\n";
+        << ": raw FX layout/material, shared nested/mips, HDR and scalar targets, strict copy/repeat, resize/device/unload passed\n";
     return 0;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';

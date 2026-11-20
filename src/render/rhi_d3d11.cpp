@@ -152,10 +152,13 @@ public:
                               : D3D11_FILTER((a.min == SamplerFilter::Linear ? 16 : 0) |
                                              (a.mag == SamplerFilter::Linear ? 4 : 0) |
                                              (a.mip == SamplerFilter::Linear ? 1 : 0));
-            desc.AddressU = a.u == SamplerAddress::Wrap ? D3D11_TEXTURE_ADDRESS_WRAP
-                                                        : D3D11_TEXTURE_ADDRESS_CLAMP;
-            desc.AddressV = a.v == SamplerAddress::Wrap ? D3D11_TEXTURE_ADDRESS_WRAP
-                                                        : D3D11_TEXTURE_ADDRESS_CLAMP;
+            const auto address = [](SamplerAddress mode) {
+                return mode == SamplerAddress::Wrap    ? D3D11_TEXTURE_ADDRESS_WRAP
+                       : mode == SamplerAddress::Clamp ? D3D11_TEXTURE_ADDRESS_CLAMP
+                                                       : D3D11_TEXTURE_ADDRESS_BORDER;
+            };
+            desc.AddressU = address(a.u);
+            desc.AddressV = address(a.v);
             desc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
             desc.MaxAnisotropy = a.maxAnisotropy;
             desc.MaxLOD = a.mipmaps ? D3D11_FLOAT32_MAX : 0;
@@ -1531,7 +1534,7 @@ bool D3D11Device::SetShaderPipeline(const ShaderPipeline& p) {
     if (!PrepareShaderPipeline(p))
         return false;
     auto found = genericPrograms.find(p.program->key);
-    if ((p.raster.depthTest || p.raster.depthWrite) && !ActiveDepth()) {
+    if ((p.raster.depthTest || p.raster.depthWrite || p.stencil) && !ActiveDepth()) {
         genericError = "draw_requires_depth_attachment";
         return false;
     }

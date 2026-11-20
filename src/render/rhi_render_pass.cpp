@@ -10,7 +10,9 @@ bool Has(const RenderTextureDesc& d, TextureAccess a) {
 }
 bool ValidColor(ClearColor c, TextureFormat format) {
     for (float v : {c.red, c.green, c.blue, c.alpha})
-        if (!std::isfinite(v) || (format == TextureFormat::Rgba8 && (v < 0 || v > 1)) ||
+        if (!std::isfinite(v) ||
+            ((format == TextureFormat::Rgba8 || format == TextureFormat::R8Unorm) &&
+             (v < 0 || v > 1)) ||
             (format == TextureFormat::Rgba16Float && std::abs(v) > 65504))
             return false;
     return true;
@@ -18,6 +20,8 @@ bool ValidColor(ClearColor c, TextureFormat format) {
 }
 unsigned TexturePixelBytes(TextureFormat f) {
     switch (f) {
+    case TextureFormat::R8Unorm:
+        return 1;
     case TextureFormat::Rgba16Float:
         return 8;
     case TextureFormat::Rgba8:
@@ -44,8 +48,7 @@ bool ValidRenderTextureDesc(const RenderTextureDesc& d) {
         (d.mips != levels || d.format != TextureFormat::Rgba8 || !Has(d, TextureAccess::Sampled)))
         return false;
     const bool depth = IsDepthStencil(d.format);
-    if (!depth && d.format != TextureFormat::Rgba8 && d.format != TextureFormat::R32Float &&
-        d.format != TextureFormat::Rgba16Float)
+    if (!depth && !TexturePixelBytes(d.format))
         return false;
     if (depth)
         return Has(d, TextureAccess::DepthStencilAttachment) &&

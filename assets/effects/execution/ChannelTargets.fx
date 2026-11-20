@@ -1,0 +1,88 @@
+// CC0-1.0. Scalar FX9 targets, compile arguments and intermediate readback.
+float Script : STANDARDSGLOBAL <
+    string ScriptClass="scene"; string ScriptOrder="postprocess"; string ScriptOutput="color";
+> = .8;
+texture Visibility : RENDERCOLORTARGET < string Format="A8"; >;
+texture Shadow : RENDERCOLORTARGET < string Format="L8"; >;
+texture Cascade : RENDERCOLORTARGET < string Format="R32F"; int2 Dimensions={32,24}; >;
+texture SceneColor : RENDERCOLORTARGET < string Format="A8R8G8B8"; >;
+texture SceneDepth : RENDERDEPTHSTENCILTARGET < string Format="D24S8"; >;
+float2 ViewSize : VIEWPORTPIXELSIZE;
+float4 ClearColor = 0;
+float ClearDepth = 1;
+
+#define POINT_SAMPLER(name, image) sampler name = sampler_state { Texture=<image>; \
+    MinFilter=POINT; MagFilter=POINT; MipFilter=NONE; AddressU=CLAMP; AddressV=CLAMP; };
+POINT_SAMPLER(VisibilitySampler, Visibility)
+POINT_SAMPLER(ShadowSampler, Shadow)
+POINT_SAMPLER(CascadeSampler, Cascade)
+sampler VisibilityBorder = sampler_state { Texture=<Visibility>;
+    MinFilter=NONE; MagFilter=NONE; MipFilter=NONE; AddressU=BORDER; AddressV=BORDER;
+    BorderColor=0.0;
+};
+
+struct Vertex { float4 position:POSITION; float2 uv:TEXCOORD0; };
+Vertex Fullscreen(float3 p:POSITION,float4 uv:TEXCOORD) {
+    Vertex v; v.position=float4(p,1); v.uv=uv.xy+.5/ViewSize; return v;
+}
+float4 WriteColor(uniform float4 color):COLOR { return color; }
+float4 Tap(sampler image,float2 uv) { return tex2Dlod(image,float4(uv,0,0)); }
+float4 UpdateVisibility(float4 uv:TEXCOORD0):COLOR {
+    return float4(0,0,0,Tap(VisibilitySampler,uv.xy).a+63.f/255.f);
+}
+float4 ReadChannels(float2 uv:TEXCOORD0,float4 screen:SV_Position,
+                    uniform sampler visibility,uniform float2 offset):COLOR {
+    float4 a=Tap(visibility,uv+offset);
+    float4 l=Tap(ShadowSampler,uv);
+    float4 f=Tap(CascadeSampler,uv);
+    bool valid=all(a.rgb==0)&&all(l.rgb==l.rrr)&&l.a==1&&all(f.gba==1)
+        &&all(Tap(VisibilityBorder,float2(-1,-1))==0)&&all(frac(screen.xy)==0);
+    float4 expected=float4(a.a,l.g,f.r,1);
+    float4 checked=expected>=0 ? expected : 0;
+    return valid ? checked : float4(1,0,1,0);
+}
+
+#define BUFFER_STATES CullMode=None; ZEnable=false; ZWriteEnable=false; \
+    AlphaTestEnable=false; AlphaBlendEnable=false; \
+    FillMode=Solid; DepthBias=0; SlopeScaleDepthBias=0; \
+    SRGBWriteEnable=false; SeparateAlphaBlendEnable=false; BlendOp=Add; \
+    VertexShader=compile vs_3_0 Fullscreen();
+
+technique ScalarTargets < string Script=
+    "ClearSetColor=ClearColor;ClearSetDepth=ClearDepth;RenderDepthStencilTarget=SceneDepth;"
+    "ClearSetStencil=LegacyUnusedStencil;"
+    "RenderColorTarget=SceneColor;Clear=Color;Clear=Depth;ScriptExternal=Color;"
+    "RenderColorTarget=Visibility;Clear=Color;Pass=MarkStencil;Pass=VisibilityWrite;Pass=VisibilityUpdate;"
+    "RenderDepthStencilTarget=;"
+    "RenderColorTarget=Shadow;Pass=ShadowWrite;"
+    "RenderColorTarget=Cascade;Clear=Color;Pass=CascadeWrite;"
+    "RenderColorTarget=;Clear=Color;Pass=Compose;"; > {
+    pass MarkStencil < string Script="Draw=Buffer;"; > {
+        BUFFER_STATES
+        ColorWriteEnable=false; StencilEnable=true; StencilFunc=ALWAYS;
+        StencilRef=1; StencilPass=REPLACE; StencilWriteMask=1;
+        PixelShader=compile ps_3_0 WriteColor(float4(1,1,1,1));
+    }
+    pass VisibilityWrite < string Script="Draw=Buffer;"; > {
+        BUFFER_STATES
+        StencilEnable=true; StencilFunc=EQUAL; StencilRef=1; StencilWriteMask=0;
+        PixelShader=compile ps_3_0 WriteColor(float4(.25,.5,.75,64.f/255.f));
+    }
+    pass VisibilityUpdate < string Script="Draw=Buffer;"; > {
+        BUFFER_STATES
+        StencilEnable=true; StencilFunc=EQUAL; StencilRef=1; StencilWriteMask=0;
+        PixelShader=compile ps_3_0 UpdateVisibility();
+    }
+    pass ShadowWrite < string Script="Draw=Buffer;"; > {
+        BUFFER_STATES
+        PixelShader=compile ps_3_0 WriteColor(float4(127.f/255.f,.25,.3,.8));
+    }
+    pass CascadeWrite < string Script="Draw=Buffer;"; > {
+        BUFFER_STATES
+        PixelShader=compile ps_3_0 WriteColor(float4(.25,.4,.55,.75));
+    }
+    pass Compose < string Script="Draw=Buffer;"; > {
+        BUFFER_STATES
+        PixelShader=compile ps_3_0 ReadChannels(VisibilitySampler,float2(1/ViewSize.x,0));
+    }
+}

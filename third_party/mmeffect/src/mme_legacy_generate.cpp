@@ -2,22 +2,21 @@
 #include <stdexcept>
 
 // Implemented beside the parser to reuse its intrinsic lowering and reachability.
-bool MmeLegacyLower(MmeLegacyProgram&, const std::string& constants,
-                    const std::string& declarations, std::string& reason);
+bool MmeLegacyLower(MmeLegacyProgram&, const MmeLegacyPacking&, std::string& reason);
 
-bool MmeLegacyGenerate(const MmeLegacyProgram& definition, MmeLegacyProgram& modern,
-                       std::vector<MmeLegacyConstant>& layout, unsigned& bytes,
-                       std::string& reason) try {
-    auto next = definition;
-    std::vector<MmeLegacyConstant> packed;
-    std::string constants, declarations;
+bool MmeLegacyPack(const MmeLegacyProgram& definition, MmeLegacyPacking& output,
+                   std::string& reason) try {
+    MmeLegacyPacking packing;
+    auto& constants = packing.constants;
+    auto& declarations = packing.declarations;
+    auto& structures = packing.structures;
     unsigned cursor = 0;
     for (const auto& [name, fields] : definition.structures) {
-        declarations += "struct " + name + "{";
+        structures += "struct " + name + "{";
         for (const auto& f : fields)
-            declarations += f.type + " " + f.name +
-                            (f.semantic.empty() ? "" : ":" + f.semantic) + ";";
-        declarations += "};\n";
+            structures += f.type + " " + f.name +
+                          (f.semantic.empty() ? "" : ":" + f.semantic) + ";";
+        structures += "};\n";
     }
     for (unsigned i = 0; i < definition.variables.size(); ++i) {
         const auto& v = definition.variables[i];
@@ -45,23 +44,43 @@ bool MmeLegacyGenerate(const MmeLegacyProgram& definition, MmeLegacyProgram& mod
         const unsigned stride = v.rows == 4 ? 64 : v.array ? 16 : size;
         if (v.elements > 256 || cursor + stride * v.elements > 65536)
             throw std::runtime_error("MME_shader_constant_budget");
-        packed.push_back({i, cursor, stride});
+        packing.layout.push_back({i, cursor, stride});
         declaration += ":packoffset(c" + std::to_string(cursor / 16);
         if (cursor % 16)
             declaration += std::string(".") + "xyzw"[cursor % 16 / 4];
         constants += declaration + ");\n";
         cursor += stride * v.elements;
     }
-    if (definition.samplers.size() > 16)
+    packing.bytes = (cursor + 15) & ~15u;
+    output = std::move(packing);
+    reason.clear();
+    return true;
+} catch (const std::exception& e) {
+    reason = e.what();
+    return false;
+}
+
+bool MmeLegacyGeneratePass(const MmeLegacyProgram& definition, const MmeLegacyPass& pass,
+                           const MmeLegacyPacking& packing, MmeLegacyProgram& modern,
+                           std::vector<unsigned>& samplerIndices, std::string& reason) try {
+    if (!MmeLegacySamplers(definition, pass, true).empty())
+        throw std::runtime_error("MME_shader_vertex_texture_not_supported");
+    auto live = MmeLegacySamplers(definition, pass);
+    if (live.size() > 16)
         throw std::runtime_error("MME_shader_sampler_budget");
-    for (const auto& sampler : definition.samplers)
+    auto next = definition;
+    next.passes = {pass};
+    next.samplers.clear();
+    for (const auto index : live) {
+        const auto& sampler = definition.samplers.at(index);
         if (!sampler.unsupportedState.empty())
             throw std::runtime_error(sampler.unsupportedState);
-    if (!MmeLegacyLower(next, constants, declarations, reason))
+        next.samplers.push_back(sampler);
+    }
+    if (!MmeLegacyLower(next, packing, reason))
         return false;
     modern = std::move(next);
-    layout = std::move(packed);
-    bytes = (cursor + 15) & ~15u;
+    samplerIndices = std::move(live);
     reason.clear();
     return true;
 } catch (const std::exception& e) {

@@ -5,7 +5,43 @@ int main() try {
     EffectPool pool;
     auto input = ScheduleFixture(pool);
     std::string reason;
+    auto scene = Instance(pool, R"(
+        texture Light:OFFSCREENRENDERTARGET <float4 ClearColor={-1,127.0f/255.0f,2,1.0/2.0};
+          float ClearDepth=1;int2 Dimensions={2048,1024};string Format="A16B16G16R16F";>;
+    )");
+    ScheduleDescription annotated;
+    Check(DescribeSchedule({19, 1, "annotations.fx", scene}, annotated, reason), reason);
+    Check(annotated.targets.at(0).clearColor ==
+              std::array<float, 4>{0, 127.0f / 255.0f, 1, 127.0f / 255.0f},
+          "FX9 clear color arithmetic, clamping and quantization");
+    auto invalid = Instance(pool, R"(
+        float HostValue=0.5;
+        texture Light:OFFSCREENRENDERTARGET <float4 ClearColor={0,HostValue,0,0};
+          float ClearDepth=1;>;
+    )");
+    Check(!DescribeSchedule({20, 1, "invalid.fx", invalid}, annotated, reason) &&
+              reason == "MME_schedule/annotation_number" && annotated.binding.id == 19,
+          "invalid annotation preserves the last valid schedule");
+    auto unsupported = Instance(pool, R"(
+        texture Mask:OFFSCREENRENDERTARGET <string Format="A8L8";>;
+    )");
+    Check(!DescribeSchedule({20, 1, "unsupported.fx", unsupported}, annotated, reason) &&
+              reason == "MME_schedule/target_format/Mask/A8L8" && annotated.binding.id == 19,
+          "unsupported target format names the affected resource");
+    auto conflicting = Instance(pool, R"(
+        texture Light:RENDERCOLORTARGET <int2 Dimensions={2048,1024}; float2 ViewportRatio={1,1};>;
+    )");
+    Check(!DescribeSchedule({20, 1, "conflicting.fx", conflicting}, annotated, reason) &&
+              reason == "MME_schedule/target_extent_conflict/Light" && annotated.binding.id == 19,
+          "fixed dimensions and viewport ratio are mutually exclusive");
     TargetRegistry registry;
+    TargetLease sized;
+    FrameTarget fixed;
+    Check(registry.Reconcile({annotated}, 200, 100, 1, reason) &&
+              registry.Resolve(19, "Light", sized, fixed, reason),
+          reason);
+    Check(fixed.description.width == 2048 && fixed.description.height == 1024,
+          "FX9 integer dimensions describe a fixed render target");
     auto publisher = input.effects[2], reader = input.effects[4];
     Check(registry.Reconcile({reader, publisher}, 200, 100, 1, reason), reason);
     TargetLease first, alias;

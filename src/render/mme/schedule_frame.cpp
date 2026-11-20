@@ -16,12 +16,57 @@ struct Builder {
     std::vector<const ScheduledObject*> objects;
     std::vector<Turn> turns;
     std::set<std::uint64_t> discovered, active;
+    std::set<std::uint64_t> initializedColors;
+    std::map<std::uint64_t, std::uint64_t> colorSnapshots;
     std::string reason;
     const ScheduleDescription& Effect(std::uint64_t id) {
         for (const auto& e : input.effects)
             if (e.binding.id == id)
                 return e;
         ScheduleError("missing_effect");
+    }
+    void SnapshotColorInput(const ScheduleDescription& effect, const MmeLegacyPass& pass,
+                            bool allowed, PlannedStep& draw) {
+        if (!allowed || draw.resources.colors.size() != 1)
+            return;
+        const auto source = draw.resources.colors.front().target;
+        auto& sampled = draw.resources.sampled;
+        const auto feedback = std::find(sampled.begin(), sampled.end(), source);
+        if (feedback == sampled.end())
+            return;
+        const auto description = Description(source).description;
+        if (description.samples != 1 || description.mips != 1 ||
+            (description.format != TextureFormat::Rgba16Float &&
+             description.format != TextureFormat::Rgba8))
+            ScheduleError("scene_color_snapshot_format");
+        const auto& metadata = effect.binding.instance->Definition().metadata;
+        for (auto slot : MmeLegacySamplers(metadata, pass)) {
+            const auto& sampler = metadata.samplers.at(slot);
+            const auto target =
+                std::find_if(effect.targets.begin(), effect.targets.end(),
+                             [&](const auto& t) { return t.name == sampler.texture; });
+            if (target != effect.targets.end() && Target(effect, target->name) == source &&
+                (sampler.linearMin || sampler.linearMag || !sampler.mipNone || !sampler.clampU ||
+                 !sampler.clampV || sampler.anisotropicMin || sampler.anisotropicMag))
+                ScheduleError("scene_color_snapshot_sampler");
+        }
+        // A stencil-gated buffer replacement samples the color present before
+        // the draw. Keep that copy in its own attachment, even on repeated writes.
+        const auto [entry, inserted] =
+            colorSnapshots.emplace(source, (std::uint64_t(1) << 61) | source);
+        const auto snapshot = entry->second;
+        if (inserted)
+            state.dependencies.targets.push_back({snapshot, description});
+        PlannedStep copy;
+        copy.kind = PlannedStep::Kind::CopyColor;
+        copy.scope = draw.scope;
+        copy.effect = draw.effect;
+        copy.pass = draw.pass;
+        copy.resources.colors = {{snapshot}};
+        copy.resources.sampled = {source};
+        Add(std::move(copy));
+        *feedback = snapshot;
+        draw.colorInputSnapshot = snapshot;
     }
     Assignment Resolve(const ScheduledObject& object, int subset, const Turn& turn) {
         Assignment a;
@@ -66,9 +111,19 @@ struct Builder {
             ScheduleError(reason);
         return selected;
     }
-    void Add(PlannedStep step) {
+    void Add(PlannedStep step, bool initializeUnwrittenColors = false) {
         if (state.steps.size() >= 4096)
             ScheduleError("frame_work_budget");
+        for (auto& attachment : step.resources.colors) {
+            if (initializeUnwrittenColors && !initializedColors.count(attachment.target)) {
+                // A replacement draw can initialize a scratch target. Give
+                // pixels outside coverage a defined value at the first write.
+                attachment.load = AttachmentLoad::Clear;
+                attachment.clear = {};
+            }
+            if (attachment.load == AttachmentLoad::Clear)
+                initializedColors.insert(attachment.target);
+        }
         step.resources.name = "MME/" + std::to_string(step.scope) + "/" +
                               std::to_string(step.object) + "/" + std::to_string(step.effect) +
                               "/" + std::to_string(step.pass);
@@ -107,8 +162,10 @@ struct Builder {
         // An explicitly disabled depth test/write has no depth dependency;
         // omit that inert attachment rather than inventing a resized surface.
         const auto test = pass.states.find("ZENABLE"), write = pass.states.find("ZWRITEENABLE");
+        const auto stencil = pass.states.find("STENCILENABLE");
         if (test != pass.states.end() && write != pass.states.end() && test->second == "FALSE" &&
-            write->second == "FALSE")
+            write->second == "FALSE" &&
+            (stencil == pass.states.end() || stencil->second == "FALSE"))
             resources.depthStencil.reset();
         const auto& p = effect.binding.instance->Definition().metadata;
         if (!MmeLegacySamplers(p, pass, true).empty())
@@ -137,6 +194,7 @@ struct Builder {
                              const ParameterSnapshot& snapshot) {
         MmePortableEffect layout;
         layout.post = effect.scene;
+        layout.finalColorInitialized = effect.scene;
         layout.script = effect.techniques.at(technique).script;
         for (const auto& t : effect.targets) {
             auto target = t.target;
@@ -150,6 +208,20 @@ struct Builder {
             MmePortablePass v;
             v.name = pass.name;
             v.technique = t.name;
+            const auto disabled = [&](const char* state) {
+                const auto found = pass.states.find(state);
+                return found != pass.states.end() && found->second == "FALSE";
+            };
+            v.initializeUnwrittenColors =
+                effect.scene && disabled("ZENABLE") && disabled("ZWRITEENABLE") &&
+                disabled("ALPHATESTENABLE") && disabled("ALPHABLENDENABLE") &&
+                (!pass.states.count("STENCILENABLE") || disabled("STENCILENABLE")) &&
+                !pass.states.count("COLORWRITEENABLE");
+            v.snapshotColorInput =
+                effect.scene && disabled("ZENABLE") && disabled("ZWRITEENABLE") &&
+                disabled("ALPHATESTENABLE") && disabled("ALPHABLENDENABLE") &&
+                pass.states.count("STENCILENABLE") && pass.states.at("STENCILENABLE") == "TRUE" &&
+                pass.states.count("STENCILWRITEMASK") && pass.states.at("STENCILWRITEMASK") == "0";
             FramePass sampled;
             Samples(effect, pass, sampled);
             for (const auto& target : effect.targets)
@@ -370,10 +442,12 @@ struct Builder {
                 s.parameters = Snapshot(e, object, -1, turn.owner, color);
                 if (s.resources.colors.size() == 1 && s.resources.colors.front().target == color)
                     s.resources.colors = outputs;
-                Samples(e, e.binding.instance->Definition().metadata.passes.at(s.pass),
-                        s.resources);
+                const auto& pass = e.binding.instance->Definition().metadata.passes.at(s.pass);
+                Samples(e, pass, s.resources);
+                SnapshotColorInput(e, pass, layout.passes.at(step.pass).snapshotColorInput, s);
             }
-            Add(std::move(s));
+            Add(std::move(s), step.kind == MmePortableStep::Kind::Draw &&
+                                  layout.passes.at(step.pass).initializeUnwrittenColors);
         }
         Writes(e, layout.writes, layout.writes);
     }
@@ -497,7 +571,7 @@ void Validate(const rhi::RenderFrame& graph) {
         for (auto id : p.sampled)
             native.sampled.push_back(handles.at(id));
         if (!state.Begin(native) || !state.End())
-            ScheduleError(state.Reason());
+            ScheduleError(state.Reason() + "/" + p.name);
     }
     if (!state.CanRead(handles.at(graph.finalColor)))
         ScheduleError("uninitialized_final_color");

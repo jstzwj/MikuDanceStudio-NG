@@ -216,17 +216,15 @@ ModelReplayResult ValidateRenderFrame(const RenderFrame& f) {
                 if (!layout)
                     return fail(layout.reason.c_str());
                 const auto& raster = d.shader->pipeline.raster;
-                if ((raster.depthTest || raster.depthWrite) && !p.depthStencil)
+                if ((raster.depthTest || raster.depthWrite || d.shader->pipeline.stencil) &&
+                    !p.depthStencil)
                     return fail("draw_requires_depth_attachment");
                 for (const auto& binding : d.shader->textures) {
                     const auto& ref = binding.target;
                     if (!ref.target)
                         continue;
                     const auto* t = Target(f, ref.target);
-                    if (!t ||
-                        (t->description.format != TextureFormat::Rgba8 &&
-                         t->description.format != TextureFormat::R32Float &&
-                         t->description.format != TextureFormat::Rgba16Float) ||
+                    if (!t || IsDepthStencil(t->description.format) ||
                         t->description.width != ref.width || t->description.height != ref.height ||
                         !state.CanSample(handles.at(t->id)))
                         return fail("invalid_or_undeclared_target_texture");

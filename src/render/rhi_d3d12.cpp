@@ -254,10 +254,13 @@ public:
                            : D3D12_FILTER((a.min == SamplerFilter::Linear ? 16 : 0) |
                                           (a.mag == SamplerFilter::Linear ? 4 : 0) |
                                           (a.mip == SamplerFilter::Linear ? 1 : 0));
-            s.AddressU = a.u == SamplerAddress::Wrap ? D3D12_TEXTURE_ADDRESS_MODE_WRAP
-                                                     : D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
-            s.AddressV = a.v == SamplerAddress::Wrap ? D3D12_TEXTURE_ADDRESS_MODE_WRAP
-                                                     : D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+            const auto address = [](SamplerAddress mode) {
+                return mode == SamplerAddress::Wrap    ? D3D12_TEXTURE_ADDRESS_MODE_WRAP
+                       : mode == SamplerAddress::Clamp ? D3D12_TEXTURE_ADDRESS_MODE_CLAMP
+                                                       : D3D12_TEXTURE_ADDRESS_MODE_BORDER;
+            };
+            s.AddressU = address(a.u);
+            s.AddressV = address(a.v);
             s.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
             s.ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
             s.MaxAnisotropy = a.maxAnisotropy;
@@ -1706,7 +1709,8 @@ bool D3D12Device::SetShaderPipeline(const ShaderPipeline& p) {
     const auto view = p.viewport.value_or(ModelViewport{0, 0, RenderWidth(), RenderHeight(), 0, 1});
     if (!result || !Live() || !inFrame ||
         !ValidModelViewport(view, RenderWidth(), RenderHeight()) ||
-        ((p.raster.depthTest || p.raster.depthWrite) && ActiveDepthFormat() == DXGI_FORMAT_UNKNOWN))
+        ((p.raster.depthTest || p.raster.depthWrite || p.stencil) &&
+         ActiveDepthFormat() == DXGI_FORMAT_UNKNOWN))
         return false;
     const auto layout = ValidateShaderAttachments(
         p,
@@ -1730,6 +1734,7 @@ bool D3D12Device::SetShaderPipeline(const ShaderPipeline& p) {
     D3D12_VIEWPORT viewport{float(view.x),      float(view.y), float(view.width),
                             float(view.height), view.minDepth, view.maxDepth};
     list->RSSetViewports(1, &viewport);
+    list->OMSetStencilRef(adapter.stencilReference);
     pipeline = adapter;
     genericPipeline = p;
     genericReady = modelReady = true;

@@ -19,6 +19,7 @@ struct MmeStandardBinding {
         Count
     } kind = Kind::Value;
     unsigned index = 0;
+    unsigned vectorComponents = 4;
     bool inverse = false, transpose = false, light = false;
 };
 bool MmeStandardClassify(const MmeLegacyVariable&, MmeStandardBinding&, std::string& reason);

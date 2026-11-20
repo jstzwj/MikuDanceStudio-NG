@@ -3,6 +3,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstring>
+#include <string_view>
 
 namespace {
 std::string Upper(std::string s) {
@@ -117,8 +118,11 @@ bool MmeStandardClassify(const MmeLegacyVariable& v, MmeStandardBinding& out, st
                               ? "float4"
                           : b.kind == K::Viewport ? "float2"
                                                   : "float";
-        if (v.type != type || v.elements != 1 || v.array)
+        const bool xyz = std::string_view(type) == "float4" && v.type == "float3";
+        if ((v.type != type && !xyz) || v.elements != 1 || v.array)
             return fail("MME_legacy_semantic_shape");
+        if (xyz)
+            b.vectorComponents = 3;
     }
     out = b;
     reason.clear();
@@ -209,7 +213,7 @@ bool MmeStandardEvaluate(const MmeStandardBinding& b, const MmeStandardInputs& s
         for (float f : value)
             if (!std::isfinite(f))
                 return fail("MME_standard_nonfinite");
-        return write(value.data(), 4);
+        return write(value.data(), b.vectorComponents);
     }
     if (b.kind == K::Color) {
         if (b.index >= (b.light ? 3u : 4u))
@@ -217,12 +221,12 @@ bool MmeStandardEvaluate(const MmeStandardBinding& b, const MmeStandardInputs& s
         auto color = b.light ? s.lightColor[b.index] : s.material[b.index];
         if (b.light)
             color[3] = 1;
-        return write(color.data(), 4);
+        return write(color.data(), b.vectorComponents);
     }
     if (b.kind == K::LightDirection) {
         const std::array<float, 4> v{s.lightDirection[0], s.lightDirection[1], s.lightDirection[2],
                                      0};
-        return write(v.data(), 4);
+        return write(v.data(), b.vectorComponents);
     }
     if (b.kind == K::Power) {
         const float power = s.power == 0.f ? .1f : s.power;

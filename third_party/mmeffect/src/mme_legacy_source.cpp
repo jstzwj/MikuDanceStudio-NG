@@ -158,6 +158,27 @@ public:
             Fail("unexpected_end");
         return t[p++];
     }
+    void FindParameterReferences() {
+        std::map<std::string, unsigned> identifiers;
+        std::set<std::string> annotationWords;
+        for (const auto& token : t) {
+            if (Identifier(token))
+                ++identifiers[token];
+            else if (token.front() == '"') {
+                // SAS commands can reference a parameter inside a string.
+                const auto isWord = [](unsigned char c) { return std::isalnum(c) || c == '_'; };
+                for (auto start = token.begin(); start != token.end();) {
+                    start = std::find_if(start, token.end(), isWord);
+                    const auto end = std::find_if_not(start, token.end(), isWord);
+                    if (start != end)
+                        annotationWords.insert(Upper(std::string(start, end)));
+                    start = end;
+                }
+            }
+        }
+        for (auto& v : result.variables)
+            v.referenced = identifiers[v.name] > 1 || annotationWords.count(Upper(v.name));
+    }
     std::string Name() {
         auto s = Take();
         if (!Identifier(s) || s.rfind("mdsLegacy", 0) == 0)
@@ -225,12 +246,13 @@ public:
     }
     std::string Semantic() { return Eat(":") ? Upper(Name()) : ""; }
     static const char* ResolveSampler(MmeLegacySampler& sampler,
-                                      std::map<std::string, std::string> states) {
+                                      std::map<std::string, std::string> states,
+                                      bool portable) {
         const auto filter = [&](const char* name, bool& linear, bool& anisotropic, bool mip) {
             const auto v = states[name];
             states.erase(name);
-            if (v == "NONE" && mip) {
-                sampler.mipNone = true;
+            if (v == "NONE" && (mip || portable)) {
+                sampler.mipNone = mip;
                 linear = false;
                 return true;
             }
@@ -254,14 +276,24 @@ public:
             sampler.maxAnisotropy = unsigned(std::stoul(v));
             states.erase(it);
         }
-        const auto address = [&](const char* name, bool& clamp) {
+        const auto address = [&](const char* name, bool& clamp, bool& border) {
             const auto v = states[name];
             states.erase(name);
             clamp = v == "CLAMP";
-            return clamp || v == "WRAP";
+            border = portable && v == "BORDER";
+            return clamp || border || v == "WRAP";
         };
-        if (!address("ADDRESSU", sampler.clampU) || !address("ADDRESSV", sampler.clampV))
+        if (!address("ADDRESSU", sampler.clampU, sampler.borderU) ||
+            !address("ADDRESSV", sampler.clampV, sampler.borderV))
             return "sampler_address";
+        if (sampler.borderU || sampler.borderV) {
+            if (auto it = states.find("BORDERCOLOR"); it != states.end()) {
+                if (it->second != "0" && it->second != "0.0" && it->second != "0.0F" &&
+                    it->second != "0X00000000")
+                    return "sampler_border_color";
+                states.erase(it);
+            }
+        }
         if (auto it = states.find("SRGBTEXTURE"); it != states.end()) {
             if (it->second != "FALSE" && it->second != "0")
                 return "sampler_srgb";
@@ -563,7 +595,7 @@ public:
             Need(";");
             s.texture = states["TEXTURE"];
             states.erase("TEXTURE");
-            if (const auto* unsupported = ResolveSampler(s, states)) {
+            if (const auto* unsupported = ResolveSampler(s, states, describe)) {
                 if (!describe)
                     Fail(unsupported);
                 s.unsupportedState = "MME_legacy_" + std::string(unsupported);
@@ -667,19 +699,31 @@ public:
                         pending.push_back(token);
             }
         }
-        const auto tokens = Lex(code + prototypes + definitions);
+        const auto tokens = Lex(explicitLayout ? prototypes + code + definitions
+                                               : code + prototypes + definitions);
         code.clear();
         for (std::size_t i = 0; i < tokens.size(); ++i) {
             const auto& token = tokens[i];
+            if (explicitLayout && (token == "sampler" || token == "sampler2D")) {
+                code += "uint ";
+                continue;
+            }
+            if (explicitLayout && token == "uniform")
+                continue;
             if (token.rfind("tex", 0) == 0 && token != "texture" && i + 1 < tokens.size() &&
                 tokens[i + 1] == "(") {
                 if (i + 3 >= tokens.size() || tokens[i + 3] != ",")
                     Fail("sampler_expression");
+                if (token != "tex2D" && token != "tex2Dlod" && token != "tex2Dbias" &&
+                    token != "tex2Dgrad" && token != "tex2Dproj")
+                    Fail("texture_intrinsic");
+                if (explicitLayout) {
+                    code += "mdsLegacyFetch" + token.substr(5) + " ";
+                    continue;
+                }
                 const auto s = std::find_if(result.samplers.begin(), result.samplers.end(),
                                             [&](const auto& s) { return s.name == tokens[i + 2]; });
-                if (s == result.samplers.end() ||
-                    (token != "tex2D" && token != "tex2Dlod" && token != "tex2Dbias" &&
-                     token != "tex2Dgrad" && token != "tex2Dproj"))
+                if (s == result.samplers.end())
                     Fail("texture_intrinsic");
                 code += "mdsLegacySample" + std::to_string(s - result.samplers.begin()) +
                         token.substr(5) + " ( ";
@@ -688,21 +732,50 @@ public:
                 code += token + " ";
         }
         std::string resources;
+        if (explicitLayout && !result.samplers.empty()) {
+            resources += "cbuffer mdsLegacyTextureFormats:register(b2){uint mdsLegacySampleFormats;};\n";
+            resources += "float4 mdsLegacyDecode(float4 v,uint slot){"
+                         "uint mode=(mdsLegacySampleFormats>>(slot*2u))&3u;"
+                         "if(mode==1u)return float4(0,0,0,v.a);"
+                         "if(mode==2u)return float4(v.rrr,1);"
+                         "if(mode==3u)return float4(v.r,1,1,1);"
+                         "return v;}\n";
+        }
         for (unsigned i = 0; i < result.samplers.size(); ++i) {
             const auto n = std::to_string(i), image = "mdsLegacyTexture" + n,
                        sampler = "mdsLegacySampler" + n, sample = "mdsLegacySample" + n;
+            if (explicitLayout)
+                resources += "static const uint " + result.samplers[i].name + "=" + n + "u;\n";
             resources += "Texture2D " + image + ":register(t" + n + ");SamplerState " + sampler +
                          ":register(s" + n + ");\n";
-            resources += "float4 " + sample + "(float2 uv){return " + image + ".Sample(" + sampler +
-                         ",uv);}\n";
-            resources += "float4 " + sample + "lod(float4 uv){return " + image + ".SampleLevel(" +
-                         sampler + ",uv.xy,uv.w);}\n";
-            resources += "float4 " + sample + "bias(float4 uv){return " + image + ".SampleBias(" +
-                         sampler + ",uv.xy,uv.w);}\n";
-            resources += "float4 " + sample + "grad(float2 uv,float2 dx,float2 dy){return " +
-                         image + ".SampleGrad(" + sampler + ",uv,dx,dy);}\n";
-            resources += "float4 " + sample + "proj(float4 uv){return " + image + ".Sample(" +
-                         sampler + ",uv.xy/uv.w);}\n";
+            const auto emit = [&](const char* signature, const char* method, const char* args) {
+                const auto fetch = image + "." + method + "(" + sampler + "," + args + ")";
+                resources += "float4 " + sample + signature + "{return " +
+                             (explicitLayout ? "mdsLegacyDecode(" + fetch + "," + n + "u)" : fetch) +
+                             ";}\n";
+            };
+            emit("(float2 uv)", "Sample", "uv");
+            emit("lod(float4 uv)", "SampleLevel", "uv.xy,uv.w");
+            emit("bias(float4 uv)", "SampleBias", "uv.xy,uv.w");
+            emit("grad(float2 uv,float2 dx,float2 dy)", "SampleGrad", "uv,dx,dy");
+            emit("proj(float4 uv)", "Sample", "uv.xy/uv.w");
+        }
+        if (explicitLayout) {
+            const auto dispatch = [&](const char* suffix, const char* parameters, const char* args) {
+                resources += "float4 mdsLegacyFetch" + std::string(suffix) + "(uint slot," +
+                             parameters + "){switch(slot){";
+                for (unsigned i = 0; i < result.samplers.size(); ++i) {
+                    const auto n = std::to_string(i);
+                    resources += "case " + n + "u:return mdsLegacySample" + n + suffix +
+                                 "(" + args + ");";
+                }
+                resources += "default:return 0;}}\n";
+            };
+            dispatch("", "float2 uv", "uv");
+            dispatch("lod", "float4 uv", "uv");
+            dispatch("bias", "float4 uv", "uv");
+            dispatch("grad", "float2 uv,float2 dx,float2 dy", "uv,dx,dy");
+            dispatch("proj", "float4 uv", "uv");
         }
         result.hlsl = "cbuffer mdsLegacyViewportBlock:register(b0){float4 mdsLegacyViewport;};\n";
         if (!constants.empty())
@@ -737,6 +810,8 @@ bool Import(const std::string& source, MmeLegacyProgram& out, std::string& reaso
             parser.Finish();
         else if (parser.result.techniques.empty())
             parser.Fail("missing_techniques");
+        else
+            parser.FindParameterReferences();
         out = std::move(parser.result);
         reason.clear();
         return true;
@@ -762,18 +837,20 @@ bool MmeLegacyDescribe(const std::string& source, MmeLegacyProgram& out, std::st
                        MmeLegacyDiagnostic* diagnostic) {
     return Import(source, out, reason, false, diagnostic, true);
 }
-bool MmeLegacyLower(MmeLegacyProgram& program, const std::string& constants,
-                    const std::string& declarations, std::string& reason) try {
+bool MmeLegacyLower(MmeLegacyProgram& program, const MmeLegacyPacking& packing,
+                    std::string& reason) try {
     const std::string empty;
     Parser parser(empty, program.scene, nullptr, true);
     parser.result = program;
+    parser.result.passLocalBindings = true;
     parser.explicitLayout = true;
-    parser.constants = constants;
-    parser.code = declarations;
+    parser.constants = packing.constants;
+    parser.code = packing.declarations;
     for (const auto& t : program.textures)
         parser.textures.emplace(t.name, t.semantic);
     if (!program.passes.empty())
         parser.Finish();
+    parser.result.hlsl.insert(0, packing.structures);
     program = std::move(parser.result);
     reason.clear();
     return true;
@@ -804,14 +881,28 @@ bool MmeLegacyShader(const MmeLegacyProgram& program, const MmeLegacyPass& pass,
     const auto vs = program.functions.find(pass.vertex), ps = program.functions.find(pass.pixel);
     if (vs == program.functions.end() || ps == program.functions.end())
         return fail("entry_not_found");
-    if (!pass.vertexArguments.empty() || !pass.pixelArguments.empty())
-        return fail("compile_argument");
-    const auto uniform = [](const auto& function) {
-        return std::any_of(function.parameters.begin(), function.parameters.end(),
-                           [](const auto& field) { return field.uniform; });
+    const auto validArguments = [&](const auto& function, const auto& arguments) {
+        unsigned index = 0;
+        for (const auto& field : function.parameters) {
+            if (!field.uniform)
+                continue;
+            if (!program.passLocalBindings || field.direction != "in" ||
+                !field.semantic.empty() || index == arguments.size())
+                return false;
+            if (field.type == "sampler" || field.type == "sampler2D") {
+                const auto tokens = Lex(arguments[index]);
+                if (tokens.size() != 1 ||
+                    std::none_of(program.samplers.begin(), program.samplers.end(),
+                                 [&](const auto& s) { return s.name == tokens.front(); }))
+                    return false;
+            }
+            ++index;
+        }
+        return index == arguments.size();
     };
-    if (uniform(vs->second) || uniform(ps->second))
-        return fail("shader_uniform");
+    if (!validArguments(vs->second, pass.vertexArguments) ||
+        !validArguments(ps->second, pass.pixelArguments))
+        return fail("compile_argument");
     for (const auto& entry : {pass.vertex, pass.pixel}) {
         const auto overload = program.overloads.find(entry);
         if (overload != program.overloads.end() && !overload->second.empty())
@@ -823,7 +914,10 @@ bool MmeLegacyShader(const MmeLegacyProgram& program, const MmeLegacyPass& pass,
         std::string expression;
     };
     const auto canonical = [](std::string s) {
-        return s == "POSITION0" ? "POSITION" : s == "NORMAL0" ? "NORMAL" : s;
+        return s == "POSITION0" ? "POSITION"
+               : s == "NORMAL0" ? "NORMAL"
+               : s == "TEXCOORD" ? "TEXCOORD0"
+                                  : s;
     };
     const auto fields = [&](const Field& field, const std::string& expression) {
         std::vector<Value> values;
@@ -838,14 +932,21 @@ bool MmeLegacyShader(const MmeLegacyProgram& program, const MmeLegacyPass& pass,
     std::vector<MmeLegacyInput> nextInputs;
     std::map<std::string, std::string> vertexInputs;
     std::string inputStruct = "struct mdsLegacyVertexInput {", declarations, call;
+    const auto appendArgument = [&](const std::string& name) {
+        if (!call.empty())
+            call += ",";
+        call += name;
+    };
     const auto vertexAssign = [&](const Value& v) {
         const auto semantic = canonical(v.field.semantic);
         const bool position = semantic == "POSITION";
+        const bool texcoord = semantic == "TEXCOORD0";
         const unsigned columns = position || semantic == "NORMAL" ? 3
-                                 : semantic == "TEXCOORD0"        ? 2
+                                 : texcoord                        ? 2
                                                                   : 0;
         if (!columns || (v.field.type != "float" + std::to_string(columns) &&
-                         !(position && v.field.type == "float4")))
+                         !((position || texcoord) && v.field.type == "float4") &&
+                         !(texcoord && v.field.type == "float3")))
             return false;
         auto found = vertexInputs.find(semantic);
         if (found == vertexInputs.end()) {
@@ -854,15 +955,22 @@ bool MmeLegacyShader(const MmeLegacyProgram& program, const MmeLegacyPass& pass,
             inputStruct += "float" + std::to_string(columns) + " " + name + ":" + semantic + ";";
             found = vertexInputs.emplace(semantic, "input." + name).first;
         }
-        declarations += v.expression + "=" +
-                        (position && v.field.type == "float4" ? "float4(" + found->second + ",1)"
-                                                              : found->second) +
-                        ";";
+        auto expression = found->second;
+        if (v.field.type == "float4")
+            expression = "float4(" + expression + (position ? ",1)" : ",0,1)");
+        else if (texcoord && v.field.type == "float3")
+            expression = "float3(" + expression + ",0)";
+        declarations += v.expression + "=" + expression + ";";
         return true;
     };
     std::vector<Value> outputs;
+    unsigned uniformIndex = 0;
     for (unsigned i = 0; i < vs->second.parameters.size(); ++i) {
         const auto& p = vs->second.parameters[i];
+        if (p.uniform) {
+            appendArgument(pass.vertexArguments[uniformIndex++]);
+            continue;
+        }
         const auto name = "mdsLegacyArg" + std::to_string(i);
         declarations += p.type + " " + name + ";";
         const auto values = fields(p, name);
@@ -874,9 +982,7 @@ bool MmeLegacyShader(const MmeLegacyProgram& program, const MmeLegacyPass& pass,
                     return fail("vertex_input");
         if (p.direction != "in")
             outputs.insert(outputs.end(), values.begin(), values.end());
-        if (!call.empty())
-            call += ",";
-        call += name;
+        appendArgument(name);
     }
     if (vs->second.result != "void") {
         const auto values = fields({vs->second.result, "", vs->second.semantic}, "original");
@@ -916,9 +1022,14 @@ bool MmeLegacyShader(const MmeLegacyProgram& program, const MmeLegacyPass& pass,
     const auto pixelTokens = Lex(ps->second.body);
     declarations.clear();
     call.clear();
+    uniformIndex = 0;
     std::vector<Value> pixelOutputs;
     for (unsigned i = 0; i < ps->second.parameters.size(); ++i) {
         const auto& p = ps->second.parameters[i];
+        if (p.uniform) {
+            appendArgument(pass.pixelArguments[uniformIndex++]);
+            continue;
+        }
         if (p.direction == "inout")
             return fail("pixel_inout");
         const auto name = "mdsLegacyArg" + std::to_string(i);
@@ -940,9 +1051,38 @@ bool MmeLegacyShader(const MmeLegacyProgram& program, const MmeLegacyPass& pass,
                         return fail("pixel_input_escape");
             for (const auto& v : values) {
                 const auto semantic = canonical(v.field.semantic);
+                if (program.passLocalBindings && program.scene &&
+                    (semantic == "SV_POSITION" || semantic == "VPOS")) {
+                    if (v.field.type != "float2" && v.field.type != "float4")
+                        return fail("pixel_position_type");
+                    // FX9 VPOS uses integral pixel centers. The shared raster
+                    // position is in target pixels with half-integer centers.
+                    const auto pixel = "floor(input." + position + ".xy)";
+                    declarations += v.expression + "=" +
+                                    (v.field.type == "float4" ? "float4(" + pixel + ",0,1)" : pixel) +
+                                    ";";
+                    continue;
+                }
                 const auto found = varyings.find(semantic);
-                if (found == varyings.end() || found->second.field.type != v.field.type)
+                if (found == varyings.end())
                     return fail("stage_interface");
+                auto expression = found->second.expression;
+                if (found->second.field.type != v.field.type) {
+                    const auto& provided = found->second.field.type;
+                    const auto& requested = v.field.type;
+                    if (semantic.rfind("TEXCOORD", 0) != 0)
+                        return fail("stage_interface");
+                    if ((provided == "float3" || provided == "float4") && requested == "float2")
+                        expression += ".xy";
+                    else if (provided == "float4" && requested == "float3")
+                        expression += ".xyz";
+                    else if (program.passLocalBindings && provided == "float2" &&
+                             (requested == "float3" || requested == "float4"))
+                        expression = requested + "(" + expression +
+                                     (requested == "float3" ? ",0)" : ",0,1)");
+                    else
+                        return fail("stage_interface");
+                }
                 if (semantic == "POSITION") {
                     for (std::size_t n = 0; n < pixelTokens.size(); ++n)
                         if (pixelTokens[n] == p.name) {
@@ -952,12 +1092,10 @@ bool MmeLegacyShader(const MmeLegacyProgram& program, const MmeLegacyPass& pass,
                                 return fail("pixel_position_read");
                         }
                 }
-                declarations += v.expression + "=" + found->second.expression + ";";
+                declarations += v.expression + "=" + expression + ";";
             }
         }
-        if (!call.empty())
-            call += ",";
-        call += name;
+        appendArgument(name);
     }
     if (ps->second.result != "void") {
         const auto values = fields({ps->second.result, "", ps->second.semantic}, "original");
@@ -1012,6 +1150,13 @@ std::vector<unsigned> MmeLegacySamplers(const MmeLegacyProgram& program, const M
                                         bool vertex) {
     std::set<std::string> visited, identifiers;
     std::vector<std::string> pending{vertex ? pass.vertex : pass.pixel};
+    const auto collect = [&](const std::string& source) {
+        for (auto& token : Lex(source))
+            if (identifiers.insert(token).second && program.functions.count(token))
+                pending.push_back(std::move(token));
+    };
+    for (const auto& argument : vertex ? pass.vertexArguments : pass.pixelArguments)
+        collect(argument);
     while (!pending.empty()) {
         auto name = pending.back();
         pending.pop_back();
@@ -1024,12 +1169,10 @@ std::vector<unsigned> MmeLegacySamplers(const MmeLegacyProgram& program, const M
         const auto overloads = program.overloads.find(name);
         if (overloads != program.overloads.end())
             functions.insert(functions.end(), overloads->second.begin(), overloads->second.end());
-        for (const auto& f : functions)
-            for (const auto& token : Lex(f.body)) {
-                identifiers.insert(token);
-                if (program.functions.count(token))
-                    pending.push_back(token);
-            }
+        for (const auto& f : functions) {
+            collect(f.prototype);
+            collect(f.body);
+        }
     }
     std::vector<unsigned> slots;
     for (unsigned slot = 0; slot < program.samplers.size(); ++slot)

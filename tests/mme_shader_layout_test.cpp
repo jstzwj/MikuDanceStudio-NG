@@ -17,7 +17,7 @@ int main(int argc, char** argv) try {
     input.assignments.effects[{0, 3, -1}] = {Assignment::Kind::Effect, 10};
     auto compiled = CompileEffects(input, compiler);
     const auto& layout = compiled.at(10)->layout;
-    const std::vector<unsigned> offsets = {0, 4, 16, 32, 36, 40, 48, 80, 144};
+    const std::vector<unsigned> offsets = {0, 4, 16, 32, 36, 40, 48, 80, 144, 148};
     Check(layout.size() == offsets.size(), "constant count excludes static/private values");
     for (unsigned i = 0; i < offsets.size(); ++i)
         Check(layout[i].offset == offsets[i], "FX packing offset");

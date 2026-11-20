@@ -1,4 +1,5 @@
 #include "schedule_internal.hpp"
+#include "parameter_runtime_internal.hpp"
 namespace mikudancestudio::mme {
 using namespace detail;
 namespace {
@@ -49,13 +50,17 @@ std::vector<MmePortableCommand> Commands(const std::string& text, const MmeLegac
             c.kind = K::ClearColorValue;
         else if (name == "CLEARSETDEPTH")
             c.kind = K::ClearDepthValue;
-        else if (name == "CLEAR") {
+        else if (name == "CLEARSETSTENCIL") {
+            // FX9 treats this token as a warning with no command. Clear=Depth
+            // clears depth and stencil together, with a fixed stencil value of 0.
+            continue;
+        } else if (name == "CLEAR") {
             c.kind = K::Clear;
             c.parameter.clear();
             if (Upper(value) == "COLOR")
                 c.value = 1;
             else if (Upper(value) == "DEPTH")
-                c.value = 2;
+                c.value = 6;
             else if (Upper(value) == "STENCIL")
                 ScheduleError("stencil_clear_not_supported");
             else
@@ -128,12 +133,27 @@ bool DescribeSchedule(const EffectBinding& binding, ScheduleDescription& output,
         auto& target = d.target;
         target.depth = t.semantic == "RENDERDEPTHSTENCILTARGET";
         target.offscreen = t.semantic == "OFFSCREENRENDERTARGET";
+        const auto& annotations = t.annotations;
+        const unsigned extentGroups =
+            unsigned(annotations.count("DIMENSIONS")) +
+            unsigned(annotations.count("VIEWPORTRATIO")) +
+            unsigned(annotations.count("WIDTH") || annotations.count("HEIGHT"));
+        if (extentGroups > 1)
+            ScheduleError("target_extent_conflict/" + t.name);
+        const auto extent = [&](float size) {
+            if (size < 1 || size > 4096 || std::floor(size) != size)
+                ScheduleError("target_extent");
+            return unsigned(size);
+        };
         for (const auto& [key, value] : t.annotations) {
             if (key == "WIDTH" || key == "HEIGHT") {
-                const auto n = Numbers(value, 1)[0];
-                if (n < 1 || n > 4096 || std::floor(n) != n)
+                (key == "WIDTH" ? target.width : target.height) = extent(Numbers(value, 1)[0]);
+            } else if (key == "DIMENSIONS") {
+                std::array<float, 2> size;
+                if (!ParseConstantFloats(value, size.data(), size.size()))
                     ScheduleError("target_extent");
-                (key == "WIDTH" ? target.width : target.height) = unsigned(n);
+                target.width = extent(size[0]);
+                target.height = extent(size[1]);
             } else if (key == "VIEWPORTRATIO") {
                 const auto n = Numbers(value, 2);
                 if (n[0] <= 0 || n[1] <= 0)
@@ -142,23 +162,37 @@ bool DescribeSchedule(const EffectBinding& binding, ScheduleDescription& output,
                 target.viewportRatio = {n[0], n[1]};
             } else if (key == "FORMAT") {
                 const auto f = Upper(value);
-                if (target.depth ? f != "D24S8" : f != "A8R8G8B8" && f != "A16B16G16R16F")
-                    ScheduleError("target_format");
-                target.format = f == "A16B16G16R16F" ? MmePortableFormat::Rgba16Float
-                                                     : MmePortableFormat::Rgba8;
+                if (target.depth && f == "D24S8")
+                    continue;
+                static const std::map<std::string, MmePortableFormat> formats = {
+                    {"A8R8G8B8", MmePortableFormat::Rgba8},
+                    {"A16B16G16R16F", MmePortableFormat::Rgba16Float},
+                    {"A8", MmePortableFormat::Alpha8},
+                    {"L8", MmePortableFormat::Luminance8},
+                    {"R32F", MmePortableFormat::R32Float}};
+                const auto format = formats.find(f);
+                if (target.depth || format == formats.end())
+                    ScheduleError("target_format/" + t.name + "/" + f);
+                target.format = format->second;
             } else if (key == "MIPLEVELS" || key == "LEVELS") {
                 const auto n = Numbers(value, 1)[0];
                 if (n != 0 && n != 1)
                     ScheduleError("partial_mips");
                 target.mipmapped = n == 0;
             } else if (key == "CLEARCOLOR") {
-                const auto n = Numbers(value, 4);
+                std::array<float, 4> n;
+                if (!ParseConstantFloats(value, n.data(), n.size()))
+                    ScheduleError("annotation_number");
                 for (unsigned i = 0; i < 4; ++i)
                     d.clearColor[i] = float(int(std::clamp(n[i], 0.f, 1.f) * 255)) / 255;
             } else if (key == "CLEARDEPTH") {
                 d.clearDepth = Numbers(value, 1)[0];
                 if (d.clearDepth < 0 || d.clearDepth > 1)
                     ScheduleError("clear_depth");
+            } else if (key == "ANTIALIAS") {
+                const auto enabled = Upper(value);
+                if (enabled != "FALSE" && enabled != "0")
+                    ScheduleError("target_antialias/" + t.name);
             } else if (key == "DEFAULTEFFECT") {
                 std::size_t at = 0;
                 while (at < value.size()) {

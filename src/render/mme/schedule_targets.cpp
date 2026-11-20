@@ -1,6 +1,22 @@
 #include "schedule_internal.hpp"
 namespace mikudancestudio::mme {
 using namespace detail;
+namespace {
+rhi::TextureFormat StorageFormat(MmePortableFormat format) {
+    switch (format) {
+    case MmePortableFormat::Alpha8: // Preserve alpha writes and the alpha blend equation.
+    case MmePortableFormat::Rgba8:
+        return rhi::TextureFormat::Rgba8;
+    case MmePortableFormat::Luminance8:
+        return rhi::TextureFormat::R8Unorm;
+    case MmePortableFormat::R32Float:
+        return rhi::TextureFormat::R32Float;
+    case MmePortableFormat::Rgba16Float:
+        return rhi::TextureFormat::Rgba16Float;
+    }
+    ScheduleError("target_format");
+}
+}
 TargetRegistry::TargetRegistry() : state_(std::make_shared<TargetRegistryState>()) {
 }
 bool TargetRegistry::Reconcile(const std::vector<ScheduleDescription>& effects, unsigned width,
@@ -35,9 +51,7 @@ bool TargetRegistry::Reconcile(const std::vector<ScheduleDescription>& effects, 
                 if (!MmePortableExtent(d.target, width, height, desc.width, desc.height, why))
                     ScheduleError(why);
                 desc.format = d.target.depth ? rhi::TextureFormat::Depth24Stencil8
-                              : d.target.format == MmePortableFormat::Rgba16Float
-                                  ? rhi::TextureFormat::Rgba16Float
-                                  : rhi::TextureFormat::Rgba8;
+                                             : StorageFormat(d.target.format);
                 desc.access = d.target.depth ? unsigned(rhi::TextureAccess::DepthStencilAttachment)
                                              : rhi::TextureAccess::ColorAttachment |
                                                    rhi::TextureAccess::Sampled |
@@ -50,8 +64,10 @@ bool TargetRegistry::Reconcile(const std::vector<ScheduleDescription>& effects, 
                 TargetRegistryState::Entry entry;
                 entry.key = key;
                 entry.target.description = desc;
+                entry.format = d.target.format;
                 const auto old = state_->entries.find(key);
                 if (!rebuild && old != state_->entries.end() &&
+                    old->second.format == entry.format &&
                     rhi::EqualRenderTextureDesc(old->second.target.description, desc))
                     entry = old->second;
                 else {
@@ -64,8 +80,9 @@ bool TargetRegistry::Reconcile(const std::vector<ScheduleDescription>& effects, 
                     const auto shared = sharedKey(d);
                     const auto found = publishers.find(shared);
                     if (found != publishers.end() &&
-                        !rhi::EqualRenderTextureDesc(
-                            next.entries.at(found->second).target.description, desc))
+                        (next.entries.at(found->second).format != entry.format ||
+                         !rhi::EqualRenderTextureDesc(
+                             next.entries.at(found->second).target.description, desc)))
                         ScheduleError("shared_target_conflict/" + d.name);
                     // Native SetTexture publishes in effect-loading order. Last live
                     // publisher wins, while the replaced allocation retains identity.
@@ -101,7 +118,8 @@ bool TargetRegistry::Reconcile(const std::vector<ScheduleDescription>& effects, 
     return false;
 }
 bool TargetRegistry::Resolve(std::uint64_t effect, const std::string& name, TargetLease& lease,
-                             rhi::FrameTarget& target, std::string& reason) const {
+                             rhi::FrameTarget& target, std::string& reason,
+                             MmePortableFormat* logicalFormat) const {
     auto binding = state_->bindings.find({effect, name});
     if (binding == state_->bindings.end()) {
         reason = "MME_schedule/unbound_target/" + name;
@@ -110,6 +128,8 @@ bool TargetRegistry::Resolve(std::uint64_t effect, const std::string& name, Targ
     const auto& entry = state_->entries.at(binding->second);
     lease = entry.lease;
     target = entry.target;
+    if (logicalFormat)
+        *logicalFormat = entry.format;
     reason.clear();
     return true;
 }

@@ -1,4 +1,5 @@
 #include "mikudancestudio/mme_render.hpp"
+#include "mikudancestudio/rhi_builtin_programs.hpp"
 #include "shader_state.hpp"
 #include <algorithm>
 #include <cstring>
@@ -107,9 +108,10 @@ void Constants(const CompiledEffect& effect, const ParameterSnapshot& snapshot,
 }
 void Textures(std::uint64_t id, const CompiledEffect& effect, const CompiledPass& program,
               const TargetRegistry& registry, const RenderFrame& frame, const ModelReplayDraw& host,
-              ReplayShader& shader) {
-    for (auto slot : program.samplers) {
-        const auto& sampler = effect.definition->metadata.samplers.at(slot);
+              const PlannedStep& step, ReplayShader& shader) {
+    std::array<std::uint32_t, 4> formats{};
+    for (unsigned slot = 0; slot < program.samplers.size(); ++slot) {
+        const auto& sampler = effect.definition->metadata.samplers.at(program.samplers[slot]);
         const auto t = std::find_if(effect.definition->metadata.textures.begin(),
                                     effect.definition->metadata.textures.end(),
                                     [&](const auto& t) { return t.name == sampler.texture; });
@@ -122,9 +124,17 @@ void Textures(std::uint64_t id, const CompiledEffect& effect, const CompiledPass
             TargetLease lease;
             FrameTarget target;
             std::string reason;
-            if (!registry.Resolve(id, t->name, lease, target, reason) ||
+            MmePortableFormat format;
+            if (!registry.Resolve(id, t->name, lease, target, reason, &format) ||
                 !registry.Validate(lease, reason))
                 Fail(reason);
+            const unsigned decode = format == MmePortableFormat::Alpha8       ? 1u
+                                    : format == MmePortableFormat::Luminance8 ? 2u
+                                    : format == MmePortableFormat::R32Float   ? 3u
+                                                                              : 0u;
+            if (decode >= 2 && (sampler.borderU || sampler.borderV))
+                Fail("MME_render_scalar_sampler_border");
+            formats[0] |= decode << (slot * 2);
             const auto& actual = Target(frame, target.id).description;
             if (actual.width != target.description.width ||
                 actual.height != target.description.height ||
@@ -132,7 +142,11 @@ void Textures(std::uint64_t id, const CompiledEffect& effect, const CompiledPass
                 Fail("MME_render_target_revision");
             if (sampler.mipNone && actual.mips != 1)
                 Fail("MME_render_mipped_sampler_none");
-            binding.target = {target.id, actual.width, actual.height};
+            const auto source =
+                step.colorInputSnapshot && target.id == step.resources.colors.front().target
+                    ? step.colorInputSnapshot
+                    : target.id;
+            binding.target = {source, actual.width, actual.height};
         } else {
             const auto role = t->semantic == "MATERIALTEXTURE"       ? MaterialTextureRole::Base
                               : t->semantic == "MATERIALSPHEREMAP"   ? MaterialTextureRole::Sphere
@@ -164,6 +178,8 @@ void Textures(std::uint64_t id, const CompiledEffect& effect, const CompiledPass
         shader.textures.push_back(binding);
         shader.samplers.push_back({slot, detail::ShaderSampler(sampler)});
     }
+    if (!program.samplers.empty())
+        shader.constants.push_back({2, Bytes(formats.data(), sizeof(formats))});
 }
 }
 bool AssembleRenderFrame(const ScheduledFrame& schedule, const CompiledEffects& effects,
@@ -183,6 +199,27 @@ bool AssembleRenderFrame(const ScheduledFrame& schedule, const CompiledEffects& 
             continue;
         }
         const auto& target = Target(next, pass.colors.at(0).target).description;
+        if (step.kind == PlannedStep::Kind::CopyColor) {
+            auto draw = Quad(next, target.width, target.height);
+            auto& pipeline = draw.pipeline;
+            pipeline.raster.depthTest = pipeline.raster.depthWrite = pipeline.raster.alphaBlend =
+                false;
+            pipeline.raster.cull = BatchCull::None;
+            pipeline.viewport = ModelViewport{0, 0, target.width, target.height, 0, 1};
+            pipeline.postProcess.mode = PostProcessMode::Copy;
+            ReplayShader shader;
+            shader.pipeline = PostProcessPipeline(pipeline);
+            shader.pipeline.colorFormats = {target.format};
+            auto bindings = PostProcessBindings(pipeline, {});
+            shader.constants = std::move(bindings.constants);
+            shader.samplers = std::move(bindings.samplers);
+            shader.textures.push_back({0, {}, {pass.sampled.at(0), target.width, target.height}});
+            draw.shader = std::move(shader);
+            pipeline.postProcess.mode = PostProcessMode::None;
+            pass.draws.push_back(std::move(draw));
+            next.passes.push_back(std::move(pass));
+            continue;
+        }
         if (step.kind == PlannedStep::Kind::Host && step.object == 0) {
             pass.draws = step.subset == -1 ? geometry.prefix : geometry.suffix;
             for (auto& draw : pass.draws)
@@ -229,14 +266,14 @@ bool AssembleRenderFrame(const ScheduledFrame& schedule, const CompiledEffects& 
                 shader.pipeline.raster.cull = BatchCull::None;
             }
             if (!detail::ShaderState(effect.definition->metadata.passes.at(step.pass), material,
-                                     draw.pipeline, shader.pipeline.raster, reason))
+                                     draw.pipeline, shader.pipeline, reason))
                 return false;
             shader.pipeline.colorFormats.clear();
             for (const auto& a : pass.colors)
                 shader.pipeline.colorFormats.push_back(Target(next, a.target).description.format);
             shader.pipeline.viewport = ModelViewport{0, 0, target.width, target.height, 0, 1};
             Constants(effect, step.parameters, shader, target.width, target.height);
-            Textures(step.effect, effect, program, registry, next, draw, shader);
+            Textures(step.effect, effect, program, registry, next, draw, step, shader);
             draw.shader = std::move(shader);
             draw.textures = {};
             draw.targetTextures = {};

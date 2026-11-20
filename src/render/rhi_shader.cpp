@@ -127,6 +127,33 @@ ModelPipeline ShaderRasterAdapter(const ShaderPipeline& p) {
     state.raster = p.raster;
     state.viewport = p.viewport;
     state.colorWriteMask = p.colorWriteMask;
+    const auto alpha = [](BlendFactor factor) {
+        switch (factor) {
+        case BlendFactor::SourceColor:
+            return BlendFactor::SourceAlpha;
+        case BlendFactor::InvSourceColor:
+            return BlendFactor::InvSourceAlpha;
+        case BlendFactor::DestinationColor:
+            return BlendFactor::DestinationAlpha;
+        case BlendFactor::InvDestinationColor:
+            return BlendFactor::InvDestinationAlpha;
+        default:
+            return factor;
+        }
+    };
+    state.separateAlpha = true;
+    state.sourceAlpha = alpha(p.raster.sourceBlend);
+    state.destinationAlpha = alpha(p.raster.destinationBlend);
+    if (p.stencil) {
+        state.stencil = true;
+        state.stencilReference = p.stencil->reference;
+        state.stencilReadMask = p.stencil->readMask;
+        state.stencilWriteMask = p.stencil->writeMask;
+        state.stencilCompare = p.stencil->compare;
+        state.stencilFail = p.stencil->fail;
+        state.stencilDepthFail = p.stencil->depthFail;
+        state.stencilPass = p.stencil->pass;
+    }
     constexpr std::array<float, 16> identity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     state.shader.world = state.shader.view = state.shader.projection = state.shader.normalView =
         identity;
@@ -151,27 +178,30 @@ ShaderResult ValidateShaderPipeline(const ShaderPipeline& p, ShaderCapabilities 
     if (d.colorOutputs.empty() || d.colorOutputs.size() != p.colorFormats.size() ||
         d.colorOutputs.size() > caps.maxColorAttachments)
         return Fail("shader_output_layout_mismatch");
-    for (std::size_t i = 0; i < d.colorOutputs.size(); ++i)
+    for (std::size_t i = 0; i < d.colorOutputs.size(); ++i) {
+        const auto format = p.colorFormats[i];
+        const bool scalar = format == TextureFormat::R32Float || format == TextureFormat::R8Unorm;
         if (!d.colorOutputs[i] || d.colorOutputs[i] > 4 ||
-            (p.colorFormats[i] != TextureFormat::R32Float && d.colorOutputs[i] != 4) ||
-            (p.colorFormats[i] != TextureFormat::Rgba8 &&
-             p.colorFormats[i] != TextureFormat::R32Float &&
-             p.colorFormats[i] != TextureFormat::Rgba16Float))
+            (!scalar && (d.colorOutputs[i] != 4 ||
+                         (format != TextureFormat::Rgba8 && format != TextureFormat::Rgba16Float))))
             return Fail("shader_output_layout_mismatch");
+    }
     const auto stride = ModelVertexStride(p.vertexLayout);
     if (!stride || !ModelPrimitiveArity(p.topology) || p.colorWriteMask > 15 ||
         unsigned(p.raster.cull) > 2 || unsigned(p.raster.depthCompare) > 7 ||
         unsigned(p.raster.sourceBlend) > unsigned(BlendFactor::SourceAlphaSaturate) ||
         unsigned(p.raster.destinationBlend) > unsigned(BlendFactor::SourceAlphaSaturate))
         return Fail("shader_raster_state_not_supported");
-    const auto alphaFactor = [](BlendFactor b) {
-        return b != BlendFactor::SourceColor && b != BlendFactor::InvSourceColor &&
-               b != BlendFactor::DestinationColor && b != BlendFactor::InvDestinationColor &&
-               b != BlendFactor::SourceAlphaSaturate;
-    };
-    if (p.raster.alphaBlend &&
-        (!alphaFactor(p.raster.sourceBlend) || !alphaFactor(p.raster.destinationBlend)))
+    if (p.raster.alphaBlend && (p.raster.sourceBlend == BlendFactor::SourceAlphaSaturate ||
+                                p.raster.destinationBlend == BlendFactor::SourceAlphaSaturate))
         return Fail("unsupported_alpha_blend");
+    if (p.stencil) {
+        if (unsigned(p.stencil->compare) > unsigned(DepthComparison::Always))
+            return Fail("shader_stencil_state_not_supported");
+        for (const auto op : {p.stencil->fail, p.stencil->depthFail, p.stencil->pass})
+            if (op < ModelStencilOp::Keep || op > ModelStencilOp::DecrementWrap)
+                return Fail("shader_stencil_state_not_supported");
+    }
     if (d.inputs.empty() || d.inputs.size() > 16)
         return Fail("invalid_shader_inputs");
     std::set<unsigned> locations;
@@ -252,8 +282,7 @@ ShaderResult ValidateShaderBindings(const ShaderPipeline& p, const ShaderResourc
             return Fail("uninitialized_shader_texture");
         if (!info.sampleable)
             return Fail("shader_texture_not_declared_sampled");
-        if ((info.format != TextureFormat::Rgba8 && info.format != TextureFormat::R32Float &&
-             info.format != TextureFormat::Rgba16Float) ||
+        if ((IsDepthStencil(info.format) || !TexturePixelBytes(info.format)) ||
             info.srgb != b->srgb)
             return Fail("shader_texture_usage_mismatch");
     }
@@ -264,7 +293,8 @@ ShaderResult ValidateShaderBindings(const ShaderPipeline& p, const ShaderResourc
         if (unsigned(a.min) > 2 || unsigned(a.mag) > 2 || unsigned(a.mip) > 2 ||
             (a.mip == SamplerFilter::Anisotropic && a.min != SamplerFilter::Anisotropic &&
              a.mag != SamplerFilter::Anisotropic) ||
-            unsigned(a.u) > 1 || unsigned(a.v) > 1 || a.maxAnisotropy < 1 || a.maxAnisotropy > 16)
+            a.u > SamplerAddress::TransparentBorder || a.v > SamplerAddress::TransparentBorder ||
+            a.maxAnisotropy < 1 || a.maxAnisotropy > 16)
             return Fail("shader_sampler_not_supported");
     }
     if (seen.size() != p.program->description.bindings.size())

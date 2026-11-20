@@ -53,7 +53,7 @@ public:
         if (p.viewport &&
             (!target || !ValidModelViewport(*p.viewport, target->width, target->height)))
             return false;
-        if ((p.raster.depthTest || p.raster.depthWrite) &&
+        if ((p.raster.depthTest || p.raster.depthWrite || p.stencil) &&
             (!passes_.Active() || !pass.depthStencil))
             return false;
         const auto layout = ValidateShaderAttachments(p, passes_.ColorFormats());
@@ -114,6 +114,11 @@ public:
             if (a->load != AttachmentLoad::Clear)
                 continue;
             const auto& d = *passes_.Description(a->texture);
+            if (d.format == TextureFormat::R8Unorm) {
+                auto& bytes = Find(a->texture)->bytes;
+                std::fill(bytes.begin(), bytes.end(), std::uint8_t(std::round(a->clear.red * 255)));
+                continue;
+            }
             if (d.format == TextureFormat::Rgba16Float) {
                 const std::uint16_t rgba[] = {
                     FloatToHalf(a->clear.red), FloatToHalf(a->clear.green),

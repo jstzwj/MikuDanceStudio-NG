@@ -121,6 +121,8 @@ bool MmePortableSceneLayout(MmePortableEffect& effect, std::string& reason) {
     auto clear = effect.scriptClearColor;
     float clearDepth = effect.scriptClearDepth;
     std::set<std::string> initialized;
+    if (effect.finalColorInitialized)
+        initialized.insert("FinalColor");
     std::vector<MmePortableStep> steps;
     unsigned captures = 0, work = 0;
     struct Loop {
@@ -153,15 +155,18 @@ bool MmePortableSceneLayout(MmePortableEffect& effect, std::string& reason) {
                 return fail("MME_scene_pass_index");
             const auto& pass = effect.passes[step.pass];
             for (const auto& input : pass.sampled) {
-                if (unique.count(input))
+                if (unique.count(input) && (!pass.snapshotColorInput || step.colors.size() != 1))
                     return fail("MME_scene_feedback");
                 if (!initialized.count(input) &&
                     (!targets.count(input) || !targets.at(input).identity))
                     return fail("MME_scene_read_before_write");
             }
             for (const auto& name : step.colors)
-                if (!initialized.count(name))
-                    return fail("MME_scene_write_requires_clear");
+                if (!initialized.count(name)) {
+                    const auto& target = targets.at(name);
+                    if (!pass.initializeUnwrittenColors || !target.identity || target.offscreen)
+                        return fail("MME_scene_write_requires_clear");
+                }
             step.parameters = parameters;
         }
         if (step.kind == MmePortableStep::Kind::Capture) {

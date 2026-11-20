@@ -13,6 +13,7 @@ struct Cell {
 using Key =
     std::tuple<std::string, std::string, ParameterValue::Type, unsigned, unsigned, unsigned, bool>;
 bool Compatible(const ParameterValue&, const ParameterValue&);
+bool ParseConstantFloats(const std::string&, float* values, std::size_t count);
 bool EvaluateSemanticsForFrame(const EffectDefinition&, const SemanticContext&,
                                const MmeStandardInputs&, std::map<std::string, ParameterValue>&,
                                std::string&);

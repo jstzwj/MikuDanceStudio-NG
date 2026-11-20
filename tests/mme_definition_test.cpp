@@ -78,22 +78,35 @@ int main() try {
               result.samplers.front().states.at("MAGFILTER") == "NONE" &&
               result.samplers.front().states.at("MIPFILTER") == "NONE",
           "metadata retains NONE and inventories more than one pass can bind");
-    std::vector<MmeLegacyConstant> layout;
-    unsigned bytes = 0;
-    Check(!MmeLegacyGenerate(result, strict, layout, bytes, reason) &&
+    std::string samples = "float4 P(float2 uv:TEXCOORD0):COLOR0 {return 0";
+    for (int i = 0; i < 17; ++i)
+        samples += "+tex2D(S" + std::to_string(i) + ",uv)";
+    samples += ";} technique T {pass Draw {PixelShader=compile ps_3_0 P();}}";
+    Check(MmeLegacyDescribe(samplers + samples, result, reason), reason);
+    MmeLegacyPacking packing;
+    std::vector<unsigned> live;
+    Check(MmeLegacyPack(result, packing, reason), reason);
+    Check(!MmeLegacyGeneratePass(result, result.passes[0], packing, strict, live, reason) &&
               reason == "MME_shader_sampler_budget",
           "shader generation still enforces the binding limit");
-    result.samplers.resize(1);
-    Check(!MmeLegacyGenerate(result, strict, layout, bytes, reason) &&
-              reason == "MME_legacy_sampler_filter",
-          "shader generation rejects unqualified minification and magnification modes");
+    Check(MmeLegacyDescribe(samplers +
+                                "float4 P(float2 uv:TEXCOORD0):COLOR0 {return tex2D(S16,uv);}"
+                                "technique T {pass Draw {PixelShader=compile ps_3_0 P();}}",
+                            result, reason),
+          reason);
+    Check(MmeLegacyGeneratePass(result, result.passes[0], packing, strict, live, reason) &&
+              live == std::vector<unsigned>{16} && strict.samplers.size() == 1 &&
+              !strict.samplers[0].linearMin && !strict.samplers[0].linearMag &&
+              strict.samplers[0].mipNone,
+          "only declarations reachable by a pass occupy bindings");
     Check(MmeLegacyDescribe("texture Image; sampler S=sampler_state { Texture=<Image>; "
                             "MinFilter=LINEAR; MagFilter=LINEAR; MipFilter=NONE; "
                             "AddressU=BORDER; AddressV=BORDER; BorderColor=0.0; }; "
                             "technique T {}",
                             result, reason) &&
               result.samplers.front().states.at("BORDERCOLOR") == "0.0" &&
-              result.samplers.front().unsupportedState == "MME_legacy_sampler_address",
+              result.samplers.front().borderU && result.samplers.front().borderV &&
+              result.samplers.front().unsupportedState.empty(),
           "inventory retains bloom border color and reports execution eligibility");
     const std::string specialized =
         "float4 V(float4 p:POSITION):POSITION{return p;}"

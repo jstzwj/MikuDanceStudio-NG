@@ -126,6 +126,16 @@ int main(int argc, char** argv) try {
               frame->Clock()[1] == -11,
           "seek preserves native signed delta");
     std::map<std::string, ParameterValue> writes;
+    auto unused = Definition("float2 Cursor:MOUSEPOSITION;");
+    auto referenced =
+        Definition("float2 Cursor:MOUSEPOSITION; float2 position() { return Cursor; }");
+    auto scripted = Definition(R"fx(float2 Cursor:MOUSEPOSITION;
+        float script <string Script="ClearSetColor=Cursor;";>;)fx");
+    Check(EvaluateSemantics(*unused, Context(), writes, reason), reason);
+    Check(!EvaluateSemantics(*referenced, Context(), writes, reason) &&
+              reason.find("/Cursor/") != std::string::npos &&
+              !EvaluateSemantics(*scripted, Context(), writes, reason),
+          "unsupported semantics used by shaders or scripts are rejected");
     auto controls = Definition(
         "bool V:CONTROLOBJECT <string name=\"absent\";>;float4 M:CONTROLOBJECT <string name=\"absent\";>;");
     Check(EvaluateSemantics(*controls, Context(), writes, reason) && writes.at("V").words[0] == 0 &&

@@ -55,6 +55,7 @@ struct TargetRegistryState {
         std::string key;
         rhi::FrameTarget target;
         TargetLease lease;
+        MmePortableFormat format = MmePortableFormat::Rgba8;
     };
     std::uint64_t revision = 0, epoch = 1, nextId = 16, device = 0;
     unsigned width = 0, height = 0;

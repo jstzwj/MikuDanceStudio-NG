@@ -66,6 +66,10 @@ int main() try {
     float rgba[4];
     std::memcpy(rgba, bytes.data(), 16);
     CHECK(rgba[0] == .25f && rgba[3] == 1);
+    CHECK(classify("x", "float3", "DIFFUSE", "Light0"));
+    CHECK(MmeStandardEvaluate(b, values, math, bytes, reason) && bytes.size() == 12);
+    std::memcpy(rgba, bytes.data(), 12);
+    CHECK(rgba[0] == .25f && rgba[1] == .5f && rgba[2] == .75f);
     CHECK(classify("x", "float", "TIME2"));
     CHECK(!MmeStandardEvaluate(b, values, math, bytes, reason));
     CHECK(reason == "MME_standard_clock_unavailable");

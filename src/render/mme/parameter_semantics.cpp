@@ -158,6 +158,8 @@ bool detail::EvaluateSemanticsForFrame(const EffectDefinition& definition,
         } else {
             MmeStandardBinding binding;
             if (!MmeStandardClassify(v, binding, reason)) {
+                if (!v.referenced)
+                    continue;
                 reason = "MME_runtime/" + v.name + "/" + reason;
                 return false;
             }

@@ -22,7 +22,7 @@ std::string CacheKey(const EffectDefinition& d, std::uint64_t revision, bool sce
                      const EffectCompilerOptions& options) {
     std::string key;
     const auto add = [&](const std::string& s) { key += std::to_string(s.size()) + ":" + s; };
-    add("fx-frontend-4/explicit-packoffset-1/portable-trilinear-1/dxc-vulkan13-dxlayout-zpr-ges-gis");
+    add("fx-frontend-5/pass-local-samplers/explicit-packoffset-1/portable-trilinear-1");
     add(options.backend);
     add(scene ? "scene" : "material");
     add(options.compiler->Identity());
@@ -48,11 +48,11 @@ std::string CacheKey(const EffectDefinition& d, std::uint64_t revision, bool sce
     }
     return key;
 }
-bool CompilePass(const MmeLegacyProgram& modern, unsigned index, const CompiledEffect& effect,
+bool CompilePass(const MmeLegacyProgram& modern, const CompiledEffect& effect,
                  SpirvCompiler& compiler, CompiledPass& out, std::string& reason) {
-    const auto& pass = modern.passes.at(index);
-    BatchRasterState raster;
-    if (!detail::ShaderState(pass, !modern.scene, {}, raster, reason))
+    const auto& pass = modern.passes.front();
+    ShaderPipeline pipeline;
+    if (!detail::ShaderState(pass, !modern.scene, {}, pipeline, reason))
         return false;
     ShaderProgramDesc desc;
     desc.name = pass.technique + "/" + pass.name;
@@ -60,6 +60,7 @@ bool CompilePass(const MmeLegacyProgram& modern, unsigned index, const CompiledE
     if (!MmeLegacyShader(modern, pass, desc.vertex.hlsl, inputs, reason, &desc.colorOutputs))
         return false;
     desc.pixel.hlsl = desc.vertex.hlsl;
+    desc.vertex.legacyHlsl = desc.pixel.legacyHlsl = true;
     desc.vertex.entry = "mdsLegacyVS";
     desc.pixel.entry = "mdsLegacyPS";
     for (const auto& i : inputs) {
@@ -87,12 +88,13 @@ bool CompilePass(const MmeLegacyProgram& modern, unsigned index, const CompiledE
         }
         desc.bindings.push_back(std::move(block));
     }
-    if (!MmeLegacySamplers(modern, pass, true).empty()) {
-        reason = "MME_shader_vertex_texture_not_supported";
-        return false;
-    }
-    out.samplers = MmeLegacySamplers(modern, pass);
-    for (auto slot : out.samplers) {
+    if (!out.samplers.empty())
+        desc.bindings.push_back({ShaderBindingKind::Constants,
+                                 2,
+                                 unsigned(ShaderStage::Pixel),
+                                 16,
+                                 {{"mdsLegacySampleFormats", ShaderValueType::UInt, 0}}});
+    for (unsigned slot = 0; slot < out.samplers.size(); ++slot) {
         desc.bindings.push_back({ShaderBindingKind::Texture, slot});
         desc.bindings.push_back({ShaderBindingKind::Sampler, slot});
     }
@@ -104,7 +106,6 @@ bool CompilePass(const MmeLegacyProgram& modern, unsigned index, const CompiledE
         reason = reflected.reason;
         return false;
     }
-    ShaderPipeline pipeline;
     pipeline.program = std::make_shared<const ShaderProgram>(std::move(desc));
     pipeline.colorFormats.assign(pipeline.program->description.colorOutputs.size(),
                                  TextureFormat::Rgba8);
@@ -172,18 +173,25 @@ bool EffectCompiler::Compile(const ScheduleDescription& description,
     ++state.stats.effects;
     auto next = std::make_shared<CompiledEffect>();
     next->definition = def;
-    MmeLegacyProgram modern;
-    bool success =
-        MmeLegacyGenerate(def->metadata, modern, next->layout, next->constantBytes, reason);
-    modern.scene = description.scene;
+    MmeLegacyPacking packing;
+    const auto& metadata = def->metadata;
+    const bool success = MmeLegacyPack(metadata, packing, reason);
     if (success) {
-        next->passes.resize(modern.passes.size());
-        for (unsigned i = 0; i < modern.passes.size(); ++i) {
+        next->layout = packing.layout;
+        next->constantBytes = packing.bytes;
+        next->passes.resize(metadata.passes.size());
+        for (unsigned i = 0; i < metadata.passes.size(); ++i) {
             auto& pass = next->passes[i];
-            if (!CompilePass(modern, i, *next, *state.options.compiler, pass, pass.diagnostic))
+            MmeLegacyProgram modern;
+            if (MmeLegacyGeneratePass(metadata, metadata.passes[i], packing, modern, pass.samplers,
+                                      pass.diagnostic)) {
+                modern.scene = description.scene;
+                CompilePass(modern, *next, *state.options.compiler, pass, pass.diagnostic);
+            }
+            if (!pass.program)
                 ++state.stats.failedPasses;
         }
-        for (const auto& technique : modern.techniques) {
+        for (const auto& technique : metadata.techniques) {
             bool valid = true;
             for (auto index : technique.passes)
                 valid &= index < next->passes.size() && bool(next->passes[index].program);

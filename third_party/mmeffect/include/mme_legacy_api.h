@@ -22,11 +22,14 @@ struct MmeLegacyVariable {
     bool array = false;
     std::string initializer;
     std::map<std::string, std::string> annotations;
+    // False only when source inspection found no use beyond the declaration.
+    bool referenced = true;
 };
 struct MmeLegacySampler {
     std::string name, texture, semantic;
     bool linearMin = true, linearMag = true, linearMip = true;
     bool clampU = false, clampV = false, mipNone = false;
+    bool borderU = false, borderV = false;
     // Preserve the request; the portable material profile uses trilinear for
     // native anisotropy, as it does for built-in material samplers.
     unsigned maxAnisotropy = 1;
@@ -58,6 +61,7 @@ struct MmeLegacyTexture {
 };
 struct MmeLegacyProgram {
     bool scene = false;
+    bool passLocalBindings = false;
     std::vector<MmeLegacyTexture> textures;
     std::vector<MmeLegacyVariable> variables;
     std::vector<MmeLegacySampler> samplers;
@@ -98,8 +102,15 @@ bool MmeLegacyDescribe(const std::string&, MmeLegacyProgram&, std::string& reaso
 struct MmeLegacyConstant {
     unsigned variable = 0, offset = 0, stride = 0;
 };
-bool MmeLegacyGenerate(const MmeLegacyProgram& definition, MmeLegacyProgram& modern,
-                       std::vector<MmeLegacyConstant>& layout, unsigned& bytes,
-                       std::string& reason);
+struct MmeLegacyPacking {
+    std::string structures, constants, declarations;
+    std::vector<MmeLegacyConstant> layout;
+    unsigned bytes = 0;
+};
+bool MmeLegacyPack(const MmeLegacyProgram&, MmeLegacyPacking&, std::string& reason);
+// Local shader slots follow the returned declaration indices in order.
+bool MmeLegacyGeneratePass(const MmeLegacyProgram&, const MmeLegacyPass&, const MmeLegacyPacking&,
+                           MmeLegacyProgram& modern, std::vector<unsigned>& samplerIndices,
+                           std::string& reason);
 std::vector<unsigned> MmeLegacySamplers(const MmeLegacyProgram&, const MmeLegacyPass&,
                                         bool vertex = false);

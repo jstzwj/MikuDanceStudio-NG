@@ -99,8 +99,9 @@ public:
             return false;
         }
         std::lock_guard<std::mutex> lock(mutex);
-        const std::string key =
-            std::to_string(unsigned(module.stage)) + ":" + module.entry + ":" + module.hlsl;
+        const char* version = module.legacyHlsl ? "2018" : "2021";
+        const std::string key = std::to_string(unsigned(module.stage)) + ":" + version + ":" +
+                                module.entry + ":" + module.hlsl;
         auto found = cache.find(key);
         if (found != cache.end()) {
             output = found->second;
@@ -119,6 +120,8 @@ public:
             }
         }
         std::vector<std::string> args{"-spirv",
+                                      "-HV",
+                                      version,
                                       "-fspv-target-env=vulkan1.3",
                                       "-fvk-use-dx-layout",
                                       "-fvk-stage-io-order=decl",

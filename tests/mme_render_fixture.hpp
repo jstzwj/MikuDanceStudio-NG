@@ -5,7 +5,7 @@
 namespace mme_test {
 using namespace mikudancestudio::rhi;
 inline ScheduleDescription RenderEffect(EffectPool& pool, std::uint64_t id,
-                                        const std::string& relative,
+                                        const std::filesystem::path& relative,
                                         const std::filesystem::path& dxc) {
     const auto path = std::filesystem::path(MDS_TEST_SOURCE_DIR) / "assets/effects" / relative;
     SourceOptions options;

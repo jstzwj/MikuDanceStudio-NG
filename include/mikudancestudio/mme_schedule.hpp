@@ -56,7 +56,7 @@ public:
     bool Reconcile(const std::vector<ScheduleDescription>&, unsigned width, unsigned height,
                    std::uint64_t deviceRevision, std::string&);
     bool Resolve(std::uint64_t effect, const std::string&, TargetLease&, rhi::FrameTarget&,
-                 std::string&) const;
+                 std::string&, MmePortableFormat* logicalFormat = nullptr) const;
     bool Validate(TargetLease, std::string&) const;
 
 private:
@@ -129,11 +129,13 @@ struct PlannedStep {
         Material,
         Buffer,
         Host,
-        GenerateMips
+        GenerateMips,
+        CopyColor
     } kind = Kind::Clear;
     std::uint64_t scope = 0, object = 0, effect = 0;
     int subset = -1;
     unsigned technique = 0, pass = 0;
+    std::uint64_t colorInputSnapshot = 0;
     rhi::FramePass resources;
     ParameterSnapshot parameters;
 };

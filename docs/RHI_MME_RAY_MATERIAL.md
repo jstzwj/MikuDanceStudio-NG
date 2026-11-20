@@ -278,3 +278,83 @@ diagnostic is `MME_runtime/BloomScale/default_reference_or_function` on the
 strict importer advances to the `FogMap` scene-target annotation. Both hidden
 DX9 inventories still pass. Pass specialization, sampler allocation and
 unsupported target/state semantics continue to block full root execution.
+
+### Viewport constants and target declarations
+
+The portable initializer now accepts the original Ray root effect. Shader
+compilation owns viewport-dependent `static const` declarations such as
+`BloomScale`. Host defaults still resolve earlier constants that the CPU can
+evaluate. A generated DX9 pixel test confirmed that a chained static vector
+and scalar follow a changed effect parameter. The shared FX layout fixture
+verified the same initialization pattern with `VIEWPORTPIXELSIZE`, resizes
+and device replacement on DX11 WARP, DX12 WARP and hardware Vulkan.
+
+The scheduler evaluates constant expressions in target clear annotations
+such as the `EnvLightMap` clear color. It retains the native clamp and
+8-bit truncation before using the value in a render pass. It accepts the
+fixed two-component `Dimensions` used by the cascade shadow targets and
+rejects conflicts with the separate width, height or viewport ratio annotations.
+The parameter, target and schedule tests passed.
+
+On the original root effect, scheduling now stops at
+`MME_schedule/target_format/SSAOMap/A8`. Shader lowering independently
+stops at `MME_shader_sampler_budget` before it reaches individual passes.
+The native comparison needs alpha-only `A8` and luminance `L8` channel
+semantics, `R32F` cascade targets, and binding allocation for the samplers
+reachable from each specialized pass.
+
+In the hidden DX9 probe on TITAN Xp, all three formats reported render-target
+support. Point sampling an uploaded byte value of 127 and writing to RGBA8
+gave ARGB `0x7F000000` for `A8` and `0xFF7F7F7F` for `L8`. An uploaded
+red value of 0.25 in `R32F` gave `0xFF40FFFF`. These channel values provide
+references for render-to-texture and sampling tests on the portable backends.
+
+### Root rendering with generated inputs
+
+The source-only FX renderer compiles the tested Ray configuration's 31
+`DeferredLighting` passes. Pass-local sampler bindings keep the 13 inputs
+of `ShadingTransparent` within the shared 16-slot layout. The FX profile
+retains HLSL 2018 component-wise conditionals, legacy pixel coordinates,
+and sampler arguments specialized by pass. The portable runtime binds
+three-component standard vectors and can leave unused unsupported semantic
+declarations at their instance values. Referenced unsupported semantics
+still fail preparation.
+
+`L8` uses a native R8 attachment, `R32F` uses a native float attachment,
+and `A8` uses the alpha channel of an RGBA8 attachment. Shader bindings
+present the measured DX9 channels for these formats. The generated
+`ChannelTargets.fx` regression covers these channels, point sampling,
+black borders, legacy `NONE` min/mag and mip values, stencil and repeated
+submission after resize and device replacement.
+
+Replacement buffer passes can initialize their scratch colors at first
+write. Pixels outside the draw coverage start at zero. For a single-sample
+RGBA or HDR buffer draw gated by read-only stencil, the scheduler can copy
+the initialized destination to a separate attachment before point sampling
+it. Ray's `SSSSBlurY` uses this route. The RHI validates each attachment
+dependency, including the copy, before drawing.
+
+The optional external argument to `mme_render_gpu_test` runs this Ray case
+with a locally supplied `ray.fx`. For the tested configuration the command
+is `mme_render_gpu_test <dx11|dx12|vulkan|metal> <dxc> <evidence-directory> <ray.fx>`.
+The harness initializes GBuffer attachments 2–8 and the three auxiliary
+lighting attachments after scene capture. It preserves the original 31
+Draw=Buffer calls and uses shared frame assembly to execute them. The frame
+has 57 GPU passes including the generated input clears and the stencil
+color snapshot. The test verifies alpha and byte-identical repeat
+submission, then writes the 64 × 48 final RGBA image and a PPM preview.
+
+| Offscreen comparison on TITAN Xp | Result |
+| --- | --- |
+| Complete root with generated inputs | DX11 and DX12 agreed on all 12,288 bytes. Vulkan differed in 1,260 bytes by at most 2. |
+| Original `ShadowBlurX/Y`, patterned input | DX11, DX12 and Vulkan agreed on all 3,072 luminance bytes per pass. |
+| Original HDR tone mapping and FXAA, isolated with bright generated input | DX11 and DX12 agreed on all bytes. Vulkan differed in 1,297 bytes by at most 2. |
+
+The empty-carrier run with no generated inputs reaches `ShadowMapGen`
+and reports `sample_before_write` for the missing GBuffer producers.
+Ray's `material_2.0.fx` draws those buffers in its material turn. The
+`skylighting_none.fx` object script clears the three auxiliary lighting
+targets. Full-scene qualification still requires those real producers,
+cascade and visibility turns with actual geometry, and a reference
+full-frame comparison. The local DX9 HAL returned `0x8876086C` during
+device creation, and Metal execution remains unverified for this case.

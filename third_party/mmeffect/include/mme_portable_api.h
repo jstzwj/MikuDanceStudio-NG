@@ -13,10 +13,16 @@ struct MmePortablePass {
     // Imported Pass inputs can refer to sparse global sampler slots. Explicit
     // profiles leave this empty and use the ordered contiguous convention.
     std::vector<unsigned> sampleSlots;
+    // Source-only scheduler can initialize scratch outputs on a replacement draw.
+    bool initializeUnwrittenColors = false;
+    bool snapshotColorInput = false;
 };
 enum class MmePortableFormat {
     Rgba8,
-    Rgba16Float
+    Rgba16Float,
+    Alpha8,
+    Luminance8,
+    R32Float
 };
 struct MmePortableTarget {
     std::string name;
@@ -100,6 +106,7 @@ struct MmePortableEffect {
     std::vector<MmePortableParameter> writes;
     std::array<float, 4> scriptClearColor{};
     float scriptClearDepth = 1;
+    bool finalColorInitialized = false; // caller initialized this attachment
 };
 struct MmePortableTurn {
     unsigned id = 0;
