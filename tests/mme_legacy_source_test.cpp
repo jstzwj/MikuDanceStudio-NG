@@ -79,6 +79,9 @@ int main() try {
             "MME_legacy_parameter_type");
     rejects(replace("tex2D(ColorSampler,", "tex2D(OtherSampler,"), "MME_legacy_texture_intrinsic");
     rejects(replace("float4 UserTint", "float4x3 UserTint"), "MME_legacy_parameter_type");
+    CHECK(MmeLegacyDescribe("static float3x3 rotation = (float3x3)0;\n" + source, program, reason));
+    CHECK(program.variables.front().immutable && program.variables.front().rows == 3 &&
+          program.variables.front().columns == 3);
     rejects(source + "\n/*", "MME_legacy_unclosed_comment");
     rejects(source + "\nfloat Other,Also;", "MME_legacy_syntax");
     rejects("#include \"missing.fxsub\"\n" + source, "MME_legacy_preprocessor_directive");

@@ -621,6 +621,12 @@ public:
         v.annotations = annotations;
         if (type == "float4x4") {
             v.rows = v.columns = 4;
+        } else if (isStatic && type.size() == 8 && type.compare(0, 5, "float") == 0 &&
+                   type[6] == 'x' && type[5] >= '2' && type[5] <= '4' &&
+                   type[7] >= '2' && type[7] <= '4') {
+            // Shader-local matrices keep their HLSL type and do not occupy effect bindings.
+            v.rows = unsigned(type[5] - '0');
+            v.columns = unsigned(type[7] - '0');
         } else if (describe && type == "string") {
             v.rows = v.columns = 0;
         } else if (type == "float" || type == "int" || type == "bool") {

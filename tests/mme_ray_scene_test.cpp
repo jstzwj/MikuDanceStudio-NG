@@ -4,6 +4,7 @@
 #include "mikudancestudio/rhi_scene_renderer.hpp"
 #include "mikudancestudio/scene_effects.hpp"
 #include "rhi_test_platform.hpp"
+#include "ray_scene_inputs.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -98,6 +99,41 @@ struct RayReadback {
     SnapshotBytes final;
     std::vector<std::size_t> specularNaNs;
 };
+// Read a prefix before a later pass can overwrite its attachment. A separate
+// renderer owns these diagnostic submissions, preserving the live scene history.
+void TraceRoot(Device& device, const RenderFrame& frame, const std::filesystem::path& directory) {
+    SceneRenderer trace(device);
+    RenderFrame prefix = frame;
+    prefix.passes.clear();
+    prefix.finalColor = 0;
+    unsigned index = 0;
+    std::ofstream samples(directory / "root-samples.txt");
+    for (const auto& pass : frame.passes) {
+        prefix.passes.push_back(pass);
+        if (pass.draws.empty() || !pass.draws.back().shader)
+            continue;
+        const auto& name = pass.draws.back().shader->pipeline.program->description.name;
+        if (name.rfind("DeferredLighting/", 0) != 0)
+            continue;
+        PreparedModelFrame prepared;
+        CompletionToken token;
+        auto result = trace.Prepare(1, prefix, prepared);
+        Check(bool(result), result.reason);
+        result = trace.Submit(prepared, token);
+        Check(bool(result), result.reason);
+        AttachmentReadback image;
+        Check(trace.ReadTarget(1, pass.colors.at(0).target, image), "root trace readback");
+        samples << ++index << ' ' << name << ' ' << image.description.width << 'x'
+                << image.description.height << " format=" << unsigned(image.description.format)
+                << " first=";
+        const auto stride =
+            image.bytes.size() / (image.description.width * image.description.height);
+        for (std::size_t byte = 0; byte < stride; ++byte)
+            samples << unsigned(image.bytes[byte]) << ' ';
+        samples << '\n';
+    }
+    Check(bool(samples) && index == 31, "trace original root");
+}
 RayReadback ReadFrame(SceneRenderer& renderer, const RenderFrame& frame, const RayTargets& targets,
                       const std::filesystem::path& evidence, bool lightOn) {
     std::filesystem::create_directories(evidence);
@@ -107,7 +143,9 @@ RayReadback ReadFrame(SceneRenderer& renderer, const RenderFrame& frame, const R
         AttachmentReadback image;
         Check(renderer.ReadTarget(1, target, image), "Ray attachment readback");
         Save(evidence / (target == frame.finalColor ? "final.rgba"
-                                                    : "target-" + std::to_string(target) + ".bin"),
+                         : target == targets.specular
+                             ? "light-specular.rgba16f"
+                             : "target-" + std::to_string(target) + ".bin"),
              image);
         if (target == frame.finalColor) {
             std::set<std::array<std::uint8_t, 3>> colors;
@@ -145,8 +183,8 @@ RayReadback ReadFrame(SceneRenderer& renderer, const RenderFrame& frame, const R
                 std::memcpy(&half, image.bytes.data() + i, sizeof(half));
                 const auto value = HalfToFloat(half);
                 if (!std::isfinite(value)) {
-                    // Ray evaluates the opaque BRDF on transparent-only
-                    // coverage. Retain the original specular RGB NaNs.
+                    // Preserve exceptional values so the external DX9 oracle
+                    // can compare the exact pixel and channel locations.
                     Check(target == targets.specular && std::isnan(value) && (i / 2) % 4 != 3,
                           "non-finite point light output outside specular RGB");
                     result.specularNaNs.push_back(i / 2);
@@ -174,18 +212,19 @@ int main(int argc, char** argv) try {
     std::string reason;
     editor::EditorSession session;
     Check(session.ImportModel(model, reason), reason);
-    Check(session.ImportAccessory(ray / "ray.x", reason), reason);
-    Check(session.ImportModel(ray / "Skybox/Sky Hemisphere/Sky with box.pmx", reason), reason);
+    Check(session.ImportAccessory(ray / ray_scene::carrier, reason), reason);
+    Check(session.ImportModel(ray / ray_scene::sky, reason), reason);
     unsigned redMorph = 0;
     if (light) {
-        Check(session.ImportModel(ray / "Lighting/PointLight.pmx", reason), reason);
+        Check(session.ImportModel(ray / ray_scene::lamp, reason), reason);
         const auto resource = session.Runtime().Resource(2);
         Check(bool(resource), "point light model");
         const auto& bones = resource->BoneNames();
         const auto position = std::find(bones.begin(), bones.end(), "Position");
         Check(position != bones.end(), "point light Position bone");
-        Check(session.SetBone(2, unsigned(position - bones.begin()), {0, 15, -8}, {0, 0, 0, 1},
-                              reason),
+        const auto& p = ray_scene::lightPosition;
+        Check(session.SetBone(2, unsigned(position - bones.begin()), {p[0], p[1], p[2]},
+                              {0, 0, 0, 1}, reason),
               reason);
         const auto& morphs = resource->MorphNames();
         const auto red = std::find(morphs.begin(), morphs.end(), "R+");
@@ -206,6 +245,8 @@ int main(int argc, char** argv) try {
     editor::EffectDocument assignments;
     assignments.assignments[{true, 0, -1}].source = ray / "ray.fx";
     assignments.assignments[{false, 0, -1}].source = ray / "Main/main.fx";
+    assignments.assignments[{false, 1, -1}].source =
+        (ray / ray_scene::sky).replace_extension(".fx");
     FileAssetSource assets(argv[3]);
     render::SceneRenderSources sources;
     sources.models = session.Assets().modelPaths;
@@ -213,12 +254,14 @@ int main(int argc, char** argv) try {
     render::SceneFrameProducer producer;
     Check(producer.Load(session.Runtime(), sources, assets, reason), reason);
     render::SceneRenderSettings settings;
-    settings.width = 320;
-    settings.height = 240;
+    settings.width = ray_scene::width;
+    settings.height = ray_scene::height;
     settings.shadow.mode = 1;
-    settings.shadow.mapSize = 128;
+    settings.shadow.mapSize = ray_scene::shadowSize;
     BackendOptions options;
     const std::string api = argv[1];
+    Check(api == "dx11" || api == "dx12" || api == "vulkan" || api == "metal",
+          "unrecognized Ray test backend: " + api);
     options.backend = api == "dx11"   ? Backend::D3D11
                       : api == "dx12" ? Backend::D3D12
                                       : Backend::Vulkan;
@@ -227,14 +270,16 @@ int main(int argc, char** argv) try {
     effects.SetSourceOptions({argv[2]});
     auto native = CreateOffscreenBackendDevice(settings.width, settings.height, options);
     Check(bool(native), native.reason);
+    std::cout << api << " adapter: " << native.adapter << '\n';
     SceneRenderer renderer(*native.device);
     RenderFrame base, frame;
-    const auto render = [&](bool lightOn, const std::filesystem::path& output) {
-        if (light)
+    const auto render = [&](bool lightOn, const std::filesystem::path& output,
+                            bool recovering = false) {
+        if (light && !recovering)
             Check(session.SetMorph(2, redMorph, lightOn ? 1.f : 0.f, reason), reason);
         Check(producer.Build(session.Runtime(), settings, base, reason), reason);
-        Check(effects.Build(assignments, 1, session.Runtime(), sources, settings, options, base,
-                            frame, reason),
+        Check(effects.Build(assignments, recovering ? 3 : 1, session.Runtime(), sources, settings,
+                            options, base, frame, reason),
               reason);
         const auto targets = ValidateProducers(frame, light);
         PreparedModelFrame prepared;
@@ -246,6 +291,8 @@ int main(int argc, char** argv) try {
         Check(effects.Commit(reason), reason);
         producer.Commit();
         auto pixels = ReadFrame(renderer, frame, targets, output, lightOn);
+        if (std::getenv("MDS_RAY_TRACE") && output == evidence / "off")
+            TraceRoot(*native.device, frame, output);
         std::ofstream report(output / "schedule.txt");
         report << effects.Report();
         Check(bool(report), "write Ray frame schedule");
@@ -253,18 +300,19 @@ int main(int argc, char** argv) try {
                   << ", specular NaNs=" << pixels.specularNaNs.size() << '\n';
         return pixels;
     };
+    RayReadback last;
     if (lightMode == "toggle") {
         const auto unlit = render(false, evidence / "off");
         const auto lit = render(true, evidence / "on");
         Check(lit.final != unlit.final, "point light changes finalColor on the next live frame");
-        const auto off = render(false, evidence / "off-again");
+        last = render(false, evidence / "off-again");
         // Dither and rasterization may vary across independent devices. This
         // comparison reuses the same scene, shader cache, and device.
-        Check(unlit.final == off.final, "turning the light off restores finalColor");
-        Check(lit.specularNaNs == unlit.specularNaNs && off.specularNaNs == unlit.specularNaNs,
+        Check(unlit.final == last.final, "turning the light off restores finalColor");
+        Check(lit.specularNaNs == unlit.specularNaNs && last.specularNaNs == unlit.specularNaNs,
               "point light toggle preserves the specular NaN coverage");
     } else
-        render(lightMode == "point", evidence);
+        last = render(lightMode == "point", evidence);
 
     auto broken = assignments;
     broken.assignments.at({false, 0, -1}).source = ray / "Main/missing-ray-test-effect.fx";
@@ -277,6 +325,11 @@ int main(int argc, char** argv) try {
               frame.passes.size() == previousPasses && session.CursorSeconds() == cursor &&
               session.Runtime().Snapshot(0)->publication == publication,
           "failed effect preparation retains the current frame and scene time");
+    const auto recovered = render(lightMode == "point", evidence / "recovered", true);
+    Check(recovered.final == last.final && recovered.specularNaNs == last.specularNaNs &&
+              session.CursorSeconds() == cursor &&
+              session.Runtime().Snapshot(0)->publication == publication,
+          "restored effect renders the exact same scene on the existing device");
     return 0;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
