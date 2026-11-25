@@ -1397,6 +1397,11 @@ if(BUILD_TESTING)
                         set_tests_properties(editor_mme_standard_${format}_${api} PROPERTIES TIMEOUT 300
                             SKIP_RETURN_CODE 77 LABELS "hidden-window;editor;rhi;frame-owner;MME;parameters;external" RUN_SERIAL TRUE)
                     endforeach()
+                    add_test(NAME editor_missing_effect_${api} COMMAND ${Python3_EXECUTABLE}
+                        ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_editor_frame.py
+                        --test $<TARGET_FILE:editor_frame_test> --backend ${api} --external pmx --missing-effect)
+                    set_tests_properties(editor_missing_effect_${api} PROPERTIES TIMEOUT 300
+                        SKIP_RETURN_CODE 77 LABELS "hidden-window;editor;frame-owner;MME;external" RUN_SERIAL TRUE)
                     if(MIKUDANCESTUDIO_RAY_TEST_EFFECT)
                         add_test(NAME editor_ray_fallback_${api} COMMAND ${Python3_EXECUTABLE}
                             ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_editor_frame.py

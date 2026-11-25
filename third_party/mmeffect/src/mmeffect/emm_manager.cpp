@@ -284,7 +284,7 @@ void ApplyEffectToModel(ModelData* model, const std::string& effectPath)
     MmeEnsureMaterialBinding(0, model, -1, nullptr, effectPath, nullptr);
     MmeContext* ctx = g_context;
     IDirect3DDevice9* device = ctx != nullptr ? ctx->device : nullptr;
-    std::shared_ptr<LoadedEffect> loaded = MmeEngineLoadEffectFile(device, effectPath, model->materialCount());
+    std::shared_ptr<LoadedEffect> loaded = MmeEngineLoadEffectFile(device, effectPath, model->materialCount(), true);
     if (loaded != nullptr && loaded->effect == nullptr && !loaded->errorText.empty()) {
         ReportEffectLoadFailure(effectPath, loaded);
         return;
@@ -315,7 +315,7 @@ void ApplySubsetEffectToModel(ModelData* model, int subsetIndex, const std::stri
     MmeEnsureMaterialBinding(0, model, subsetIndex, nullptr, effectPath, nullptr);
     if (!effectPath.empty()) {
         auto loaded = MmeEngineLoadEffectFile(g_context ? g_context->device : nullptr,
-                                              effectPath, model->materialCount());
+                                              effectPath, model->materialCount(), true);
         if (!loaded || !loaded->effect) {
             if (loaded && !loaded->errorText.empty()) ReportEffectLoadFailure(effectPath, loaded);
             return;

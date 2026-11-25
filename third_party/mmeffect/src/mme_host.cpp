@@ -338,6 +338,9 @@ int __cdecl MmeHostPrepareEffectAssignments(IDirect3DDevice9* device) {
     if (!g_host.initialization.EnsureReady([device] { return Initialize(device); }, [] {}))
         return 0;
     MmeSyncHostObjects(device);
+    // A successful RHI frame skips the DX9 BeginScene notification. Observe
+    // file changes before choosing this frame's renderer on either path.
+    mme::MmeUiTickAutoReload();
     return 1;
 }
 
@@ -405,7 +408,7 @@ int __cdecl MmeHostHasAssignedEffects(void) {
     if (!MmeHostEffectsEnabled() || !mme::g_ownerManager)
         return 0;
     for (const auto& entry : mme::g_ownerManager->bindings)
-        if (entry.second && entry.second->effect && !entry.second->effectPath.empty())
+        if (entry.second && !entry.second->effectPath.empty())
             return 1;
     return 0;
 }

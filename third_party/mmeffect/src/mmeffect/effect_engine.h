@@ -124,10 +124,13 @@ unsigned long MmeEngineQueryFileStamp(const std::string& pathAnsi);
 // the entry's `effect` stays null and `errorText` carries the reason.
 // Validate the five draw tables for materialCount subsets on cache hits too;
 // a selection failure returns a null-effect diagnostic without changing the
-// compiled source or other assignments sharing it.
+// compiled source or other assignments sharing it. An explicit assignment
+// checks the file stamp so a restored file can replace its cached load failure.
+// Draw-time binding lookup reuses the cache without probing the filesystem.
 std::shared_ptr<LoadedEffect> MmeEngineLoadEffectFile(IDirect3DDevice9* device,
                                                       const std::string& pathAnsi,
-                                                      int materialCount = 0);
+                                                      int materialCount = 0,
+                                                      bool refreshAssignment = false);
 std::shared_ptr<LoadedEffect> MmeEngineCreateEffectInstance(
     IDirect3DDevice9* device, const std::shared_ptr<LoadedEffect>& source);
 

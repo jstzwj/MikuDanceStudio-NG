@@ -13,6 +13,7 @@
 #include "mikudancestudio/rhi_vulkan.hpp"
 #include "mikudancestudio/rhi_d3d12.hpp"
 #include "pump_input.hpp"
+#include "native_dx9ex_fixture.hpp"
 #include "mme_host_api.h"
 #include "mme_portable_api.h"
 #include "mikudancestudio/mme_portable.hpp"
@@ -88,11 +89,12 @@ int main(int argc, char** argv) try {
                      : mode == "dx12" ? Backend::D3D12
                                       : Backend::Vulkan;
     const auto path = std::filesystem::absolute(std::filesystem::u8path(argv[2]));
+    const bool missingEffect = argc == 5 && std::string(argv[3]) == "--mme-missing-effect";
     const bool realStandard = argc > 3 && std::string(argv[3]) == "--mme-standard";
     const bool benchmark = argc > 3 && std::string(argv[3]) == "--benchmark";
     const unsigned count = argc > 4 ? std::max(3, std::atoi(argv[4])) : 12;
     std::filesystem::path rayEffect;
-    if (!benchmark && !realStandard && argc > 4) {
+    if (!benchmark && !realStandard && !missingEffect && argc > 4) {
         CHECK(argc == 6 && std::string(argv[4]) == "--ray-effect");
         rayEffect = std::filesystem::absolute(std::filesystem::u8path(argv[5]));
         CHECK(std::filesystem::is_regular_file(rayEffect));
@@ -151,8 +153,11 @@ int main(int argc, char** argv) try {
     app->SceneLight().Diffuse = app->SceneLight().Specular = {.7f, .7f, .7f, 1};
     app->AviRecordFps() = 30;
     app->DeltaTime() = 1.f / 60;
-    ComPtr<IDirect3D9> legacy;
-    legacy.Attach(Direct3DCreate9(D3D_SDK_VERSION));
+    NativeApi nativeApi;
+    ComPtr<IDirect3D9> legacy = nativeApi.api;
+    if (!legacy)
+        legacy.Attach(Direct3DCreate9(D3D_SDK_VERSION));
+    std::unique_ptr<ExPoolDevice> allocation;
     CHECK(legacy);
     ComPtr<IDirect3DDevice9> device;
     D3DPRESENT_PARAMETERS desc{};
@@ -178,6 +183,10 @@ int main(int argc, char** argv) try {
                      static_cast<unsigned long>(legacy->CheckDeviceType(
                          0, D3DDEVTYPE_HAL, current.Format, desc.BackBufferFormat, TRUE)));
         return 1;
+    }
+    if (nativeApi.api) {
+        allocation = std::make_unique<ExPoolDevice>(device.Detach());
+        device.Attach(allocation.get());
     }
     auto wrapper = std::make_unique<D3DRenderer>();
     std::memset(wrapper.get(), 0, sizeof(*wrapper));
@@ -361,7 +370,7 @@ int main(int argc, char** argv) try {
         CHECK(SUCCEEDED(device->GetRenderTarget(0, &source)));
         return legacySurfaceImage(source.Get());
     };
-    if (realStandard) {
+    if (realStandard || missingEffect) {
         // Native devices are created lazily by the first render, including
         // after selecting DX9 and returning to a newer backend. Cache actual
         // shader capabilities before assigning the effect under test.
@@ -403,6 +412,62 @@ int main(int argc, char** argv) try {
                                    window.value, reinterpret_cast<HMENU>(317),
                                    GetModuleHandleW(nullptr), nullptr)};
         CHECK(timeline.value && !IsWindowVisible(timeline.value));
+        if (missingEffect) {
+            if (!shaderSupport.at(api)) {
+                std::puts(
+                    "SKIP: missing-effect recovery needs runtime shaders on the selected backend");
+                return 77;
+            }
+            // The auto-reload poll has a 100 ms throttle and one missing-file
+            // grace poll. Render each boundary without advancing the test clock.
+            const auto missing = std::filesystem::absolute(std::filesystem::u8path(argv[4])) /
+                                 "restored-material.fx";
+            for (int subset : {-1, 0}) {
+                CHECK(std::filesystem::copy_file(effect, missing));
+                CHECK(::mme::MmeAssignEffect(reinterpret_cast<std::uintptr_t>(model.get()), subset,
+                                             missing.string()));
+                const auto saved = app->CurrentFrame();
+                app->PlaybackActive() = 1;
+                app->PlaybackStartSeconds() = app->PlaybackCursorSeconds() = .4f;
+                app->PlaybackEndSeconds() = 1;
+                app->MilliToSec() = .001f;
+                app->TimeNowLow() = 50;
+                InitModelTrackCursors(model.get(), .4f, app->PlaybackPhysicsMode());
+                Sleep(120);
+                frame(true);
+                CHECK(std::filesystem::remove(missing));
+                Sleep(120);
+                // A full render can take longer than the polling interval.
+                // Observe the single grace poll directly at the selection boundary.
+                CHECK(app->ViewportRenderer().CanRenderFrame(*app));
+                const auto before = app->ViewportRenderer().Statistics();
+                Sleep(120);
+                frame(false, true);
+                CHECK(MmeHostHasAssignedEffects() && !CheckPortableMme(reason));
+                CHECK(reason == "MME_assigned_effect_unavailable");
+                CHECK(std::abs(app->PlaybackCursorSeconds() - .45f) < 1.e-6f);
+                CHECK(!app->ViewportRenderer().OwnsPresentation());
+                CHECK(app->ViewportRenderer().Statistics().submissions == before.submissions);
+                CHECK(SUCCEEDED(main->Lock(0, 0, &mapped, D3DLOCK_READONLY)));
+                const auto& cpu = app->CpuModelFrames().at(model.get())->geometry;
+                CHECK(std::memcmp(mapped, cpu.MainData(), cpu.MainSize()) == 0);
+                CHECK(SUCCEEDED(main->Unlock()));
+                CHECK(std::filesystem::copy_file(effect, missing));
+                Sleep(120);
+                frame(true);
+                CHECK(CheckPortableMme(reason));
+                CHECK(std::abs(app->PlaybackCursorSeconds() - .45f) < 1.e-6f);
+                app->PlaybackActive() = 0;
+                app->CurrentFrame() = saved;
+                CHECK(::mme::MmeAssignEffect(reinterpret_cast<std::uintptr_t>(model.get()), -1,
+                                             effect));
+                CHECK(std::filesystem::remove(missing));
+            }
+            CHECK(!blockedDialogs);
+            std::puts(
+                "PASS playback: missing whole-object/subset effect, same-frame DX9, restored RHI");
+            return 0;
+        }
         SnapshotBytes baseline;
         for (const auto selected :
              {api, Backend::D3D9, Backend::D3D11, Backend::D3D12, Backend::Vulkan}) {

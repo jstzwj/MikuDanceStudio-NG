@@ -779,8 +779,14 @@ bool MmePortableEffects(std::vector<MmePortableEffect>& out, std::string& reason
                                                       turnItem->carrier, entry.first.subset))
             continue;
         const auto* b = entry.second;
-        if (!b || !b->effect || b->effectPath.empty())
+        if (!b || b->effectPath.empty())
             continue;
+        // Failed loads retain their assigned path. Leave the whole frame to
+        // DX9, including when another material on the object is portable.
+        if (!b->effect) {
+            reason = "MME_assigned_effect_unavailable";
+            return false;
+        }
         MmePortableEffect value;
         if (!Describe(entry.first, *entry.second, value, reason))
             return false;
@@ -886,9 +892,12 @@ int MmePortableDraw(unsigned long long id, int subset, int mode, unsigned flags,
         auto found = manager.bindings.find({turn, object, subset});
         if (found == manager.bindings.end())
             found = manager.bindings.find({turn, object, -1});
-        if (found == manager.bindings.end() || !found->second || !found->second->effect ||
-            found->second->effectPath.empty())
+        if (found == manager.bindings.end() || !found->second || found->second->effectPath.empty())
             return 0;
+        if (!found->second->effect) {
+            reason = "MME_assigned_effect_unavailable";
+            return -1;
+        }
         if (!Describe(found->first, *found->second, out, reason))
             return -1;
         out.turn = turn;

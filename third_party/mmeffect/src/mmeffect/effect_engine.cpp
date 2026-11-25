@@ -301,11 +301,12 @@ unsigned long MmeEngineQueryFileStamp(const std::string& pathAnsi)
 }
 
 static std::shared_ptr<LoadedEffect> LoadCachedEffectFile(IDirect3DDevice9* device,
-                                                      const std::string& pathAnsi)
+                                                      const std::string& pathAnsi, bool refreshAssignment)
 {
     EffectCache& cache = EffectCacheRef();
     EffectCache::iterator existing = cache.find(pathAnsi);
-    if (existing != cache.end()) {
+    if (existing != cache.end() && (!refreshAssignment ||
+            existing->second->fileStamp == MmeEngineQueryFileStamp(pathAnsi))) {
         return existing->second;
     }
 
@@ -513,9 +514,9 @@ static std::shared_ptr<LoadedEffect> LoadCachedEffectFile(IDirect3DDevice9* devi
 
 std::shared_ptr<LoadedEffect> MmeEngineLoadEffectFile(IDirect3DDevice9* device,
                                                      const std::string& pathAnsi,
-                                                     int materialCount)
+                                                     int materialCount, bool refreshAssignment)
 {
-    auto loaded = LoadCachedEffectFile(device, pathAnsi);
+    auto loaded = LoadCachedEffectFile(device, pathAnsi, refreshAssignment);
     if (!loaded || !loaded->effect) {
         return loaded;
     }

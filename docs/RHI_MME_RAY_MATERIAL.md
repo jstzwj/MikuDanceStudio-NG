@@ -412,4 +412,88 @@ The production Metal path selects the native attachment-only
 depth/stencil format for these FX depth surfaces. Metal execution still
 requires a macOS device. The isolated DX9 HAL still reports
 `0x8876086C`, so the DX9 frame oracle and native same-frame fallback
-remain unverified in this run.
+remained unverified in that run. The same-scene hardware results follow below.
+
+## Same-scene DX9 reference, Metal status and frame recovery
+
+The hidden native harness loads the x64 MikuMikuDance 9.32 executable and its
+original MMHack and MMEffect DLLs. The reference used the D3D9Ex HAL on an
+NVIDIA TITAN Xp with the test fixture's managed-allocation adapter. The
+ordinary D3D9 HAL returned `D3DERR_NOTAVAILABLE` during setup. This run
+covers draws and readbacks on Ex. Managed-pool eviction and reset have
+separate coverage.
+
+Both paths load Sour Miku, the Ray accessory, the hemisphere sky and one
+point light. They assign `Main/main.fx`, `ray.fx` and `Sky with box.fx` to
+the same objects. They use a 320 × 240 frame, a 128 × 128 shadow map and the
+same camera, light bone and red morph. The lamp is off, on, then off again on
+one device. Original MMD executes ten rendering turns with 31 fullscreen
+draws per frame. DX11, DX12 and Vulkan submit 270 passes per frame, including
+the 31 root passes. Each of the four paths restores both its final RGBA
+image and raw half-float specular attachment byte for byte when the lamp
+is turned off again.
+
+| Reference / candidate | Unlit RGB channels over 2/255 (maximum) | Lit RGB channels over 2/255 (maximum) | Specular NaN components, reference / candidate |
+| --- | ---: | ---: | ---: |
+| Original DX9 / DX11 | 3,819 (217) | 3,669 (208) | 0 / 48 |
+| Original DX9 / DX12 | 3,819 (217) | 3,669 (208) | 0 / 48 |
+| Original DX9 / Vulkan | 3,841 (217) | 3,675 (208) | 0 / 48 |
+| DX11 / DX12 | 0 (0) | 0 (0) | 48 / 48, identical locations |
+| DX11 / Vulkan | 228 (46) | 145 (38) | 48 / 48, identical locations |
+| Original DX9 / Metal | Pending native Metal hardware run with these assets | Pending | Pending |
+
+Omitting the sky material previously put 225,495 unlit DX11 channel values
+outside tolerance against the original. The first different background sample
+appeared in root pass 13, `ShadingTransparent`. The same sky effect now
+compiles its static `float3x3` rotation in shader code. The top-left RGB
+components of that pass read back as FP16 `0x3bfd` on both DX9 and DX11,
+and the final top-left RGBA is (243, 244, 243, 255) on all four paths.
+
+The side-by-side frames show matching background, model placement and red
+light response. Local differences remain on the model. The original has
+finite values throughout the specular light MRT. The three newer backends
+agree on 16 pixels with NaNs in all three color channels. With the lamp on,
+the finite RGB peak is 0.396484375 on the original and 0.372802734375 on
+the newer backends. Alpha matches across the final frames. The automated
+visual and specular checks against the original remain open.
+All 16 exceptional pixels also differ in the final image. The unlit DX9/DX11
+comparison has 1,468 differing pixels over 2/255, and the lit comparison
+has 1,561. Further material and coverage differences extend beyond the NaN mask.
+
+The hidden Win32 editor test removes a live material file during PMX
+playback. It exercises both whole-model and subset assignments through the
+normal file watcher, including its grace poll. The fallback frame advances
+the cursor from 0.40 s to 0.45 s, performs one DX9 scene draw, submits zero
+RHI frames and uploads the current CPU geometry. Restoring the file at the
+same path returns presentation to the selected backend. The portable Ray
+test separately fails an assigned Ray source, restores it on the same device
+and compares the recovered image, scene time and model publication.
+These exercise two host entry points. The Qt Ray scene has no native DX9
+presentation fallback on macOS or in this portable harness.
+
+### Reproduce offscreen
+
+Use the same Ray distribution and PMX on each machine. The SHA-256 of
+`ray.fx` is `602f106f1a30cc3c77f27d27ffadd9a108228fc70a9a105c638f2176071408b4`.
+The PMX SHA-256 is `4542728612d1055186dc500bfc897cf458ce5530a87bb2c84de1dfeffeb6e5fa`.
+The fixtures reference local copies of the original binaries and models.
+
+```text
+native_scene_render_test --original <mmd.exe> --mmhack <MMHack.dll> --mme <MMEffect.dll> --output <dx9-dir> --model <model.pmx> --ray-dir <ray-dir> --hardware-vp 1
+mme_ray_scene_test <dx11|dx12|vulkan|metal> <dxc> <res/assets> <ray-dir> <model.pmx> <candidate-dir> toggle
+python tools/compare_ray_frames.py <dx9-dir> <candidate-dir> <comparison-dir> --require-parity
+```
+
+Build `native_scene_render_test` and `editor_frame_test` in the Windows legacy
+configuration. Set `MDS_TEST_DX9EX=1` to reproduce the tested Ex profile.
+Set `MDS_SELF_SHADOW_PMX` to the model and run CTest with
+`-R ^editor_missing_effect_` for the three playback recovery cases.
+Build `mme_ray_scene_test` explicitly in the portable Qt build. On macOS,
+use the Metal-enabled build and a native DXC. Record the adapter printed
+by the executable. An earlier Metal run on generated assets does not cover
+this scene.
+
+Set `MDS_RAY_TRACE=1` to save the first texel after each unlit root pass.
+The comparison tool writes labeled PNGs and `comparison.json` before it
+returns a parity failure. Local evidence for this run is under
+`out/evidence/c3-sky-*` and `out/evidence/c3-parity-*`.
