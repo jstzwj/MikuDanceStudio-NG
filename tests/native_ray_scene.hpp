@@ -1,0 +1,272 @@
+#pragma once
+#include "ray_scene_inputs.hpp"
+
+namespace {
+struct RayDialogGuard {
+    static inline unsigned blocked = 0;
+    HHOOK hook;
+    static LRESULT CALLBACK BeforeWindow(int code, WPARAM window, LPARAM data) {
+        wchar_t name[32]{};
+        if (code == HCBT_CREATEWND && GetClassNameW(reinterpret_cast<HWND>(window), name, 32) &&
+            !std::wcscmp(name, L"#32770")) {
+            ++blocked;
+            std::fputs("Native Ray dialog blocked before display\n", stderr);
+            return 1;
+        }
+        return CallNextHookEx(nullptr, code, window, data);
+    }
+    RayDialogGuard()
+        : hook(SetWindowsHookExW(WH_CBT, BeforeWindow, nullptr, GetCurrentThreadId())) {
+        Check(hook != nullptr, "native Ray dialog guard");
+    }
+    ~RayDialogGuard() { UnhookWindowsHookEx(hook); }
+};
+
+// Keep the light MRT alive through the root's fullscreen passes. Identify the
+// point-light draw by the complete three-target HDR/additive contract.
+struct RayLightObserver : SnapshotDeviceFixture {
+    using SnapshotDeviceFixture::SnapshotDeviceFixture;
+    Com<IDirect3DSurface9> specular;
+    std::function<bool()> drawingLamp;
+    std::ofstream samples;
+    unsigned fullscreen = 0;
+    HRESULT STDMETHODCALLTYPE DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base, UINT first,
+                                                   UINT vertices, UINT start, UINT count) override {
+        const auto result = real->DrawIndexedPrimitive(type, base, first, vertices, start, count);
+        if (FAILED(result) || !drawingLamp || !drawingLamp())
+            return result;
+        DWORD blend = 0, src = 0, dst = 0;
+        real->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
+        real->GetRenderState(D3DRS_SRCBLEND, &src);
+        real->GetRenderState(D3DRS_DESTBLEND, &dst);
+        if (!blend || src != D3DBLEND_ONE || dst != D3DBLEND_ONE)
+            return result;
+        Com<IDirect3DSurface9> colors[4];
+        if (real->GetRenderTarget(3, colors[3].Out()) != D3DERR_NOTFOUND)
+            return result;
+        for (unsigned n = 0; n < 3; ++n) {
+            D3DSURFACE_DESC desc{};
+            if (FAILED(real->GetRenderTarget(n, colors[n].Out())) ||
+                FAILED(colors[n]->GetDesc(&desc)) || desc.Format != D3DFMT_A16B16G16R16F ||
+                desc.Width != ray_scene::width || desc.Height != ray_scene::height)
+                return result;
+        }
+        Check(!specular.p || specular.p == colors[1].p, "ambiguous DX9 point light target");
+        if (!specular.p)
+            std::swap(specular.p, colors[1].p);
+        return result;
+    }
+    HRESULT STDMETHODCALLTYPE DrawPrimitiveUP(D3DPRIMITIVETYPE type, UINT count, const void* data,
+                                              UINT stride) override {
+        const auto result = real->DrawPrimitiveUP(type, count, data, stride);
+        if (SUCCEEDED(result)) {
+            ++fullscreen;
+            if (samples.is_open()) {
+                Com<IDirect3DSurface9> surface, staging;
+                D3DSURFACE_DESC desc{};
+                Hr(real->GetRenderTarget(0, surface.Out()), "root trace color");
+                Hr(surface->GetDesc(&desc), "root trace description");
+                Com<IDirect3DTexture9> texture;
+                Hr(real->CreateTexture(desc.Width, desc.Height, 1, 0, desc.Format,
+                                       D3DPOOL_SYSTEMMEM, texture.Out(), nullptr),
+                   "root trace staging");
+                Hr(texture->GetSurfaceLevel(0, staging.Out()), "root trace staging surface");
+                Hr(real->GetRenderTargetData(surface.p, staging.p), "root trace readback");
+                D3DLOCKED_RECT lock{};
+                Hr(staging->LockRect(&lock, nullptr, D3DLOCK_READONLY), "root trace pixels");
+                samples << fullscreen << ' ' << desc.Width << 'x' << desc.Height
+                        << " format=" << unsigned(desc.Format) << " first=";
+                for (unsigned i = 0; i < MmeRecordingDevice::PixelBytes(desc.Format); ++i)
+                    samples << unsigned(static_cast<unsigned char*>(lock.pBits)[i]) << ' ';
+                samples << '\n';
+                Hr(staging->UnlockRect(), "unlock root trace");
+                Check(bool(samples), "write root trace");
+            }
+        }
+        return result;
+    }
+    void SaveSpecular(const std::filesystem::path& output) {
+        Check(specular.p != nullptr, "native Ray point light MRT was not drawn");
+        Com<IDirect3DSurface9> staging;
+        Hr(real->CreateOffscreenPlainSurface(ray_scene::width, ray_scene::height,
+                                             D3DFMT_A16B16G16R16F, D3DPOOL_SYSTEMMEM, staging.Out(),
+                                             nullptr),
+           "specular staging");
+        Hr(real->GetRenderTargetData(specular.p, staging.p), "specular readback");
+        D3DLOCKED_RECT lock{};
+        Hr(staging->LockRect(&lock, nullptr, D3DLOCK_READONLY), "lock specular");
+        std::ofstream file(output / "light-specular.rgba16f", std::ios::binary);
+        for (unsigned y = 0; y < ray_scene::height; ++y)
+            file.write(static_cast<const char*>(lock.pBits) + y * lock.Pitch, ray_scene::width * 8);
+        Hr(staging->UnlockRect(), "unlock specular");
+        file.close();
+        Check(bool(file), "write specular");
+        specular.p->Release();
+        specular.p = nullptr;
+    }
+};
+
+void NativeRayScene(Fixture& f, OriginalModel& model, NativeAccessories& accessories,
+                    NativeMmdQueries& queries, NativeMmeOracle& engine, NativeMmhOracle& mmh,
+                    NativeHostDevice& device, RayLightObserver& observer,
+                    const std::filesystem::path& ray, const std::filesystem::path& output) {
+    auto& app = *f.app;
+    auto& r = *model.renderer;
+    r.renderTargetWidth = r.renderTargetHeight = ray_scene::shadowSize;
+    r.screenWidth = app.RenderWidth() = ray_scene::width;
+    r.screenHeight = app.RenderHeight() = ray_scene::height;
+    r.aspectRatio = float(ray_scene::width) / ray_scene::height;
+    app.ViewportRect() = {0, 0, ray_scene::width, ray_scene::height};
+    app.ShadowMode() = app.SelfShadowMode() = 1;
+    app.GroundGridEnabled() = app.GroundShadowEnabled() = 0;
+    app.CameraFov() = 45;
+    app.AccessoryRenderSplitOrder() = 0;
+    D3DXMATRIX world, view, projection;
+    D3DXMatrixIdentity(&world);
+    const D3DXVECTOR3 eye(0, 10, -45), center(0, 10, 0), up(0, 1, 0);
+    D3DXMatrixLookAtLH(&view, &eye, &center, &up);
+    D3DXMatrixPerspectiveFovLH(&projection, 3.14159265358979323846f / 4, r.aspectRatio, 1, 100000);
+    struct Slots {
+        MMDApp& app;
+        mdl::ModelRecord* saved;
+        ~Slots() {
+            app.ModelSlot(0) = saved;
+            app.ModelSlot(1) = app.ModelSlot(2) = nullptr;
+            app.AccessorySlot(0) = nullptr;
+        }
+    } slots{app, app.ModelSlot(0)};
+    device.enabled = true;
+    device.synchronizeQueries = false;
+    RenderTarget target(&device, ray_scene::width, ray_scene::height);
+    r.backbufferSurface = target.color.p;
+    r.depthStencilSurface = target.depth.p;
+    InitRenderStates(&app);
+    const auto draw = [&]() {
+        app.state.renderPassCount = 1;
+        OriginalRenderApp frame(app, model);
+        frame.State()->modelSlots[1] = app.ModelSlot(1);
+        frame.State()->modelSlots[2] = app.ModelSlot(2);
+        queries.Bind(frame.State());
+        struct Unbind {
+            NativeMmdQueries& q;
+            ~Unbind() { q.Bind(nullptr); }
+        } unbind{queries};
+        InitRenderStates(&app);
+        Hr(device.SetTransform(D3DTS_WORLD, &world), "Ray world");
+        Hr(device.SetTransform(D3DTS_VIEW, &view), "Ray view");
+        Hr(device.SetTransform(D3DTS_PROJECTION, &projection), "Ray projection");
+        Hr(device.SetLight(0, &app.SceneLight()), "Ray light");
+        observer.fullscreen = 0;
+        Hr(device.BeginScene(), "begin native Ray frame");
+        Hr(device.Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL,
+                        0x00ffffff, 1, 0),
+           "clear native Ray frame");
+        frame.Shadow(model, view, world);
+        unsigned turns = 0;
+        auto& repeats = frame.RemainingTurns();
+        while (repeats > 0) {
+            Check(++turns <= 32, "native Ray turn convergence");
+            --repeats;
+            frame.Frame(model, world);
+        }
+        Hr(device.EndScene(), "finish native Ray frame");
+        return turns;
+    };
+    // MMD has already drawn an ordinary frame before a user can assign ray.fx.
+    // Its last draw boundary initializes MME's persistent color/depth set.
+    app.ModelSlot(0) = model.model.get();
+    draw();
+    OriginalModel sky(model.module, f, ray / ray_scene::sky);
+    OriginalModel lamp(model.module, f, ray / ray_scene::lamp);
+    const auto position =
+        std::find_if(lamp.model->boneTable, lamp.model->boneTable + lamp.model->boneCount,
+                     [](const auto& b) { return std::strcmp(b.name, "Position") == 0; });
+    const auto red = std::find_if(lamp.model->morphs, lamp.model->morphs + lamp.model->morphCount,
+                                  [](const auto& m) { return std::strcmp(m.name, "R+") == 0; });
+    Check(position != lamp.model->boneTable + lamp.model->boneCount &&
+              red != lamp.model->morphs + lamp.model->morphCount,
+          "native point light controls");
+    std::copy_n(ray_scene::lightPosition, 3,
+                lamp.model->boneKeys[position - lamp.model->boneTable].position);
+    accessories.Load(f, 0, ray / ray_scene::carrier);
+    auto& carrier = *accessories.objects[0];
+    carrier.parentModel = -1;
+    carrier.order = 0;
+    carrier.scale = carrier.opacity = 1;
+    carrier.visible = 1;
+    mmh.RegisterObject(&carrier.mesh, carrier.sourcePath);
+    mmh.RegisterModel(*sky.model);
+    mmh.RegisterModel(*lamp.model);
+    // Remove borrowed native records before the fixture disposes its owned models.
+    OriginalModel* models[]{&model, &sky, &lamp};
+    for (unsigned i = 0; i < 3; ++i) {
+        auto& m = *models[i];
+        m.model->comboSelIndex = i + 1;
+        m.model->comboSelIndex2 = i;
+        m.model->toonFlag = 1;
+        m.Pose();
+        m.Skin(app, world);
+        app.ModelSlot(i) = m.model.get();
+    }
+    app.AccessorySlot(0) = &carrier;
+    draw();
+    queries.Sync(app);
+    const auto mapping = output / "ray.emm";
+    std::ofstream file(mapping);
+    file << "[Info]\nVersion=3\n[Object]\nPmd0=" << ExpGetPmdFilename(0)
+         << "\nPmd1=" << ExpGetPmdFilename(1) << "\nPmd2=" << ExpGetPmdFilename(2)
+         << "\nAcs0=" << ExpGetAcsFilename(0)
+         << "\n[Effect]\nDefault=none\nPmd0=" << (ray / "Main" / "main.fx").string()
+         << "\nPmd1=" << (ray / ray_scene::sky).replace_extension(".fx").string()
+         << "\nAcs0=" << (ray / "ray.fx").string() << '\n';
+    file.close();
+    Check(bool(file), "write native Ray EMM");
+    engine.LoadMapping(mapping, f.window);
+    const auto currentObject = mmh.Export<unsigned long long(__cdecl*)()>("GetCurrentModelID");
+    observer.drawingLamp = [&] {
+        return static_cast<DWORD>(currentObject()) ==
+               static_cast<DWORD>(reinterpret_cast<std::uintptr_t>(lamp.model.get()));
+    };
+    struct StopObservation {
+        RayLightObserver& observer;
+        ~StopObservation() { observer.drawingLamp = {}; }
+    } stop{observer};
+    std::vector<DWORD> unlit;
+    for (const std::string stage : {"off", "on", "off-again"}) {
+        const auto dir = output / stage;
+        std::filesystem::create_directories(dir);
+        lamp.model->morphKeys[red - lamp.model->morphs].value = stage == "on" ? 1.f : 0.f;
+        lamp.Pose();
+        lamp.Skin(app, world);
+        r.backbufferSurface = target.color.p;
+        r.depthStencilSurface = target.depth.p;
+        if (stage == "off" && std::getenv("MDS_RAY_TRACE"))
+            observer.samples.open(dir / "root-samples.txt");
+        const unsigned turns = draw();
+        if (observer.samples.is_open())
+            observer.samples.close();
+        auto pixels = target.Pixels(dir / "final.png");
+        std::vector<unsigned char> rgba;
+        rgba.reserve(4 * pixels.size());
+        for (auto p : pixels)
+            for (int shift : {16, 8, 0, 24})
+                rgba.push_back(static_cast<unsigned char>(p >> shift));
+        SaveRenderBytes(dir, "final.rgba", rgba.data(), rgba.size());
+        std::printf("native Ray %s: %u turns, %u screen draws\n", stage.c_str(), turns,
+                    observer.fullscreen);
+        Check(turns > 1 && observer.fullscreen == 31, "unexpected native Ray root pass count");
+        observer.SaveSpecular(dir);
+        if (stage == "off")
+            unlit = std::move(pixels);
+        else
+            Check((stage == "on") == (unlit != pixels), "native Ray light toggle response");
+    }
+    app.ModelSlot(0) = app.ModelSlot(1) = app.ModelSlot(2) = nullptr;
+    app.AccessorySlot(0) = nullptr;
+    queries.Sync(app);
+    Hr(device.BeginScene(), "retire native Ray objects");
+    Hr(device.EndScene(), "finish native Ray retirement");
+    device.enabled = false;
+    r.backbufferSurface = r.depthStencilSurface = nullptr;
+}
+}

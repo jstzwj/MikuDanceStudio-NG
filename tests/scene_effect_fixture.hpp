@@ -104,6 +104,10 @@ public:
 #endif
     }
     MMDAppState* State() { return state.get(); }
+    int& RemainingTurns() {
+        return *reinterpret_cast<int*>(reinterpret_cast<unsigned char*>(state.get()) +
+                                       (sizeof(void*) == 8 ? 0xA11E0 : 0xA0270));
+    }
     void Shadow(OriginalModel& model, const D3DXMATRIX& view, const D3DXMATRIX& world) {
 #if defined(_M_X64)
         using Call = void (*)(MMDAppState*, const D3DXMATRIX*, const D3DXMATRIX*);
@@ -230,13 +234,11 @@ Image Draw(Fixture& f, StandardEffect& effect, const D3DXMATRIX& camera,
         image.light = originalState->LightMatrix();
         // The native entry draws one turn; the original frame driver owns
         // the repeat loop and decrements the host counter before each call.
-        auto* repeat =
-            reinterpret_cast<int*>(reinterpret_cast<unsigned char*>(originalState->State()) +
-                                   (sizeof(void*) == 8 ? 0xA11E0 : 0xA0270));
+        auto& repeat = originalState->RemainingTurns();
         unsigned turns = 0;
-        while (*repeat > 0) {
+        while (repeat > 0) {
             Check(++turns < 32, "native MME render pass convergence");
-            --*repeat;
+            --repeat;
             originalState->Frame(*original, world);
         }
         Check(turns > 0, "native frame driver must execute at least one turn");

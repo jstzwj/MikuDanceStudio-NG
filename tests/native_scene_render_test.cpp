@@ -1,6 +1,8 @@
 #include <omp.h>
 #include "native_host_fixture.hpp"
 #include "original_accessory_fixture.hpp"
+#include "native_ray_scene.hpp"
+#include "native_dx9ex_fixture.hpp"
 
 namespace {
 // Restrict the original hook installation to this mapped test image's IAT.
@@ -201,13 +203,22 @@ int RunScene(const std::filesystem::path& executable, const std::filesystem::pat
              const std::filesystem::path& enginePath, const std::filesystem::path& output,
              const std::filesystem::path& modelPath, const std::filesystem::path& modelEffect,
              const std::filesystem::path& sceneEffect, const std::filesystem::path& crossMapping,
-             bool renderFeatures, bool hardwareVp) {
+             bool renderFeatures, bool hardwareVp, const std::filesystem::path& ray) {
     omp_set_dynamic(0);
     omp_set_num_threads(4);
     // Keep fixture assets so saved mappings remain loadable by the next run.
     referenceDirectory = output;
-    Fixture f(false, hardwareVp ? D3DCREATE_HARDWARE_VERTEXPROCESSING
-                                : D3DCREATE_SOFTWARE_VERTEXPROCESSING);
+    NativeApi nativeApi;
+    std::unique_ptr<ExPoolDevice> allocation;
+    Fixture f(false,
+              hardwareVp ? D3DCREATE_HARDWARE_VERTEXPROCESSING
+                         : D3DCREATE_SOFTWARE_VERTEXPROCESSING,
+              nativeApi.api.Get(), [&](auto* raw) -> IDirect3DDevice9* {
+                  if (!nativeApi.api)
+                      return raw;
+                  allocation = std::make_unique<ExPoolDevice>(raw);
+                  return allocation.get();
+              });
     if (!f.ready)
         return 77;
     D3DCAPS9 caps{};
@@ -220,6 +231,9 @@ int RunScene(const std::filesystem::path& executable, const std::filesystem::pat
           "requested hardware vertex processing");
     const auto rawDevice = f.device;
     RenderNumericTrace trace(rawDevice);
+    RayLightObserver lightObserver(rawDevice);
+    auto* observed = ray.empty() ? static_cast<IDirect3DDevice9*>(&trace)
+                                 : static_cast<IDirect3DDevice9*>(&lightObserver);
     trace.capturePasses = !modelEffect.empty() || !sceneEffect.empty();
     std::filesystem::create_directories(output);
     trace.shaderDirectory = output / "shaders";
@@ -232,9 +246,9 @@ int RunScene(const std::filesystem::path& executable, const std::filesystem::pat
                                                     : queries.Export(symbol);
     });
     BindEngine(*mmh, static_cast<HMODULE>(engine.Module()), f.window);
-    auto* wrapped = mmh->Device(&trace);
+    auto* wrapped = mmh->Device(observed);
     NativeHostDevice device(f, queries, wrapped);
-    device.real = &trace;
+    device.real = observed;
     f.device = f.renderer->device = &device;
     struct Restore {
         Fixture& f;
@@ -309,8 +323,10 @@ int RunScene(const std::filesystem::path& executable, const std::filesystem::pat
     D3DXMatrixLookAtLH(&view, &eye, &center, &up);
     D3DXMatrixPerspectiveFovLH(&projection, 3.14159265358979323846f / 6, 1, .1f, 1000);
     OriginalModel original(image, f, model.path);
-    SeedRenderMorphs(model);
-    SeedRenderMorphs(*original.model);
+    if (ray.empty()) {
+        SeedRenderMorphs(model);
+        SeedRenderMorphs(*original.model);
+    }
     SeekModelFrame(model, 0, 0);
     ModelApplyMorphs(&model);
     SetPhysicsMode(&model, 0, app.ModelSlots(), 0);
@@ -321,7 +337,8 @@ int RunScene(const std::filesystem::path& executable, const std::filesystem::pat
     original.model->comboSelIndex = original.model->comboSelIndex2 = 1;
     original.model->toonFlag = 1;
     original.Skin(app, world);
-    SameRenderModel(model, *original.model);
+    if (ray.empty())
+        SameRenderModel(model, *original.model);
     if (pmx) {
         std::array<unsigned, 5> weights{};
         for (unsigned i = 0; i < model.vertexCount; ++i)
@@ -330,14 +347,15 @@ int RunScene(const std::filesystem::path& executable, const std::filesystem::pat
                     model.vertexCount, model.materialCount, model.morphCount,
                     model.pmxAdditionalUvCount, weights[3]);
     }
-    for (auto member : {&mdl::ModelRecord::vertexBuffer, &mdl::ModelRecord::vertexBuffer2}) {
-        const auto port = Buffer(model.*member);
-        const auto reference = Buffer(original.model.get()->*member);
-        const std::string kind = member == &mdl::ModelRecord::vertexBuffer ? ".main" : ".edge";
-        SaveRenderBytes(output, "port" + kind, port.data(), port.size());
-        SaveRenderBytes(output, "native" + kind, reference.data(), reference.size());
-        Check(port == reference, "original skinned vertex buffer");
-    }
+    if (ray.empty())
+        for (auto member : {&mdl::ModelRecord::vertexBuffer, &mdl::ModelRecord::vertexBuffer2}) {
+            const auto port = Buffer(model.*member);
+            const auto reference = Buffer(original.model.get()->*member);
+            const std::string kind = member == &mdl::ModelRecord::vertexBuffer ? ".main" : ".edge";
+            SaveRenderBytes(output, "port" + kind, port.data(), port.size());
+            SaveRenderBytes(output, "native" + kind, reference.data(), reference.size());
+            Check(port == reference, "original skinned vertex buffer");
+        }
     mmh->RegisterModel(*original.model);
     StandardEffect portEffect(*f.renderer, &device, 3);
     StandardEffect nativeEffect(*original.renderer, &device, 3);
@@ -361,6 +379,12 @@ int RunScene(const std::filesystem::path& executable, const std::filesystem::pat
                              mmh->At<FARPROC>(sizeof(void*) == 8 ? 0x43B0 : 0x4050));
     ReferenceImport textureHook(image, "D3DXCreateTextureFromFileExW",
                                 mmh->At<FARPROC>(sizeof(void*) == 8 ? 0x4670 : 0x4240));
+    if (!ray.empty()) {
+        Check(caps.DeviceType == D3DDEVTYPE_HAL, "native Ray requires the DX9 HAL");
+        NativeRayScene(f, original, accessories, queries, engine, *mmh, device, lightObserver, ray,
+                       output);
+        return 0;
+    }
     const auto meshPath = f.directory / "multi.x";
     WriteSceneMesh(f, meshPath);
     for (int i = 0; i < 2; ++i) {
@@ -705,13 +729,15 @@ int wmain(int argc, wchar_t** argv) {
                   std::wstring(argv[3]) == L"--mmhack" && std::wstring(argv[5]) == L"--mme" &&
                   std::wstring(argv[7]) == L"--output",
               "expected native scene arguments");
-        std::filesystem::path model, modelEffect, sceneEffect, crossMapping;
+        std::filesystem::path model, modelEffect, sceneEffect, crossMapping, ray;
         bool renderFeatures = false, hardwareVp = false;
         for (int i = 9; i < argc; i += 2) {
             const std::wstring option(argv[i]);
             auto path = std::filesystem::absolute(argv[i + 1]);
             if (option == L"--model")
                 model = path;
+            else if (option == L"--ray-dir")
+                ray = path;
             else if (option == L"--model-effect")
                 modelEffect = path;
             else if (option == L"--scene-effect")
@@ -727,9 +753,20 @@ int wmain(int argc, wchar_t** argv) {
             } else
                 Check(false, "unknown native scene option");
         }
-        return RunScene(std::filesystem::absolute(argv[2]), std::filesystem::absolute(argv[4]),
-                        std::filesystem::absolute(argv[6]), std::filesystem::absolute(argv[8]),
-                        model, modelEffect, sceneEffect, crossMapping, renderFeatures, hardwareVp);
+        std::unique_ptr<RayDialogGuard> guard;
+        if (!ray.empty()) {
+            Check(!model.empty() && !renderFeatures && modelEffect.empty() && sceneEffect.empty() &&
+                      crossMapping.empty(),
+                  "Ray capture requires --model and --ray-dir");
+            SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+            guard = std::make_unique<RayDialogGuard>();
+        }
+        const int result =
+            RunScene(std::filesystem::absolute(argv[2]), std::filesystem::absolute(argv[4]),
+                     std::filesystem::absolute(argv[6]), std::filesystem::absolute(argv[8]), model,
+                     modelEffect, sceneEffect, crossMapping, renderFeatures, hardwareVp, ray);
+        Check(!guard || !guard->blocked, "native Ray emitted error dialogs");
+        return result;
     } catch (const std::exception& e) {
         std::fprintf(stderr, "FAIL: %s\n", e.what());
         return 1;

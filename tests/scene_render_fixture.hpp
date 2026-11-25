@@ -57,24 +57,26 @@ struct SharedToons {
 };
 struct RenderTarget {
     IDirect3DDevice9* device;
-    UINT size;
+    UINT width, height;
     Com<IDirect3DSurface9> previous, previousDepth, color, depth, readback;
     explicit RenderTarget(IDirect3DDevice9* value, UINT dimension = kSize)
-        : device(value), size(dimension) {
+        : RenderTarget(value, dimension, dimension) {}
+    RenderTarget(IDirect3DDevice9* value, UINT width, UINT height)
+        : device(value), width(width), height(height) {
         Hr(device->GetRenderTarget(0, previous.Out()), "previous target");
         device->GetDepthStencilSurface(previousDepth.Out());
-        Hr(device->CreateRenderTarget(size, size, D3DFMT_A8R8G8B8, D3DMULTISAMPLE_NONE, 0, FALSE,
+        Hr(device->CreateRenderTarget(width, height, D3DFMT_A8R8G8B8, D3DMULTISAMPLE_NONE, 0, FALSE,
                                       color.Out(), nullptr),
            "image target");
-        Hr(device->CreateDepthStencilSurface(size, size, D3DFMT_D24S8, D3DMULTISAMPLE_NONE, 0, TRUE,
-                                             depth.Out(), nullptr),
+        Hr(device->CreateDepthStencilSurface(width, height, D3DFMT_D24S8, D3DMULTISAMPLE_NONE, 0,
+                                             TRUE, depth.Out(), nullptr),
            "image depth");
-        Hr(device->CreateOffscreenPlainSurface(size, size, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM,
+        Hr(device->CreateOffscreenPlainSurface(width, height, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM,
                                                readback.Out(), nullptr),
            "image readback");
         Hr(device->SetRenderTarget(0, color.p), "bind image target");
         Hr(device->SetDepthStencilSurface(depth.p), "bind image depth");
-        const D3DVIEWPORT9 viewport{0, 0, size, size, 0, 1};
+        const D3DVIEWPORT9 viewport{0, 0, width, height, 0, 1};
         Hr(device->SetViewport(&viewport), "image viewport");
     }
     ~RenderTarget() {
@@ -88,10 +90,10 @@ struct RenderTarget {
                "save GPU image");
         D3DLOCKED_RECT lock{};
         Hr(readback->LockRect(&lock, nullptr, D3DLOCK_READONLY), "lock pixels");
-        std::vector<DWORD> result(size * size);
-        for (UINT y = 0; y < size; ++y)
-            std::memcpy(result.data() + y * size,
-                        static_cast<const char*>(lock.pBits) + y * lock.Pitch, size * 4);
+        std::vector<DWORD> result(std::size_t(width) * height);
+        for (UINT y = 0; y < height; ++y)
+            std::memcpy(result.data() + y * width,
+                        static_cast<const char*>(lock.pBits) + y * lock.Pitch, width * 4);
         Hr(readback->UnlockRect(), "unlock pixels");
         return result;
     }

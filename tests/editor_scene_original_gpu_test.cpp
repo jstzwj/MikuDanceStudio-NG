@@ -8,93 +8,10 @@
 #include "d3d9_device_fixture.hpp"
 #include "original_accessory_fixture.hpp"
 #include "../src/render/background_quad.hpp"
+#include "native_dx9ex_fixture.hpp"
 #include <functional>
 
 namespace {
-// Explicit test profile only: the ordinary D3D9 path remains the default.
-// The original code still evaluates and draws independently. Only resource
-// allocation is adapted for Ex; managed-pool eviction/reset is not qualified.
-struct NativeApi {
-    HMODULE module = nullptr;
-    Com<IDirect3D9> api;
-    NativeApi() {
-        char profile[8]{};
-        const auto size = GetEnvironmentVariableA("MDS_TEST_DX9EX", profile, sizeof profile);
-        if (!size)
-            return;
-        Check(size < sizeof profile && !std::strcmp(profile, "1"), "MDS_TEST_DX9EX must be 1");
-        module = LoadLibraryExW(L"d3d9.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-        Check(module != nullptr, "system D3D9 runtime");
-        using Create = HRESULT(WINAPI*)(UINT, IDirect3D9Ex**);
-        const auto create = reinterpret_cast<Create>(GetProcAddress(module, "Direct3DCreate9Ex"));
-        Check(create != nullptr, "Direct3DCreate9Ex entry point");
-        IDirect3D9Ex* created = nullptr;
-        Hr(create(D3D_SDK_VERSION, &created), "D3D9Ex API");
-        api.p = created;
-        std::puts("Original GPU oracle profile: D3D9Ex HAL (explicit, managed allocation adapter)");
-    }
-    ~NativeApi() {
-        // Keep the DLL resident until all owned API/device interfaces are released.
-        if (api.p) {
-            api.p->Release();
-            api.p = nullptr;
-        }
-        if (module)
-            FreeLibrary(module);
-    }
-};
-struct ExPoolDevice : SnapshotDeviceFixture {
-    using SnapshotDeviceFixture::SnapshotDeviceFixture;
-    std::function<void(D3DPRIMITIVETYPE, UINT)> afterDraw;
-    HRESULT STDMETHODCALLTYPE DrawPrimitive(D3DPRIMITIVETYPE type, UINT first,
-                                            UINT count) override {
-        const auto result = real->DrawPrimitive(type, first, count);
-        if (SUCCEEDED(result) && afterDraw)
-            afterDraw(type, count);
-        return result;
-    }
-    HRESULT STDMETHODCALLTYPE DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base, UINT minimum,
-                                                   UINT vertices, UINT first, UINT count) override {
-        const auto result = real->DrawIndexedPrimitive(type, base, minimum, vertices, first, count);
-        if (SUCCEEDED(result) && afterDraw)
-            afterDraw(type, count);
-        return result;
-    }
-    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** output) override {
-        if (iid == __uuidof(IUnknown) || iid == __uuidof(IDirect3DDevice9)) {
-            *output = this;
-            AddRef();
-            return S_OK;
-        }
-        if (iid == __uuidof(IDirect3DDevice9Ex)) {
-            *output = nullptr;
-            return E_NOINTERFACE;
-        }
-        return real->QueryInterface(iid, output);
-    }
-    HRESULT STDMETHODCALLTYPE CreateTexture(UINT width, UINT height, UINT levels, DWORD usage,
-                                            D3DFORMAT format, D3DPOOL pool,
-                                            IDirect3DTexture9** texture, HANDLE* shared) override {
-        if (pool == D3DPOOL_MANAGED) {
-            pool = D3DPOOL_DEFAULT;
-            usage |= D3DUSAGE_DYNAMIC;
-        }
-        return real->CreateTexture(width, height, levels, usage, format, pool, texture, shared);
-    }
-    HRESULT STDMETHODCALLTYPE CreateVertexBuffer(UINT length, DWORD usage, DWORD fvf, D3DPOOL pool,
-                                                 IDirect3DVertexBuffer9** buffer,
-                                                 HANDLE* shared) override {
-        return real->CreateVertexBuffer(
-            length, usage, fvf, pool == D3DPOOL_MANAGED ? D3DPOOL_DEFAULT : pool, buffer, shared);
-    }
-    HRESULT STDMETHODCALLTYPE CreateIndexBuffer(UINT length, DWORD usage, D3DFORMAT format,
-                                                D3DPOOL pool, IDirect3DIndexBuffer9** buffer,
-                                                HANDLE* shared) override {
-        return real->CreateIndexBuffer(length, usage, format,
-                                       pool == D3DPOOL_MANAGED ? D3DPOOL_DEFAULT : pool, buffer,
-                                       shared);
-    }
-};
 // Common inputs are files and explicit editable scalar values. Each path loads
 // its own mesh/texture and constructs its own draw geometry independently.
 struct OriginalComposite {
@@ -384,8 +301,8 @@ int wmain(int argc, wchar_t** argv) try {
                             (softwareVertices ? D3DCREATE_SOFTWARE_VERTEXPROCESSING
                                               : D3DCREATE_HARDWARE_VERTEXPROCESSING) |
                                 D3DCREATE_FPU_PRESERVE,
-                            nativeApi.api.p, [&](auto* device) -> IDirect3DDevice9* {
-                                if (!nativeApi.api.p)
+                            nativeApi.api.Get(), [&](auto* device) -> IDirect3DDevice9* {
+                                if (!nativeApi.api.Get())
                                     return device;
                                 allocationAdapter = std::make_unique<ExPoolDevice>(device);
                                 return allocationAdapter.get();
@@ -396,7 +313,7 @@ int wmain(int argc, wchar_t** argv) try {
             D3DCAPS9 caps{};
             Hr(fixture.device->GetDeviceCaps(&caps), "native device caps");
             Check(caps.DeviceType != D3DDEVTYPE_NULLREF, "native raster device required");
-            Check(!nativeApi.api.p || caps.DeviceType == D3DDEVTYPE_HAL,
+            Check(!nativeApi.api.Get() || caps.DeviceType == D3DDEVTYPE_HAL,
                   "explicit D3D9Ex profile must not fall back to another driver");
             D3DADAPTER_IDENTIFIER9 adapter{};
             Hr(fixture.d3d->GetAdapterIdentifier(0, 0, &adapter), "native adapter identity");
