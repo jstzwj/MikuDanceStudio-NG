@@ -192,6 +192,40 @@ std::string LowerParameterSines(const MmeLegacyProgram::Function& f, bool builti
     }
     return Join(tokens, 0, tokens.size());
 }
+// A homogeneous point projected by a private float4x4 uses DP4 in SM3.
+// One ULP of reassociation here can rotate the subsequent shadow sample kernel.
+std::string LowerPointProjections(const MmeLegacyProgram::Function& f, const std::string& body,
+                                  const std::set<std::string>& privateMatrices, bool& used) {
+    if (privateMatrices.empty() || body.find("mul") == body.npos)
+        return body;
+    auto matrices = privateMatrices;
+    std::set<std::string> points;
+    for (const auto& field : f.parameters) {
+        matrices.erase(field.name);
+        if (field.type == "float3" && !field.uniform)
+            points.insert(field.name);
+    }
+    if (points.empty() || matrices.empty())
+        return body;
+    auto tokens = Lex(body);
+    bool matched = false;
+    for (std::size_t i = 0; i < tokens.size(); ++i) {
+        // Only trust a global whose prior occurrences were call arguments.
+        // A local declaration (including a comma declarator) can shadow it.
+        if (i == 0 || i + 1 == tokens.size() || tokens[i - 1] != "," || tokens[i + 1] != ")")
+            matrices.erase(tokens[i]);
+        if (i + 10 >= tokens.size() || tokens[i] != "mul" || (i && tokens[i - 1] == ".") ||
+            tokens[i + 1] != "(" || tokens[i + 2] != "float4" || tokens[i + 3] != "(" ||
+            !points.count(tokens[i + 4]) || tokens[i + 5] != "," ||
+            (tokens[i + 6] != "1" && tokens[i + 6] != "1.0" && tokens[i + 6] != "1.0f") ||
+            tokens[i + 7] != ")" || tokens[i + 8] != "," || !matrices.count(tokens[i + 9]) ||
+            tokens[i + 10] != ")")
+            continue;
+        tokens[i] = "mdsLegacyProjectPoint";
+        matched = used = true;
+    }
+    return matched ? Join(tokens, 0, tokens.size()) : body;
+}
 class Parser {
 public:
     const std::string& source;
@@ -828,6 +862,12 @@ public:
         std::string prototypes, definitions;
         bool usesReducedSine = false, usesSineDot = false;
         bool uniformOnly = false, usesUniformBasis = false, usesUniformAxis = false;
+        std::set<std::string> privateMatrices;
+        if (!result.functions.count("mul"))
+            for (const auto& v : result.variables)
+                if (v.immutable && !v.array && v.type == "float4x4")
+                    privateMatrices.insert(v.name);
+        bool usesPointProjection = false;
         while (!pending.empty() || !uniformRoots.empty()) {
             if (pending.empty()) {
                 // All functions callable from either shader entry have been
@@ -852,6 +892,8 @@ public:
                                              !result.functions.count("normalize") &&
                                                  !result.functions.count("cross"),
                                              usesUniformBasis, usesUniformAxis);
+                if (!uniformOnly)
+                    body = LowerPointProjections(f, body, privateMatrices, usesPointProjection);
                 definitions += f.signature + body + "\n";
                 for (const auto& token : Lex(f.prototype + " " + f.body))
                     if (result.functions.count(token))
@@ -957,6 +999,11 @@ public:
         if (!constants.empty())
             result.hlsl += "cbuffer mdsLegacyValues:register(b1){\n" + constants + "};\n";
         result.hlsl += resources;
+        if (usesPointProjection)
+            result.hlsl += "float4 mdsLegacyProjectPoint(float4 v,float4x4 m){"
+                           "precise float4 x=v.x*m[0];precise float4 xy=mad(v.y,m[1],x);"
+                           "precise float4 xyz=mad(v.z,m[2],xy);"
+                           "precise float4 result=mad(v.w,m[3],xyz);return result;}\n";
         if (usesUniformAxis)
             // Evaluate each direction cosine from its share of the squared
             // length. A fused rsqrt followed by multiply can round the long

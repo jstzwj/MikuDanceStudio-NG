@@ -99,6 +99,21 @@ int main() try {
               !strict.samplers[0].linearMin && !strict.samplers[0].linearMag &&
               strict.samplers[0].mipNone,
           "only declarations reachable by a pass occupy bindings");
+    const auto projectsPoint = [&](const std::string& declarations, const std::string& body) {
+        auto source = declarations + "float4 P(float3 p:TEXCOORD0):COLOR {" + body +
+                      "} technique T {pass Draw {PixelShader=compile ps_3_0 P();}}";
+        Check(MmeLegacyDescribe(source, result, reason) && MmeLegacyPack(result, packing, reason) &&
+                  MmeLegacyGeneratePass(result, result.passes[0], packing, strict, live, reason),
+              reason);
+        return strict.hlsl.find("mdsLegacyProjectPoint ( float4 ( p") != strict.hlsl.npos;
+    };
+    const std::string projection = "static float4x4 M=(float4x4)0;";
+    const std::string project = "return mul(float4(p,1),M);";
+    Check(projectsPoint(projection, project), "affine projection of a varying point uses SM3 DP4");
+    Check(!projectsPoint(projection, "return mul(float4(p,0),M);"), "direction uses original mul");
+    Check(!projectsPoint(projection, "float4 M=p.xyzz;" + project), "local shadows global matrix");
+    Check(!projectsPoint(projection + "float4 mul(float4 p,float4x4 m){return p;}", project),
+          "authored mul keeps its overload");
     Check(MmeLegacyDescribe("texture Image; sampler S=sampler_state { Texture=<Image>; "
                             "MinFilter=LINEAR; MagFilter=LINEAR; MipFilter=NONE; "
                             "AddressU=BORDER; AddressV=BORDER; BorderColor=0.0; }; "

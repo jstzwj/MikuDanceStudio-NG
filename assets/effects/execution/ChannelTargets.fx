@@ -18,6 +18,13 @@ float3 ProjectBasis(float3 v, float distance) {
     return float3(mul(-v * distance, basis).x, axis.xy);
 }
 static float3 translated = ProjectBasis(BasisDirection, ViewSize.x+937.25);
+float4 ReceiverColumn = {.89442718029,-.44721359015,0,-4.4721355438};
+static float4x4 ReceiverProjection = {
+    ReceiverColumn.x,0,0,0, ReceiverColumn.y,1,0,0, ReceiverColumn.z,0,1,0, ReceiverColumn.w,0,0,1
+};
+float ProjectPoint(float3 receiver) {
+    return mul(float4(receiver,1),ReceiverProjection).x;
+}
 float4 ClearColor = 0;
 float ClearDepth = 1;
 
@@ -60,6 +67,9 @@ float4 ReadChannels(float2 uv:TEXCOORD0,float4 screen:SV_Position,
     float angle=mad(seed.y,89.637,seed.x*34.483);
     float reduced=mad(frac(mad(angle,.159154937,.5)),6.28318548,-3.14159274);
     valid=valid && (any(screen.xy!=1) || abs(phase-sin(reduced))<.000002);
+    // The SM3 DP4 rounds the projected coordinate before it seeds shadow filtering.
+    float3 receiver=float3(screen.xy*float2(1.2227909564971924,3.362680196762085),44.28125);
+    valid=valid && (any(screen.xy!=1) || ProjectPoint(receiver)==-4.882274627685547);
     // A one-ULP change in the DP3 sum can wrap the fractional shadow seed.
     // DX9 readback gives the same three R8 bytes for fused and split MAD
     // in X,Y,Z order. Accumulating Y first gives 247 instead of 0.
