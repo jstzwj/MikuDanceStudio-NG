@@ -1,6 +1,6 @@
 # Ray material import and ordered material scripts
 
-The [latest same-scene qualification](#two-view-ray-qualification)
+The [latest same-scene qualification](#live-fx9-shadow-matrices)
 records the production DX11, DX12 and Vulkan comparison with the original
 DX9 frame. The sections below follow the implementation in chronological order.
 
@@ -1076,13 +1076,9 @@ the contribution of these uniforms:
 | Also use binary64 cascade crops | 21 | 14 | (96,96,96) |
 
 The last control also restores the native shadow byte 214 at (141,92).
-Vulkan gives the same 21 pixels and peak 14. These measurements apply to
-the fixed-pose control. The next implementation step is to evaluate the
-supported uniform expressions from live FX9 parameters at preshader
-precision, including both matrix composition and cascade cropping. Exercise
-camera and light changes and rerun both poses before enabling the affine
-inverse in production. The final production build was requalified against
-the archived DX9 frames; all 18 comparisons passed.
+Vulkan gives the same 21 pixels and peak 14. These measurements describe
+the fixed-pose experiment. The production implementation and live-motion
+results follow below.
 
 ### Reproducing the tap trace
 
@@ -1115,3 +1111,40 @@ schedule. Repeating this command for another pose uses that pose's schedule.
 ```text
 python tools/probe_ray_shadow_projection.py <ray-dir> <new-control-dir> --mode uniform-control --schedule <capture>/off/schedule.txt
 ```
+
+## Live FX9 shadow matrices
+
+The FX importer recognizes static 4×4 matrices derived from uniform parameters,
+including helper calls, local branches and row-major matrix products. Frame
+assembly evaluates these expressions in binary64 from the draw's parameter
+snapshot, then rounds the resulting matrix components to binary32 in the
+existing effect constant block. Draws with identical input words reuse the
+result within the frame. Unsupported expressions retain their authored HLSL.
+The affine camera inverse follows the D3DX operation order and checks the
+residual before publishing the result.
+
+On 2026-12-02, Sour Miku and the original Ray files passed the 320 × 240
+DX9 comparison on DX11, DX12 and Vulkan on the Windows TITAN Xp. All three
+produced the counts below. The reference ZIP has SHA-256
+`16441f321bd4f7551ed3d689215ae486767568e72477ebf4ba81957e2c3475a2`.
+
+| Camera | Point light | Pixels exceeding 2/255 in any RGB channel | Peak RGB delta (8-bit) |
+| --- | --- | ---: | ---: |
+| Front | Off / off again | 25 | 16 |
+| Front | On | 29 | 15 |
+| Orbit | Off / off again | 20 | 11 |
+| Orbit | On | 21 | 14 |
+
+At (142,93), the lit orbit pixel is RGB (96,96,96) in DX9 and all three
+candidates. All 18 comparisons passed the existing visual criterion, with
+matching alpha and finite specular readbacks. The largest remaining lit
+orbit difference is at (187,85).
+
+`qualify_ray_scene.py run` also runs a motion sequence on one device.
+The fixture moves the camera, changes only the sun direction, then changes
+only the field of view. It checks the actual receiver matrices bound to
+ShadowMapGen and reads finalColor after every change. Restoring the initial
+parameters reproduces both matrices and every color byte. All three Windows
+backends passed. Metal still needs this sequence and both DX9 comparisons
+on Apple Silicon with the matching assets. The command is in
+[Two-view Ray qualification](#two-view-ray-qualification).

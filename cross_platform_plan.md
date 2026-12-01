@@ -11,8 +11,9 @@ Windows ARM64 原生流式 WAV、视频定位及导出通过，音频输出端�
 Ray／C3 已在 DX11、DX12、Vulkan 对真实 PMX 执行原始材质、四级 PSSM、
 SSAO 和点光源。Sour Miku 的正面与斜侧视角在 Windows TITAN Xp 上均通过了原版 DX9
 关灯、开灯、再关灯对照。斜侧视角同时覆盖前两级阴影。隐藏 Win32 编辑器已验证缺失材质时的同帧 DX9 回退。
-斜侧亮边已定位到 FX9 光照投影与级联裁剪的中间精度。下一步把经固定视角验证的计算接入实时参数求值，
-并在 Apple Silicon 上使用同一份双视角 DX9 读回和同版本资产实跑 Metal。
+FX9 光照投影和四级阴影裁剪已接入实时参数求值。三后端均通过双视角整帧对照，以及移动相机、改变灯光方向、改变视野后恢复原位的回归。
+斜侧开灯时有 21 个像素的 RGB 误差超过 2/255，最大差值为 14/255。下一项验收是在 Apple Silicon 上用同一份 DX9 读回与同版本资产复测 Metal。
+[实时矩阵与整帧结果](docs/RHI_MME_RAY_MATERIAL.md#live-fx9-shadow-matrices)
 [逐点阴影采样记录](docs/RHI_MME_RAY_MATERIAL.md#orbit-shadow-filter-at-14192)
 [双视角结果及 Metal 复验命令](docs/RHI_MME_RAY_MATERIAL.md#two-view-ray-qualification)
 

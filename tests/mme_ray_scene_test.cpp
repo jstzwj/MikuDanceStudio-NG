@@ -290,15 +290,49 @@ RayReadback ReadFrame(SceneRenderer& renderer, const RenderFrame& frame, const R
     Check(drawnCascades > 0, "Ray shadow casters reached cascade color textures");
     return result;
 }
+using Matrix = std::array<float, 16>;
+std::array<Matrix, 2> ShadowReceiverMatrices(const RenderFrame& frame) {
+    const std::array<std::string, 2> names{"mdsLegacyMatrix_matLightProjectFromCameraView",
+                                           "mdsLegacyMatrix_lightCropParams"};
+    for (const auto& pass : frame.passes)
+        for (const auto& draw : pass.draws) {
+            if (!draw.shader ||
+                draw.shader->pipeline.program->description.name != "DeferredLighting/ShadowMapGen")
+                continue;
+            const auto& shader = *draw.shader;
+            const auto& bindings = shader.pipeline.program->description.bindings;
+            const auto layout = std::find_if(bindings.begin(), bindings.end(), [](const auto& b) {
+                return b.kind == ShaderBindingKind::Constants && b.slot == 1;
+            });
+            const auto block = std::find_if(shader.constants.begin(), shader.constants.end(),
+                                            [](const auto& b) { return b.slot == 1; });
+            Check(layout != bindings.end() && block != shader.constants.end(),
+                  "missing effect constants");
+            std::array<Matrix, 2> matrices;
+            for (unsigned i = 0; i < names.size(); ++i) {
+                const auto m =
+                    std::find_if(layout->members.begin(), layout->members.end(),
+                                 [&](const auto& member) { return member.name == names[i]; });
+                Check(m != layout->members.end() && m->type == ShaderValueType::Matrix4x4 &&
+                          m->offset + sizeof(Matrix) <= block->bytes.size(),
+                      "missing receiver matrix " + names[i]);
+                std::memcpy(matrices[i].data(), block->bytes.data() + m->offset, sizeof(Matrix));
+                for (float component : matrices[i])
+                    Check(std::isfinite(component), "nonfinite receiver matrix");
+            }
+            return matrices;
+        }
+    throw std::runtime_error("missing shadow receiver draw");
+}
 }
 int main(int argc, char** argv) try {
     const std::string lightMode = argc >= 8 ? argv[7] : "";
     const bool probe = lightMode == "probe" && (argc == 11 || argc == 12);
     Check(probe || argc == 7 ||
-              (argc == 8 &&
-               (lightMode == "point" || lightMode == "point-off" || lightMode == "toggle")),
+              (argc == 8 && (lightMode == "point" || lightMode == "point-off" ||
+                             lightMode == "toggle" || lightMode == "motion")),
           "usage: mme_ray_scene_test api dxc asset-dir ray-dir model.pmx evidence-dir "
-          "[point|point-off|toggle|probe subset x y [reference-inputs.txt]]");
+          "[point|point-off|toggle|motion|probe subset x y [reference-inputs.txt]]");
     const bool light = !lightMode.empty();
     const auto pose = ray_scene::CaptureView();
     std::cout << "Ray candidate view: " << pose.name << '\n';
@@ -336,27 +370,29 @@ int main(int argc, char** argv) try {
         Check(red != morphs.end(), "point light R+ morph");
         redMorph = unsigned(red - morphs.begin());
     }
-    Check(session.Edit(
-              "ray-view",
-              [&](auto& document, auto&) {
-                  document.view.groundGrid = document.view.groundShadow = 0;
-                  document.selfShadowMode = 1;
-                  document.selfShadowEnabled = 1;
-                  auto& camera = document.cameraKeys.dense.at(0);
-                  camera.target = {pose.pitch, pose.yaw, 0};
-                  camera.fov = pose.fov;
-                  document.envelope.settings.cameraFov = float(pose.fov);
-                  camera.distance = document.cameraState[5] = pose.distance;
-                  document.cameraState[6] = pose.pitch;
-                  document.cameraState[7] = pose.yaw;
-                  document.lightKeys.dense.at(0).direction = pose.lightDirection;
-                  std::copy(pose.lightDirection.begin(), pose.lightDirection.end(),
-                            document.lightState.begin() + 3);
-                  return true;
-              },
-              reason),
-          reason);
-
+    const auto setView = [&](const ray_scene::View& view) {
+        Check(session.Edit(
+                  "ray-view",
+                  [&](auto& document, auto&) {
+                      document.view.groundGrid = document.view.groundShadow = 0;
+                      document.selfShadowMode = 1;
+                      document.selfShadowEnabled = 1;
+                      auto& camera = document.cameraKeys.dense.at(0);
+                      camera.target = {view.pitch, view.yaw, 0};
+                      camera.fov = view.fov;
+                      document.envelope.settings.cameraFov = float(view.fov);
+                      camera.distance = document.cameraState[5] = view.distance;
+                      document.cameraState[6] = view.pitch;
+                      document.cameraState[7] = view.yaw;
+                      document.lightKeys.dense.at(0).direction = view.lightDirection;
+                      std::copy(view.lightDirection.begin(), view.lightDirection.end(),
+                                document.lightState.begin() + 3);
+                      return true;
+                  },
+                  reason),
+              reason);
+    };
+    setView(pose);
     editor::EffectDocument assignments;
     assignments.assignments[{true, 0, -1}].source = ray / "ray.fx";
     assignments.assignments[{false, 0, -1}].source = ray / "Main/main.fx";
@@ -409,6 +445,13 @@ int main(int argc, char** argv) try {
         Check(bool(submitted), submitted.reason);
         Check(effects.Commit(reason), reason);
         producer.Commit();
+        if (lightMode == "motion") {
+            AttachmentReadback color;
+            Check(renderer.ReadTarget(1, frame.finalColor, color), "motion finalColor readback");
+            RayReadback pixels;
+            pixels.final = std::move(color.bytes);
+            return pixels;
+        }
         auto pixels = ReadFrame(renderer, frame, targets, output, lightOn);
         if (std::getenv("MDS_RAY_NEAREST_CONTROL"))
             MeasureNearestMip(*native.device, frame, output);
@@ -432,7 +475,36 @@ int main(int argc, char** argv) try {
         return pixels;
     };
     RayReadback last;
-    if (lightMode == "toggle") {
+    if (lightMode == "motion") {
+        const auto initial = render(false, {});
+        const auto start = ShadowReceiverMatrices(frame);
+        auto previous = start;
+        auto previousColor = initial.final;
+        auto view = pose;
+        // Move the camera, change only the sun, then only the field of view.
+        for (int step = 0; step < 3; ++step) {
+            if (step == 0) {
+                view.pitch += .08f;
+                view.yaw += .2f;
+            } else if (step == 1)
+                view.lightDirection = {.2f, -.7f, .6f};
+            else
+                view.fov += 5;
+            setView(view);
+            const auto current = render(false, {});
+            const auto matrices = ShadowReceiverMatrices(frame);
+            Check((matrices[0] != previous[0]) == (step != 2),
+                  "camera/light-space projection dependency");
+            Check(matrices[1] != previous[1] && current.final != previousColor,
+                  "cascade crops and finalColor respond on the same frame");
+            previous = matrices;
+            previousColor = current.final;
+        }
+        setView(pose);
+        last = render(false, {});
+        Check(ShadowReceiverMatrices(frame) == start && last.final == initial.final,
+              "restored parameters reproduce both matrices and every finalColor byte");
+    } else if (lightMode == "toggle") {
         const auto unlit = render(false, evidence / "off");
         const auto lit = render(true, evidence / "on");
         Check(lit.final != unlit.final, "point light changes finalColor on the next live frame");

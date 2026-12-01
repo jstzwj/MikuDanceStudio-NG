@@ -136,6 +136,16 @@ def qualify(args):
                 raise
             finally:
                 (output / "qualification.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    report["motion"] = {"passed": False}
+    try:
+        render([args.test, args.backend, args.dxc, ROOT / "res/assets", args.ray_dir,
+                args.model, output / "motion", "motion"], "front", output / "motion.log")
+        report["motion"]["passed"] = True
+    except (OSError, ValueError, RuntimeError) as error:
+        report["motion"]["error"] = str(error)
+        raise
+    finally:
+        (output / "qualification.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     return all(row["passed"] for row in report["views"].values())
 
 
