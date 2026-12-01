@@ -852,3 +852,64 @@ alpha-threshold draw on DX11, DX12 and Vulkan. For the real scene use
 `toggle` with `MDS_RAY_TRACE=both` and `MDS_RAY_PIXELS=169,58` to collect
 the two sets of pass readbacks. The comparison sheets for this run are
 under `out/evidence/c3-lit-compare-*`.
+
+### Sun shadow generation and the remaining FXAA edges
+
+On the TITAN Xp, replacing just the input to Ray's first bilateral blur
+with the original DX9 `ShadowMapGen` R8 readback reproduces both edge
+pixels on DX11, DX12 and Vulkan. The receiving backend still runs both
+blur passes, lighting, tone mapping and FXAA.
+
+| Final pixel | Original DX9 | DX11 / DX12 | Vulkan | With DX9 shadow input, all three |
+| --- | --- | --- | --- | --- |
+| Light off, (163,99) | 88,104,96 | 89,104,97 | 65,67,71 | 88,104,96 |
+| Light on, (160,107) | 254,180,141 | 253,153,116 | 254,180,141 | 254,180,141 |
+
+At (163,99) the original first-pass shadow byte is 210. At (160,107)
+the center is fully lit on all devices, but the blur samples neighboring
+texels with different shadow values. In the baseline, the final blurred
+shadow at that pixel was 206 on DX9 and 201 on DX11. Substituting the
+original shadow input leaves 9 unlit and 10 lit pixels over 2/255 across
+the full 320 × 240 frame on each backend. Replaying each backend's own
+shadow readback through the same upload reproduces its normal off/on/off
+frames byte for byte.
+
+A separate fixed-input draw forms the three-component shadow hash from
+integer screen cells. With the same inputs, DX11 reproduced the original
+DX9 R8 image. Vulkan differed at 461 pixels. The imported FX9
+`frac(dot(value, float3(...)))` now rounds the X product first and
+accumulates Y and Z in that order. The new draw matches all 76,800 bytes
+on DX11, DX12 and Vulkan. The public `ChannelTargets.fx` regression uses
+three generated cells whose reference bytes (0, 183, 96) also hold for
+split multiply/add. The previous Vulkan ordering returned 247 for the
+first cell. Hardware D3D, Vulkan and both D3D WARP runs pass the fixture.
+
+| Production backend | Unlit pixels over 2/255 | Unlit peak | Lit pixels over 2/255 | Lit peak |
+| --- | ---: | ---: | ---: | ---: |
+| DX11 / DX12 | 69 → 69 | 17 | 74 → 74 | 27 |
+| Vulkan | 86 → 83 | 37 | 79 → 72 | 35 |
+
+Alpha is exact throughout. All three return to their initial frame after
+the light toggle and after restoring a missing effect. Full-frame visual
+qualification remains open. The two largest edge errors in the table
+above persist under production rendering.
+
+The next comparison starts with the original FX9 preshader. Its 368
+instructions calculate the light transform and cascade parameters before
+the pixel shader reads registers c0–c6. In a diagnostic HDR pass at
+(163,99), the fractional shadow texel coordinates were
+(0.293457, 0.519043) on DX9, (0.293213, 0.518555) on DX11 and
+(0.293945, 0.519531) on Vulkan. The corresponding normalized rotation
+seeds were 0.0625, 0.4375 and 0.765625. Compare the native register bytes,
+the interpolated view direction and the first projected XY separately.
+An experiment substituting D3DX matrix inversion alone increased the
+number of lit D3D outliers from 74 to 90.
+
+To repeat the capture, run the hidden native fixture with
+`MDS_RAY_TRACE=both` and `MDS_RAY_SHADOW_PROGRAM=1`. Each traced stage
+writes `shadow.r8`, `shadow.ps3` and `shadow-registers.bin`. Set
+`MDS_RAY_SHADOW_REFERENCE` to the native evidence directory and run the
+RHI fixture in `toggle` mode. Each light state writes the independent
+control to `reference-shadow-final.rgba`. The normal render in
+`final.rgba` feeds `tools/compare_ray_frames.py`. Metal has no measurement
+for this change.

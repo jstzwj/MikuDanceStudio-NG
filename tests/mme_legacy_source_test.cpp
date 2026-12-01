@@ -71,6 +71,16 @@ int main() try {
     CHECK(MmeLegacyImport("float dot(float2 a,float2 b) { return a.x*b.y; }\n" + sine, program,
                           reason));
     CHECK(program.hlsl.find("mdsLegacySineDot") == program.hlsl.npos);
+    const auto hash =
+        replace("return color;", "color.r += frac(dot(f.n, float3(2,3,5)));"
+                                 "color.g += frac(dot(f.uv, float2(2,3)));"
+                                 "color.b += frac(dot(f.n, float3(2,3,5)) + 1); return color;");
+    CHECK(MmeLegacyImport(hash, program, reason));
+    CHECK(program.hlsl.find("frac ( mdsLegacyFractionDot3 ( f . n") != program.hlsl.npos);
+    CHECK(program.hlsl.find("frac ( dot ( f . uv") != program.hlsl.npos);
+    CHECK(program.hlsl.find("frac ( dot ( f . n") != program.hlsl.npos);
+    CHECK(MmeLegacyImport("float frac(float x) { return x; }\n" + hash, program, reason));
+    CHECK(program.hlsl.find("mdsLegacyFractionDot3") == program.hlsl.npos);
     const auto defaulted =
         replace("float4 PixelMain(", "float3 Defaulted(float3 color, float range = max(6.0, 1.0)) "
                                      "{ return color / range; }\nfloat4 PixelMain(");

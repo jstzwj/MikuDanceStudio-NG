@@ -49,6 +49,16 @@ float4 ReadChannels(float2 uv:TEXCOORD0,float4 screen:SV_Position,
     float angle=mad(seed.y,89.637,seed.x*34.483);
     float reduced=mad(frac(mad(angle,.159154937,.5)),6.28318548,-3.14159274);
     valid=valid && (any(screen.xy!=1) || abs(phase-sin(reduced))<.000002);
+    // A one-ULP change in the DP3 sum can wrap the fractional shadow seed.
+    // DX9 readback gives the same three R8 bytes for fused and split MAD
+    // in X,Y,Z order. Accumulating Y first gives 247 instead of 0.
+    float2 cell=screen.xy+float2(151,118);
+    float2 p=frac(cell*float2(.01953125,.04296875))*128+float2(-64.340622,-72.465622);
+    float seed3=frac(dot(p.xyx*p.xyy,float3(20.390625,60.703125,2.4281209)));
+    if (screen.y==0 && screen.x<3) {
+        float reference=screen.x==0 ? 0 : (screen.x==1 ? 183 : 96);
+        valid=valid && abs(seed3*255-reference)<=.5;
+    }
     float4 expected=float4(a.a,l.g,f.r,1);
     float4 checked=expected>=0 ? expected : 0;
     return valid ? checked : float4(1,0,1,0);

@@ -128,6 +128,31 @@ std::string Join(const std::vector<std::string>& tokens, std::size_t begin, std:
         out += tokens[p] + " ";
     return out;
 }
+// Recognize frac(dot(value, float3(...))) without changing other dot
+// overloads or a larger expression inside frac. Only a constructor occupying
+// the entire second argument establishes its vector width here.
+bool FractionalDot3(const std::vector<std::string>& tokens, std::size_t dot) {
+    if (dot < 2 || tokens[dot - 2] != "frac" || tokens[dot - 1] != "(" ||
+        dot + 1 >= tokens.size() || tokens[dot + 1] != "(")
+        return false;
+    unsigned depth = 0;
+    bool constructor = false;
+    for (auto i = dot + 2; i < tokens.size(); ++i) {
+        if (tokens[i] == "(") {
+            ++depth;
+        } else if (tokens[i] == ")") {
+            if (!depth)
+                return false;
+            if (--depth == 0 && constructor)
+                return i + 2 < tokens.size() && tokens[i + 1] == ")" && tokens[i + 2] == ")";
+        } else if (!depth && tokens[i] == ",") {
+            if (i + 2 >= tokens.size() || tokens[i + 1] != "float3" || tokens[i + 2] != "(")
+                return false;
+            constructor = true;
+        }
+    }
+    return false;
+}
 // SM3 pixel/vertex SINCOS takes radians in [-pi, pi]. D3DX inserts MAD,
 // FRC, MAD for a shader input, but can evaluate constant expressions on the
 // host. Only lower calls whose argument directly mentions a non-uniform
@@ -758,6 +783,7 @@ public:
         // emits RSQ followed by RCP for a varying sqrt. Preserve this in
         // translated FX9 calls, including vector and matrix overloads.
         std::set<std::string> magnitudeIntrinsics;
+        bool usesFractionalDot3 = false;
         for (std::size_t i = 0; i < tokens.size(); ++i) {
             const auto& token = tokens[i];
             if (explicitLayout && (token == "sampler" || token == "sampler2D")) {
@@ -766,6 +792,12 @@ public:
             }
             if (explicitLayout && token == "uniform")
                 continue;
+            if (token == "dot" && !result.functions.count("dot") &&
+                !result.functions.count("frac") && FractionalDot3(tokens, i)) {
+                usesFractionalDot3 = true;
+                code += "mdsLegacyFractionDot3 ";
+                continue;
+            }
             if ((token == "sqrt" || token == "rsqrt") && i + 1 < tokens.size() &&
                 tokens[i + 1] == "(" && !result.functions.count(token)) {
                 magnitudeIntrinsics.insert(token);
@@ -843,6 +875,15 @@ public:
         if (!constants.empty())
             result.hlsl += "cbuffer mdsLegacyValues:register(b1){\n" + constants + "};\n";
         result.hlsl += resources;
+        if (usesFractionalDot3) {
+            // FX9 DP3 rounds the X product, then accumulates Y and Z. A native
+            // SPIR-V OpDot may choose Y first, wrapping frac across an integer.
+            result.hlsl += "float mdsLegacyFractionDot3(float3 a,float3 b){"
+                           "return mad(a.z,b.z,mad(a.y,b.y,a.x*b.x));}\n";
+            for (const auto* type : {"float", "float2", "float4"})
+                result.hlsl += std::string("float mdsLegacyFractionDot3(") + type +
+                               " a,float3 b){return dot(a,b);}\n";
+        }
         if (usesReducedSine)
             result.hlsl += "#define mdsLegacySin(x) "
                            "sin(mad(frac(mad((x),0.159154937f,0.5f)),6.28318548f,-3.14159274f))\n";
