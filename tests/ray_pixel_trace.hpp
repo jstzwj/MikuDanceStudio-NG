@@ -10,6 +10,10 @@
 #include <vector>
 
 namespace ray_scene {
+inline bool TraceStage(std::string_view stage) {
+    const char* trace = std::getenv("MDS_RAY_TRACE");
+    return trace && (stage == "off" || (stage == "on" && std::string_view(trace) == "both"));
+}
 // Full-resolution inputs to tone mapping and FXAA in the 31-pass Ray fixture.
 inline const char* HdrTraceFilename(unsigned rootPass) {
     if (rootPass == 13)

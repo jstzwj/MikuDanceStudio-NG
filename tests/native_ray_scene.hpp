@@ -101,8 +101,8 @@ struct RayLightObserver : SnapshotDeviceFixture {
                                                    UINT vertices, UINT start, UINT count) override {
         const auto result = real->DrawIndexedPrimitive(type, base, first, vertices, start, count);
         if (SUCCEEDED(result) && materials.is_open()) {
-            Com<IDirect3DSurface9> third;
-            if (SUCCEEDED(real->GetRenderTarget(2, third.Out()))) {
+            Com<IDirect3DSurface9> fourth;
+            if (SUCCEEDED(real->GetRenderTarget(3, fourth.Out()))) {
                 TraceTexture(start, count);
                 for (unsigned slot = 0; slot < 4; ++slot) {
                     Com<IDirect3DSurface9> target;
@@ -133,6 +133,11 @@ struct RayLightObserver : SnapshotDeviceFixture {
                 return result;
         }
         Check(!specular.p || specular.p == colors[1].p, "ambiguous DX9 point light target");
+        if (materials.is_open())
+            for (unsigned slot = 0; slot < 3; ++slot) {
+                materials << "light slot=" << slot;
+                TraceSurface(materials, colors[slot].p);
+            }
         if (!specular.p)
             std::swap(specular.p, colors[1].p);
         return result;
@@ -312,7 +317,7 @@ void NativeRayScene(Fixture& f, OriginalModel& model, NativeAccessories& accesso
         lamp.Skin(app, world);
         r.backbufferSurface = target.color.p;
         r.depthStencilSurface = target.depth.p;
-        if (stage == "off" && std::getenv("MDS_RAY_TRACE")) {
+        if (ray_scene::TraceStage(stage)) {
             observer.traceDirectory = dir;
             observer.samples.open(dir / "root-samples.txt");
             observer.materials.open(dir / "material-samples.txt");

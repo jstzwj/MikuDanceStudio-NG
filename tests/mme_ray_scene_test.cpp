@@ -352,7 +352,7 @@ int main(int argc, char** argv) try {
         if (probe && !recovering)
             ray_scene::ProbeMaterial(*native.device, frame, argv[2], output, argv[8], argv[9],
                                      argv[10], argc == 12 ? argv[11] : nullptr);
-        if (std::getenv("MDS_RAY_TRACE") && output == evidence / "off")
+        if (lightMode == "toggle" && ray_scene::TraceStage(output.filename().string()))
             TracePassPixels(*native.device, frame, output);
         std::ofstream report(output / "schedule.txt");
         report << effects.Report();
