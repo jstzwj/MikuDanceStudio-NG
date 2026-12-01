@@ -797,3 +797,58 @@ renderer. To repeat the real-asset control, enable `MDS_RAY_TRACE=1` and
 `MDS_RAY_PROBE_NATIVE_MIPS` to its `off` directory and run the modern
 fixture with `probe 24 161 57`. The optional `albedo-comparison.txt`
 records each mip difference and the two isolated material writes.
+
+### Model mip rounding and the lit edge at (169,58)
+
+With the point light on, original DX9 writes RGB (215,12,13) at this hair
+edge. DX11 previously wrote (226,95,96). The first relevant difference is
+in the color written by material subset 24. Isolating the triangle at
+index 296592 reproduced it. The first two light outputs, including
+specular, agree exactly at this pixel. The third incorporates the material
+color and already differs before the root effect runs.
+
+| Lit sample at (169,58) | Original DX9 | Previous DX11 | Updated DX11 |
+| --- | --- | --- | --- |
+| Subset 24 color, RGBA8 | (81,55,62,37) | (82,56,63,37) | (81,55,62,37) |
+| Point light, red in slots 0 / 1 / 2 | 1.0390625 / 0.02505493 / 0.35522461 | 1.0390625 / 0.02505493 / 0.359375 | Same as DX9 |
+| Transparent composite, red (pass 13) | 0.35522461 | 0.35913086 | 0.35522461 |
+| Tone-mapped luminance (pass 30) | 0.25073242 | 0.25122070 | 0.25073242 |
+| FXAA output, RGB8 (pass 31) | (215,12,13) | (226,95,96) | (215,12,13) |
+
+Pass 30 already agreed in green and blue. In the DX9 tone-mapped image,
+the first positive FXAA search sample has an absolute luminance difference
+of 0.178467, above the 0.177185 edge threshold. The previous DX11 values
+were 0.176147 and 0.177063, extending the search and blending more of the
+bright neighbor into the result. The updated DX11 input reproduces the
+original endpoint decision. DX12 and Vulkan also reproduce the original
+final RGB at this pixel with the light on and off.
+
+The model-file mip recipe reproduces the linear RGBA8 quantization
+measured on the TITAN Xp with driver 576.88. A generated 64 × 64 texture
+covers all 1,021 possible four-texel channel sums. Separate 1024 × 1 and
+1 × 1024 textures cover both two-texel tails. All 29 levels match hidden
+DX9 readback byte for byte, including alpha. The real `saku.png` upload
+also matches the original on all ten levels. The shared renderer prepares
+these mips from the decoded model or accessory file on the CPU.
+
+| Backend on TITAN Xp | Unlit pixels over 2/255 | Unlit peak | Lit pixels over 2/255 | Lit peak |
+| --- | ---: | ---: | ---: | ---: |
+| DX11 / DX12 | 95 → 69 | 27 → 17 | 120 → 74 | 83 → 27 |
+| Vulkan | 110 → 86 | 36 → 37 | 129 → 79 | 83 → 35 |
+
+Final alpha matches throughout. All three backends restore the initial
+frame after toggling the light and after a missing-effect retry. At
+(162,130) all three still match DX9. At (154,184) unlit D3D now reads
+(224,224,224) against (225,225,224), within the existing two-step
+tolerance. At (161,57) D3D now matches DX9 in both states and Vulkan
+differs by one green step. Full-frame visual qualification remains open.
+The largest remaining lit D3D difference is at (160,107). The largest
+remaining Vulkan difference is unlit at (163,99). Metal was not measured.
+
+Run `rhi_texture_preparation` for the recorded DX9 mip fingerprints,
+`rhi_texture_preparation_d3d9_test --model-mips` for a live hardware
+comparison, and `rhi_material_sampling` for a generated minified
+alpha-threshold draw on DX11, DX12 and Vulkan. For the real scene use
+`toggle` with `MDS_RAY_TRACE=both` and `MDS_RAY_PIXELS=169,58` to collect
+the two sets of pass readbacks. The comparison sheets for this run are
+under `out/evidence/c3-lit-compare-*`.

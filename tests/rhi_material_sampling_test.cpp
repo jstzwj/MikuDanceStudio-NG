@@ -1,4 +1,5 @@
 #include "mikudancestudio/rhi_backend.hpp"
+#include "mikudancestudio/rhi_material_textures.hpp"
 #include "mikudancestudio/rhi_scene_renderer.hpp"
 #include "mikudancestudio/rhi_vulkan.hpp"
 #include "self_shadow_compare.hpp"
@@ -75,6 +76,28 @@ int main(int argc, char** argv) try {
     options.backend = Backend::Vulkan;
     auto vulkan = CreateOffscreenBackendDevice(96, 64, options);
     CHECK(eleven && twelve && vulkan);
+    // A one-step difference in a sampled mip crosses this material threshold.
+    // Force minification to 1x1. The half-up control must paint the quad, and
+    // the model-file recipe must leave its white background visible.
+    if (argc == 1) {
+        MaterialTextureAsset asset;
+        asset.content.image = {2, 2, {255,0,0,127, 255,0,0,128, 255,0,0,127, 255,0,0,128}};
+        asset.content.revision = ImageRevision(asset.content.image);
+        auto frame = Fixture(2, SamplerFilter::Point, 1, SamplerAddress::Wrap, 512, true, false);
+        frame.finalColor = 1;
+        frame.passes.back().draws[0].pipeline.raster.alphaBlend = false;
+        for (const auto policy : {MipPreparationPolicy::BoxLinear, MipPreparationPolicy::ModelLinear}) {
+            CHECK(PrepareModelFileTexture(asset, policy));
+            frame.resources.at(1).texture.levels = asset.mipChain->levels;
+            for (auto* device : {eleven.device.get(), twelve.device.get(), vulkan.device.get()}) {
+                const auto image = Render(*device, frame);
+                const auto center = 4 * (32 * image.description.width + 48);
+                const unsigned gb = policy == MipPreparationPolicy::BoxLinear ? 0 : 255;
+                CHECK(image.bytes[center] == 255 && image.bytes[center + 1] == gb &&
+                      image.bytes[center + 2] == gb);
+            }
+        }
+    }
     // The model pixel stage must consume COLOR1 on every API. The old Vulkan
     // build omitted MDS_MODEL_SPECULAR and silently discarded all highlights;
     // unlit sampling fixtures could not detect that missing shader variant.
