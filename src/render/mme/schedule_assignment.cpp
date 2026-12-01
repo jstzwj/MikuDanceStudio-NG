@@ -124,4 +124,39 @@ bool ResolveAssignment(const ScheduledObject& object, int subset, std::uint64_t 
     return ResolveImpl(object, subset, scope, owner, defaults, table, effects, output, reason,
                        false);
 }
+bool ResolveHostAuxiliary(const ScheduleInput& input, std::uint64_t id, int subset, int mode,
+                          bool& forward, std::string& reason) try {
+    if (mode != 2 && mode != 3)
+        ScheduleError("invalid_auxiliary_mode");
+    const auto object = std::find_if(input.objects.begin(), input.objects.end(),
+                                     [&](const auto& o) { return o.id == id; });
+    if (object == input.objects.end())
+        ScheduleError("auxiliary_object_missing");
+    Assignment assignment;
+    if (!ResolveAssignment(*object, subset, 0, 0, {}, input.assignments, input.effects, assignment,
+                           reason))
+        return false;
+    if (assignment.kind != Assignment::Kind::Effect) {
+        forward = assignment.kind == Assignment::Kind::Host;
+        return true;
+    }
+    const auto effect =
+        std::find_if(input.effects.begin(), input.effects.end(),
+                     [&](const auto& e) { return e.binding.id == assignment.effect; });
+    const auto valid = input.techniqueValidity.find(assignment.effect);
+    if (valid == input.techniqueValidity.end())
+        ScheduleError("technique_capabilities_missing");
+    int selected = -1;
+    // Native MMEffect passes false for UseTexture, UseSphereMap and UseToon.
+    if (!SelectTechnique(*effect, mode, subset, 0, valid->second, selected, reason))
+        return false;
+    if (selected >= 0 && !effect->techniques[selected].script.empty())
+        ScheduleError(mode == 3 ? "effect-edge-pass-not-supported"
+                                : "effect-shadow-pass-not-supported");
+    forward = selected < 0;
+    return true;
+} catch (const std::exception& e) {
+    reason = e.what();
+    return false;
+}
 }

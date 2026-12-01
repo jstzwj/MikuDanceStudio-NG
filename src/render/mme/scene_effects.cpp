@@ -1,4 +1,5 @@
 #include "mikudancestudio/scene_effects.hpp"
+#include "mikudancestudio/render_scene_passes.hpp"
 #include "mikudancestudio/rhi_backend.hpp"
 #include "mikudancestudio/cpu_math.hpp"
 #include "scene_effect_controls.hpp"
@@ -257,9 +258,9 @@ bool SceneEffects::Build(const editor::EffectDocument& document, std::uint64_t r
             geometry.externalTargets.push_back(t);
     bool after = false;
     for (const auto& draw : main->draws) {
-        const bool material =
-            draw.sceneObject && (draw.pipeline.shadow.mode == BuiltinShadowMode::None ||
-                                 draw.pipeline.shadow.mode == BuiltinShadowMode::Material);
+        const bool material = draw.sceneObject && !draw.sceneAuxiliary &&
+                              (draw.pipeline.shadow.mode == BuiltinShadowMode::None ||
+                               draw.pipeline.shadow.mode == BuiltinShadowMode::Material);
         if (material) {
             after = true;
             geometry.draws.emplace(std::make_pair(draw.sceneObject, draw.sceneSubset), draw);
@@ -325,6 +326,18 @@ bool SceneEffects::Build(const editor::EffectDocument& document, std::uint64_t r
         if (scene.Accessory(a.slot))
             addObject(true, a.slot, sources.accessories.at(a.slot), a.order,
                       unsigned(scene.Accessory(a.slot)->Subsets().size()));
+    const auto consumed = [&](const ModelReplayDraw& draw) {
+        if (!draw.sceneAuxiliary)
+            return false;
+        const int mode = *draw.sceneAuxiliary == SceneDrawFamily::ModelOutline ? 3 : 2;
+        bool forward;
+        if (!ResolveHostAuxiliary(s.input, draw.sceneObject, draw.sceneSubset, mode, forward,
+                                  reason))
+            Fail(reason);
+        return !forward;
+    };
+    for (auto* draws : {&geometry.prefix, &geometry.suffix})
+        draws->erase(std::remove_if(draws->begin(), draws->end(), consumed), draws->end());
     ModelFrameInputs cameraInputs;
     ModelPipeline camera;
     if (!SceneViewInputs(scene, settings, cameraInputs, reason) ||

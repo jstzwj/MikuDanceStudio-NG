@@ -158,6 +158,9 @@ struct ScheduleInput {
     // Host default depth surface. Explicit FX formats retain their own format.
     rhi::TextureFormat hostDepthFormat = rhi::TextureFormat::Depth24Stencil8;
 };
+// Resolve the main-scene edge (3) or projected-shadow (2) technique for a host draw.
+bool ResolveHostAuxiliary(const ScheduleInput&, std::uint64_t object, int subset, int mode,
+                          bool& forward, std::string&);
 class ScheduledFrame {
 public:
     static bool Prepare(const ScheduleInput&, TargetRegistry&, EffectPool&, FrameClock&,

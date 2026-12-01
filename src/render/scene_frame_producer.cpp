@@ -1113,8 +1113,8 @@ bool SceneFrameProducer::Build(const runtime::SceneRuntime& scene,
         if (mode && settings.display.hideModels)
             main.draws.resize(materialStart);
         unsigned edgeFirst = 0;
-        for (const auto& pose : snapshot->materials) {
-            const auto& material = pose.material;
+        for (std::size_t subset = 0; subset < snapshot->materials.size(); ++subset) {
+            const auto& material = snapshot->materials[subset].material;
             const auto count = unsigned(material.faceVertexCount);
             for (const auto family :
                  {SceneDrawFamily::ProjectedModelShadow, SceneDrawFamily::ModelOutline}) {
@@ -1134,6 +1134,9 @@ bool SceneFrameProducer::Build(const runtime::SceneRuntime& scene,
                 edgeStream.clear = main.color->clear;
                 edgeStream.events = {{1, ModelReplayOp::Clear}};
                 ModelReplayDraw draw;
+                draw.sceneObject = 1 + unsigned(slot);
+                draw.sceneSubset = int(subset);
+                draw.sceneAuxiliary = family;
                 draw.firstIndex = edgeFirst;
                 draw.indexCount = count;
                 if (!BuildScenePassInputs(frame, family, passes, draw.pipeline))

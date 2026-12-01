@@ -36,6 +36,33 @@ int main() try {
     Check(SelectTechnique(material, 4, 0, 0, {true, true, true}, selected, reason) &&
               selected == -1,
           "absent technique forwards host draw");
+    {
+        auto aux = input;
+        aux.assignments.effects[{0, 3, -1}] = {Assignment::Kind::Effect, material.binding.id};
+        bool forward = false;
+        Check(ResolveHostAuxiliary(aux, 3, 0, 3, forward, reason) && !forward,
+              "an empty edge technique consumes the host outline");
+        Check(ResolveHostAuxiliary(aux, 3, 0, 2, forward, reason) && forward,
+              "an absent shadow technique preserves the host shadow");
+        aux.assignments.effects[{0, 3, 1}] = {Assignment::Kind::Host};
+        Check(ResolveHostAuxiliary(aux, 3, 1, 3, forward, reason) && forward,
+              "explicit host subset retains its own outline");
+        aux.assignments.shown[{0, 3, 1}] = false;
+        Check(ResolveHostAuxiliary(aux, 3, 1, 2, forward, reason) && !forward,
+              "hidden subset drops its host shadow");
+        auto& edge = aux.effects.front().techniques.back();
+        edge.script = material.techniques.front().script;
+        Check(!ResolveHostAuxiliary(aux, 3, 0, 3, forward, reason) &&
+                  reason.find("effect-edge-pass-not-supported") != reason.npos,
+              "an active edge shader requests frame fallback");
+        edge.mode = 2;
+        Check(!ResolveHostAuxiliary(aux, 3, 0, 2, forward, reason) &&
+                  reason.find("effect-shadow-pass-not-supported") != reason.npos,
+              "an active shadow shader requests frame fallback");
+        edge.use[0] = 1;
+        Check(ResolveHostAuxiliary(aux, 3, 0, 2, forward, reason) && forward,
+              "auxiliary techniques see native false material flags");
+    }
     Check(SelectTechnique(material, 0, -1, 0, {true, true, true}, selected, reason) &&
               selected == -1,
           "negative subset forwards host");

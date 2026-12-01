@@ -1,6 +1,9 @@
 #pragma once
 #include "rhi_shader.hpp"
 #include <string>
+namespace mikudancestudio::render {
+enum class SceneDrawFamily;
+}
 namespace mikudancestudio::rhi {
 // CPU-owned snapshots, never native handles. A version identifies immutable
 // bytes within one stream. Publish events make versions visible in draw order.
@@ -66,6 +69,8 @@ struct ModelReplayDraw {
     // CPU producer metadata used to construct the depth pass from the same
     // immutable vertex/index versions as the material pass.
     std::optional<BatchCull> shadowCaster;
+    // Host outline / projected-shadow geometry has its own MMDPass selection.
+    std::optional<render::SceneDrawFamily> sceneAuxiliary;
 };
 enum class ModelReplayOp {
     Clear,
