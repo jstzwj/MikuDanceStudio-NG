@@ -14,13 +14,19 @@ inline bool TraceStage(std::string_view stage) {
     const char* trace = std::getenv("MDS_RAY_TRACE");
     return trace && (stage == "off" || (stage == "on" && std::string_view(trace) == "both"));
 }
-// Full-resolution inputs to tone mapping and FXAA in the 31-pass Ray fixture.
-inline const char* HdrTraceFilename(unsigned rootPass) {
+// Full-resolution inputs to bilateral filtering, tone mapping and FXAA.
+struct TraceAttachment {
+    const char* filename{};
+    unsigned pixelBytes{};
+};
+inline TraceAttachment RootTraceAttachment(unsigned rootPass) {
+    if (rootPass == 1)
+        return {"shadow.r8", 1};
     if (rootPass == 13)
-        return "transparent.rgba16f";
+        return {"transparent.rgba16f", 8};
     if (rootPass == 30)
-        return "tonemapped.rgba16f";
-    return nullptr;
+        return {"tonemapped.rgba16f", 8};
+    return {};
 }
 // Pixel addresses are in the final frame. Smaller targets use the texel
 // containing the same normalized pixel center.

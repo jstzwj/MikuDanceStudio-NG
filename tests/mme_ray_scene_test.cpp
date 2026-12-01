@@ -103,6 +103,18 @@ struct RayReadback {
     SnapshotBytes final;
     std::vector<std::size_t> specularNaNs;
 };
+void SaveControlFrame(Device& device, const RenderFrame& frame, const std::filesystem::path& path) {
+    SceneRenderer control(device);
+    PreparedModelFrame prepared;
+    CompletionToken token;
+    auto ready = control.Prepare(1, frame, prepared);
+    Check(bool(ready), ready.reason);
+    ready = control.Submit(prepared, token);
+    Check(bool(ready), ready.reason);
+    AttachmentReadback result;
+    Check(control.ReadTarget(1, frame.finalColor, result), "control frame readback");
+    Save(path, result);
+}
 // Independent control for the FX9 MipFilter=ANISOTROPIC mapping. Keep the
 // authored min/mag filters, and leave the live renderer and evidence untouched.
 void MeasureNearestMip(Device& device, RenderFrame frame, const std::filesystem::path& directory) {
@@ -112,16 +124,53 @@ void MeasureNearestMip(Device& device, RenderFrame frame, const std::filesystem:
                 for (auto& binding : draw.shader->samplers)
                     if (binding.explicitFx9 && binding.sampler.mip == SamplerFilter::Anisotropic)
                         binding.sampler.mip = SamplerFilter::Point;
-    SceneRenderer control(device);
-    PreparedModelFrame prepared;
-    CompletionToken token;
-    auto ready = control.Prepare(1, frame, prepared);
-    Check(bool(ready), ready.reason);
-    ready = control.Submit(prepared, token);
-    Check(bool(ready), ready.reason);
-    AttachmentReadback result;
-    Check(control.ReadTarget(1, frame.finalColor, result), "nearest-mip control readback");
-    Save(directory / "nearest-mip.rgba", result);
+    SaveControlFrame(device, frame, directory / "nearest-mip.rgba");
+}
+// Replace only the first bilateral pass's shadow input. All later reads must
+// still see the targets produced by this frame, including the vertical blur.
+void MeasureReferenceShadow(Device& device, RenderFrame frame,
+                            const std::filesystem::path& reference,
+                            const std::filesystem::path& directory) {
+    std::ifstream file(reference, std::ios::binary);
+    std::vector<std::uint8_t> shadow(ray_scene::width * ray_scene::height);
+    Check(file.read(reinterpret_cast<char*>(shadow.data()), shadow.size()) && file.peek() == EOF,
+          "expected a complete 320x240 R8 shadow readback: " + reference.string());
+    ModelReplayResource upload;
+    upload.kind = ReplayResourceKind::Texture;
+    upload.key = {1, 1};
+    while (std::any_of(frame.resources.begin(), frame.resources.end(),
+                       [&](const auto& resource) { return resource.key.id == upload.key.id; }))
+        ++upload.key.id;
+    std::vector<std::uint8_t> rgba;
+    rgba.reserve(shadow.size() * 4);
+    for (auto value : shadow)
+        rgba.insert(rgba.end(), {value, value, value, 255});
+    upload.texture.levels.push_back({ray_scene::width, ray_scene::height, std::move(rgba)});
+    std::uint64_t target = 0;
+    unsigned replacements = 0;
+    for (auto& pass : frame.passes)
+        for (auto& draw : pass.draws) {
+            if (!draw.shader)
+                continue;
+            const auto& name = draw.shader->pipeline.program->description.name;
+            if (name == "DeferredLighting/ShadowMapGen") {
+                Check(pass.colors.size() == 1, "expected a single shadow output");
+                target = pass.colors.front().target;
+            } else if (name == "DeferredLighting/ShadowBlurX" && target) {
+                for (auto& binding : draw.shader->textures)
+                    if (binding.target.target == target) {
+                        Check(binding.target.width == ray_scene::width &&
+                                  binding.target.height == ray_scene::height,
+                              "unexpected shadow blur input extent");
+                        binding.target = {};
+                        binding.texture = upload.key;
+                        ++replacements;
+                    }
+            }
+        }
+    Check(replacements == 1, "expected one horizontal blur input from ShadowMapGen");
+    frame.resources.push_back(std::move(upload));
+    SaveControlFrame(device, frame, directory / "reference-shadow-final.rgba");
 }
 // Read a prefix before a later pass can overwrite its attachment. A separate
 // renderer owns these diagnostic submissions, preserving the live scene history.
@@ -154,12 +203,14 @@ void TracePassPixels(Device& device, const RenderFrame& frame,
             AttachmentReadback image;
             Check(trace.ReadTarget(1, pass.colors[slot].target, image), "pixel trace readback");
             const auto& d = image.description;
-            const char* file = root && slot == 0 ? ray_scene::HdrTraceFilename(index) : nullptr;
-            if (file) {
-                Check(d.format == TextureFormat::Rgba16Float && d.width == ray_scene::width &&
+            const auto raw = ray_scene::RootTraceAttachment(root && slot == 0 ? index : 0);
+            if (raw.filename) {
+                const auto expected =
+                    raw.pixelBytes == 1 ? TextureFormat::R8Unorm : TextureFormat::Rgba16Float;
+                Check(d.format == expected && d.width == ray_scene::width &&
                           d.height == ray_scene::height,
-                      "unexpected Ray full-resolution HDR attachment");
-                Save(directory / file, image);
+                      "unexpected Ray full-resolution attachment");
+                Save(directory / raw.filename, image);
             }
             const unsigned stride = unsigned(image.bytes.size() / (d.width * d.height));
             auto& out = root ? samples : materials;
@@ -349,6 +400,13 @@ int main(int argc, char** argv) try {
         auto pixels = ReadFrame(renderer, frame, targets, output, lightOn);
         if (std::getenv("MDS_RAY_NEAREST_CONTROL"))
             MeasureNearestMip(*native.device, frame, output);
+        if (const char* reference = std::getenv("MDS_RAY_SHADOW_REFERENCE");
+            reference && lightMode == "toggle" && !recovering) {
+            const auto stage = lightOn ? "on" : "off";
+            MeasureReferenceShadow(*native.device, frame,
+                                   std::filesystem::u8path(reference) / stage / "shadow.r8",
+                                   output);
+        }
         if (probe && !recovering)
             ray_scene::ProbeMaterial(*native.device, frame, argv[2], output, argv[8], argv[9],
                                      argv[10], argc == 12 ? argv[11] : nullptr);

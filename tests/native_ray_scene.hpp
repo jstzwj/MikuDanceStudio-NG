@@ -66,7 +66,7 @@ struct RayLightObserver : SnapshotDeviceFixture {
     }
     bool capturedTexture = false;
     void TraceSurface(std::ostream& out, IDirect3DSurface9* surface,
-                      const char* hdrFilename = nullptr) {
+                      ray_scene::TraceAttachment trace = {}) {
         D3DSURFACE_DESC desc{};
         Hr(surface->GetDesc(&desc), "trace surface description");
         Com<IDirect3DSurface9> staging;
@@ -82,21 +82,35 @@ struct RayLightObserver : SnapshotDeviceFixture {
         ray_scene::TracePixels(out, static_cast<const unsigned char*>(lock.pBits), desc.Width,
                                desc.Height, MmeRecordingDevice::PixelBytes(desc.Format), lock.Pitch,
                                desc.Format == D3DFMT_A8R8G8B8 || desc.Format == D3DFMT_X8R8G8B8);
-        if (hdrFilename) {
-            Check(desc.Format == D3DFMT_A16B16G16R16F && desc.Width == ray_scene::width &&
+        if (trace.filename) {
+            const auto expected = trace.pixelBytes == 1 ? D3DFMT_L8 : D3DFMT_A16B16G16R16F;
+            Check(desc.Format == expected && desc.Width == ray_scene::width &&
                       desc.Height == ray_scene::height,
-                  "unexpected Ray full-resolution HDR attachment");
-            std::ofstream raw(traceDirectory / hdrFilename, std::ios::binary);
+                  "unexpected Ray full-resolution attachment");
+            std::ofstream raw(traceDirectory / trace.filename, std::ios::binary);
             for (unsigned y = 0; y < desc.Height; ++y)
                 raw.write(static_cast<const char*>(lock.pBits) + std::ptrdiff_t(y) * lock.Pitch,
-                          desc.Width * 8);
+                          desc.Width * trace.pixelBytes);
             raw.close();
-            Check(bool(raw), "write Ray HDR attachment");
+            Check(bool(raw), "write Ray trace attachment");
         }
         Hr(staging->UnlockRect(), "trace unlock");
         out << '\n';
     }
     unsigned fullscreen = 0;
+    void TraceShadowProgram() {
+        Com<IDirect3DPixelShader9> shader;
+        Hr(real->GetPixelShader(shader.Out()), "read native shadow shader");
+        Check(shader.p != nullptr, "missing native shadow shader");
+        UINT size = 0;
+        Hr(shader->GetFunction(nullptr, &size), "native shadow bytecode length");
+        std::vector<unsigned char> code(size);
+        Hr(shader->GetFunction(code.data(), &size), "read native shadow bytecode");
+        SaveRenderBytes(traceDirectory, "shadow.ps3", code.data(), size);
+        float constants[224][4]{};
+        Hr(real->GetPixelShaderConstantF(0, constants[0], 224), "read native shadow constants");
+        SaveRenderBytes(traceDirectory, "shadow-registers.bin", constants, sizeof(constants));
+    }
     HRESULT STDMETHODCALLTYPE DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base, UINT first,
                                                    UINT vertices, UINT start, UINT count) override {
         const auto result = real->DrawIndexedPrimitive(type, base, first, vertices, start, count);
@@ -148,13 +162,15 @@ struct RayLightObserver : SnapshotDeviceFixture {
         if (SUCCEEDED(result)) {
             ++fullscreen;
             if (samples.is_open()) {
+                if (fullscreen == 1 && std::getenv("MDS_RAY_SHADOW_PROGRAM"))
+                    TraceShadowProgram();
                 for (unsigned slot = 0; slot < 4; ++slot) {
                     Com<IDirect3DSurface9> surface;
                     if (FAILED(real->GetRenderTarget(slot, surface.Out())))
                         break;
                     samples << fullscreen << " slot=" << slot;
-                    const char* file = slot == 0 ? ray_scene::HdrTraceFilename(fullscreen) : nullptr;
-                    TraceSurface(samples, surface.p, file);
+                    TraceSurface(samples, surface.p,
+                                 ray_scene::RootTraceAttachment(slot == 0 ? fullscreen : 0));
                 }
                 Check(bool(samples), "write root trace");
             }
