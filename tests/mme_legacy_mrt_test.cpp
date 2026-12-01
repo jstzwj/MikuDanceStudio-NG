@@ -15,6 +15,7 @@
 #include "sas_interpreter.h"
 #include "pass_planner.h"
 #include "mme_requirements_report.hpp"
+#include "native_dx9ex_fixture.hpp"
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -193,6 +194,8 @@ void Compare(const AttachmentReadback& actual, const std::vector<std::uint8_t>& 
             std::memcpy(&a, actual.bytes.data() + n, 2);
             std::memcpy(&b, expected.data() + n, 2);
             const float va = HalfToFloat(a), vb = HalfToFloat(b);
+            if (!std::isfinite(va) || !std::isfinite(vb))
+                std::fprintf(stderr, "%s nonfinite at byte %zu: RHI=%g DX9=%g\n", label, n, va, vb);
             CHECK(std::isfinite(va) && std::isfinite(vb));
             const float ulp = std::ldexp(
                 1.f, std::max(-24, std::ilogb(std::max(std::abs(vb), std::ldexp(1.f, -24))) - 10));
@@ -232,8 +235,10 @@ int main(int argc, char** argv) try {
         ~Window() { DestroyWindow(h); }
     } window;
     CHECK(window.h && !IsWindowVisible(window.h));
-    ComPtr<IDirect3D9> d3d;
-    d3d.Attach(Direct3DCreate9(D3D_SDK_VERSION));
+    NativeApi apiFixture;
+    ComPtr<IDirect3D9> d3d = apiFixture.api;
+    if (!d3d)
+        d3d.Attach(Direct3DCreate9(D3D_SDK_VERSION));
     CHECK(d3d);
     D3DPRESENT_PARAMETERS pp{};
     pp.Windowed = TRUE;
@@ -243,9 +248,14 @@ int main(int argc, char** argv) try {
     pp.BackBufferCount = 1;
     pp.BackBufferFormat = D3DFMT_X8R8G8B8;
     pp.SwapEffect = D3DSWAPEFFECT_DISCARD;
+    std::unique_ptr<ExPoolDevice> allocation;
     ComPtr<IDirect3DDevice9> dx9;
     CHECK(SUCCEEDED(d3d->CreateDevice(0, D3DDEVTYPE_HAL, window.h,
                                       D3DCREATE_HARDWARE_VERTEXPROCESSING, &pp, &dx9)));
+    if (apiFixture.api) {
+        allocation = std::make_unique<ExPoolDevice>(dx9.Detach());
+        dx9.Attach(allocation.get());
+    }
     SceneRenderer renderer(*native.device);
     const auto identity = std::array<float, 16>{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     const float vertices[][8] = {
@@ -264,8 +274,8 @@ int main(int argc, char** argv) try {
         CHECK(SUCCEEDED(dx9->SetDepthStencilSurface(depth.Get())));
         const D3DVIEWPORT9 viewport{0, 0, width, height, 0, 1};
         CHECK(SUCCEEDED(dx9->SetViewport(&viewport)));
-        Fixture material(dx9.Get(), L"LegacyMrtMaterial.fx", false),
-            scene(dx9.Get(), L"LegacyMrtScene.fx", true);
+        Fixture material(dx9.Get(), L"LegacyMrtMaterial.fx", false);
+        Fixture scene(dx9.Get(), L"LegacyMrtScene.fx", true);
         MmeRequirementsReport requirements;
         requirements.Portable(scene.portable.source, scene.sas.get(), "public-MRT");
         CHECK(requirements.Rows().find("public-MRT:Scene/Split outputs=2 vs=ok ps=ok") !=

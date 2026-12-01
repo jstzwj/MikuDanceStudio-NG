@@ -709,6 +709,10 @@ public:
         const auto tokens = Lex(explicitLayout ? prototypes + code + definitions
                                                : code + prototypes + definitions);
         code.clear();
+        // Shader model 3 RSQ takes the magnitude of its source. D3DX also
+        // emits RSQ followed by RCP for a varying sqrt. Preserve this in
+        // translated FX9 calls, including vector and matrix overloads.
+        std::set<std::string> magnitudeIntrinsics;
         for (std::size_t i = 0; i < tokens.size(); ++i) {
             const auto& token = tokens[i];
             if (explicitLayout && (token == "sampler" || token == "sampler2D")) {
@@ -717,6 +721,12 @@ public:
             }
             if (explicitLayout && token == "uniform")
                 continue;
+            if ((token == "sqrt" || token == "rsqrt") && i + 1 < tokens.size() &&
+                tokens[i + 1] == "(" && !result.functions.count(token)) {
+                magnitudeIntrinsics.insert(token);
+                code += "mdsLegacy_" + token + " ";
+                continue;
+            }
             if (token.rfind("tex", 0) == 0 && token != "texture" && i + 1 < tokens.size() &&
                 tokens[i + 1] == "(") {
                 if (i + 3 >= tokens.size() || tokens[i + 3] != ",")
@@ -787,7 +797,10 @@ public:
         result.hlsl = "cbuffer mdsLegacyViewportBlock:register(b0){float4 mdsLegacyViewport;};\n";
         if (!constants.empty())
             result.hlsl += "cbuffer mdsLegacyValues:register(b1){\n" + constants + "};\n";
-        result.hlsl += resources + code;
+        result.hlsl += resources;
+        for (const auto& name : magnitudeIntrinsics)
+            result.hlsl += "#define mdsLegacy_" + name + "(x) " + name + "(abs(x))\n";
+        result.hlsl += code;
         if (result.passes.empty())
             Fail("empty_effect");
     }

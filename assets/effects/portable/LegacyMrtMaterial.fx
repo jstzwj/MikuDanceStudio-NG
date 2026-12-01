@@ -7,8 +7,10 @@ V vertex(float4 position:POSITION, float3 normal:NORMAL, float2 uv:TEXCOORD0) {
 // Deliberately reversed declaration order: semantics define attachment order.
 struct Gbuffer { float4 b:COLOR1; float4 a:COLOR0; };
 Gbuffer pixel(V input) {
-    Gbuffer o; o.a=float4(2+input.uv.x,-.5,.25,.5);
-    o.b=float4(-1,3+input.uv.y,.5,.25); return o;
+    // SM3 RSQ takes the magnitude of a varying input, also used by sqrt.
+    float2 signedValues=-.25-input.uv;
+    Gbuffer o; o.a=float4(2+input.uv.x,-.5,sqrt(signedValues).x,.5);
+    o.b=float4(-1,3+input.uv.y,rsqrt(signedValues).y,.25); return o;
 }
 technique Main < string MMDPass="object"; > {
     pass Gbuffer {

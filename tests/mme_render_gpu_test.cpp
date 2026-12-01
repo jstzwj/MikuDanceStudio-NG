@@ -270,15 +270,20 @@ int main(int argc, char** argv) try {
                     for (unsigned y = 0; y < hdr.description.height; ++y)
                         for (unsigned x = 0; x < hdr.description.width; ++x) {
                             std::array<float, 4> expected{};
+                            const bool quarter = std::string(name) == "QuarterHdr";
+                            const float u = float(quarter ? 4 * x + 3 : x) / width;
+                            const float v = float(quarter ? 4 * y + 3 : y) / height;
+                            const float root = half(std::sqrt(.25f + u));
+                            const float reciprocalRoot = half(1.f / std::sqrt(.25f + v));
                             if (std::string(name) == "CaptureA")
-                                expected = {half(2 + float(x) / width), -.5f, .25f, .5f};
+                                expected = {half(2 + u), -.5f, root, .5f};
                             else if (std::string(name) == "CaptureB")
-                                expected = {-1, half(3 + float(y) / height), .5f, .25f};
+                                expected = {-1, half(3 + v), reciprocalRoot, .25f};
                             else
-                                expected = {
-                                    half(half(half(2 + float(4 * x + 3) / width) * .5f) - .75f),
-                                    half(half(half(3 + float(4 * y + 3) / height) * .25f) - 1),
-                                    .25f, .3125f};
+                                expected = {half(half(half(2 + u) * .5f) - .75f),
+                                            half(half(half(3 + v) * .25f) - 1),
+                                            half(half(root * .5f) + half(reciprocalRoot * .25f)),
+                                            .3125f};
                             for (unsigned c = 0; c < 4; ++c)
                                 Check(std::abs(Component(hdr, x, y, c) - expected[c]) <= .002f,
                                       std::string(name) + " float reference mismatch at " +
