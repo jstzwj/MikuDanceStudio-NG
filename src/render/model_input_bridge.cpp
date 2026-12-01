@@ -58,6 +58,13 @@ void UpdateCpuRenderFrame(MMDApp* app, const float* world, const float* lightRot
 }
 #ifdef MIKUDANCESTUDIO_CPU_RENDERING
 namespace {
+rhi::MipPreparationPolicy ModelFileMipPolicy() {
+    char mode[16]{};
+    GetEnvironmentVariableA("MDS_RHI_CPU_MIP_PREPARE", mode, sizeof(mode));
+    if (std::strcmp(mode, "dx9") == 0)
+        return rhi::MipPreparationPolicy::Dx9AutoLinear;
+    return mode[0] ? rhi::MipPreparationPolicy::BoxLinear : rhi::MipPreparationPolicy::ModelLinear;
+}
 bool Requested(const char* name) {
     char flag[2]{};
     return GetEnvironmentVariableA(name, flag, 2) == 1 && flag[0] == '1';
@@ -210,14 +217,8 @@ bool BuildLiveCpuModelInputs(MMDApp* app, mdl::ModelRecord* model, unsigned mate
             reason = "missing_cpu_sphere";
             return false;
         }
-        char mipMode[16]{};
-        GetEnvironmentVariableA("MDS_RHI_CPU_MIP_PREPARE", mipMode, 16);
-        if (!mipMode[0])
-            std::strcpy(mipMode, "box");
-        if (mipMode[0]) {
-            const auto policy = std::strcmp(mipMode, "dx9") == 0
-                                    ? rhi::MipPreparationPolicy::Dx9AutoLinear
-                                    : rhi::MipPreparationPolicy::BoxLinear;
+        {
+            const auto policy = ModelFileMipPolicy();
             auto preparer = policy == rhi::MipPreparationPolicy::Dx9AutoLinear
                                 ? rhi::CreateD3D9TexturePreparer(app->Renderer()->device)
                                 : nullptr;
@@ -247,7 +248,10 @@ bool BuildLiveCpuModelInputs(MMDApp* app, mdl::ModelRecord* model, unsigned mate
                         const auto& chain = *asset.mipChain;
                         report << slot << "," << materialIndex << "," << asset.identity << ","
                                << chain.sourceRevision << "," << chain.providerRevision << ","
-                               << chain.revision << "," << mipMode << "," << chain.levels.size()
+                               << chain.revision << ","
+                               << (policy == rhi::MipPreparationPolicy::Dx9AutoLinear ? "dx9" :
+                                   policy == rhi::MipPreparationPolicy::BoxLinear ? "box" : "model")
+                               << "," << chain.levels.size()
                                << ",independent_cpu_source," << asset.content.revision << ","
                                << chain.levels[0].width << "," << chain.levels[0].height << "\n";
                     }
@@ -548,13 +552,10 @@ void StageCpuAccessoryDraw(MMDApp* app, void* accessory, unsigned materialIndex,
                     BlockHistoryReplay("cpu_accessory_texture_missing");
                     return;
                 }
-                char mode[16]{};
-                GetEnvironmentVariableA("MDS_RHI_CPU_MIP_PREPARE", mode, 16);
-                const bool measured = std::strcmp(mode, "dx9") == 0;
+                const auto policy = ModelFileMipPolicy();
+                const bool measured = policy == rhi::MipPreparationPolicy::Dx9AutoLinear;
                 auto preparer =
                     measured ? rhi::CreateD3D9TexturePreparer(app->Renderer()->device) : nullptr;
-                const auto policy = measured ? rhi::MipPreparationPolicy::Dx9AutoLinear
-                                             : rhi::MipPreparationPolicy::BoxLinear;
                 if (!rhi::PrepareModelFileTexture(asset, policy, preparer.get(), true)) {
                     BlockHistoryReplay("cpu_accessory_mips");
                     return;

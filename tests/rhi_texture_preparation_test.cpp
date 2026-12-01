@@ -1,5 +1,7 @@
 #include "mikudancestudio/rhi_material_textures.hpp"
+#include "model_mip_fixture.hpp"
 #include <cstdio>
+#include <utility>
 using namespace mikudancestudio::rhi;
 int main() {
     // Original RGB fixture. Expected bytes independently captured from
@@ -86,6 +88,21 @@ int main() {
     if (!PrepareModelFileTexture(file) || file.usePrepared || !file.prepared.image.pixels.empty() ||
         !ValidatePreparedMipChain(square, *file.mipChain))
         return 19;
+    if (PreparePortableMipChain(odd, MipPreparationPolicy::ModelLinear, chain))
+        return 20;
+    for (const auto [width, height] : model_mip_test::sizes) {
+        const auto input = model_mip_test::Source(width, height);
+        if (!PreparePortableMipChain(input, MipPreparationPolicy::ModelLinear, chain) ||
+            !ValidatePreparedMipChain(input, chain))
+            return 21;
+        // FNV-1a of all lower levels read back from DX9, in mip order.
+        std::uint64_t hash = 14695981039346656037ull;
+        for (std::size_t i = 1; i < chain.levels.size(); ++i)
+            for (const auto byte : std::as_const(chain.levels[i].pixels))
+                hash = (hash ^ byte) * 1099511628211ull;
+        if (hash != (width == height ? 0x2023155b6b5d4accull : 0xd290ba91517d7116ull))
+            return 22;
+    }
     std::puts("Original decode preservation, measured 3x3 filter vector, explicit size policy and prepared-resource lifetime: PASS");
     return 0;
 }

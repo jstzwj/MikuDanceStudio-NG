@@ -142,7 +142,7 @@ int main(int argc, char** argv) try {
               levels[2].width == 1 && levels[2].height == 1);
         const auto& top = levels[0].pixels;
         CHECK(top[0] == 48 && top[1] == 48 && top[2] == 21 && top[3] == 255);
-        CHECK(levels[2].pixels == std::vector<std::uint8_t>({128, 128, 114, 255}));
+        CHECK(levels[2].pixels == std::vector<std::uint8_t>({127, 127, 113, 255}));
         foundNpot = true;
     }
     CHECK(foundNpot && rhi::ValidateRenderFrame(second));

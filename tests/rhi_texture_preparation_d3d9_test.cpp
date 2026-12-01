@@ -4,6 +4,7 @@
 #include "mikudancestudio/rhi_image.hpp"
 #include "mikudancestudio/rhi_d3d9.hpp"
 #include "mikudancestudio/rhi_d3d9_mip_capture.hpp"
+#include "model_mip_fixture.hpp"
 #include <filesystem>
 #include <fstream>
 #include <cstdio>
@@ -179,7 +180,8 @@ bool FloatDiagnostic(Load load, IDirect3DDevice9* device,
 // --boundary <directory> reproduces the known issue using only an original BMP.
 int wmain(int argc, wchar_t** argv) {
     const bool mipOnly=argc==2 && std::wcscmp(argv[1],L"--mips")==0;
-    if (argc!=1 && argc!=3 && !mipOnly) return 1;
+    const bool modelMips = argc == 2 && std::wcscmp(argv[1], L"--model-mips") == 0;
+    if (argc!=1 && argc!=3 && !mipOnly && !modelMips) return 1;
     Native native;
     native.api=Direct3DCreate9(D3D_SDK_VERSION);
     native.window=CreateWindowW(L"STATIC",L"texture preparation",WS_OVERLAPPEDWINDOW,
@@ -205,6 +207,27 @@ int wmain(int argc, wchar_t** argv) {
     const auto load=native.dll?reinterpret_cast<Load>(GetProcAddress(native.dll,
         "D3DXCreateTextureFromFileInMemoryEx")):nullptr;
     if (!load) return 77;
+    if (modelMips) {
+        auto preparer = CreateD3D9TexturePreparer(native.device);
+        if (!preparer || !preparer->SupportsMipPolicy(MipPreparationPolicy::Dx9AutoLinear))
+            return 77;
+        for (auto [width, height] : model_mip_test::sizes) {
+            const auto source = model_mip_test::Source(width, height);
+            PreparedMipChain actual, portable;
+            if (!preparer->PrepareMips(source, MipPreparationPolicy::Dx9AutoLinear, actual) ||
+                !PreparePortableMipChain(source, MipPreparationPolicy::ModelLinear, portable) ||
+                actual.levels.size() != portable.levels.size())
+                return 1;
+            for (std::size_t i = 0; i < actual.levels.size(); ++i)
+                if (actual.levels[i].pixels != portable.levels[i].pixels) {
+                    std::fprintf(stderr, "DX9 model mip mismatch: %ux%u, level %zu\n", width, height, i);
+                    return 1;
+                }
+            std::printf("DX9 model mips: %ux%u, %zu levels byte-identical\n", width, height,
+                        actual.levels.size());
+        }
+        return 0;
+    }
     if(mipOnly){
         // Independent D3DX file-decode/autogen reference, plus preparation from
         // original CPU decode. No reference GPU bytes are used as producer input.

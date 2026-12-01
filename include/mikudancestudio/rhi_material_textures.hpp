@@ -45,7 +45,7 @@ bool PrepareMaterialMipChain(MaterialTextureAsset&, MipPreparationPolicy,
 // MMD loads file-backed base and sphere maps with D3DX_DEFAULT dimensions.
 // Establish that level zero before building mips. Keep the decode for reload.
 bool PrepareModelFileTexture(MaterialTextureAsset&,
-                             MipPreparationPolicy = MipPreparationPolicy::BoxLinear,
+                             MipPreparationPolicy = MipPreparationPolicy::ModelLinear,
                              TexturePreparer* backend = nullptr, bool sceneActive = false);
 // Base/Sphere share file identity and content even when used in different slots.
 // An empty reference is Absent; a referenced but unavailable file is Missing.

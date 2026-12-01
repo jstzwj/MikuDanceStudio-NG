@@ -17,7 +17,9 @@ struct RgbaImage {
 enum class MipPreparationPolicy {
     SingleLevel,
     BoxLinear,
-    Dx9AutoLinear
+    Dx9AutoLinear,
+    // Portable RGBA8 model-file mips, measured against original MMD on TITAN Xp.
+    ModelLinear
 };
 struct PreparedMipChain {
     MipPreparationPolicy policy = MipPreparationPolicy::SingleLevel;
