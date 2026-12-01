@@ -1,6 +1,6 @@
 # Ray material import and ordered material scripts
 
-The [latest same-scene qualification](#shadow-projection-and-windows-same-scene-qualification)
+The [latest same-scene qualification](#two-view-ray-qualification)
 records the production DX11, DX12 and Vulkan comparison with the original
 DX9 frame. The sections below follow the implementation in chronological order.
 
@@ -971,6 +971,75 @@ light and camera values. Other rows expose view direction XY and projected
 XY. The hidden DX9 probe reproduces the original program's 112 register
 bytes. Run the final comparison on the unmodified Ray directory.
 
-The next qualification is this same off/on/off capture on Apple Silicon
-Metal against the archived DX9 frames. Follow it with a second camera pose
-and light direction to exercise a different cascade footprint.
+## Two-view Ray qualification
+
+On 2026-12-02, the original DX9 renderer and the DX11, DX12 and Vulkan
+backends rendered Sour Miku and unmodified Ray on a Windows NVIDIA TITAN Xp.
+Both camera poses use the same model and point light. The second camera
+orbits the model (pitch 0.18 and yaw 0.55 radians, distance −73, vertical
+FOV 24°) with directional light (0.65, −0.85, −0.35). The front view
+has 2,710 receivers in cascade one. In the orbit view the original selects
+cascade one at 1,751 pixels and cascade two at 2,011. The complete orbit
+cascade-index images from DX9, DX11 and Vulkan match byte for byte.
+
+At front pixel (168,98), the reconstructed receiver and projection column
+match the original. Vulkan rounded the projected X one binary32 ULP higher.
+That changed the rotation of the shadow filter by 45° and its raw R8 value
+from 153 to 161. The FX9 importer now preserves X, Y, Z, W accumulation for
+a varying point projected by a shader-private 4×4 matrix. Vulkan returns
+the original lit RGB (221,185,188). A generated projection in
+`ChannelTargets.fx` fails against the previous Vulkan importer and passes
+on hardware DX11, DX12, Vulkan and both D3D WARP paths with the change.
+
+| Camera and backend | Unlit pixels over 2/255 | Unlit peak | Lit pixels over 2/255 | Lit peak |
+| --- | ---: | ---: | ---: | ---: |
+| Front, DX11 / DX12 / Vulkan | 25 | 16 | 29 | 15 |
+| Orbit, DX11 / DX12 | 56 | 28 | 57 | 63 |
+| Orbit, Vulkan | 49 | 28 | 53 | 63 |
+
+All 18 full-frame comparisons pass the existing visual gate. Alpha is
+exact, the specular attachments are finite and the second unlit frames
+repeat the first byte for byte. Each RHI run also removes and restores an
+effect and verifies that the recovered image and scene time match. The lit
+orbit image still differs at (142,93), where DX9 RGB is (96,96,96) and
+all three RHI backends write (33,33,33). DX9 and DX11 match at this pixel
+through draw 30 (HDR tone mapping). In the surrounding 3×3 tone-mapped
+neighborhood, only (141,92) differs. At that neighbor in the first cascade,
+ShadowMapGen already returns 214 on DX9 and 194 on DX11. Replaying the native
+shadow map into the DX11 blur restores (96,96,96) at (142,93) and reduces
+the lit frame from 57 pixels over 2/255 to nine, with peak 11. The same
+control gives nine pixels and peak 11 with the lamp off. These controls
+isolate the largest error upstream of FXAA. Compare the cascade-one
+projection, filter rotation and per-tap depth at (141,92) next.
+
+### Repeating the comparison on another GPU
+
+The two-view reference ZIP contains DX9 RGBA8 and specular RGBA16F readbacks
+and a manifest of SHA-256 hashes. Supply the model with its textures and the
+same Ray tree locally. The Windows capture above used reference ZIP SHA-256
+`16441f321bd4f7551ed3d689215ae486767568e72477ebf4ba81957e2c3475a2`.
+Regenerating it captured identical pixels in two independent runs. To capture
+a new reference with the hidden Windows fixture and the original binaries:
+
+```text
+python tools/qualify_ray_scene.py reference --test <native_scene_render_test.exe> --mmd-dir <MMD-9.32-x64-dir> --model <model.pmx> --ray-dir <ray-mmd-dir> --output dx9-reference.zip
+```
+
+For Apple Silicon, use native DXC with SPIR-V support, `spirv-val` on PATH,
+Ninja, Xcode Command Line Tools and Python with Pillow. From the repository
+root, with the external asset paths and reference ZIP available:
+
+```sh
+cmake -S cmake/portable-editor -B out/ray-metal -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DMDS_EDITOR_QT=OFF -DMIKUDANCESTUDIO_RHI_VULKAN=OFF -DMIKUDANCESTUDIO_RHI_METAL=ON \
+  -DMDS_DXC="$DXC"
+cmake --build out/ray-metal --target mme_ray_scene_test
+python3 tools/qualify_ray_scene.py run --backend metal --test out/ray-metal/mme_ray_scene_test \
+  --dxc "$DXC" --ray-dir "$RAY_DIR" --model "$MODEL" --reference dx9-reference.zip \
+  --output out/evidence/ray-metal
+```
+
+Each run writes the reported adapter, renderer and compiler hashes, per-view
+logs, side-by-side images and JSON metrics to a fresh directory. A mismatched
+asset or failed comparison exits with an error. The Qt-free build and both
+views ran on Windows DX11. Native Apple Silicon results are pending.

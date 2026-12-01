@@ -52,7 +52,7 @@ def coordinates(mask):
     return [[i // 4 % SIZE[0], i // 4 // SIZE[0], 'RGBA'[i % 4]] for i in sorted(mask)]
 
 
-def compare(reference, candidate, output):
+def compare(reference, candidate, output, candidate_label=None):
     a, b = capture(reference), capture(candidate)
     output.mkdir(parents=True, exist_ok=True)
     report = {}
@@ -61,7 +61,7 @@ def compare(reference, candidate, output):
         right, rm, right_peak = b[stage]
         sheet = Image.new('RGB', (SIZE[0] * 2, SIZE[1] + 24), 'white')
         labels = ImageDraw.Draw(sheet)
-        for column, (name, data) in enumerate(((reference.name, left), (candidate.name, right))):
+        for column, (name, data) in enumerate(((reference.name, left), (candidate_label or candidate.name, right))):
             x = SIZE[0] * column
             labels.text((x + 4, 4), name, fill='black')
             sheet.paste(Image.frombytes('RGBA', SIZE, data).convert('RGB'), (x, 24))
