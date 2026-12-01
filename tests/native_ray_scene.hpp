@@ -30,8 +30,10 @@ struct RayLightObserver : SnapshotDeviceFixture {
     std::function<bool()> drawingLamp;
     std::ofstream samples;
     std::ofstream materials;
+    std::filesystem::path traceDirectory;
     std::function<int()> subset;
-    void TraceSurface(std::ostream& out, IDirect3DSurface9* surface) {
+    void TraceSurface(std::ostream& out, IDirect3DSurface9* surface,
+                      const char* hdrFilename = nullptr) {
         D3DSURFACE_DESC desc{};
         Hr(surface->GetDesc(&desc), "trace surface description");
         Com<IDirect3DSurface9> staging;
@@ -47,6 +49,17 @@ struct RayLightObserver : SnapshotDeviceFixture {
         ray_scene::TracePixels(out, static_cast<const unsigned char*>(lock.pBits), desc.Width,
                                desc.Height, MmeRecordingDevice::PixelBytes(desc.Format), lock.Pitch,
                                desc.Format == D3DFMT_A8R8G8B8 || desc.Format == D3DFMT_X8R8G8B8);
+        if (hdrFilename) {
+            Check(desc.Format == D3DFMT_A16B16G16R16F && desc.Width == ray_scene::width &&
+                      desc.Height == ray_scene::height,
+                  "unexpected Ray full-resolution HDR attachment");
+            std::ofstream raw(traceDirectory / hdrFilename, std::ios::binary);
+            for (unsigned y = 0; y < desc.Height; ++y)
+                raw.write(static_cast<const char*>(lock.pBits) + std::ptrdiff_t(y) * lock.Pitch,
+                          desc.Width * 8);
+            raw.close();
+            Check(bool(raw), "write Ray HDR attachment");
+        }
         Hr(staging->UnlockRect(), "trace unlock");
         out << '\n';
     }
@@ -101,7 +114,8 @@ struct RayLightObserver : SnapshotDeviceFixture {
                     if (FAILED(real->GetRenderTarget(slot, surface.Out())))
                         break;
                     samples << fullscreen << " slot=" << slot;
-                    TraceSurface(samples, surface.p);
+                    const char* file = slot == 0 ? ray_scene::HdrTraceFilename(fullscreen) : nullptr;
+                    TraceSurface(samples, surface.p, file);
                 }
                 Check(bool(samples), "write root trace");
             }
@@ -265,6 +279,7 @@ void NativeRayScene(Fixture& f, OriginalModel& model, NativeAccessories& accesso
         r.backbufferSurface = target.color.p;
         r.depthStencilSurface = target.depth.p;
         if (stage == "off" && std::getenv("MDS_RAY_TRACE")) {
+            observer.traceDirectory = dir;
             observer.samples.open(dir / "root-samples.txt");
             observer.materials.open(dir / "material-samples.txt");
             Check(observer.samples && observer.materials, "open native trace");

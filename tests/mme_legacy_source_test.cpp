@@ -56,6 +56,21 @@ int main() try {
         text.replace(at, std::string(from).size(), to);
         return text;
     };
+    const auto sine = replace(
+        "return color;",
+        "color.xy += sin(f.uv); color.r += sin(dot(f.uv, float2(34.483,89.637)));"
+        "color.b += sin(sin(f.n.z)) + sin(12345.0) + sin(Exposure); return color;");
+    CHECK(MmeLegacyImport(sine, program, reason));
+    CHECK(MmeLegacyShader(program, program.passes[0], hlsl, inputs, reason));
+    CHECK(hlsl.find("mdsLegacySin ( f . uv )") != hlsl.npos &&
+          hlsl.find("mdsLegacySin ( mdsLegacySineDot ( f . uv") != hlsl.npos &&
+          hlsl.find("mdsLegacySin ( mdsLegacySin ( f . n . z )") != hlsl.npos);
+    CHECK(hlsl.find("sin ( 12345.0 )") != hlsl.npos && hlsl.find("sin ( Exposure )") != hlsl.npos);
+    CHECK(MmeLegacyImport("float sin(float x) { return x; }\n" + sine, program, reason));
+    CHECK(program.hlsl.find("mdsLegacySin") == program.hlsl.npos);
+    CHECK(MmeLegacyImport("float dot(float2 a,float2 b) { return a.x*b.y; }\n" + sine, program,
+                          reason));
+    CHECK(program.hlsl.find("mdsLegacySineDot") == program.hlsl.npos);
     const auto defaulted =
         replace("float4 PixelMain(", "float3 Defaulted(float3 color, float range = max(6.0, 1.0)) "
                                      "{ return color / range; }\nfloat4 PixelMain(");

@@ -128,6 +128,45 @@ std::string Join(const std::vector<std::string>& tokens, std::size_t begin, std:
         out += tokens[p] + " ";
     return out;
 }
+// SM3 pixel/vertex SINCOS takes radians in [-pi, pi]. D3DX inserts MAD,
+// FRC, MAD for a shader input, but can evaluate constant expressions on the
+// host. Only lower calls whose argument directly mentions a non-uniform
+// function parameter. Leave literal and effect-parameter expressions alone.
+std::string LowerParameterSines(const MmeLegacyProgram::Function& f, bool builtinDot,
+                                bool& usesReducedSine, bool& usesSineDot) {
+    if (f.body.find("sin") == std::string::npos)
+        return f.body;
+    std::set<std::string> parameters;
+    for (const auto& p : f.parameters)
+        if (!p.uniform)
+            parameters.insert(p.name);
+    auto tokens = Lex(f.body);
+    std::vector<std::size_t> opens;
+    std::size_t lastParameter = 0, previousOpen = 0;
+    for (std::size_t i = 0; i < tokens.size(); ++i) {
+        if (tokens[i] == "(") {
+            opens.push_back(i);
+        } else if (tokens[i] == ")" && !opens.empty()) {
+            const auto open = opens.back();
+            opens.pop_back();
+            if (open && lastParameter > open && tokens[open - 1] == "sin") {
+                tokens[open - 1] = "mdsLegacySin";
+                usesReducedSine = true;
+                // For sin(dot(a,b)), preserve the SM3 DP2ADD accumulation
+                // order before range reduction. SPIR-V OpDot leaves it open.
+                if (builtinDot && previousOpen == open + 2 && tokens[open + 1] == "dot" &&
+                    tokens[i - 1] == ")") {
+                    tokens[open + 1] = "mdsLegacySineDot";
+                    usesSineDot = true;
+                }
+            }
+            previousOpen = open;
+        } else if (parameters.count(tokens[i]) && (i == 0 || tokens[i - 1] != ".")) {
+            lastParameter = i;
+        }
+    }
+    return Join(tokens, 0, tokens.size());
+}
 class Parser {
 public:
     const std::string& source;
@@ -691,6 +730,7 @@ public:
             if (result.functions.count(token))
                 pending.push_back(token);
         std::string prototypes, definitions;
+        bool usesReducedSine = false, usesSineDot = false;
         while (!pending.empty()) {
             const auto name = pending.back();
             pending.pop_back();
@@ -700,7 +740,12 @@ public:
             functions.insert(functions.begin(), result.functions.at(name));
             for (const auto& f : functions) {
                 prototypes += f.prototype + ";\n";
-                definitions += f.signature + f.body + "\n";
+                const auto body =
+                    result.functions.count("sin")
+                        ? f.body
+                        : LowerParameterSines(f, !result.functions.count("dot"), usesReducedSine,
+                                              usesSineDot);
+                definitions += f.signature + body + "\n";
                 for (const auto& token : Lex(f.prototype + " " + f.body))
                     if (result.functions.count(token))
                         pending.push_back(token);
@@ -798,6 +843,15 @@ public:
         if (!constants.empty())
             result.hlsl += "cbuffer mdsLegacyValues:register(b1){\n" + constants + "};\n";
         result.hlsl += resources;
+        if (usesReducedSine)
+            result.hlsl += "#define mdsLegacySin(x) "
+                           "sin(mad(frac(mad((x),0.159154937f,0.5f)),6.28318548f,-3.14159274f))\n";
+        if (usesSineDot)
+            result.hlsl +=
+                "float mdsLegacySineDot(float2 a,float2 b){return mad(a.y,b.y,a.x*b.x);}\n"
+                "float mdsLegacySineDot(float a,float b){return dot(a,b);}\n"
+                "float mdsLegacySineDot(float3 a,float3 b){return dot(a,b);}\n"
+                "float mdsLegacySineDot(float4 a,float4 b){return dot(a,b);}\n";
         for (const auto& name : magnitudeIntrinsics)
             result.hlsl += "#define mdsLegacy_" + name + "(x) " + name + "(abs(x))\n";
         result.hlsl += code;

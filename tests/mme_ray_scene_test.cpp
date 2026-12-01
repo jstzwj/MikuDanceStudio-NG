@@ -154,6 +154,13 @@ void TracePassPixels(Device& device, const RenderFrame& frame,
             AttachmentReadback image;
             Check(trace.ReadTarget(1, pass.colors[slot].target, image), "pixel trace readback");
             const auto& d = image.description;
+            const char* file = root && slot == 0 ? ray_scene::HdrTraceFilename(index) : nullptr;
+            if (file) {
+                Check(d.format == TextureFormat::Rgba16Float && d.width == ray_scene::width &&
+                          d.height == ray_scene::height,
+                      "unexpected Ray full-resolution HDR attachment");
+                Save(directory / file, image);
+            }
             const unsigned stride = unsigned(image.bytes.size() / (d.width * d.height));
             auto& out = root ? samples : materials;
             if (root)

@@ -679,3 +679,73 @@ inputs, alpha and mip weights. Set `MDS_RAY_NEAREST_CONTROL=1` with `toggle`
 to save the independent nearest-mip experiment. The ordinary `final.rgba`
 continues to contain the original Ray shader output. Local evidence is under
 `out/evidence/c3-sweep-*`, `c3-foot-dx9` and `c3-qualified-*`.
+
+### Tone-map dithering and the FXAA edge at (162,130)
+
+The unlit DX9 and DX11 captures agree at this pixel through
+`DeferredLighting/ShadingTransparent` (root pass 13). Its RGBA16F value is
+(0.99853515625, 0.99853515625, 0.99853515625, 10024). Pass 30 adds Ray's
+screen-space dither and writes luminance to alpha. Before the fix, the
+center luminance was 0.958984375 on DX9 and 0.9609375 on DX11.
+
+The FXAA edge search explains how this small difference affects the final
+RGB. On DX9 the positive endpoint at 4.5 texels has a luminance difference of
+0.239907, above its 0.238723 threshold. DX11 measured 0.239205, just below
+its 0.239355 threshold, and extended the search to 20.5 texels. The resulting
+0.32-texel shift moved the final sample toward the dark side of the edge.
+
+D3DX lowers varying sine to a range reduction followed by SM3 `sincos`.
+The pixel shader bound by original MME in pass 30 contains both dither
+samples and uses 0.159154937, 0.5, 6.28318548 and −3.14159274 for each.
+The FX9 translator now emits the same two multiply-adds and fractional part
+for sine arguments that directly use a non-uniform function parameter.
+The CC0 scalar-target fixture exercises both signs at a varying angle of
+2²⁰ radians and a literal at the same angle. The import test also covers
+vectors, nested calls, effect parameters and user-defined functions.
+
+Range reduction alone left a Vulkan difference. A 320 × 240 fullscreen
+probe gave bit-identical UV coordinates on DX11 and Vulkan at every pixel.
+The first two-component dot product differed at 16,638 pixels. At (162,130)
+the values were 66.2509994506836 and 66.25100708007812. Multiplying the X
+components first and accumulating Y with an explicit multiply-add reproduced
+the DX11 dot at all 76,800 pixels on both devices. The FX9 translation uses
+this order for a two-component dot directly inside a varying sine.
+
+On the TITAN Xp, the number of unlit DX11 pixels with all four tone-mapped
+FP16 components bit-identical to DX9 increased from 15,852 to 74,837 of
+76,800. The preceding transparent attachment had 74,655 matching pixels
+both before and after the change. At (162,130), all four tone-mapped words
+now match and the final unlit RGB is (237,237,238).
+On Vulkan the range reduction alone produced 45,863 bit-identical
+tone-mapped pixels. Preserving the dot accumulation order raised that to
+74,829 and restored the same final RGB at (162,130).
+
+| Backend on TITAN Xp | Unlit pixels over 2/255 (before → after) | Peak RGB error | Lit pixels over 2/255 (before → after) | Peak RGB error |
+| --- | ---: | ---: | ---: | ---: |
+| DX11 / DX12 | 174 → 128 | 71 → 40 | 182 → 162 | 83 → 83 |
+| Vulkan | 197 → 139 | 71 → 40 | 198 → 170 | 84 → 83 |
+
+The remaining errors exceed the full-frame visual gate. Final alpha agrees
+at every pixel, the lit specular peak remains 0.396484375 and turning the
+light off again restores the initial frame.
+
+The largest remaining unlit D3D difference is at (161,57), where the
+original subset 24 color write is (32,23,14,37) and the DX11
+`Gbuffer5RT` readback is (59,41,39,37). The other three attachments of
+that MRT match at the same pixel, including the binary16 depth. This
+color difference is already present before tone mapping.
+
+The public Vulkan fixture completed all 36 submissions, including resize,
+device replacement, unload and repeated rendering, on a retry. The first
+invocation exited after writing the HDR case and before recording the scalar
+target result. Its Windows dump shows a fault on an NVIDIA worker thread
+after the Vulkan loader had unloaded. The cause of this intermittent exit
+remains open. The public execution fixture also passed on both D3D hardware
+backends and their WARP devices. Metal has no new measurement in this run.
+
+For a local comparison, run the offscreen `toggle` fixture above with
+`MDS_RAY_TRACE=1`. Each `off` directory includes `transparent.rgba16f` and
+`tonemapped.rgba16f` at 320 × 240, tightly packed RGBA binary16. The alpha
+channel in the latter is the FXAA input luminance. Use
+`tools/compare_ray_frames.py` on the normal off/on/off output directories
+for final RGB, alpha, specular and visual results.

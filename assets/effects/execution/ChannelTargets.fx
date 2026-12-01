@@ -37,6 +37,18 @@ float4 ReadChannels(float2 uv:TEXCOORD0,float4 screen:SV_Position,
     float4 f=Tap(CascadeSampler,uv);
     bool valid=all(a.rgb==0)&&all(l.rgb==l.rrr)&&l.a==1&&all(f.gba==1)
         &&all(Tap(VisibilityBorder,float2(-1,-1))==0)&&all(frac(screen.xy)==0);
+    // At column 1 the SM3 MAD/FRC/MAD sequence maps +/-2^20 to +/-3*pi/32.
+    // A constant call is folded at its original angle by the FX compiler.
+    float2 wave=sin(float2(screen.x,-screen.x)*1048576.0);
+    valid=valid && (screen.x!=1 || all(abs(wave-float2(.290285,-.290285))<.001))
+                && abs(sin(1048576.0)-.330493)<.001;
+    // These exact binary32 inputs distinguish the two DP2 accumulation orders.
+    float phase=sin(dot(screen.xy*float2(.5078123807907104,.5437498688697815),
+                        float2(34.483,89.637)));
+    float2 seed=screen.xy*float2(.5078123807907104,.5437498688697815);
+    float angle=mad(seed.y,89.637,seed.x*34.483);
+    float reduced=mad(frac(mad(angle,.159154937,.5)),6.28318548,-3.14159274);
+    valid=valid && (any(screen.xy!=1) || abs(phase-sin(reduced))<.000002);
     float4 expected=float4(a.a,l.g,f.r,1);
     float4 checked=expected>=0 ? expected : 0;
     return valid ? checked : float4(1,0,1,0);

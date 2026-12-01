@@ -10,6 +10,14 @@
 #include <vector>
 
 namespace ray_scene {
+// Full-resolution inputs to tone mapping and FXAA in the 31-pass Ray fixture.
+inline const char* HdrTraceFilename(unsigned rootPass) {
+    if (rootPass == 13)
+        return "transparent.rgba16f";
+    if (rootPass == 30)
+        return "tonemapped.rgba16f";
+    return nullptr;
+}
 // Pixel addresses are in the final frame. Smaller targets use the texel
 // containing the same normalized pixel center.
 inline void TracePixels(std::ostream& out, const unsigned char* bytes, unsigned w, unsigned h,
