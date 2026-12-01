@@ -204,7 +204,7 @@ bool Texture(const std::filesystem::path& directory, std::filesystem::path& refe
         output.reset();
         return true;
     }
-    if (!PrepareMaterialMipChain(asset, MipPreparationPolicy::BoxLinear))
+    if (!PrepareModelFileTexture(asset))
         return Fail(reason, "texture_mip_preparation");
     output = std::make_shared<const MaterialTextureAsset>(std::move(asset));
     return true;

@@ -29,8 +29,7 @@ struct ToonRequest {
 struct MaterialTextureAsset {
     std::string identity; // logical identity; revision is decoded content, not timestamp
     AtlasAsset content;
-    // Optional experimental preparation, separate from the original decode.
-    // It is never selected by the cache until the host accepts a parity gate.
+    // The prepared upload can have a different extent from the original file.
     AtlasAsset prepared;
     bool usePrepared = false;
     TextureOrigin origin = TextureOrigin::Missing;
@@ -42,6 +41,11 @@ struct MaterialTextureAsset {
     std::optional<PreparedMipChain> mipChain;
 };
 bool PrepareMaterialMipChain(MaterialTextureAsset&, MipPreparationPolicy,
+                             TexturePreparer* backend = nullptr, bool sceneActive = false);
+// MMD loads file-backed base and sphere maps with D3DX_DEFAULT dimensions.
+// Establish that level zero before building mips. Keep the decode for reload.
+bool PrepareModelFileTexture(MaterialTextureAsset&,
+                             MipPreparationPolicy = MipPreparationPolicy::BoxLinear,
                              TexturePreparer* backend = nullptr, bool sceneActive = false);
 // Base/Sphere share file identity and content even when used in different slots.
 // An empty reference is Absent; a referenced but unavailable file is Missing.

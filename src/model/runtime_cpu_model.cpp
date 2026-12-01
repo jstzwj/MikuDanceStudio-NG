@@ -286,8 +286,7 @@ bool RuntimeCpuModel::PrepareMaterials(const rhi::ToonTextureResolver& resolver,
                 reason = "cpu_material_decode";
                 return false;
             }
-            if (!rhi::PrepareMaterialMipChain(assets[stage],
-                                              rhi::MipPreparationPolicy::BoxLinear)) {
+            if (!rhi::PrepareModelFileTexture(assets[stage])) {
                 reason = "cpu_material_mips";
                 return false;
             }

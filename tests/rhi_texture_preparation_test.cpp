@@ -72,6 +72,20 @@ int main() {
     const auto revision=explicitAsset.mipChain->revision;
     if(PrepareMaterialMipChain(explicitAsset,MipPreparationPolicy::Dx9AutoLinear) || explicitAsset.mipChain->revision!=revision)return 15;
     auto changedSource=square;changedSource.pixels[0]++;if(ValidatePreparedMipChain(changedSource,chain))return 16;
+    MaterialTextureAsset file;
+    file.content = {raw, ImageRevision(raw)};
+    if (!PrepareModelFileTexture(file) || !file.usePrepared ||
+        file.prepared.image.pixels != expected || file.content.image.pixels != retained ||
+        !ValidatePreparedMipChain(file.prepared.image, *file.mipChain))
+        return 17;
+    const auto accepted = file.mipChain->revision;
+    if (PrepareModelFileTexture(file, MipPreparationPolicy::Dx9AutoLinear) || !file.usePrepared ||
+        file.mipChain->revision != accepted || file.prepared.image.pixels != expected)
+        return 18;
+    file.content = {square, ImageRevision(square)};
+    if (!PrepareModelFileTexture(file) || file.usePrepared || !file.prepared.image.pixels.empty() ||
+        !ValidatePreparedMipChain(square, *file.mipChain))
+        return 19;
     std::puts("Original decode preservation, measured 3x3 filter vector, explicit size policy and prepared-resource lifetime: PASS");
     return 0;
 }

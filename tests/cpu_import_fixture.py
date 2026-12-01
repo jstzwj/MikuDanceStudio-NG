@@ -336,6 +336,16 @@ def write(directory):
     bmp = b'BM' + struct.pack('<IHHI', 54 + len(pixels), 0, 0, 54)
     bmp += struct.pack('<IiiHHIIIIII', 40, 2, 2, 1, 32, 0, len(pixels), 0, 0, 0, 0)
     (root / 'checker.bmp').write_bytes(bmp + pixels)
+    # The same PMX material resolves against this directory for the NPOT test.
+    # Positive-height BMP rows are bottom-up, and file channels are BGRA.
+    odd = root / 'npot'
+    odd.mkdir(exist_ok=True)
+    (odd / 'triangle.pmx').write_bytes(pmx())
+    odd_pixels = b''.join(bytes((255 * ((x + y) % 2), (0, 127, 255)[y], (0, 127, 255)[x], 255))
+                          for y in reversed(range(3)) for x in range(3))
+    odd_bmp = b'BM' + struct.pack('<IHHI', 54 + len(odd_pixels), 0, 0, 54)
+    odd_bmp += struct.pack('<IiiHHIIIIII', 40, 3, 3, 1, 32, 0, len(odd_pixels), 0, 0, 0, 0)
+    (odd / 'checker.bmp').write_bytes(odd_bmp + odd_pixels)
     # Non-square background for independent Ctrl+header scaling/truncation checks.
     header_picture = bytearray(18)
     header_picture[2] = 2

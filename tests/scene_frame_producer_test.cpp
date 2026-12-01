@@ -128,6 +128,24 @@ int main(int argc, char** argv) try {
         if (id != UINT64_MAX)
             CHECK(!oldKeys.count(id));
     CHECK(rhi::ValidateRenderFrame(second));
+    // Reload the PMX against the generated 3x3 map. Check the published
+    // material resource, including the D3DX top-left sample and terminal mip.
+    sources.models.at(0) = root / "npot/triangle.pmx";
+    CHECK(producer.Load(scene, sources, assets, reason) &&
+          producer.Build(scene, settings, second, reason));
+    bool foundNpot = false;
+    for (const auto& resource : second.resources) {
+        const auto& levels = resource.texture.levels;
+        if (levels.size() != 3 || levels[0].width != 4 || levels[0].height != 4)
+            continue;
+        CHECK(!resource.texture.generateMips && levels[1].width == 2 && levels[1].height == 2 &&
+              levels[2].width == 1 && levels[2].height == 1);
+        const auto& top = levels[0].pixels;
+        CHECK(top[0] == 48 && top[1] == 48 && top[2] == 21 && top[3] == 255);
+        CHECK(levels[2].pixels == std::vector<std::uint8_t>({128, 128, 114, 255}));
+        foundNpot = true;
+    }
+    CHECK(foundNpot && rhi::ValidateRenderFrame(second));
     CHECK(scene.UnloadModel(0, reason) && producer.Build(scene, settings, second, reason));
     CHECK(rhi::ValidateRenderFrame(second));
     std::puts(

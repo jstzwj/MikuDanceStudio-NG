@@ -21,6 +21,34 @@ bool PrepareMaterialMipChain(MaterialTextureAsset& asset, MipPreparationPolicy p
     asset.mipChain = std::move(chain);
     return true;
 }
+bool PrepareModelFileTexture(MaterialTextureAsset& asset, MipPreparationPolicy policy,
+                             TexturePreparer* backend, bool sceneActive) {
+    asset.content.image.pixels.Seal();
+    const auto& raw = asset.content.image;
+    std::uint32_t width, height;
+    if (!NextPowerOfTwoTextureSize(raw.width, 4096, width) ||
+        !NextPowerOfTwoTextureSize(raw.height, 4096, height) ||
+        asset.content.revision != ImageRevision(raw))
+        return false;
+    MaterialTextureAsset next;
+    next.content = asset.content;
+    next.usePrepared = width != raw.width || height != raw.height;
+    if (next.usePrepared) {
+        auto& resized = next.prepared.image;
+        const bool ready = policy == MipPreparationPolicy::Dx9AutoLinear
+                               ? backend && backend->Prepare(raw, width, height, resized)
+                               : PrepareTriangleDitherWrap(raw, width, height, resized);
+        if (!ready)
+            return false;
+        next.prepared.revision = ImageRevision(resized);
+    }
+    if (!PrepareMaterialMipChain(next, policy, backend, sceneActive))
+        return false;
+    asset.prepared = std::move(next.prepared);
+    asset.usePrepared = next.usePrepared;
+    asset.mipChain = std::move(next.mipChain);
+    return true;
+}
 namespace {
 std::filesystem::path Normalized(std::filesystem::path path) {
     auto text = path.generic_u8string();

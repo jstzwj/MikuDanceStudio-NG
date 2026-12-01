@@ -224,24 +224,7 @@ bool BuildLiveCpuModelInputs(MMDApp* app, mdl::ModelRecord* model, unsigned mate
             for (unsigned assetIndex = 1; assetIndex < 3; ++assetIndex)
                 if (next.assets[assetIndex].content.revision) {
                     auto& asset = next.assets[assetIndex];
-                    if (policy == rhi::MipPreparationPolicy::Dx9AutoLinear) {
-                        const auto& raw = asset.content.image;
-                        std::uint32_t width = 0, height = 0;
-                        if (!preparer || !rhi::NextPowerOfTwoTextureSize(raw.width, 4096, width) ||
-                            !rhi::NextPowerOfTwoTextureSize(raw.height, 4096, height)) {
-                            reason = "cpu_texture_size_policy";
-                            return false;
-                        }
-                        if (width != raw.width || height != raw.height) {
-                            if (!preparer->Prepare(raw, width, height, asset.prepared.image)) {
-                                reason = "cpu_texture_resize_failed";
-                                return false;
-                            }
-                            asset.prepared.revision = rhi::ImageRevision(asset.prepared.image);
-                            asset.usePrepared = true;
-                        }
-                    }
-                    if (!rhi::PrepareMaterialMipChain(asset, policy, preparer.get(), true)) {
+                    if (!rhi::PrepareModelFileTexture(asset, policy, preparer.get(), true)) {
                         reason = "cpu_mip_preparation_failed";
                         return false;
                     }
@@ -570,27 +553,9 @@ void StageCpuAccessoryDraw(MMDApp* app, void* accessory, unsigned materialIndex,
                 const bool measured = std::strcmp(mode, "dx9") == 0;
                 auto preparer =
                     measured ? rhi::CreateD3D9TexturePreparer(app->Renderer()->device) : nullptr;
-                std::uint32_t width = 0, height = 0;
-                const auto& raw = asset.content.image;
-                if (measured &&
-                    (!preparer || !rhi::NextPowerOfTwoTextureSize(raw.width, 4096, width) ||
-                     !rhi::NextPowerOfTwoTextureSize(raw.height, 4096, height))) {
-                    BlockHistoryReplay("cpu_accessory_texture_size");
-                    return;
-                }
-                if (measured && (width != raw.width || height != raw.height)) {
-                    if (!preparer->Prepare(raw, width, height, asset.prepared.image)) {
-                        BlockHistoryReplay("cpu_accessory_texture_prepare");
-                        return;
-                    }
-                    asset.prepared.revision = rhi::ImageRevision(asset.prepared.image);
-                    asset.usePrepared = true;
-                }
-                if (!rhi::PrepareMaterialMipChain(asset,
-                                                  measured
-                                                      ? rhi::MipPreparationPolicy::Dx9AutoLinear
-                                                      : rhi::MipPreparationPolicy::BoxLinear,
-                                                  preparer.get(), true)) {
+                const auto policy = measured ? rhi::MipPreparationPolicy::Dx9AutoLinear
+                                             : rhi::MipPreparationPolicy::BoxLinear;
+                if (!rhi::PrepareModelFileTexture(asset, policy, preparer.get(), true)) {
                     BlockHistoryReplay("cpu_accessory_mips");
                     return;
                 }

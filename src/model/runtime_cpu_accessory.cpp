@@ -399,9 +399,7 @@ bool RuntimeCpuAccessory::LoadMemory(const void* bytes, std::size_t size,
                     Require(rhi::LoadMaterialTexture(directory, Path(names[s]), m.textures[s]) ==
                                 rhi::MaterialResourceStatus::Ready,
                             "x_texture_unavailable");
-                    Require(rhi::PrepareMaterialMipChain(m.textures[s],
-                                                         rhi::MipPreparationPolicy::BoxLinear),
-                            "x_texture_mips");
+                    Require(rhi::PrepareModelFileTexture(m.textures[s]), "x_texture_mips");
                 }
         }
         impl = std::move(next);
