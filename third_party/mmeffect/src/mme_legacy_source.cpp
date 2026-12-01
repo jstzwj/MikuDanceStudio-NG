@@ -733,6 +733,76 @@ public:
         if (result.variables.size() > 256)
             Fail("parameter_budget");
     }
+    // FX9 evaluates uniform-only transforms in its preshader. In particular,
+    // an orthogonal basis may cancel two large products in its translation.
+    // OpDot and native shader dot instructions can leave opposite residuals.
+    // Recognize a vector parameter (optionally scaled by a scalar parameter)
+    // times a local 3x3 basis. Keep other mul shapes with the HLSL compiler.
+    static std::string LowerUniformBasis(const MmeLegacyProgram::Function& f,
+                                         const std::string& body, bool builtinAxes,
+                                         bool& usesProduct, bool& usesAxis) {
+        if (body.find("float3x3") == body.npos || body.find("mul") == body.npos)
+            return body;
+        std::map<std::string, std::string> types;
+        for (const auto& field : f.parameters)
+            types[field.name] = field.type;
+        auto tokens = Lex(body);
+        std::set<std::string> matrices, axes;
+        std::vector<std::size_t> normalizations;
+        bool matched = false;
+        unsigned depth = 0;
+        for (std::size_t i = 0; i + 3 < tokens.size(); ++i) {
+            if (tokens[i] == "{")
+                ++depth;
+            if (tokens[i] == "}")
+                --depth;
+            if (depth == 1 && tokens[i] == "float3x3" && tokens[i + 2] == "=")
+                matrices.insert(tokens[i + 1]);
+            if (depth == 1 && tokens[i] == "float3" && tokens[i + 2] == "=" &&
+                tokens[i + 3] == "cross") {
+                axes.insert(tokens[i + 1]);
+            } else if (depth > 1 && axes.count(tokens[i + 1]) && Identifier(tokens[i]) &&
+                       tokens[i] != "return") {
+                // Do not rewrite a nested declaration shadowing the outer axis.
+                axes.erase(tokens[i + 1]);
+            }
+            if (builtinAxes && tokens[i] == "normalize" && tokens[i + 1] == "(" &&
+                axes.count(tokens[i + 2]) && tokens[i + 3] == ")" && i >= 2 &&
+                tokens[i - 1] == "=" && tokens[i - 2] == tokens[i + 2])
+                normalizations.push_back(i);
+            if (depth != 1 || matrices.empty() || tokens[i] != "mul" || tokens[i + 1] != "(" ||
+                (i && tokens[i - 1] == "."))
+                continue;
+            auto pos = i + 2;
+            if (tokens[pos] == "-")
+                ++pos;
+            auto first = types.find(tokens[pos++]);
+            if (first == types.end())
+                continue;
+            bool vector = first->second == "float3";
+            if (pos + 2 < tokens.size() && tokens[pos] == "*") {
+                auto second = types.find(tokens[pos + 1]);
+                if (second == types.end())
+                    continue;
+                vector = (vector && second->second == "float") ||
+                         (first->second == "float" && second->second == "float3");
+                pos += 2;
+            }
+            if (vector && pos + 2 < tokens.size() && tokens[pos] == "," &&
+                matrices.count(tokens[pos + 1]) && tokens[pos + 2] == ")") {
+                tokens[i] = "mdsLegacyUniformBasis";
+                matched = true;
+            }
+        }
+        if (!matched)
+            return body;
+        usesProduct = true;
+        for (const auto at : normalizations) {
+            tokens[at] = "mdsLegacyUniformAxis";
+            usesAxis = true;
+        }
+        return Join(tokens, 0, tokens.size());
+    }
     void Finish() {
         for (auto& s : result.samplers) {
             if (!textures.count(s.texture))
@@ -751,12 +821,20 @@ public:
             pending.push_back(pass.vertex);
             pending.push_back(pass.pixel);
         }
+        std::vector<std::string> uniformRoots;
         for (const auto& token : Lex(code))
             if (result.functions.count(token))
-                pending.push_back(token);
+                uniformRoots.push_back(token);
         std::string prototypes, definitions;
         bool usesReducedSine = false, usesSineDot = false;
-        while (!pending.empty()) {
+        bool uniformOnly = false, usesUniformBasis = false, usesUniformAxis = false;
+        while (!pending.empty() || !uniformRoots.empty()) {
+            if (pending.empty()) {
+                // All functions callable from either shader entry have been
+                // visited, including overloads and indirect calls.
+                pending.swap(uniformRoots);
+                uniformOnly = true;
+            }
             const auto name = pending.back();
             pending.pop_back();
             if (!visited.insert(name).second || !result.functions.count(name))
@@ -765,11 +843,15 @@ public:
             functions.insert(functions.begin(), result.functions.at(name));
             for (const auto& f : functions) {
                 prototypes += f.prototype + ";\n";
-                const auto body =
-                    result.functions.count("sin")
-                        ? f.body
-                        : LowerParameterSines(f, !result.functions.count("dot"), usesReducedSine,
-                                              usesSineDot);
+                auto body = result.functions.count("sin")
+                                ? f.body
+                                : LowerParameterSines(f, !result.functions.count("dot"),
+                                                      usesReducedSine, usesSineDot);
+                if (uniformOnly && !result.functions.count("mul"))
+                    body = LowerUniformBasis(f, body,
+                                             !result.functions.count("normalize") &&
+                                                 !result.functions.count("cross"),
+                                             usesUniformBasis, usesUniformAxis);
                 definitions += f.signature + body + "\n";
                 for (const auto& token : Lex(f.prototype + " " + f.body))
                     if (result.functions.count(token))
@@ -875,6 +957,21 @@ public:
         if (!constants.empty())
             result.hlsl += "cbuffer mdsLegacyValues:register(b1){\n" + constants + "};\n";
         result.hlsl += resources;
+        if (usesUniformAxis)
+            // Evaluate each direction cosine from its share of the squared
+            // length. A fused rsqrt followed by multiply can round the long
+            // axis one ULP high at every shadow receiver.
+            result.hlsl += "float3 mdsLegacyUniformAxis(float3 v){"
+                           "float scale=max(abs(v.x),max(abs(v.y),abs(v.z)));"
+                           "if(!(scale>0) || !isfinite(scale))return normalize(v);"
+                           "precise float3 r=v/scale, sq=r*r;"
+                           "precise float sum=(sq.x+sq.y)+sq.z;precise float3 fraction=sq/sum;"
+                           "float3 axis=sign(r)*sqrt(fraction);"
+                           "return abs(r)<1e-18f?r*rsqrt(sum):axis;}\n";
+        if (usesUniformBasis)
+            result.hlsl += "float3 mdsLegacyUniformBasis(float3 v,float3x3 m){"
+                           "precise float3 x=v.x*m[0], y=v.y*m[1], z=v.z*m[2];"
+                           "precise float3 sum=(x+y)+z;return sum;}\n";
         if (usesFractionalDot3) {
             // FX9 DP3 rounds the X product, then accumulates Y and Z. A native
             // SPIR-V OpDot may choose Y first, wrapping frac across an integer.

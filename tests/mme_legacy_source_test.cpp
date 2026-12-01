@@ -71,6 +71,28 @@ int main() try {
     CHECK(MmeLegacyImport("float dot(float2 a,float2 b) { return a.x*b.y; }\n" + sine, program,
                           reason));
     CHECK(program.hlsl.find("mdsLegacySineDot") == program.hlsl.npos);
+    const std::string uniformBasis =
+        "float3 MakeBasis(float3 v,float scale) {"
+        "float3 axis=cross(float3(0,0,1),v); if(any(axis)) axis=normalize(axis);"
+        "float3x3 basis=float3x3(axis.x,0,0,axis.y,0,0,axis.z,0,1);"
+        "return mul(-v*scale,basis); }\n"
+        "static float3 uniformRow=MakeBasis(float3(.5,1,0),Exposure);\n";
+    const auto usesRow = replace("return color;", "return color + uniformRow.x;");
+    CHECK(MmeLegacyImport(uniformBasis + usesRow, program, reason));
+    CHECK(program.hlsl.find("mdsLegacyUniformBasis ( - v * scale , basis )") != program.hlsl.npos);
+    CHECK(program.hlsl.find("mdsLegacyUniformAxis ( axis )") != program.hlsl.npos);
+    CHECK(MmeLegacyImport("float3 normalize(float3 v) { return v; }\n" + uniformBasis + usesRow,
+                          program, reason));
+    CHECK(program.hlsl.find("mdsLegacyUniformAxis") == program.hlsl.npos);
+    const auto varyingBasis =
+        replace("return color;", "return color + MakeBasis(f.n, Exposure).x + uniformRow.x;");
+    CHECK(MmeLegacyImport(uniformBasis + varyingBasis, program, reason));
+    CHECK(program.hlsl.find("mdsLegacyUniformBasis") == program.hlsl.npos);
+    CHECK(program.hlsl.find("mdsLegacyUniformAxis") == program.hlsl.npos);
+    CHECK(
+        MmeLegacyImport("float3 mul(float3 v,float3x3 m) { return v; }\n" + uniformBasis + usesRow,
+                        program, reason));
+    CHECK(program.hlsl.find("mdsLegacyUniformBasis") == program.hlsl.npos);
     const auto hash =
         replace("return color;", "color.r += frac(dot(f.n, float3(2,3,5)));"
                                  "color.g += frac(dot(f.uv, float2(2,3)));"

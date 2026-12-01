@@ -80,9 +80,25 @@ int main() {
                                                  100000);
                     CHECK(Equal(pipeline.shader.view.data(), &view.m[0][0], 16, 0));
                     CHECK(Equal(pipeline.shader.projection.data(), &projection.m[0][0], 16, 0));
+#if defined(_M_X64)
+                    for (const auto* matrix : {&view, &projection}) {
+                        d3dx::D3DXMATRIXF expected;
+                        CHECK(d3dx::Get().inverse(&expected, nullptr, matrix));
+                        Matrix input, actual;
+                        std::memcpy(input.data(), matrix, sizeof(input));
+                        CHECK(Fx9Inverse(input, actual));
+                        CHECK(Equal(actual.data(), &expected.m[0][0], 16, 0));
+                    }
+#endif
                     ++cameras;
                 }
     for (int sample = 0; sample < 64; ++sample) {
+#if defined(_M_X64)
+        Vec3 direction{.03125f * sample - 1, -.5f, sample * .007f}, expectedDirection;
+        d3dx::Get().vec3Normalize(expectedDirection.data(), direction.data());
+        Fx9NormalizeDirection(direction);
+        CHECK(Equal(direction.data(), expectedDirection.data(), 3, 0));
+#endif
         Quaternion q;
         CHECK(Normalize(Quaternion{.01f * sample, .2f, -.3f, 1}, q));
         auto rotation = RotationQuaternion(q);

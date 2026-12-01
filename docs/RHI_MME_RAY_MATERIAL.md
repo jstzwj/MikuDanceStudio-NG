@@ -1,5 +1,9 @@
 # Ray material import and ordered material scripts
 
+The [latest same-scene qualification](#shadow-projection-and-windows-same-scene-qualification)
+records the production DX11, DX12 and Vulkan comparison with the original
+DX9 frame. The sections below follow the implementation in chronological order.
+
 This batch imports the local, **unmodified** `Materials/material_2.0.fx` into
 the shared shader contract. It does not enable the full Ray scene on RHI.
 The first remaining root-source blocker is a computed non-const `static`
@@ -913,3 +917,60 @@ RHI fixture in `toggle` mode. Each light state writes the independent
 control to `reference-shadow-final.rgba`. The normal render in
 `final.rgba` feeds `tools/compare_ray_frames.py`. Metal has no measurement
 for this change.
+
+## Shadow projection and Windows same-scene qualification
+
+The original Ray effects on Sour Miku pass the existing whole-frame visual
+and specular gates on the TITAN Xp. All three Windows backends ran 270 passes
+per frame. Each restored the first frame byte for byte after turning the lamp
+off again and after restoring a missing effect. Final alpha matches DX9 at
+all 76,800 pixels. The lit specular peak is 0.396484375 with zero NaNs.
+
+| Backend | Unlit pixels over 2/255, before → after | Unlit peak, before → after | Lit pixels over 2/255, before → after | Lit peak, before → after |
+| --- | ---: | ---: | ---: | ---: |
+| DX11 / DX12 | 69 → 25 | 17 → 16 | 74 → 29 | 27 → 15 |
+| Vulkan | 83 → 24 | 37 → 16 | 72 → 30 | 35 → 35 |
+
+Both original FXAA edge samples now match DX9 RGB exactly on all three
+backends, (88,104,96) at (163,99) unlit and (254,180,141) at (160,107)
+lit. In the side-by-side frames the silhouette, background and point-light
+response agree. The largest remaining Vulkan lit difference is at (168,98),
+with DX9 RGB (221,185,188) and Vulkan RGB (208,150,154).
+At that pixel the raw shadow byte is 153 on DX9 and DX11 and 161 on Vulkan.
+The other eight shadow samples in its 3 × 3 neighborhood match. This gives
+a receiver to trace before the final FXAA pass amplifies the difference.
+
+Four R32F readbacks isolated the light projection from the camera inverse
+and the interpolated receiver. All 16 cascade scale and offset values already
+matched. The host now reproduces the measured x64 D3DX camera inverse and
+direction rounding for these inputs. The FX9 importer preserves cancellation
+when translating a uniform vector into a local basis and normalizes its
+cross-product axis before rounding the direction cosines. A control using
+only the native X and Y projection columns recovered the lit edge. Replacing
+only the receiver-depth column left that edge unchanged. After the change
+DX11 and Vulkan match the native c0–c5 register bytes. The translation in
+c6 is still one binary32 ULP higher.
+
+The public `ChannelTargets.fx` tests the perpendicular translation and the
+two normalized axis components across resize and device replacement. It
+passes hardware DX11, DX12 and Vulkan and both D3D WARP runs. The CPU tests
+compare 162 view/projection pairs and 64 light directions to D3DX on x64.
+
+To inspect the projection, prepare a separate Ray tree.
+
+```text
+python tools/probe_ray_shadow_projection.py <ray-dir> <new-probe-dir>
+```
+
+Use the copy as the Ray directory in the two offscreen commands above, with
+`MDS_RAY_TRACE=1` and `MDS_RAY_PIXELS` set to
+`0,0;1,0;2,0;3,0;4,0;5,0;6,0;7,0;8,0;9,0;10,0;11,0;163,99;160,107`.
+In `off/root-samples.txt`, root draw 2 slots 0–3 each hold one little-endian
+float. Row 0 columns 0–6 expose c0–c6, and columns 7–11 expose the source
+light and camera values. Other rows expose view direction XY and projected
+XY. The hidden DX9 probe reproduces the original program's 112 register
+bytes. Run the final comparison on the unmodified Ray directory.
+
+The next qualification is this same off/on/off capture on Apple Silicon
+Metal against the archived DX9 frames. Follow it with a second camera pose
+and light direction to exercise a different cascade footprint.

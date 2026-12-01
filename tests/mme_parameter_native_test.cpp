@@ -204,7 +204,13 @@ int main(int argc, char** argv) try {
     D3DXMATRIX w;
     std::memcpy(&w, context.standard.world.data(), 64);
     Check(SUCCEEDED(se.p->SetMatrixTranspose("W", &w)), "native matrix transpose storage");
-    const D3DXVECTOR4 position{3, 4, 0, 1}, light{.2f, .3f, .4f, 1};
+    using Invert = D3DXMATRIX*(WINAPI*)(D3DXMATRIX*, float*, const D3DXMATRIX*);
+    const auto invert = reinterpret_cast<Invert>(GetProcAddress(runtime.p, "D3DXMatrixInverse"));
+    D3DXMATRIX view, inverseView;
+    std::memcpy(&view, context.standard.view.data(), sizeof(view));
+    Check(invert && invert(&inverseView, nullptr, &view), "native camera position");
+    const D3DXVECTOR4 position{inverseView._41, inverseView._42, inverseView._43, 1};
+    const D3DXVECTOR4 light{.2f, .3f, .4f, 1};
     se.p->SetVector("Position", &position);
     se.p->SetVector("L", &light);
     se.p->SetFloat("P", .1f);

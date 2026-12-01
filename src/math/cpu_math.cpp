@@ -25,6 +25,22 @@ Matrix Transpose(const Matrix& a) {
         for (int c = 0; c < 4; ++c) m[4*r+c] = a[4*c+r];
     return m;
 }
+namespace {
+bool AccurateInverse(const Matrix& a, const Matrix& result) {
+    for (int r = 0; r < 4; ++r)
+        for (int c = 0; c < 4; ++c) {
+            double left = 0, right = 0;
+            for (int k = 0; k < 4; ++k) {
+                left += double(a[4 * r + k]) * result[4 * k + c];
+                right += double(result[4 * r + k]) * a[4 * k + c];
+            }
+            const double expected = r == c ? 1 : 0;
+            if (!(std::abs(left - expected) <= 2e-5 && std::abs(right - expected) <= 2e-5))
+                return false;
+        }
+    return true;
+}
+}
 bool Inverse(const Matrix& a, Matrix& output) {
     // Scaled partial-pivot Gauss-Jordan in double: a checked general inverse, not a
     // bit-exact replacement for the legacy D3DX inverse adapter.
@@ -64,17 +80,80 @@ bool Inverse(const Matrix& a, Matrix& output) {
     // Check the published float inverse, in both directions. A finite double
     // inverse can become unusable when stored as float, especially near a
     // singular matrix. Do not publish it or modify aliased input on failure.
-    for (int r=0; r<4; ++r) for (int c=0; c<4; ++c) {
-        double left=0, right=0;
-        for (int k=0; k<4; ++k) {
-            left += double(a[4*r+k])*result[4*k+c];
-            right += double(result[4*r+k])*a[4*k+c];
-        }
-        const double expected=r==c?1:0;
-        if (std::abs(left-expected)>2e-5 || std::abs(right-expected)>2e-5) return false;
-    }
+    if (!AccurateInverse(a, result))
+        return false;
     output = result;
     return true;
+}
+bool Fx9Inverse(const Matrix& m, Matrix& output) {
+    // Preserve the cofactor and determinant groupings of the DX9 camera path.
+    if (m[1] || m[2] || m[3] || m[4] || m[6] || m[7] || m[8] || m[9])
+        return Inverse(m, output);
+    const float a = m[0], b = m[5], c = m[10], z = m[14];
+    Matrix adj{};
+    float determinant;
+    if (m[11] == 0 && m[15] == 1) {
+        determinant = a * (b * c);
+        adj[0] = b * c;
+        adj[5] = a * c;
+        adj[10] = a * b;
+        // These cofactors accumulate into +0 before determinant scaling.
+        adj[12] = 0.f + (-m[12] * b) * c;
+        adj[13] = 0.f + -m[13] * (a * c);
+        adj[14] = 0.f + (-z * b) * a;
+        adj[15] = b * (a * c);
+    } else if (m[11] == 1 && m[15] == 0 && m[12] == 0 && m[13] == 0) {
+        determinant = a * (-b * z);
+        adj[0] = -b * z;
+        adj[5] = -a * z;
+        adj[11] = -a * b;
+        adj[14] = determinant;
+        adj[15] = b * (a * c);
+    } else {
+        return Inverse(m, output);
+    }
+    if (!std::isnormal(determinant))
+        return Inverse(m, output);
+    int exponent;
+    const double mantissa = std::frexp(std::abs(double(determinant)), &exponent);
+    // The reference RCP estimate uses the midpoint of each of 2048 mantissa
+    // bins and a 13-bit fractional result. Generate it identically on ARM.
+    const unsigned bin = unsigned(mantissa * 4096);
+    const unsigned divisor = 2 * bin + 1;
+    const unsigned quantized = ((1u << 25) + divisor / 2) / divisor;
+    const float seed = std::copysign(std::ldexp(float(quantized), -12 - exponent), determinant);
+    const float inverse = (seed + seed) - determinant * (seed * seed);
+    for (float& v : adj)
+        v *= inverse;
+    if (!AccurateInverse(m, adj))
+        return Inverse(m, output);
+    output = adj;
+    return true;
+}
+void Fx9NormalizeDirection(Vec3& v) {
+    const float squared = (v[0] * v[0] + v[1] * v[1]) + v[2] * v[2];
+    if (!std::isfinite(squared)) {
+        if (!Normalize(v, v))
+            v = {};
+        return;
+    }
+    // D3DX returns zero for lengths below its binary32 epsilon.
+    if (squared < 0x1p-46f) {
+        v = {};
+        return;
+    }
+    int exponent;
+    const double mantissa = std::frexp(double(squared), &exponent) * 2;
+    --exponent;
+    const bool odd = exponent % 2 != 0;
+    // RSQ selects a 1024-bin midpoint for each exponent parity before
+    // refining the seed once in binary32.
+    const double midpoint = (std::floor(mantissa * 1024) + 0.5) / 1024;
+    const float quantized = float(std::round(8192 / std::sqrt(midpoint * (odd ? 2 : 1))));
+    const float seed = std::ldexp(quantized, -13 - (exponent - int(odd)) / 2);
+    const float inverse = (3.f - (squared * seed) * seed) * (.5f * seed);
+    for (float& value : v)
+        value *= inverse;
 }
 template <std::size_t N> bool Normalized(const std::array<float,N>& in, std::array<float,N>& out) {
     double squared = 0;

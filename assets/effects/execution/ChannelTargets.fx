@@ -8,6 +8,16 @@ texture Cascade : RENDERCOLORTARGET < string Format="R32F"; int2 Dimensions={32,
 texture SceneColor : RENDERCOLORTARGET < string Format="A8R8G8B8"; >;
 texture SceneDepth : RENDERDEPTHSTENCILTARGET < string Format="D24S8"; >;
 float2 ViewSize : VIEWPORTPIXELSIZE;
+// The FX9 preshader cancels the two products along the perpendicular axis.
+// Use the current viewport so the test also exercises a resized device.
+float3 BasisDirection = {-.40824825, -.8164965, .40824825};
+float3 ProjectBasis(float3 v, float distance) {
+    float3 axis = cross(float3(0,0,1),v);
+    if (any(axis)) axis = normalize(axis);
+    float3x3 basis = {axis.x, 0, 0, axis.y, 0, 0, axis.z, 0, 1};
+    return float3(mul(-v * distance, basis).x, axis.xy);
+}
+static float3 translated = ProjectBasis(BasisDirection, ViewSize.x+937.25);
 float4 ClearColor = 0;
 float ClearDepth = 1;
 
@@ -36,6 +46,7 @@ float4 ReadChannels(float2 uv:TEXCOORD0,float4 screen:SV_Position,
     float4 l=Tap(ShadowSampler,uv);
     float4 f=Tap(CascadeSampler,uv);
     bool valid=all(a.rgb==0)&&all(l.rgb==l.rrr)&&l.a==1&&all(f.gba==1)
+        && abs(translated.x)<1e-8 && all(translated.yz==float2(.89442718029,-.44721359015))
         &&all(Tap(VisibilityBorder,float2(-1,-1))==0)&&all(frac(screen.xy)==0);
     // At column 1 the SM3 MAD/FRC/MAD sequence maps +/-2^20 to +/-3*pi/32.
     // A constant call is folded at its original angle by the FX compiler.

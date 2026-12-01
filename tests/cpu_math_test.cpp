@@ -11,6 +11,23 @@ bool Near(float a,float b) { return std::abs(a-b)<=3e-6f; }
 int main() {
     CHECK(sizeof(Matrix)==64 && sizeof(Vec3)==12 && sizeof(Quaternion)==16);
     const auto identity=Identity(), translation=Translation({3,-2,4});
+    // D3DX9 x64 reference for MMD's perspective camera at 320x240.
+    Matrix projection{
+        0x1.cf876ap+0f,  0, 0, 0, 0, 0x1.3504f2p+1f, 0, 0, 0, 0, 0x1.0000a8p+0f, 1, 0, 0,
+        -0x1.0000a8p+0f, 0};
+    const Matrix expectedProjection{
+        0x1.1ac514p-1f, 0, 0, 0, 0, 0x1.a8279ep-2f, 0, 0, 0, 0, 0, -0x1.fffeb4p-1f, 0, 0, 1,
+        0x1.000002p+0f};
+    CHECK(Fx9Inverse(projection, projection) && projection == expectedProjection);
+    Matrix inverseWorld;
+    CHECK(Fx9Inverse(identity, inverseWorld));
+    auto direction = TransformDirection({-.5f, -1, .5f}, inverseWorld);
+    Fx9NormalizeDirection(direction);
+    CHECK((direction == Vec3{-0x1.a20bd4p-2f, -0x1.a20bd4p-1f, 0x1.a20bd4p-2f}));
+    direction = {0x1p-24f, 0, 0};
+    Fx9NormalizeDirection(direction);
+    CHECK(direction == Vec3{});
+    CHECK(!Fx9Inverse(Matrix{}, projection) && projection == expectedProjection);
     CHECK((TransformPoint({1,2,3},translation)==Vec3{4,0,7}));
     CHECK((TransformDirection({1,2,3},translation)==Vec3{1,2,3}));
     CHECK(Multiply(identity,translation)==translation && Transpose(Transpose(translation))==translation);

@@ -9,8 +9,10 @@ Windows ARM64 原生流式 WAV、视频定位及导出通过，音频输出端�
 通过 API 35 模拟器上的媒体交互和两种 ABI 的打包检查。候选范围、包校验值和符号对应关系
 见 [P7.1 记录](docs/releases/p7.1-candidate-qualification.md)。
 Ray／C3 已在 DX11、DX12、Vulkan 对真实 PMX 执行原始材质、四级 PSSM、
-SSAO 和点光源，再由根效果输出最终颜色。Metal 实机、DX9 同帧回退与整帧对照仍待验收。
-[Ray 兼容记录](docs/RHI_MME_RAY_MATERIAL.md#real-pmx-scene-and-point-light-execution)
+SSAO 和点光源。Sour Miku 在 Windows TITAN Xp 上的关灯、开灯、再关灯整帧
+均通过原版 DX9 视觉对照。隐藏 Win32 编辑器已验证缺失材质时的同帧 DX9 回退。
+下一项是用同一套资产在 Apple Silicon 上验收 Metal。
+[Ray 同场景对照记录](docs/RHI_MME_RAY_MATERIAL.md#shadow-projection-and-windows-same-scene-qualification)
 
 **P6 最新状态（2026-11-18）**。P6.1～P6.6 桌面范围已验收。新增媒体故障暂停与
 原位重试、解码和编码资源预算、版本化配置迁移、损坏备份及版本化离屏导出接口。

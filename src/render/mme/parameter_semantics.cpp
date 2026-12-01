@@ -128,14 +128,8 @@ bool detail::EvaluateSemanticsForFrame(const EffectDefinition& definition,
             return Fail(reason, "control_object_identity");
     MmeStandardMath math;
     math.multiply = cpu_math::Multiply;
-    math.inverse = cpu_math::Inverse;
-    math.normalize = [](auto& v) {
-        std::array<float, 3> result{};
-        if (cpu_math::Normalize(v, result))
-            v = result;
-        else
-            v = {};
-    };
+    math.inverse = cpu_math::Fx9Inverse;
+    math.normalize = cpu_math::Fx9NormalizeDirection;
     std::map<std::string, ParameterValue> next;
     for (const auto& v : definition.metadata.variables) {
         if (v.immutable || v.semantic == "STANDARDSGLOBAL")
