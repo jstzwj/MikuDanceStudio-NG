@@ -1,6 +1,7 @@
 #include "mikudancestudio/editor_session.hpp"
 #include "mikudancestudio/rhi_backend.hpp"
 #include "mikudancestudio/rhi_float.hpp"
+#include "mikudancestudio/rhi_material_sampling.hpp"
 #include "mikudancestudio/rhi_scene_renderer.hpp"
 #include "mikudancestudio/scene_effects.hpp"
 #include "rhi_test_platform.hpp"
@@ -303,6 +304,9 @@ int main(int argc, char** argv) try {
                             options, base, frame, reason),
               reason);
         const auto targets = ValidateProducers(frame, light);
+        // Compare the restored viewport's sampling policy with the preceding export frame.
+        if (recovering)
+            Check(ApplyMaterialSampling(frame, options.materialSampling), "apply viewport sampling");
         PreparedModelFrame prepared;
         CompletionToken completion;
         const auto ready = renderer.Prepare(1, frame, prepared);

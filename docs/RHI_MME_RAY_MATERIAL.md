@@ -25,12 +25,12 @@ guessed. A reachable untranslatable
 sampler argument still fails. Immutable FX9 constants become `static const`
 in modern HLSL so they do not create an implicit `$Globals` constant buffer.
 
-The default portable sampling profile converts imported anisotropic filters
-to trilinear while preserving explicit point filters, addressing and uploaded
-mips. Native mode retains the requested anisotropy. The generic sampler
-contract accepts anisotropic mip requests only with anisotropic minification
-or magnification, matching the existing backend sampler representation.
-The DX9 editor's filtering is unchanged.
+Ordinary PMX materials default to portable trilinear sampling. In the Qt
+effect graph, viewport and export use the filter, addressing and mip settings
+of each FX9 sampler. This lets two passes read the same texture with different
+filters. The legacy Win32 replay offers portable trilinear and native
+anisotropy profiles. The generic sampler contract accepts anisotropic mip
+requests with anisotropic minification or magnification.
 
 ## Material script contract
 
@@ -527,7 +527,7 @@ All 48 exceptional specular components are finite across off/on/off and
 resource recovery. The original and all three modern backends measure a lit
 FP16 specular peak of 0.396484375 and a zero unlit peak.
 
-The current captures use a TITAN Xp at 320 × 240. A pixel counts once if any
+These captures use a TITAN Xp at 320 × 240. A pixel counts once if any
 RGB channel differs by more than 2/255. Alpha matches throughout.
 
 | Comparison | Unlit pixels over 2 (max channel delta) | Lit pixels over 2 (max channel delta) |
@@ -542,9 +542,8 @@ The side-by-side frames agree on the sky, silhouette and light response at
 scene scale. The automated visual gate still fails against the original.
 At (154,184) in subset 8, the encoded normal (149,69,248,0) and FP16 depth
 match. The sampled GBuffer color is (128,121,127,37) on the original and
-(115,112,120,37) on DX11. The next comparison can start with the material
-texture, alpha and mip selection at that draw, upstream of the root shader.
-The portable trilinear profile remains the default.
+(115,112,120,37) on DX11. The following material comparison traces this
+difference upstream of the root shader.
 
 The hidden editor's missing-file playback recovery and the portable Qt MME
 regressions passed. The public generated effects also passed on DX11/DX12
@@ -555,3 +554,60 @@ and the independent DX9 captures on Apple hardware. The current sources,
 FP16 readbacks, paired PNGs and JSON reports can be reproduced using the
 commands above. Local results are under `out/evidence/c3-pixel-*` and
 `out/evidence/c3-compare-dx9-*`.
+
+### Subset 8 at (154,184) — authored filters and alpha coverage
+
+The original D3D9Ex and DX11 runs load byte-identical 2048 × 2048 RGBA8
+albedo at level zero. The original texture uses linear autogeneration.
+Explicit-LOD readback exposed all twelve levels down to 1 × 1. The lower
+levels differ from the portable box-filtered chain by up to three RGB units
+and two alpha units on the TITAN Xp.
+
+Ray's material GBuffer samples albedo and alpha with 16× anisotropy.
+Its main scene pass samples the same image with linear minification,
+magnification and mip interpolation. The two filters put this pixel on
+opposite sides of Ray's 0.999 alpha threshold. The original GBuffer
+receives an opaque material sample while the main scene target retains
+the sky. The first root draw to use this difference is `ShadingTransparent`.
+
+| Unlit DX11 experiment | Transparent GBuffer RGBA | Final RGB |
+| --- | --- | --- |
+| Original D3D9Ex reference | 128,121,127,37 | 225,225,224 |
+| Trilinear in both passes, portable mips | 115,112,120,37 | 46,45,45 |
+| Trilinear in both passes, captured original mips | 114,110,119,37 | 45,44,44 |
+| Authored filters, portable mips (shipping path) | 129,123,128,37 | 225,225,225 |
+| Authored filters, captured original mips | 128,121,127,37 | 225,225,225 |
+
+Forcing anisotropy on the main pass as well makes the final pixel dark
+again, RGB (44,43,44). The captured mip substitution isolates the residual
+GBuffer color difference. Production uses the PMX's own texture and generated
+mips. The public layout fixture checks independent anisotropic, point and
+trilinear samplers of one texture through the viewport sampling policy.
+
+On the same 320 × 240 frame, the unlit/lit counts below measure pixels with
+at least one RGB channel over 2/255 relative to the original.
+
+| Backend | Before (unlit / lit) | After (unlit / lit) | After, peak delta (unlit / lit) |
+| --- | ---: | ---: | ---: |
+| DX11 | 749 / 814 | 174 / 182 | 71 / 83 |
+| DX12 | 749 / 814 | 174 / 182 | 71 / 83 |
+| Vulkan | 785 / 856 | 386 / 421 | 181 / 179 |
+
+DX11 and DX12 produce identical final frames. All three backends restore
+the unlit frame after a light toggle and reproduce the export pixels with the
+viewport sampling policy after an effect reload. Alpha matches the original
+throughout, the specular attachments are finite, and the lit peak agrees at
+0.396484375. The full-frame visual gate against DX9 remains open on each
+backend. The largest remaining unlit DX11 difference is at (162,130).
+
+On Vulkan the transparent GBuffer color at (154,184) is (128,122,127,37).
+The opaque draw leaves that texel unwritten, and the final unlit RGB is
+(44,45,45). The discrepancy starts at material alpha coverage, before root
+composition. The existing [material sampling tests](RHI_MATERIAL_SAMPLING.md)
+also record cross-API differences with native anisotropy and multiple mips.
+This PMX still awaits a native Metal comparison.
+
+Run the offscreen commands above with `MDS_RAY_PIXELS=154,184` and
+`MDS_RAY_TRACE=1`. Local reference, candidate and paired captures are under
+`out/evidence/c3-mips-dx9`, `out/evidence/c3-authored-*` and
+`out/evidence/c3-authored-parity-*`.

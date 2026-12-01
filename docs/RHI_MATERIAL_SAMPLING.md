@@ -13,7 +13,11 @@ New `ScenePreviewController` instances default to the portable profile through
 `BackendOptions`. They apply it to a private copy of either replay-stream or
 explicit-frame pipelines. Raw devices retain their declared samplers; direct
 offscreen consumers call `ApplyMaterialSampling` explicitly. The DX9 editor's
-native filtering is unchanged.
+native filtering is unchanged. Qt's FX9 effect passes carry their own sampler
+bindings through viewport and export. Each binding keeps the authored filters
+so a GBuffer pass and a main pass can test alpha from the same texture under
+different sampling conditions. The [Ray subset 8 comparison](RHI_MME_RAY_MATERIAL.md#subset-8-at-154184--authored-filters-and-alpha-coverage)
+records the effect on edge coverage.
 
 The DX9 self-shadow oracle now consumes the same declared sampler profile as
 the tested frame, while still executing the independent shipped SM3 effect.

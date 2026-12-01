@@ -284,6 +284,7 @@ bool AssembleRenderFrame(const ScheduledFrame& schedule, const CompiledEffects& 
                 Fail("MME_render_pass_not_compiled");
             const auto& program = effect.passes[step.pass];
             ReplayShader shader;
+            shader.explicitEffectSamplers = true;
             shader.pipeline.program = program.program;
             shader.pipeline.vertexLayout =
                 material ? draw.pipeline.vertexLayout : VertexLayout::PositionNormalUv;

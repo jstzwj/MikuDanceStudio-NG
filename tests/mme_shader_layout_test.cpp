@@ -1,4 +1,5 @@
 #include "mme_render_fixture.hpp"
+#include "mikudancestudio/rhi_material_sampling.hpp"
 #include "mikudancestudio/rhi_scene_renderer.hpp"
 using namespace mme_test;
 int main(int argc, char** argv) try {
@@ -46,11 +47,21 @@ int main(int argc, char** argv) try {
     Check(std::none_of(frame.targets.begin(), frame.targets.end(),
                        [](const auto& t) { return IsDepthStencil(t.description.format); }),
           "clear-only depth resources are not allocated without a consumer");
-    const auto& portableSampler = frame.passes.back().draws[0].shader->samplers[0].sampler;
-    Check(portableSampler.min == SamplerFilter::Linear &&
-              portableSampler.mag == SamplerFilter::Linear &&
-              portableSampler.mip == SamplerFilter::Linear && portableSampler.maxAnisotropy == 1,
-          "native anisotropy request uses the portable trilinear profile");
+    Check(ApplyMaterialSampling(frame, MaterialSamplingPolicy::PortableTrilinear),
+          "apply editor viewport sampling policy");
+    const auto& samplers = frame.passes.back().draws[0].shader->samplers;
+    const auto& albedo = samplers.at(0).sampler;
+    Check(albedo.min == SamplerFilter::Anisotropic && albedo.mag == SamplerFilter::Anisotropic &&
+              albedo.mip == SamplerFilter::Linear && albedo.maxAnisotropy == 16 && albedo.mipmaps,
+          "explicit FX minification and magnification retain 16x anisotropy");
+    const auto& point = samplers.at(1).sampler;
+    Check(point.min == SamplerFilter::Point && point.mag == SamplerFilter::Point &&
+              point.maxAnisotropy == 1 && !point.mipmaps,
+          "second sampler for the same image retains point filtering and base LOD");
+    const auto& linear = samplers.at(2).sampler;
+    Check(linear.min == SamplerFilter::Linear && linear.mag == SamplerFilter::Linear &&
+              linear.mip == SamplerFilter::Linear && linear.mipmaps && linear.maxAnisotropy == 1,
+          "an explicit trilinear sampler of the same image retains its independent filter");
     auto device = CreateNullDevice();
     auto target = device->CreateRenderTexture(frame.targets[0].description);
     auto image = device->CreateTexture({1, 1});

@@ -29,7 +29,8 @@ inline bool ApplyMaterialSampling(RenderFrame& frame, MaterialSamplingPolicy pol
     for (auto& pass : frame.passes)
         for (auto& draw : pass.draws) {
             ApplyMaterialSampling(draw.pipeline, policy);
-            if (policy == MaterialSamplingPolicy::PortableTrilinear && draw.shader)
+            if (policy == MaterialSamplingPolicy::PortableTrilinear && draw.shader &&
+                !draw.shader->explicitEffectSamplers)
                 for (auto& binding : draw.shader->samplers) {
                     auto& sampler = binding.sampler;
                     const bool anisotropic = sampler.min == SamplerFilter::Anisotropic ||

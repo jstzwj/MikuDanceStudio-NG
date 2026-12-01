@@ -17,8 +17,8 @@ sampler S0=sampler_state {Texture=<Image>;MinFilter=ANISOTROPIC;MagFilter=ANISOT
  MipFilter=LINEAR;AddressU=CLAMP;AddressV=CLAMP;};
 sampler S1=sampler_state {Texture=<Image>;MinFilter=POINT;MagFilter=POINT;
  MipFilter=NONE;AddressU=CLAMP;AddressV=CLAMP;};
-sampler S2=sampler_state {Texture=<Image>;MinFilter=POINT;MagFilter=POINT;
- MipFilter=NONE;AddressU=CLAMP;AddressV=CLAMP;};
+sampler S2=sampler_state {Texture=<Image>;MinFilter=LINEAR;MagFilter=LINEAR;
+ MipFilter=LINEAR;AddressU=CLAMP;AddressV=CLAMP;};
 sampler S3=sampler_state {Texture=<Image>;MinFilter=POINT;MagFilter=POINT;
  MipFilter=NONE;AddressU=CLAMP;AddressV=CLAMP;};
 sampler S4=sampler_state {Texture=<Image>;MinFilter=POINT;MagFilter=POINT;

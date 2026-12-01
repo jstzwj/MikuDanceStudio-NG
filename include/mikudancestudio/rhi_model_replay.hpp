@@ -43,6 +43,8 @@ struct ReplayShader {
     std::vector<ShaderConstantBinding> constants;
     std::vector<ShaderSamplerBinding> samplers;
     std::vector<ReplayShaderTextureBinding> textures;
+    // FX sampler blocks specify filters independently for each texture read.
+    bool explicitEffectSamplers = false;
 };
 struct ModelReplayDraw {
     // Optional host scene identity, consumed before generic frame assembly.

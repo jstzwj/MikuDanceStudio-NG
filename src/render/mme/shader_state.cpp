@@ -178,9 +178,12 @@ bool Inherited(const MmeLegacyPass& pass, const ModelPipeline& host, ShaderPipel
     return true;
 }
 SamplerDesc ShaderSampler(const MmeLegacySampler& s) {
-    // Portable trilinear is the agreed default; native anisotropy is separate.
+    // Alpha-tested passes can sample the same texture with different filters.
+    // Keep each FX sampler's settings independent of the host material default.
     const auto filter = [](bool linear, bool anisotropic) {
-        return linear || anisotropic ? SamplerFilter::Linear : SamplerFilter::Point;
+        if (anisotropic)
+            return SamplerFilter::Anisotropic;
+        return linear ? SamplerFilter::Linear : SamplerFilter::Point;
     };
     const auto address = [](bool clamp, bool border) {
         return border  ? SamplerAddress::TransparentBorder
@@ -192,7 +195,7 @@ SamplerDesc ShaderSampler(const MmeLegacySampler& s) {
             filter(s.linearMip, s.anisotropicMip),
             address(s.clampU, s.borderU),
             address(s.clampV, s.borderV),
-            1,
+            s.anisotropicMin || s.anisotropicMag || s.anisotropicMip ? s.maxAnisotropy : 1u,
             !s.mipNone};
 }
 bool ShaderState(const MmeLegacyPass& pass, bool material, const ModelPipeline& host,
