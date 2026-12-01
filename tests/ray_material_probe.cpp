@@ -5,12 +5,14 @@
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <iomanip>
 #include <limits>
 #include <stdexcept>
 #include <string_view>
+#include <utility>
 
 namespace ray_scene {
 using namespace mikudancestudio::rhi;
@@ -46,6 +48,85 @@ Inputs LoadInputs(const char* path) {
 }
 std::string Vector(float x, float y) {
     return "asfloat(uint2(" + std::to_string(Bits(x)) + "u," + std::to_string(Bits(y)) + "u))";
+}
+void SubmitProbe(SceneRenderer& renderer, const RenderFrame& frame) {
+    PreparedModelFrame prepared;
+    CompletionToken token;
+    auto result = renderer.Prepare(1, frame, prepared);
+    if (result)
+        result = renderer.Submit(prepared, token);
+    if (!result)
+        throw std::runtime_error(result.reason);
+}
+// Keep the authored material shader and replay only the winning triangle.
+// In the control draw only its albedo binding receives the DX9 mip bytes.
+void CompareAlbedoMips(Device& device, RenderFrame prefix, unsigned firstIndex, unsigned x,
+                       unsigned y, const std::filesystem::path& native,
+                       const std::filesystem::path& output) {
+    auto& pass = prefix.passes.back();
+    auto& draw = pass.draws.front();
+    draw.firstIndex = firstIndex;
+    draw.indexCount = 3;
+    auto& bindings = draw.shader->textures;
+    auto binding =
+        std::find_if(bindings.begin(), bindings.end(), [](auto& b) { return b.slot == 0; });
+    if (binding == bindings.end() ||
+        draw.shader->pipeline.program->description.pixel.hlsl.find(
+            "static const uint AlbedoMapSamp=0u;") == std::string::npos)
+        throw std::runtime_error("expected Ray albedo at slot zero");
+    auto resource = std::find_if(prefix.resources.begin(), prefix.resources.end(), [&](auto& r) {
+        return r.key.id == binding->texture.id && r.key.version == binding->texture.version;
+    });
+    if (resource == prefix.resources.end() || resource->texture.levels.empty() ||
+        resource->texture.generateMips)
+        throw std::runtime_error("expected an explicit albedo mip chain");
+    std::ofstream log(output / "albedo-comparison.txt");
+    const auto sample = [&](const char* label) {
+        SceneRenderer renderer(device);
+        SubmitProbe(renderer, prefix);
+        AttachmentReadback result;
+        if (!renderer.ReadTarget(1, pass.colors[0].target, result) ||
+            result.description.format != TextureFormat::Rgba8 || x >= result.description.width ||
+            y >= result.description.height)
+            throw std::runtime_error("albedo attachment readback failed");
+        log << label;
+        for (unsigned c = 0; c < 4; ++c)
+            log << ' ' << unsigned(result.bytes[4 * (y * result.description.width + x) + c]);
+        log << '\n';
+    };
+    sample("portable");
+    auto control = *resource;
+    for (std::size_t n = 0; n < control.texture.levels.size(); ++n) {
+        auto& level = control.texture.levels[n];
+        const auto path = native / ("albedo-" + std::to_string(n) + ".rgba");
+        std::ifstream in(path, std::ios::binary);
+        std::vector<std::uint8_t> bytes(level.pixels.size());
+        if (!in.read(reinterpret_cast<char*>(bytes.data()), bytes.size()) || in.peek() != EOF)
+            throw std::runtime_error("incorrect native mip byte count: " + path.string());
+        const auto& uploaded = std::as_const(level.pixels);
+        unsigned maxError = 0;
+        std::size_t differences = 0;
+        for (std::size_t i = 0; i < bytes.size(); ++i) {
+            differences += bytes[i] != uploaded[i];
+            maxError = std::max(maxError, unsigned(std::abs(int(bytes[i]) - int(uploaded[i]))));
+        }
+        log << "mip " << n << ' ' << level.width << 'x' << level.height << " differentChannels "
+            << differences << " maxError " << maxError << '\n';
+        if (n == 0 && differences)
+            throw std::runtime_error("native and portable albedo level zero differ");
+        level.pixels = std::move(bytes);
+        level.pixels.Seal();
+    }
+    control.key = {1, 1};
+    while (std::any_of(prefix.resources.begin(), prefix.resources.end(),
+                       [&](auto& r) { return r.key.id == control.key.id; }))
+        ++control.key.id;
+    binding->texture = control.key;
+    prefix.resources.push_back(std::move(control));
+    sample("nativeMips");
+    log.close();
+    if (!log)
+        throw std::runtime_error("writing albedo comparison failed");
 }
 }
 
@@ -107,13 +188,7 @@ ProbeOutput probeMaterial(mdsLegacyVaryings input) {
         pipeline.program = std::make_shared<const ShaderProgram>(std::move(desc));
     };
     const auto measure = [&]() {
-        PreparedModelFrame prepared;
-        CompletionToken token;
-        auto result = renderer.Prepare(1, prefix, prepared);
-        if (result)
-            result = renderer.Submit(prepared, token);
-        if (!result)
-            throw std::runtime_error(result.reason);
+        SubmitProbe(renderer, prefix);
         std::array<float, 4> values;
         for (unsigned i = 0; i < values.size(); ++i) {
             AttachmentReadback image;
@@ -144,6 +219,13 @@ ProbeOutput probeMaterial(mdsLegacyVaryings input) {
     draw.indexCount = 3;
     if (measure() != geometry)
         throw std::runtime_error("isolated triangle does not reproduce the material fragment");
+    if (const auto* native = std::getenv("MDS_RAY_PROBE_NATIVE_MIPS")) {
+        auto authored = frame;
+        authored.passes.resize(prefix.passes.size());
+        authored.finalColor = 0;
+        CompareAlbedoMips(device, std::move(authored), draw.firstIndex, x, y,
+                          std::filesystem::u8path(native), output);
+    }
     program("result.a=dx.x; result.b=dx.y; result.c=dy.x; result.d=dy.y;");
     const auto gradients = measure();
     const Inputs live{geometry[0],  geometry[1],  gradients[0],

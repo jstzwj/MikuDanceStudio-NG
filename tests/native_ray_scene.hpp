@@ -1,5 +1,6 @@
 #pragma once
 #include "ray_pixel_trace.hpp"
+#include "mikudancestudio/rhi_d3d9_mip_capture.hpp"
 
 namespace {
 struct RayDialogGuard {
@@ -32,6 +33,38 @@ struct RayLightObserver : SnapshotDeviceFixture {
     std::ofstream materials;
     std::filesystem::path traceDirectory;
     std::function<int()> subset;
+    void TraceTexture(UINT start, UINT count) {
+        // A user-selected model draw has two material MRT passes. Capture
+        // the bound albedo once, without regenerating the original's mips.
+        const auto* requested = std::getenv("MDS_RAY_TEXTURE_SUBSET");
+        if (!requested || capturedTexture || std::to_string(subset()) != requested)
+            return;
+        Com<IDirect3DBaseTexture9> bound;
+        Hr(real->GetTexture(0, bound.Out()), "Ray material sampler 0");
+        Check(bound.p && bound.p->GetType() == D3DRTYPE_TEXTURE, "expected Ray albedo texture");
+        auto* albedo = static_cast<IDirect3DTexture9*>(bound.p);
+        Com<IDirect3DDevice9> owner;
+        Hr(albedo->GetDevice(owner.Out()), "Ray texture owner");
+        D3DSURFACE_DESC desc{};
+        Hr(albedo->GetLevelDesc(0, &desc), "Ray texture description");
+        std::ofstream report(traceDirectory / "texture-levels.txt");
+        report << "subset " << subset() << " firstIndex " << start << " triangles " << count
+               << " base " << desc.Width << ' ' << desc.Height << " format " << desc.Format
+               << " usage " << desc.Usage << " levels " << albedo->GetLevelCount() << std::endl;
+        mikudancestudio::rhi::ModelTextureData levels;
+        Hr(mikudancestudio::rhi::CaptureD3D9GeneratedMips(owner.p, albedo, true, levels),
+           "read original Ray material mips");
+        for (unsigned i = 0; i < levels.levels.size(); ++i) {
+            const auto& image = levels.levels[i];
+            report << i << ' ' << image.width << ' ' << image.height << '\n';
+            SaveRenderBytes(traceDirectory, "albedo-" + std::to_string(i) + ".rgba",
+                            image.pixels.data(), image.pixels.size());
+        }
+        report.close();
+        Check(bool(report), "write native Ray texture levels");
+        capturedTexture = true;
+    }
+    bool capturedTexture = false;
     void TraceSurface(std::ostream& out, IDirect3DSurface9* surface,
                       const char* hdrFilename = nullptr) {
         D3DSURFACE_DESC desc{};
@@ -70,6 +103,7 @@ struct RayLightObserver : SnapshotDeviceFixture {
         if (SUCCEEDED(result) && materials.is_open()) {
             Com<IDirect3DSurface9> third;
             if (SUCCEEDED(real->GetRenderTarget(2, third.Out()))) {
+                TraceTexture(start, count);
                 for (unsigned slot = 0; slot < 4; ++slot) {
                     Com<IDirect3DSurface9> target;
                     if (FAILED(real->GetRenderTarget(slot, target.Out())))
@@ -287,8 +321,11 @@ void NativeRayScene(Fixture& f, OriginalModel& model, NativeAccessories& accesso
         const unsigned turns = draw();
         if (observer.samples.is_open())
             observer.samples.close();
-        if (observer.materials.is_open())
+        if (observer.materials.is_open()) {
             observer.materials.close();
+            Check(!std::getenv("MDS_RAY_TEXTURE_SUBSET") || observer.capturedTexture,
+                  "requested Ray material texture was not traced");
+        }
         auto pixels = target.Pixels(dir / "final.png");
         std::vector<unsigned char> rgba;
         rgba.reserve(4 * pixels.size());

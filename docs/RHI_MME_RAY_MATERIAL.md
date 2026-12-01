@@ -749,3 +749,51 @@ For a local comparison, run the offscreen `toggle` fixture above with
 channel in the latter is the FXAA input luminance. Use
 `tools/compare_ray_frames.py` on the normal off/on/off output directories
 for final RGB, alpha, specular and visual results.
+
+### Non-power-of-two material maps at (161,57)
+
+On the TITAN Xp the original MMD draw for Sour Miku subset 24 binds a
+512 × 512 albedo texture for the 500 × 500 source `saku.png`. Its sampled
+mips 7 and 8 are 4 × 4 and 2 × 2. The previous portable file path built
+its mip chain directly from the decode and sampled 3 × 3 and 1 × 1 at
+those levels. The portable model and accessory producers now apply MMD's
+power-of-two extent and D3DX triangle filter with ordered dithering before
+generating mips. The original decode remains available for reload.
+
+The isolated DX11 triangle starts at index 294783. Its UV, gradients,
+view depth (43.3259811) and authored alpha (1) agree before and after the
+change. The weights of mips 7 and 8 changed from 0.3438 / 0.6562 to
+0.2734 / 0.7266. All 1,048,576 bytes of the prepared base level match the
+texture bound by the original draw. At levels 7 and 8 the portable box
+filter differs from the DX9 driver's autogeneration by at most 2 and 3
+UNORM8 steps respectively. A control replay of the same triangle with
+only its albedo binding switched to the DX9 mip chain reproduces the
+original RGBA write exactly.
+
+| At (161,57) | Original DX9 | Previous DX11 | Updated DX11 / DX12 / Vulkan |
+| --- | --- | --- | --- |
+| Material color attachment | (32,23,14,37) | (59,41,39,37) | (33,24,14,37) |
+| Unlit final RGB | (81,68,51) | (112,93,91) | (82,69,51) |
+
+| Backend | Unlit pixels over 2/255 (before → after) | Peak RGB error | Lit pixels over 2/255 (before → after) | Peak RGB error |
+| --- | ---: | ---: | ---: | ---: |
+| DX11 / DX12 | 128 → 95 | 40 → 27 | 162 → 120 | 83 → 83 |
+| Vulkan | 139 → 110 | 40 → 36 | 170 → 129 | 83 → 83 |
+
+The unlit samples at (154,184) and (162,130) still match original DX9 on
+all three backends. Final alpha matches throughout. Switching the light
+off again and recovering from a missing effect both restore the first
+frame byte for byte. The independent lit difference at (169,58) remains,
+with original RGB (215,12,13) and modern RGB (226,95,96). The red specular
+light component at this pixel is exactly 0.025054931640625 on all four
+APIs. Compare the remaining light targets and the subsequent root passes
+at the same pixel to locate the first lit divergence. The full-frame visual
+gate remains open. This run covered Windows and the TITAN Xp.
+
+The public `p4_scene_frame_contract` case loads a generated PMX with a
+3 × 3 BMP and verifies the 4 × 4, 2 × 2 and 1 × 1 levels published to the
+renderer. To repeat the real-asset control, enable `MDS_RAY_TRACE=1` and
+`MDS_RAY_TEXTURE_SUBSET=24` for the hidden original DX9 fixture. Set
+`MDS_RAY_PROBE_NATIVE_MIPS` to its `off` directory and run the modern
+fixture with `probe 24 161 57`. The optional `albedo-comparison.txt`
+records each mip difference and the two isolated material writes.
