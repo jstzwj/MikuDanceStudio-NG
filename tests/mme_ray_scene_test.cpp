@@ -6,6 +6,7 @@
 #include "mikudancestudio/scene_effects.hpp"
 #include "rhi_test_platform.hpp"
 #include "ray_pixel_trace.hpp"
+#include "ray_material_probe.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -102,6 +103,26 @@ struct RayReadback {
     SnapshotBytes final;
     std::vector<std::size_t> specularNaNs;
 };
+// Independent control for the FX9 MipFilter=ANISOTROPIC mapping. Keep the
+// authored min/mag filters, and leave the live renderer and evidence untouched.
+void MeasureNearestMip(Device& device, RenderFrame frame, const std::filesystem::path& directory) {
+    for (auto& pass : frame.passes)
+        for (auto& draw : pass.draws)
+            if (draw.shader)
+                for (auto& binding : draw.shader->samplers)
+                    if (binding.explicitFx9 && binding.sampler.mip == SamplerFilter::Anisotropic)
+                        binding.sampler.mip = SamplerFilter::Point;
+    SceneRenderer control(device);
+    PreparedModelFrame prepared;
+    CompletionToken token;
+    auto ready = control.Prepare(1, frame, prepared);
+    Check(bool(ready), ready.reason);
+    ready = control.Submit(prepared, token);
+    Check(bool(ready), ready.reason);
+    AttachmentReadback result;
+    Check(control.ReadTarget(1, frame.finalColor, result), "nearest-mip control readback");
+    Save(directory / "nearest-mip.rgba", result);
+}
 // Read a prefix before a later pass can overwrite its attachment. A separate
 // renderer owns these diagnostic submissions, preserving the live scene history.
 void TracePassPixels(Device& device, const RenderFrame& frame,
@@ -213,11 +234,13 @@ RayReadback ReadFrame(SceneRenderer& renderer, const RenderFrame& frame, const R
 }
 }
 int main(int argc, char** argv) try {
-    const std::string lightMode = argc == 8 ? argv[7] : "";
-    Check(
-        argc == 7 || (argc == 8 &&
-                      (lightMode == "point" || lightMode == "point-off" || lightMode == "toggle")),
-        "usage: mme_ray_scene_test api dxc asset-dir ray-dir model.pmx evidence-dir [point|point-off|toggle]");
+    const std::string lightMode = argc >= 8 ? argv[7] : "";
+    const bool probe = lightMode == "probe" && (argc == 11 || argc == 12);
+    Check(probe || argc == 7 ||
+              (argc == 8 &&
+               (lightMode == "point" || lightMode == "point-off" || lightMode == "toggle")),
+          "usage: mme_ray_scene_test api dxc asset-dir ray-dir model.pmx evidence-dir "
+          "[point|point-off|toggle|probe subset x y [reference-inputs.txt]]");
     const bool light = !lightMode.empty();
     const auto ray = std::filesystem::absolute(std::filesystem::u8path(argv[4]));
     const auto model = std::filesystem::absolute(std::filesystem::u8path(argv[5]));
@@ -306,7 +329,8 @@ int main(int argc, char** argv) try {
         const auto targets = ValidateProducers(frame, light);
         // Compare the restored viewport's sampling policy with the preceding export frame.
         if (recovering)
-            Check(ApplyMaterialSampling(frame, options.materialSampling), "apply viewport sampling");
+            Check(ApplyMaterialSampling(frame, options.materialSampling),
+                  "apply viewport sampling");
         PreparedModelFrame prepared;
         CompletionToken completion;
         const auto ready = renderer.Prepare(1, frame, prepared);
@@ -316,6 +340,11 @@ int main(int argc, char** argv) try {
         Check(effects.Commit(reason), reason);
         producer.Commit();
         auto pixels = ReadFrame(renderer, frame, targets, output, lightOn);
+        if (std::getenv("MDS_RAY_NEAREST_CONTROL"))
+            MeasureNearestMip(*native.device, frame, output);
+        if (probe && !recovering)
+            ray_scene::ProbeMaterial(*native.device, frame, argv[2], output, argv[8], argv[9],
+                                     argv[10], argc == 12 ? argv[11] : nullptr);
         if (std::getenv("MDS_RAY_TRACE") && output == evidence / "off")
             TracePassPixels(*native.device, frame, output);
         std::ofstream report(output / "schedule.txt");

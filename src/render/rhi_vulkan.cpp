@@ -1487,7 +1487,7 @@ public:
     bool BindDraw();
     bool MakePipeline(const ModelPipeline&, VkPipeline&, const ShaderProgram* = nullptr,
                       const GenericProgram* = nullptr);
-    VkSampler Sampler(const SamplerDesc&);
+    VkSampler Sampler(const SamplerDesc&, bool explicitFx9 = false);
     bool Initialize(unsigned, unsigned, VulkanDriver, VulkanOptions,
                     const SwapchainDesc* = nullptr);
 };
@@ -2601,13 +2601,15 @@ bool VulkanDevice::BindGenericDescriptors() {
         r->lastUse = issued + 1;
         images[i].imageView = r->view;
         images[i].imageLayout = r->layout;
-        SamplerDesc a;
-        a.min = a.mag = a.mip = SamplerFilter::Point;
-        a.u = a.v = SamplerAddress::Clamp;
+        ShaderSamplerBinding binding;
+        binding.sampler.min = binding.sampler.mag = binding.sampler.mip = SamplerFilter::Point;
+        binding.sampler.u = binding.sampler.v = SamplerAddress::Clamp;
         for (const auto& s : genericBindings.samplers)
-            if (s.slot == i)
-                a = s.sampler;
-        sampling[i].sampler = Sampler(a);
+            if (s.slot == i) {
+                binding = s;
+                break;
+            }
+        sampling[i].sampler = Sampler(binding.sampler, binding.explicitFx9);
         if (!sampling[i].sampler)
             return false;
     }
@@ -2716,10 +2718,22 @@ bool VulkanDevice::SetModelPipeline(const ModelPipeline& p) {
     modelReady = true;
     return true;
 }
-VkSampler VulkanDevice::Sampler(const SamplerDesc& d) {
+VkSampler VulkanDevice::Sampler(const SamplerDesc& d, bool explicitFx9) {
+    // TITAN Xp, NVIDIA Windows 576.88. The FX9 16x sampler's mip transition
+    // is a quarter level later on D3D. See the measured mip weights in
+    // RHI_MME_RAY_MATERIAL.md. Other anisotropy levels have different curves.
+#ifdef _WIN32
+    const bool qualifiedDriver = properties.vendorID == 0x10de && properties.deviceID == 0x1b02 &&
+                                 properties.driverVersion == 0x90160000;
+#else
+    constexpr bool qualifiedDriver = false;
+#endif
+    const bool matchFx9 = qualifiedDriver && explicitFx9 && d.mipmaps && d.maxAnisotropy == 16 &&
+                          d.min == SamplerFilter::Anisotropic && d.mag == SamplerFilter::Anisotropic &&
+                          d.mip == SamplerFilter::Anisotropic;
     std::ostringstream key;
     for (auto v : {unsigned(d.min), unsigned(d.mag), unsigned(d.mip), unsigned(d.u), unsigned(d.v),
-                   d.maxAnisotropy, unsigned(d.mipmaps)})
+                   d.maxAnisotropy, unsigned(d.mipmaps), unsigned(matchFx9)})
         key << v << ',';
     auto found = samplers.find(key.str());
     if (found != samplers.end())
@@ -2740,6 +2754,7 @@ VkSampler VulkanDevice::Sampler(const SamplerDesc& d) {
     s.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     s.anisotropyEnable = d.min == SamplerFilter::Anisotropic || d.mag == SamplerFilter::Anisotropic;
     s.maxAnisotropy = float(d.maxAnisotropy);
+    s.mipLodBias = matchFx9 ? -.25f : 0.f;
     s.maxLod = d.mipmaps ? VK_LOD_CLAMP_NONE : 0;
     VkSampler out;
     if (!Check(vkCreateSampler(native, &s, nullptr, &out)))

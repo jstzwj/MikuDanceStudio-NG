@@ -24,6 +24,11 @@ the tested frame, while still executing the independent shipped SM3 effect.
 Portable comparisons do **not** establish equivalence to the editor's native
 anisotropic image. Native tests retain their separate names and acceptance.
 
+For Qt FX9 samplers, `rhi_material_sampling_test fx9-16x-gate` checks the
+explicitly authored 16× anisotropic profile byte-for-byte on the three Windows
+graphics APIs. The measured driver coverage and Ray alpha-edge results are in
+the [Vulkan mip-weight comparison](RHI_MME_RAY_MATERIAL.md#vulkan-mip-weights-at-the-transparent-edge).
+
 ## Public reproducer
 
 `tests/material_sampling_fixture.hpp` generates all geometry, texture bytes and

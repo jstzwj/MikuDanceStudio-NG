@@ -14,13 +14,40 @@ using namespace mikudancestudio::rhi;
     } while (0)
 namespace {
 using sampling_fixture::Fixture;
-AttachmentReadback Render(Device& device, const RenderFrame& frame) {
+void UseFx9Sampler(RenderFrame& frame, bool perspective, bool alphaTest) {
+    ShaderProgramDesc desc;
+    desc.name = "FX9 authored sampler qualification";
+    desc.vertex.hlsl =
+        "struct V {float4 p:SV_Position;float2 uv:TEXCOORD0;};"
+        "V main(float3 p:POSITION,float2 uv:TEXCOORD0){V o;o.uv=uv;o.p=" +
+        std::string(perspective ? "float4(p.xy,p.z*.5,p.z)" : "float4(p,1)") + ";return o;}";
+    desc.pixel.hlsl =
+        "Texture2D t:register(t0); SamplerState s:register(s0);"
+        "float4 main(float4 p:SV_Position,float2 uv:TEXCOORD0):SV_Target{float4 c=t.Sample(s,uv);" +
+        std::string(alphaTest ? "clip(c.a-0.5);" : "") + "return c;}";
+    desc.bindings = {{ShaderBindingKind::Texture, 0}, {ShaderBindingKind::Sampler, 0}};
+    desc.inputs = {{"POSITION", 0, 0, 0, ShaderVertexFormat::Float3},
+                   {"TEXCOORD", 0, 1, 24, ShaderVertexFormat::Float2}};
+    auto& draw = frame.passes.back().draws.front();
+    ReplayShader shader;
+    shader.pipeline.program = std::make_shared<ShaderProgram>(std::move(desc));
+    shader.pipeline.raster = draw.pipeline.raster;
+    shader.samplers.push_back({0, draw.pipeline.shader.samplers[0], true});
+    shader.textures.push_back({0, draw.textures[0]});
+    draw.textures = {};
+    draw.pipeline.shader.layout = {};
+    draw.shader = std::move(shader);
+}
+AttachmentReadback Render(Device& device, const RenderFrame& frame, const char* api = "") {
     SceneRenderer renderer(device);
     PreparedModelFrame prepared;
     CompletionToken token;
     AttachmentReadback out, repeated;
     CHECK(renderer.Prepare(1, frame, prepared));
-    CHECK(renderer.Submit(prepared, token));
+    const auto submitted = renderer.Submit(prepared, token);
+    if (!submitted)
+        throw std::runtime_error(std::string(api) + " submit failed: " + submitted.reason + " " +
+                                 device.ShaderDiagnostic());
     CHECK(renderer.ReadTarget(1, 1, out));
     RgbaImage final;
     CHECK(device.ReadModelTarget(final));
@@ -38,7 +65,8 @@ int main(int argc, char** argv) try {
     const bool measure = argc > 1 && std::strcmp(argv[1], "native-measure") == 0;
     const bool nativeGate = argc > 1 && std::strcmp(argv[1], "native-gate") == 0;
     const bool specularOnly = argc > 1 && std::strcmp(argv[1], "specular") == 0;
-    CHECK(argc == 1 || (argc == 2 && (measure || nativeGate || specularOnly)));
+    const bool fx9Gate = argc == 2 && std::strcmp(argv[1], "fx9-16x-gate") == 0;
+    CHECK(argc == 1 || (argc == 2 && (measure || nativeGate || specularOnly || fx9Gate)));
     BackendOptions options;
     options.backend = Backend::D3D11;
     auto eleven = CreateOffscreenBackendDevice(96, 64, options);
@@ -96,32 +124,39 @@ int main(int argc, char** argv) try {
                             for (auto filter : {SamplerFilter::Point, SamplerFilter::Linear,
                                                 SamplerFilter::Anisotropic})
                                 for (unsigned anisotropy : {1u, 4u, 16u}) {
+                                    if (fx9Gate && (anisotropy != 16 || !mips || shadow))
+                                        continue;
                                     if (filter != SamplerFilter::Anisotropic && anisotropy != 1)
                                         continue;
                                     auto frame = Fixture(pattern, filter, anisotropy, address,
                                                          scale, mips, shadow, perspective);
-                                    if (filter == SamplerFilter::Anisotropic && !measure &&
+                                    if (fx9Gate)
+                                        UseFx9Sampler(frame, perspective, pattern == 2);
+                                    else if (filter == SamplerFilter::Anisotropic && !measure &&
                                         !nativeGate)
                                         CHECK(ApplyMaterialSampling(
                                             frame, MaterialSamplingPolicy::PortableTrilinear));
                                     frame.finalColor = 1;
-                                    const auto a = Render(*eleven.device, frame),
-                                               b = Render(*twelve.device, frame),
-                                               c = Render(*vulkan.device, frame);
+                                    const auto a = Render(*eleven.device, frame, "DX11"),
+                                               b = Render(*twelve.device, frame, "DX12"),
+                                               c = Render(*vulkan.device, frame, "Vulkan");
                                     const auto dx = shadow_acceptance::Compare(a, b),
                                                vk = shadow_acceptance::Compare(a, c);
                                     ++cases;
-                                    if (measure || !dx.Accepted() || !vk.Accepted())
+                                    const bool matches = fx9Gate ? dx.Exact() && vk.Exact()
+                                                                 : dx.Accepted() && vk.Accepted();
+                                    if (measure || !matches)
                                         std::printf(
                                             "scale=%.2f perspective=%d shadow=%d pattern=%u mips=%d address=%u filter=%u aniso=%u dx=%zu/%.0f vk=%zu/%.0f outside=%zu coverage=%zu\n",
                                             scale, perspective, shadow, pattern, mips,
                                             unsigned(address), unsigned(filter), anisotropy,
                                             dx.elements, dx.maximum, vk.elements, vk.maximum,
                                             vk.outsideTolerance, vk.coverageDifferences);
-                                    accepted &= dx.Accepted() && vk.Accepted();
+                                    accepted &= matches;
                                 }
     std::printf("%s: %zu sampling cases, acceptance=%s\n",
-                measure      ? "native measurement"
+                fx9Gate      ? "FX9 16x byte-exact gate"
+                : measure    ? "native measurement"
                 : nativeGate ? "native gate"
                              : "portable gate",
                 cases, accepted ? "pass" : "fail");

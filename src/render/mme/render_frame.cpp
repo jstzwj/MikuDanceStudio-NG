@@ -206,7 +206,7 @@ void Textures(std::uint64_t id, const CompiledEffect& effect, const CompiledPass
                 Fail("MME_render_mipped_sampler_none");
         }
         shader.textures.push_back(binding);
-        shader.samplers.push_back({slot, detail::ShaderSampler(sampler)});
+        shader.samplers.push_back({slot, detail::ShaderSampler(sampler), true});
     }
     if (!program.samplers.empty())
         shader.constants.push_back({2, Bytes(formats.data(), sizeof(formats))});
@@ -284,7 +284,6 @@ bool AssembleRenderFrame(const ScheduledFrame& schedule, const CompiledEffects& 
                 Fail("MME_render_pass_not_compiled");
             const auto& program = effect.passes[step.pass];
             ReplayShader shader;
-            shader.explicitEffectSamplers = true;
             shader.pipeline.program = program.program;
             shader.pipeline.vertexLayout =
                 material ? draw.pipeline.vertexLayout : VertexLayout::PositionNormalUv;

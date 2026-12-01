@@ -103,6 +103,8 @@ struct ShaderTextureBinding {
 struct ShaderSamplerBinding {
     unsigned slot = 0;
     SamplerDesc sampler{SamplerFilter::Linear, SamplerFilter::Linear, SamplerFilter::Linear};
+    // Set by the FX9 importer for an authored sampler_state block.
+    bool explicitFx9 = false;
 };
 struct ShaderResourceBindings {
     std::vector<ShaderConstantBinding> constants;

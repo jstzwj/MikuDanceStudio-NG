@@ -600,7 +600,8 @@ throughout, the specular attachments are finite, and the lit peak agrees at
 0.396484375. The full-frame visual gate against DX9 remains open on each
 backend. The largest remaining unlit DX11 difference is at (162,130).
 
-On Vulkan the transparent GBuffer color at (154,184) is (128,122,127,37).
+Before the driver qualification below, the Vulkan transparent GBuffer color
+at (154,184) was (128,122,127,37).
 The opaque draw leaves that texel unwritten, and the final unlit RGB is
 (44,45,45). The discrepancy starts at material alpha coverage, before root
 composition. The existing [material sampling tests](RHI_MATERIAL_SAMPLING.md)
@@ -611,3 +612,70 @@ Run the offscreen commands above with `MDS_RAY_PIXELS=154,184` and
 `MDS_RAY_TRACE=1`. Local reference, candidate and paired captures are under
 `out/evidence/c3-mips-dx9`, `out/evidence/c3-authored-*` and
 `out/evidence/c3-authored-parity-*`.
+
+### Vulkan mip weights at the transparent edge
+
+On Windows with a TITAN Xp and NVIDIA 576.88, the opaque material triangle
+starting at index 96216 covers (154,184) on DX11, DX12 and Vulkan. Single
+triangle replay yields identical 32-bit UV and derivative words on all three:
+
+| Shader input | X | Y |
+| --- | ---: | ---: |
+| UV | 0.687264621 | 0.954808116 |
+| ddx(UV) | 0.00297838449 | 0.0291931033 |
+| ddy(UV) | 0.0463837385 | 0.0484970808 |
+
+Feeding the DX11 words to `SampleGrad` on the other devices reproduces their
+implicit samples. DX11 and DX12 return alpha 1, while native Vulkan returns
+0.990630984. All three return 1 at explicit LOD zero. Replacing each uploaded
+mip with a constant channel marker isolates its contribution. The entries
+below are weights for mip 5 / mip 6, rounded to four decimals. Other mips
+have zero weight at these footprints.
+
+| Change in footprint, in octaves | DX11 and DX12 | Vulkan native | Vulkan FX9 after qualification |
+| ---: | ---: | ---: | ---: |
+| −0.50 | 1 / 0 | 1 / 0 | 1 / 0 |
+| −0.25 | 1 / 0 | 1 / 0 | 1 / 0 |
+| 0 | 1 / 0 | 0.5078 / 0.4922 | 1 / 0 |
+| +0.25 | 0.5000 / 0.5000 | 0 / 1 | 0.5000 / 0.5000 |
+| +0.50 | 0 / 1 | 0 / 1 | 0 / 1 |
+
+The qualified Vulkan sampler uses a −0.25 mip LOD bias on Windows, PCI
+`10de:1b02`, Vulkan driver version `0x90160000` (576.88), for mipmapped FX9
+sampler blocks specifying anisotropic min, mag and mip with maximum 16.
+Each binding identifies its source, and the native sampler cache distinguishes
+both variants. Switching the same device back to native sampling reproduces
+alpha 0.990630984. Reapplying the FX9 binding restores alpha 1.
+
+The 720-case public matrix exposed the danger of applying this offset
+globally. It resolved all 60 previously failing 16× cases but broke 72
+previously matching 1× cases. The separate `fx9-16x-gate` exercises the
+shipping binding with generated textures, multiple mips, perspective, wrap
+and clamp, and alpha clipping. Its 36 DX11/DX12/Vulkan comparisons pass
+byte-for-byte on this configuration. The native matrix still reports its
+original differences.
+
+| Vulkan compared to original DX9 | Unlit pixels over 2 (peak) | Lit pixels over 2 (peak) |
+| --- | ---: | ---: |
+| Native sampler | 386 (181) | 421 (179) |
+| Nearest mip control with authored min/mag | 360 (172) | 418 (178) |
+| Qualified FX9 sampler | 197 (71) | 198 (84) |
+
+The Vulkan opaque GBuffer now contains (129,123,128,37), identical to DX11.
+The unlit final RGB is (225,225,225), one blue unit from the original.
+Fresh original D3D9Ex off/on/off readbacks matched the preceding reference
+byte-for-byte. A later diagnostic attempt to read pre-clip alpha on DX9
+could not create an Ex device. The raw alpha measurements above come from
+the three modern APIs.
+All final alpha bytes match the original, the lit HDR specular peak remains
+0.396484375, and light toggling and effect recovery reproduce the unlit frame.
+The full-frame visual gate against DX9 still reports differences.
+
+To reproduce, append `probe 8 154 184` to the Ray scene command in place of
+`toggle`. Give the Vulkan invocation the DX11 `sampling-inputs.txt` as its
+last argument to replay the six float words. The probe uses private targets
+and an independent renderer. `material-probe.txt` records the covering index,
+inputs, alpha and mip weights. Set `MDS_RAY_NEAREST_CONTROL=1` with `toggle`
+to save the independent nearest-mip experiment. The ordinary `final.rgba`
+continues to contain the original Ray shader output. Local evidence is under
+`out/evidence/c3-sweep-*`, `c3-foot-dx9` and `c3-qualified-*`.
