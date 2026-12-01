@@ -3,6 +3,7 @@ import argparse
 from pathlib import Path
 import shutil
 from tempfile import TemporaryDirectory
+import time
 
 
 PROBE = b"""
@@ -42,12 +43,57 @@ def replace_once(source, old, new):
     return source.replace(old, new)
 
 
-def prepare(source, destination):
+def prepare(source, destination, mode="projection"):
     source, destination = source.resolve(), destination.resolve()
     if destination.exists() or source in destination.parents:
         raise ValueError("choose a new directory outside the Ray input tree")
-    textures = Path("Shader/textures.fxsub")
     shadow = Path("Shader/ShadowMap.fxsub")
+    if mode == "cascade":
+        text = (source / shadow).read_bytes()
+        marker = b"clip(coord.z);"
+        changes = {shadow: replace_once(text, marker, marker + b"\nreturn (coord.w + 1) * 0.2;")}
+    else:
+        changes = projection_inputs(source, shadow, mode)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=destination.parent) as temp:
+        tree = Path(temp) / "ray-mmd"
+        shutil.copytree(source, tree, ignore=shutil.ignore_patterns(".git"))
+        for path, content in changes.items():
+            (tree / path).write_bytes(content)
+        # Windows scanners can briefly hold the copied shader tree open.
+        for attempt in range(5):
+            try:
+                tree.rename(destination)
+                break
+            except PermissionError:
+                if destination.exists() or attempt == 4:
+                    raise
+                time.sleep(.25 * 2 ** attempt)
+
+
+def sampling_probe(shader):
+    # Reuse the authored cascade selection, depth bias and GBuffer decode.
+    # Read all four values before Poisson filtering can mask their differences.
+    begin = shader.index(b"float ShadingShadow(")
+    end = shader.index(b"float2 rotation =", begin)
+    sampling = replace_once(shader[begin:end], b"float ShadingShadow(", b"float4 SampleInputs(")
+    begin = shader.index(b"float4 ShadowMapGenPS(")
+    end = shader.index(b"#if SHADOW_BLUR_COUNT", begin)
+    pixel = replace_once(shader[begin:end], b"ShadowMapGenPS(", b"ShadowValues(")
+    pixel = replace_once(pixel, b"ShadingShadow(material", b"SampleInputs(material")
+    wrapper = b"""
+void ShadowInputsPS(float2 uv:TEXCOORD0, float3 viewdir:TEXCOORD1,
+                    out float4 a:COLOR0, out float4 b:COLOR1,
+                    out float4 c:COLOR2, out float4 d:COLOR3) {
+    float4 v = ShadowValues(uv, viewdir);
+    a=v.x; b=v.y; c=v.z; d=v.w;
+}
+"""
+    return b"\n" + sampling + b"return float4(coord.xy, angle, receiverDepth);\n}\n" + pixel + wrapper
+
+
+def projection_inputs(source, shadow, mode):
+    textures = Path("Shader/textures.fxsub")
     root = Path("ray.fx")
     text = (source / textures).read_bytes()
     start = text.index(b"texture ShadowMapTemp :")
@@ -62,20 +108,22 @@ def prepare(source, destination):
                           b"RenderColorTarget=ShadowMapTemp; RenderColorTarget1=ProbeY; "
                           b"RenderColorTarget2=ProbeZ; RenderColorTarget3=ProbeW; Pass=ShadowBlurX; "
                           b"RenderColorTarget3=; RenderColorTarget2=; RenderColorTarget1=;")
-    changes = {textures: replace_once(text, target, mrt), root: effect,
-               shadow: (source / shadow).read_bytes() + PROBE}
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(dir=destination.parent) as temp:
-        tree = Path(temp) / "ray-mmd"
-        shutil.copytree(source, tree, ignore=shutil.ignore_patterns(".git"))
-        for path, content in changes.items():
-            (tree / path).write_bytes(content)
-        tree.rename(destination)
+    shader = (source / shadow).read_bytes()
+    probe = PROBE
+    if mode == "sampling":
+        probe = sampling_probe(shader)
+    elif mode == "receiver":
+        probe = replace_once(PROBE, b"float4(viewdir.xy, proj.xy)", b"float4(receiver, depth)")
+    return {textures: replace_once(text, target, mrt), root: effect,
+            shadow: shader + probe}
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path, help="directory containing ray.fx")
     parser.add_argument("destination", type=Path, help="new diagnostic effect directory")
+    parser.add_argument("--mode", choices=("projection", "receiver", "cascade", "sampling"),
+                        default="projection", help="read projection, receiver XYZ/depth, selected cascade "
+                        "(51/102/153/204 in shadow.r8), or pre-filter UV/rotation/biased depth")
     args = parser.parse_args()
-    prepare(args.source, args.destination)
+    prepare(args.source, args.destination, args.mode)

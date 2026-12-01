@@ -211,13 +211,42 @@ void NativeRayScene(Fixture& f, OriginalModel& model, NativeAccessories& accesso
     app.ViewportRect() = {0, 0, ray_scene::width, ray_scene::height};
     app.ShadowMode() = app.SelfShadowMode() = 1;
     app.GroundGridEnabled() = app.GroundShadowEnabled() = 0;
-    app.CameraFov() = 45;
     app.AccessoryRenderSplitOrder() = 0;
+    const auto pose = ray_scene::CaptureView();
+    app.CameraFov() = pose.fov;
+    D3DADAPTER_IDENTIFIER9 adapter{};
+    Hr(f.d3d->GetAdapterIdentifier(D3DADAPTER_DEFAULT, 0, &adapter), "Ray DX9 adapter");
+    std::printf("dx9 adapter: %s\n", adapter.Description);
+    std::printf("Ray reference view: %s\n", pose.name);
     D3DXMATRIX world, view, projection;
     D3DXMatrixIdentity(&world);
-    const D3DXVECTOR3 eye(0, 10, -45), center(0, 10, 0), up(0, 1, 0);
+    D3DXVECTOR3 center(0, 10, 0);
+    if (std::string_view(pose.name) == "orbit") {
+        app.CameraPitch() = pose.pitch;
+        app.CameraYaw() = pose.yaw;
+        app.CameraDistance() = pose.distance;
+        app.ViewOffsetX() = app.ViewOffsetY() = 0;
+        std::copy(pose.lightDirection.begin(), pose.lightDirection.end(), app.LightDirection());
+        // MMD orbits by transforming the world around the focus. Its device
+        // view still looks down +Z and its device light uses the orbit rotation.
+        D3DXMATRIX pitch, yaw, rotation, translation;
+        D3DXMatrixRotationX(&pitch, pose.pitch);
+        D3DXMatrixRotationY(&yaw, pose.yaw);
+        D3DXMatrixMultiply(&rotation, &yaw, &pitch);
+        std::memcpy(&app.ViewRotationTransform(), &rotation, sizeof rotation);
+        D3DXMatrixTranslation(&translation, -center.x, -center.y, -center.z);
+        D3DXMatrixMultiply(&world, &translation, &rotation);
+        const D3DXVECTOR3 raw(pose.lightDirection[0], pose.lightDirection[1],
+                              pose.lightDirection[2]);
+        D3DXVECTOR3 rotated;
+        D3DXVec3TransformNormal(&rotated, &raw, &rotation);
+        app.SceneLight().Direction = {rotated.x, rotated.y, rotated.z};
+        center = {0, 0, 0};
+    }
+    const D3DXVECTOR3 eye(center.x, center.y, pose.distance), up(0, 1, 0);
     D3DXMatrixLookAtLH(&view, &eye, &center, &up);
-    D3DXMatrixPerspectiveFovLH(&projection, 3.14159265358979323846f / 4, r.aspectRatio, 1, 100000);
+    D3DXMatrixPerspectiveFovLH(&projection, pose.fov * 0.01745329238474369f, r.aspectRatio, 1,
+                               100000);
     struct Slots {
         MMDApp& app;
         mdl::ModelRecord* saved;

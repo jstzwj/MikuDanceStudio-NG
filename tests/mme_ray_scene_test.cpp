@@ -300,6 +300,8 @@ int main(int argc, char** argv) try {
           "usage: mme_ray_scene_test api dxc asset-dir ray-dir model.pmx evidence-dir "
           "[point|point-off|toggle|probe subset x y [reference-inputs.txt]]");
     const bool light = !lightMode.empty();
+    const auto pose = ray_scene::CaptureView();
+    std::cout << "Ray candidate view: " << pose.name << '\n';
     const auto ray = std::filesystem::absolute(std::filesystem::u8path(argv[4]));
     const auto model = std::filesystem::absolute(std::filesystem::u8path(argv[5]));
     const std::filesystem::path evidence = argv[6];
@@ -336,10 +338,20 @@ int main(int argc, char** argv) try {
     }
     Check(session.Edit(
               "ray-view",
-              [](auto& document, auto&) {
+              [&](auto& document, auto&) {
                   document.view.groundGrid = document.view.groundShadow = 0;
                   document.selfShadowMode = 1;
                   document.selfShadowEnabled = 1;
+                  auto& camera = document.cameraKeys.dense.at(0);
+                  camera.target = {pose.pitch, pose.yaw, 0};
+                  camera.fov = pose.fov;
+                  document.envelope.settings.cameraFov = float(pose.fov);
+                  camera.distance = document.cameraState[5] = pose.distance;
+                  document.cameraState[6] = pose.pitch;
+                  document.cameraState[7] = pose.yaw;
+                  document.lightKeys.dense.at(0).direction = pose.lightDirection;
+                  std::copy(pose.lightDirection.begin(), pose.lightDirection.end(),
+                            document.lightState.begin() + 3);
                   return true;
               },
               reason),
