@@ -1,16 +1,27 @@
 #include "mme_legacy_api.h"
+#include <algorithm>
 #include <stdexcept>
 
 // Implemented beside the parser to reuse its intrinsic lowering and reachability.
 bool MmeLegacyLower(MmeLegacyProgram&, const MmeLegacyPacking&, std::string& reason);
 
 bool MmeLegacyPack(const MmeLegacyProgram& definition, MmeLegacyPacking& output,
-                   std::string& reason) try {
+                   std::string& reason, const std::vector<unsigned>& computedMatrices) try {
     MmeLegacyPacking packing;
     auto& constants = packing.constants;
     auto& declarations = packing.declarations;
     auto& structures = packing.structures;
     unsigned cursor = 0;
+    unsigned previous = 0;
+    for (unsigned index = 0; index < computedMatrices.size(); ++index) {
+        const unsigned id = computedMatrices[index];
+        if ((index && id <= previous) || id >= definition.variables.size())
+            throw std::runtime_error("MME_shader_computed_matrix_layout");
+        const auto& v = definition.variables[id];
+        if (!v.immutable || v.constant || v.array || v.type != "float4x4")
+            throw std::runtime_error("MME_shader_computed_matrix_layout");
+        previous = id;
+    }
     for (const auto& [name, fields] : definition.structures) {
         structures += "struct " + name + "{";
         for (const auto& f : fields)
@@ -29,8 +40,10 @@ bool MmeLegacyPack(const MmeLegacyProgram& definition, MmeLegacyPacking& output,
         if (v.immutable) {
             if (v.initializer.empty())
                 throw std::runtime_error("MME_shader_static_initializer");
+            const bool computed =
+                std::binary_search(computedMatrices.begin(), computedMatrices.end(), i);
             declarations += (v.constant ? "static const " : "static ") + declaration + "=" +
-                            v.initializer + ";\n";
+                            (computed ? MmeLegacyMatrixName(v.name) : v.initializer) + ";\n";
             continue;
         }
         if (!v.elements || (v.rows != 1 && v.rows != 4) || !v.columns || v.columns > 4 ||
@@ -52,6 +65,13 @@ bool MmeLegacyPack(const MmeLegacyProgram& definition, MmeLegacyPacking& output,
         cursor += stride * v.elements;
     }
     packing.bytes = (cursor + 15) & ~15u;
+    for (const unsigned i : computedMatrices) {
+        if (packing.bytes > 65536 - 64)
+            throw std::runtime_error("MME_shader_constant_budget");
+        constants += "row_major float4x4 " + MmeLegacyMatrixName(definition.variables.at(i).name) +
+                     ":packoffset(c" + std::to_string(packing.bytes / 16) + ");\n";
+        packing.bytes += 64;
+    }
     output = std::move(packing);
     reason.clear();
     return true;

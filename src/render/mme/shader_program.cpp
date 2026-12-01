@@ -1,5 +1,6 @@
 #include "mikudancestudio/mme_render.hpp"
 #include "shader_state.hpp"
+#include "preshader.hpp"
 #include <algorithm>
 #include <deque>
 
@@ -22,7 +23,7 @@ std::string CacheKey(const EffectDefinition& d, std::uint64_t revision, bool sce
                      const EffectCompilerOptions& options) {
     std::string key;
     const auto add = [&](const std::string& s) { key += std::to_string(s.size()) + ":" + s; };
-    add("fx-frontend-5/pass-local-samplers/explicit-packoffset-1/portable-trilinear-1");
+    add("fx-frontend-5/pass-local-samplers/explicit-packoffset-1/portable-trilinear-1/matrix-preshader-1");
     add(options.backend);
     add(scene ? "scene" : "material");
     add(options.compiler->Identity());
@@ -85,6 +86,15 @@ bool CompilePass(const MmeLegacyProgram& modern, const CompiledEffect& effect,
         for (const auto& m : effect.layout) {
             const auto& v = modern.variables.at(m.variable);
             block.members.push_back({v.name, ValueType(v), m.offset, v.elements});
+        }
+        if (effect.preshader) {
+            unsigned offset = effect.matrixOffset;
+            for (const auto& matrix : effect.preshader->outputs) {
+                block.members.push_back(
+                    {MmeLegacyMatrixName(modern.variables.at(matrix.variable).name),
+                     ShaderValueType::Matrix4x4, offset});
+                offset += 64;
+            }
         }
         desc.bindings.push_back(std::move(block));
     }
@@ -177,6 +187,21 @@ bool EffectCompiler::Compile(const ScheduleDescription& description,
     const auto& metadata = def->metadata;
     const bool success = MmeLegacyPack(metadata, packing, reason);
     if (success) {
+        // Keep the optional host results within the minimum Vulkan uniform-buffer range.
+        constexpr unsigned portableBlockBytes = 16 * 1024;
+        if (auto plan = detail::CompileMatrixPreshader(metadata, packing);
+            plan && packing.bytes < portableBlockBytes &&
+            plan->outputs.size() <= (portableBlockBytes - packing.bytes) / 64) {
+            std::vector<unsigned> matrices;
+            for (const auto& matrix : plan->outputs)
+                matrices.push_back(matrix.variable);
+            MmeLegacyPacking augmented;
+            if (MmeLegacyPack(metadata, augmented, reason, matrices)) {
+                next->matrixOffset = packing.bytes;
+                next->preshader = std::move(plan);
+                packing = std::move(augmented);
+            }
+        }
         next->layout = packing.layout;
         next->constantBytes = packing.bytes;
         next->passes.resize(metadata.passes.size());
@@ -200,6 +225,10 @@ bool EffectCompiler::Compile(const ScheduleDescription& description,
         reason.clear();
     }
     std::size_t bytes = key.size() * 2 + reason.size();
+    if (const auto& plan = next->preshader)
+        bytes += plan->code.capacity() * sizeof(detail::MatrixPreshader::Instruction) +
+                 plan->outputs.capacity() * sizeof(detail::MatrixPreshader::Output) +
+                 plan->inputOffsets.capacity() * sizeof(unsigned);
     for (const auto& pass : next->passes) {
         bytes += pass.diagnostic.size();
         if (pass.program) {

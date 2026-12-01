@@ -1,6 +1,7 @@
 #include "mikudancestudio/mme_render.hpp"
 #include "mikudancestudio/rhi_builtin_programs.hpp"
 #include "shader_state.hpp"
+#include "preshader.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cstring>
@@ -95,8 +96,13 @@ ModelReplayDraw Quad(RenderFrame& frame, unsigned width, unsigned height) {
     draw.drawVertexCount = 6;
     return draw;
 }
+struct MatrixCacheEntry {
+    std::vector<std::uint32_t> inputs;
+    std::vector<float> matrices;
+};
+using MatrixCache = std::map<const detail::MatrixPreshader*, MatrixCacheEntry>;
 void Constants(const CompiledEffect& effect, const ParameterSnapshot& snapshot,
-               ReplayShader& shader, unsigned width, unsigned height) {
+               ReplayShader& shader, unsigned width, unsigned height, MatrixCache& cache) {
     const float viewport[] = {1.f / width, 1.f / height, float(width), float(height)};
     shader.constants.push_back({0, Bytes(viewport, sizeof(viewport))});
     if (!effect.constantBytes)
@@ -123,6 +129,21 @@ void Constants(const CompiledEffect& effect, const ParameterSnapshot& snapshot,
             std::memcpy(block.bytes.data() + member.offset + n * member.stride,
                         value.words.data() + std::size_t(n) * v.rows * v.columns, size);
         }
+    }
+    if (const auto& plan = effect.preshader) {
+        auto& entry = cache[plan.get()];
+        bool changed = entry.inputs.empty();
+        entry.inputs.resize(plan->inputOffsets.size());
+        for (std::size_t i = 0; i < entry.inputs.size(); ++i) {
+            std::uint32_t word;
+            std::memcpy(&word, block.bytes.data() + plan->inputOffsets[i], sizeof(word));
+            changed |= word != entry.inputs[i];
+            entry.inputs[i] = word;
+        }
+        if (changed)
+            plan->Evaluate(block.bytes, entry.matrices);
+        std::memcpy(block.bytes.data() + effect.matrixOffset, entry.matrices.data(),
+                    entry.matrices.size() * sizeof(float));
     }
     shader.constants.push_back(std::move(block));
 }
@@ -222,6 +243,7 @@ bool AssembleRenderFrame(const ScheduledFrame& schedule, const CompiledEffects& 
     next.targets.insert(next.targets.end(), geometry.externalTargets.begin(),
                         geometry.externalTargets.end());
     next.passes = geometry.prepasses;
+    MatrixCache matrices;
     for (const auto& step : schedule.Steps()) {
         auto pass = step.resources;
         if (step.kind == PlannedStep::Kind::Clear || step.kind == PlannedStep::Kind::GenerateMips) {
@@ -302,7 +324,7 @@ bool AssembleRenderFrame(const ScheduledFrame& schedule, const CompiledEffects& 
             for (const auto& a : pass.colors)
                 shader.pipeline.colorFormats.push_back(Target(next, a.target).description.format);
             shader.pipeline.viewport = ModelViewport{0, 0, target.width, target.height, 0, 1};
-            Constants(effect, step.parameters, shader, target.width, target.height);
+            Constants(effect, step.parameters, shader, target.width, target.height, matrices);
             Textures(step.effect, effect, program, registry, next, draw, step, shader);
             draw.shader = std::move(shader);
             draw.textures = {};

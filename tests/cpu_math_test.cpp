@@ -19,6 +19,19 @@ int main() {
         0x1.1ac514p-1f, 0, 0, 0, 0, 0x1.a8279ep-2f, 0, 0, 0, 0, 0, -0x1.fffeb4p-1f, 0, 0, 1,
         0x1.000002p+0f};
     CHECK(Fx9Inverse(projection, projection) && projection == expectedProjection);
+    // Rotated editor camera. A general double inverse leaves a nonzero
+    // off-diagonal term and shifts the Ray shadow filter's rotation seed.
+    Matrix orbit{
+        0x1.b47e16p-1f, 0x1.7f4a0cp-4f, -0x1.074accp-1f, 0,
+        0, 0x1.f7ba5ap-1f, 0x1.6ea710p-3f, 0,
+        0x1.0b9da8p-1f, -0x1.38948ep-3f, 0x1.ad70c0p-1f, 0,
+        0, -0x1.3ad478p+3f, 0x1.1cd6bcp+6f, 1};
+    const Matrix expectedOrbit{
+        0x1.b47e1ap-1f, 0, 0x1.0b9dacp-1f, 0,
+        0x1.7f4a10p-4f, 0x1.f7ba60p-1f, -0x1.389492p-3f, 0,
+        -0x1.074acep-1f, 0x1.6ea712p-3f, 0x1.ad70c4p-1f, 0,
+        0x1.2c5152p+5f, -0x1.88da38p+1f, -0x1.e9d4a0p+5f, 1};
+    CHECK(Fx9Inverse(orbit, orbit) && orbit == expectedOrbit);
     Matrix inverseWorld;
     CHECK(Fx9Inverse(identity, inverseWorld));
     auto direction = TransformDirection({-.5f, -1, .5f}, inverseWorld);

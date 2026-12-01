@@ -3,6 +3,9 @@
 #include "shader_compiler.hpp"
 
 namespace mikudancestudio::mme {
+namespace detail {
+struct MatrixPreshader;
+}
 struct CompiledPass {
     std::shared_ptr<const rhi::ShaderProgram> program;
     // Indexed by pass-local tN/sN. Each value refers to an FX declaration.
@@ -13,6 +16,8 @@ struct CompiledEffect {
     std::shared_ptr<const EffectDefinition> definition;
     std::vector<MmeLegacyConstant> layout;
     unsigned constantBytes = 0;
+    unsigned matrixOffset = 0;
+    std::shared_ptr<const detail::MatrixPreshader> preshader;
     std::vector<CompiledPass> passes;
     std::vector<bool> techniques;
 };

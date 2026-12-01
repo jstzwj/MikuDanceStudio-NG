@@ -26,6 +26,13 @@ Matrix Transpose(const Matrix& a) {
     return m;
 }
 namespace {
+// Expand the three-row minor in the binary32 order used for FX9 translation
+// cofactors. Translation magnifies the effect of rounding each minor early.
+float Fx9Minor3(const float* u, const float* v, const float* w) {
+    const float x = w[0] * (u[2] * v[1]) - w[0] * (v[2] * u[1]);
+    const float z = (w[2] * (u[0] * v[1]) - x) - w[2] * (v[0] * u[1]);
+    return (z - w[1] * (v[2] * u[0])) + w[1] * (u[2] * v[0]);
+}
 bool AccurateInverse(const Matrix& a, const Matrix& result) {
     for (int r = 0; r < 4; ++r)
         for (int c = 0; c < 4; ++c) {
@@ -87,22 +94,30 @@ bool Inverse(const Matrix& a, Matrix& output) {
 }
 bool Fx9Inverse(const Matrix& m, Matrix& output) {
     // Preserve the cofactor and determinant groupings of the DX9 camera path.
-    if (m[1] || m[2] || m[3] || m[4] || m[6] || m[7] || m[8] || m[9])
-        return Inverse(m, output);
     const float a = m[0], b = m[5], c = m[10], z = m[14];
     Matrix adj{};
     float determinant;
-    if (m[11] == 0 && m[15] == 1) {
-        determinant = a * (b * c);
-        adj[0] = b * c;
-        adj[5] = a * c;
-        adj[10] = a * b;
-        // These cofactors accumulate into +0 before determinant scaling.
-        adj[12] = 0.f + (-m[12] * b) * c;
-        adj[13] = 0.f + -m[13] * (a * c);
-        adj[14] = 0.f + (-z * b) * a;
-        adj[15] = b * (a * c);
-    } else if (m[11] == 1 && m[15] == 0 && m[12] == 0 && m[13] == 0) {
+    if (m[3] == 0 && m[7] == 0 && m[11] == 0 && m[15] == 1) {
+        const auto* x = m.data();
+        const auto* y = x + 4;
+        const auto* zAxis = y + 4;
+        const auto* position = zAxis + 4;
+        adj[0] = y[1] * zAxis[2] - zAxis[1] * y[2];
+        adj[1] = x[2] * zAxis[1] - zAxis[2] * x[1];
+        adj[2] = x[1] * y[2] - x[2] * y[1];
+        adj[4] = zAxis[0] * y[2] - zAxis[2] * y[0];
+        adj[5] = zAxis[2] * x[0] - x[2] * zAxis[0];
+        adj[6] = x[2] * y[0] - x[0] * y[2];
+        adj[8] = zAxis[1] * y[0] - zAxis[0] * y[1];
+        adj[9] = zAxis[0] * x[1] - x[0] * zAxis[1];
+        adj[10] = x[0] * y[1] - x[1] * y[0];
+        adj[12] = Fx9Minor3(y, position, zAxis);
+        adj[13] = Fx9Minor3(x, zAxis, position);
+        adj[14] = Fx9Minor3(position, y, x);
+        adj[15] = Fx9Minor3(zAxis, x, y);
+        determinant = adj[1] * y[0] + (adj[0] * x[0] + adj[2] * zAxis[0]);
+    } else if (!(m[1] || m[2] || m[3] || m[4] || m[6] || m[7] || m[8] || m[9]) &&
+               m[11] == 1 && m[15] == 0 && m[12] == 0 && m[13] == 0) {
         determinant = a * (-b * z);
         adj[0] = -b * z;
         adj[5] = -a * z;

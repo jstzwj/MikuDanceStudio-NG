@@ -16,7 +16,7 @@ Matrix Transpose(const Matrix&);
 // or a float inverse with either identity-product residual exceeding 2e-5).
 bool Inverse(const Matrix&, Matrix& output);
 // FX9 parameter publication uses the reference x64 reciprocal refinement for
-// axis-aligned affine and perspective matrices. Other matrices use Inverse.
+// affine and axis-aligned perspective matrices. Other matrices use Inverse.
 bool Fx9Inverse(const Matrix&, Matrix& output);
 void Fx9NormalizeDirection(Vec3&);
 bool Normalize(const Vec3&, Vec3& output);

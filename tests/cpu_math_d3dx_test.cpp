@@ -42,6 +42,20 @@ int main() {
         d3dx::Get().multiply(&nativeProduct, &nativeA, &nativeB);
         const auto actual = rhi::detail::Dx9MatrixMultiply(a, b);
         CHECK(Equal(actual.data(), &nativeProduct.m[0][0], 16, 0));
+        // Mix rotation, translation, shear and signed scales. The reciprocal
+        // approximation and the translation cofactors both affect the result.
+        auto affine = Multiply(RotationX(.031f * sample), RotationY(-.047f * sample));
+        for (unsigned c = 0; c < 3; ++c)
+            affine[c] = affine[c] * (sample % 2 ? -1.25f : 1.25f) + .125f * affine[4 + c];
+        affine[12] = .0625f * sample;
+        affine[13] = -3.5f;
+        affine[14] = 7.25f;
+        std::memcpy(&nativeA, affine.data(), 64);
+        d3dx::D3DXMATRIXF nativeInverse;
+        Matrix inverse;
+        CHECK(d3dx::Get().inverse(&nativeInverse, nullptr, &nativeA));
+        CHECK(Fx9Inverse(affine, inverse));
+        CHECK(Equal(inverse.data(), &nativeInverse.m[0][0], 16, 0));
         ++products;
     }
     // The X loader performs this identity coordinate transform even for a

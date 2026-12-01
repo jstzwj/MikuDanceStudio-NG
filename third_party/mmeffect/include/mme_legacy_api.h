@@ -107,7 +107,11 @@ struct MmeLegacyPacking {
     std::vector<MmeLegacyConstant> layout;
     unsigned bytes = 0;
 };
-bool MmeLegacyPack(const MmeLegacyProgram&, MmeLegacyPacking&, std::string& reason);
+inline std::string MmeLegacyMatrixName(const std::string& variable) {
+    return "mdsLegacyMatrix_" + variable;
+}
+bool MmeLegacyPack(const MmeLegacyProgram&, MmeLegacyPacking&, std::string& reason,
+                   const std::vector<unsigned>& computedMatrices = {});
 // Local shader slots follow the returned declaration indices in order.
 bool MmeLegacyGeneratePass(const MmeLegacyProgram&, const MmeLegacyPass&, const MmeLegacyPacking&,
                            MmeLegacyProgram& modern, std::vector<unsigned>& samplerIndices,

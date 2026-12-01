@@ -1,3 +1,7 @@
+add_executable(mme_preshader_test tests/mme_preshader_test.cpp)
+target_link_libraries(mme_preshader_test PRIVATE mikudancestudio_mme_render)
+add_test(NAME mme_preshader COMMAND mme_preshader_test)
+set_tests_properties(mme_preshader PROPERTIES LABELS "mme-execution;headless;portable")
 add_executable(mme_shader_layout_test tests/mme_shader_layout_test.cpp)
 target_link_libraries(mme_shader_layout_test PRIVATE mikudancestudio_mme_render)
 target_compile_definitions(mme_shader_layout_test PRIVATE MDS_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")

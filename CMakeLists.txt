@@ -129,7 +129,8 @@ target_include_directories(mikudancestudio_rhi PUBLIC ${CMAKE_CURRENT_SOURCE_DIR
 target_compile_features(mikudancestudio_rhi PUBLIC cxx_std_17)
 target_sources(mikudancestudio_rhi PRIVATE src/render/rhi_shader.cpp src/render/shader_compiler.cpp src/render/rhi_shader_reflection.cpp)
 add_library(mikudancestudio_mme_render STATIC
-    src/render/mme/shader_program.cpp src/render/mme/shader_state.cpp src/render/mme/render_frame.cpp)
+    src/render/mme/shader_program.cpp src/render/mme/shader_state.cpp src/render/mme/preshader.cpp
+    src/render/mme/render_frame.cpp)
 target_link_libraries(mikudancestudio_mme_render PUBLIC mikudancestudio_mme_runtime mikudancestudio_rhi)
 target_sources(mikudancestudio_rhi PRIVATE src/render/rhi_shared_targets.cpp)
 target_sources(mikudancestudio_rhi PRIVATE src/render/rhi_builtin_programs.cpp)
