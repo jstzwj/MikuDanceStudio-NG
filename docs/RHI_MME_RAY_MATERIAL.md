@@ -1009,8 +1009,8 @@ ShadowMapGen already returns 214 on DX9 and 194 on DX11. Replaying the native
 shadow map into the DX11 blur restores (96,96,96) at (142,93) and reduces
 the lit frame from 57 pixels over 2/255 to nine, with peak 11. The same
 control gives nine pixels and peak 11 with the lamp off. These controls
-isolate the largest error upstream of FXAA. Compare the cascade-one
-projection, filter rotation and per-tap depth at (141,92) next.
+isolate the largest error upstream of FXAA. The [cascade-one tap trace](#orbit-shadow-filter-at-14192)
+records the receiver inputs and all 25 sample weights at (141,92).
 
 ### Repeating the comparison on another GPU
 
@@ -1043,3 +1043,75 @@ Each run writes the reported adapter, renderer and compiler hashes, per-view
 logs, side-by-side images and JSON metrics to a fresh directory. A mismatched
 asset or failed comparison exits with an error. The Qt-free build and both
 views ran on Windows DX11. Native Apple Silicon results are pending.
+
+## Orbit shadow filter at (141,92)
+
+On the TITAN Xp, the unlit native DX9 and shipping DX11 draws reconstruct the
+same receiver XYZ (−2.33269858, 3.43765903, 69.31249237) from depth 69.3125.
+Their first-cascade UVs differ by less than one millionth on each axis.
+The coordinate hash amplifies this into a different rotation. Ten of 25
+sample weights change. At this receiver each weight is exactly zero or one.
+
+| Orbit capture | Filter angle (radians) | Biased receiver depth | Unit-weight taps | Reconstructed / drawn R8 |
+| --- | ---: | ---: | ---: | ---: |
+| Original DX9 | 2.7979810 | 991.7882690 | 21 | 214 / 214 |
+| Production DX11 / DX12 / Vulkan | 0.0490874 | 991.7882080 | 19 | 194 / 194 |
+| Experimental affine inverse, DX11 | 4.1233406 | 991.7882690 | 20 | 204 / 204 |
+
+The third row used an experimental CPU inverse. Its 64 affine cases matched
+the x64 D3DX oracle, and the camera inverse and light direction recovered
+their native values for this pose. DX11 and DX12 then failed the complete
+orbit-frame visual gate. Production retains the previously qualified path.
+
+A second experiment evaluated the light basis, its product with the camera
+inverse, and the four frustum crop scales and offsets in binary64, then
+rounded the result to binary32. The inputs came from the corrected host
+parameters and the Ray configuration. Two fixed-pose effect copies isolated
+the contribution of these uniforms:
+
+| DX11 lit orbit control | Pixels over 2/255 | Peak RGB difference | RGB at (142,93) |
+| --- | ---: | ---: | --- |
+| Production | 57 | 63 | (33,33,33) |
+| Experimental inverse and binary64 light projection | 30 | 62 | (34,34,34) |
+| Also use binary64 cascade crops | 21 | 14 | (96,96,96) |
+
+The last control also restores the native shadow byte 214 at (141,92).
+Vulkan gives the same 21 pixels and peak 14. These measurements apply to
+the fixed-pose control. The next implementation step is to evaluate the
+supported uniform expressions from live FX9 parameters at preshader
+precision, including both matrix composition and cascade cropping. Exercise
+camera and light changes and rerun both poses before enabling the affine
+inverse in production. The final production build was requalified against
+the archived DX9 frames; all 18 comparisons passed.
+
+### Reproducing the tap trace
+
+Use a separate effect tree and the same model, pose and cascade on both devices.
+
+```text
+python tools/probe_ray_shadow_projection.py <ray-dir> <new-probe-dir> --mode taps --pixel 141 92 --cascade 1
+```
+
+Set `MDS_RAY_VIEW=orbit` and `MDS_RAY_TRACE=off`. For `MDS_RAY_PIXELS`,
+include every coordinate from `0,0` to `24,0`, followed by `141,92`, with a
+semicolon between coordinates. Run the hidden native and offscreen candidate
+fixtures directly with the probe directory. Draw 1 retains the authored R8.
+Draw 2 exports the receiver UV, angle and depth. Draw 3 uses those inputs
+to write one column per tap with UV, sampled depth and weight. The comparison
+checks that the 25 weights reproduce the authored R8 on each device and
+writes each individual sample to JSON.
+
+```text
+python tools/compare_ray_shadow_taps.py <dx9>/off/root-samples.txt <candidate>/off/root-samples.txt --pixel 141 92 --output taps.json
+```
+
+To isolate preshader precision with another fixed pose, pass its offscreen
+schedule to the binary64 control. This reads the camera, light, cascade
+extent and Ray configuration and replaces the two uniforms in a separate
+root-effect copy. The accuracy of the input camera inverse affects the
+result. For the last row of the control table use the experimental inverse
+schedule. Repeating this command for another pose uses that pose's schedule.
+
+```text
+python tools/probe_ray_shadow_projection.py <ray-dir> <new-control-dir> --mode uniform-control --schedule <capture>/off/schedule.txt
+```

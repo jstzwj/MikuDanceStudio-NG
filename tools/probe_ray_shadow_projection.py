@@ -4,6 +4,7 @@ from pathlib import Path
 import shutil
 from tempfile import TemporaryDirectory
 import time
+from ray_shadow_uniform_control import control_matrices, matrix_literal
 
 
 PROBE = b"""
@@ -43,7 +44,7 @@ def replace_once(source, old, new):
     return source.replace(old, new)
 
 
-def prepare(source, destination, mode="projection"):
+def prepare(source, destination, mode="projection", pixel=None, cascade=None, schedule=None):
     source, destination = source.resolve(), destination.resolve()
     if destination.exists() or source in destination.parents:
         raise ValueError("choose a new directory outside the Ray input tree")
@@ -52,8 +53,16 @@ def prepare(source, destination, mode="projection"):
         text = (source / shadow).read_bytes()
         marker = b"clip(coord.z);"
         changes = {shadow: replace_once(text, marker, marker + b"\nreturn (coord.w + 1) * 0.2;")}
+    elif mode == "uniform-control":
+        if not schedule:
+            raise ValueError("uniform-control requires the matching pose's --schedule")
+        projection, crops = control_matrices(source, schedule)
+        text = replace_once((source / shadow).read_bytes(),
+                            b"mul(matViewInverse, matLightViewProject);", matrix_literal(projection) + b";")
+        changes = {shadow: replace_once(text, b"CreateLightCropParams(matLightViewFromCameraView, SHADOW_MAP_SIZE);",
+                                       matrix_literal(crops) + b";")}
     else:
-        changes = projection_inputs(source, shadow, mode)
+        changes = projection_inputs(source, shadow, mode, pixel, cascade)
     destination.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=destination.parent) as temp:
         tree = Path(temp) / "ray-mmd"
@@ -71,7 +80,7 @@ def prepare(source, destination, mode="projection"):
                 time.sleep(.25 * 2 ** attempt)
 
 
-def sampling_probe(shader):
+def sampling_probe(shader, cascade=None):
     # Reuse the authored cascade selection, depth bias and GBuffer decode.
     # Read all four values before Poisson filtering can mask their differences.
     begin = shader.index(b"float ShadingShadow(")
@@ -89,10 +98,34 @@ void ShadowInputsPS(float2 uv:TEXCOORD0, float3 viewdir:TEXCOORD1,
     a=v.x; b=v.y; c=v.z; d=v.w;
 }
 """
+    if cascade is not None:
+        sampling += b"if (coord.w != %d) return float4(0,0,-1,0);\n" % (cascade - 1)
     return b"\n" + sampling + b"return float4(coord.xy, angle, receiverDepth);\n}\n" + pixel + wrapper
 
 
-def projection_inputs(source, shadow, mode):
+def tap_probe(pixel, cascade):
+    # The previous pass wrote the receiver's actual UV, angle and depth. Give
+    # each Poisson tap a column and fetch the four inputs at the same texel.
+    x, y = pixel
+    return f"""
+void ShadowTapsPS(float2 uv:TEXCOORD0, out float4 a:COLOR0, out float4 b:COLOR1,
+                  out float4 c:COLOR2, out float4 d:COLOR3) {{
+    float4 address = float4(float2({x}.5, {y}.5) / ViewportSize, 0, 0);
+    float2 coord = float2(tex2Dlod(TapInput0, address).r, tex2Dlod(TapInput1, address).r);
+    float angle = tex2Dlod(TapInput2, address).r;
+    float receiverDepth = tex2Dlod(TapInput3, address).r;
+    int column = int(uv.x * ViewportSize.x);
+    float2 offset = 0;
+    [unroll] for (int i=0; i<SHADOW_POISSON_COUNT; ++i)
+        if (i == column) offset = Poisson[i];
+    float2 pos = coord + Rotate(offset * (2.0 / SHADOW_MAP_SIZE), float2(cos(angle), sin(angle)));
+    float depth = tex2Dlod(PSSM{cascade}Samp, float4(pos, 0, 0)).r;
+    a=pos.x; b=pos.y; c=depth; d=saturate(exp(-20 * (receiverDepth-depth)));
+}}
+""".encode("ascii")
+
+
+def projection_inputs(source, shadow, mode, pixel=None, cascade=None):
     textures = Path("Shader/textures.fxsub")
     root = Path("ray.fx")
     text = (source / textures).read_bytes()
@@ -114,6 +147,23 @@ def projection_inputs(source, shadow, mode):
         probe = sampling_probe(shader)
     elif mode == "receiver":
         probe = replace_once(PROBE, b"float4(viewdir.xy, proj.xy)", b"float4(receiver, depth)")
+    if mode == "taps":
+        if not pixel or not 0 <= pixel[0] < 320 or not 0 <= pixel[1] < 240 or cascade not in range(1, 5):
+            raise ValueError("taps requires --pixel X Y in the 320x240 frame and --cascade 1..4")
+        probe = sampling_probe(shader, cascade)
+        outputs = (b"TapU", b"TapV", b"TapDepth", b"TapWeight")
+        for i, (attachment, name) in enumerate(zip(attachments, outputs)):
+            mrt += b"\n" + replace_once(floating, b"ShadowMapTemp", name)
+            mrt += (b"\nsampler TapInput%d = sampler_state { Texture=<%s>; MinFilter=POINT; "
+                    b"MagFilter=POINT; MipFilter=NONE; AddressU=CLAMP; AddressV=CLAMP; };" % (i, attachment))
+        effect = replace_once(effect, b"ShadowMapBlurPS(ShadowMapSampTemp, float2(0.0f, ViewportOffset2.y))",
+                              b"ShadowTapsPS()")
+        # Override the vertical blur's attachment immediately before the draw.
+        effect = replace_once(effect, b"Pass=ShadowBlurY;",
+                              b"RenderColorTarget=TapU; RenderColorTarget1=TapV; "
+                              b"RenderColorTarget2=TapDepth; RenderColorTarget3=TapWeight; Pass=ShadowBlurY; "
+                              b"RenderColorTarget3=; RenderColorTarget2=; RenderColorTarget1=;")
+        probe += tap_probe(pixel, cascade)
     return {textures: replace_once(text, target, mrt), root: effect,
             shadow: shader + probe}
 
@@ -122,8 +172,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path, help="directory containing ray.fx")
     parser.add_argument("destination", type=Path, help="new diagnostic effect directory")
-    parser.add_argument("--mode", choices=("projection", "receiver", "cascade", "sampling"),
+    parser.add_argument("--mode", choices=("projection", "receiver", "cascade", "sampling", "taps", "uniform-control"),
                         default="projection", help="read projection, receiver XYZ/depth, selected cascade "
-                        "(51/102/153/204 in shadow.r8), or pre-filter UV/rotation/biased depth")
+                        "(51/102/153/204 in shadow.r8), pre-filter inputs, or all 25 PCF taps")
+    parser.add_argument("--pixel", nargs=2, type=int, metavar=("X", "Y"), help="receiver for taps mode")
+    parser.add_argument("--cascade", type=int, choices=range(1, 5), help="one-based cascade for taps mode")
+    parser.add_argument("--schedule", type=Path, help="matching frame's schedule.txt for the binary64 uniform control")
     args = parser.parse_args()
-    prepare(args.source, args.destination, args.mode)
+    prepare(args.source, args.destination, args.mode, args.pixel, args.cascade, args.schedule)
