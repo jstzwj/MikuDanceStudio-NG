@@ -4,7 +4,7 @@
 #include "mikudancestudio/rhi_scene_renderer.hpp"
 #include "mikudancestudio/scene_effects.hpp"
 #include "rhi_test_platform.hpp"
-#include "ray_scene_inputs.hpp"
+#include "ray_pixel_trace.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -47,6 +47,8 @@ RayTargets ValidateProducers(const RenderFrame& frame, bool pointLight) {
                 if (a.load == AttachmentLoad::Clear)
                     cleared.insert(a.target);
         for (const auto& draw : pass.draws) {
+            Check(draw.sceneObject != 1 || !draw.sceneAuxiliary,
+                  "Ray main material consumes its empty edge and shadow techniques");
             if (!draw.shader)
                 continue;
             const auto& name = draw.shader->pipeline.program->description.name;
@@ -101,19 +103,22 @@ struct RayReadback {
 };
 // Read a prefix before a later pass can overwrite its attachment. A separate
 // renderer owns these diagnostic submissions, preserving the live scene history.
-void TraceRoot(Device& device, const RenderFrame& frame, const std::filesystem::path& directory) {
+void TracePassPixels(Device& device, const RenderFrame& frame,
+                     const std::filesystem::path& directory) {
     SceneRenderer trace(device);
     RenderFrame prefix = frame;
     prefix.passes.clear();
     prefix.finalColor = 0;
     unsigned index = 0;
     std::ofstream samples(directory / "root-samples.txt");
+    std::ofstream materials(directory / "material-samples.txt");
     for (const auto& pass : frame.passes) {
         prefix.passes.push_back(pass);
         if (pass.draws.empty() || !pass.draws.back().shader)
             continue;
         const auto& name = pass.draws.back().shader->pipeline.program->description.name;
-        if (name.rfind("DeferredLighting/", 0) != 0)
+        const bool root = name.rfind("DeferredLighting/", 0) == 0;
+        if (!root && pass.colors.size() < 3)
             continue;
         PreparedModelFrame prepared;
         CompletionToken token;
@@ -121,18 +126,25 @@ void TraceRoot(Device& device, const RenderFrame& frame, const std::filesystem::
         Check(bool(result), result.reason);
         result = trace.Submit(prepared, token);
         Check(bool(result), result.reason);
-        AttachmentReadback image;
-        Check(trace.ReadTarget(1, pass.colors.at(0).target, image), "root trace readback");
-        samples << ++index << ' ' << name << ' ' << image.description.width << 'x'
-                << image.description.height << " format=" << unsigned(image.description.format)
-                << " first=";
-        const auto stride =
-            image.bytes.size() / (image.description.width * image.description.height);
-        for (std::size_t byte = 0; byte < stride; ++byte)
-            samples << unsigned(image.bytes[byte]) << ' ';
-        samples << '\n';
+        if (root)
+            ++index;
+        for (unsigned slot = 0; slot < pass.colors.size(); ++slot) {
+            AttachmentReadback image;
+            Check(trace.ReadTarget(1, pass.colors[slot].target, image), "pixel trace readback");
+            const auto& d = image.description;
+            const unsigned stride = unsigned(image.bytes.size() / (d.width * d.height));
+            auto& out = root ? samples : materials;
+            if (root)
+                out << index << " slot=" << slot << ' ';
+            else
+                out << "subset=" << pass.draws.back().sceneSubset << " slot=" << slot << ' ';
+            out << name << ' ' << d.width << 'x' << d.height << " fmt=" << unsigned(d.format);
+            ray_scene::TracePixels(out, image.bytes.data(), d.width, d.height, stride,
+                                   d.width * stride);
+            out << '\n';
+        }
     }
-    Check(bool(samples) && index == 31, "trace original root");
+    Check(samples && materials && index == 31, "trace original root");
 }
 RayReadback ReadFrame(SceneRenderer& renderer, const RenderFrame& frame, const RayTargets& targets,
                       const std::filesystem::path& evidence, bool lightOn) {
@@ -211,6 +223,15 @@ int main(int argc, char** argv) try {
     const std::filesystem::path evidence = argv[6];
     std::string reason;
     editor::EditorSession session;
+    // The original harness poses and skins at frame zero without a Bullet step.
+    Check(session.Edit(
+              "ray-static-pose",
+              [](auto& doc, auto&) {
+                  doc.physics.playbackMode = 0;
+                  return true;
+              },
+              reason),
+          reason);
     Check(session.ImportModel(model, reason), reason);
     Check(session.ImportAccessory(ray / ray_scene::carrier, reason), reason);
     Check(session.ImportModel(ray / ray_scene::sky, reason), reason);
@@ -292,7 +313,7 @@ int main(int argc, char** argv) try {
         producer.Commit();
         auto pixels = ReadFrame(renderer, frame, targets, output, lightOn);
         if (std::getenv("MDS_RAY_TRACE") && output == evidence / "off")
-            TraceRoot(*native.device, frame, output);
+            TracePassPixels(*native.device, frame, output);
         std::ofstream report(output / "schedule.txt");
         report << effects.Report();
         Check(bool(report), "write Ray frame schedule");
@@ -330,6 +351,7 @@ int main(int argc, char** argv) try {
               session.CursorSeconds() == cursor &&
               session.Runtime().Snapshot(0)->publication == publication,
           "restored effect renders the exact same scene on the existing device");
+    Check(last.specularNaNs.empty(), "non-finite light specular RGB (original DX9 is finite)");
     return 0;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

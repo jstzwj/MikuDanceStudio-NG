@@ -1,5 +1,5 @@
 #pragma once
-#include "ray_scene_inputs.hpp"
+#include "ray_pixel_trace.hpp"
 
 namespace {
 struct RayDialogGuard {
@@ -29,10 +29,44 @@ struct RayLightObserver : SnapshotDeviceFixture {
     Com<IDirect3DSurface9> specular;
     std::function<bool()> drawingLamp;
     std::ofstream samples;
+    std::ofstream materials;
+    std::function<int()> subset;
+    void TraceSurface(std::ostream& out, IDirect3DSurface9* surface) {
+        D3DSURFACE_DESC desc{};
+        Hr(surface->GetDesc(&desc), "trace surface description");
+        Com<IDirect3DSurface9> staging;
+        Com<IDirect3DTexture9> system;
+        Hr(real->CreateTexture(desc.Width, desc.Height, 1, 0, desc.Format, D3DPOOL_SYSTEMMEM,
+                               system.Out(), nullptr),
+           "trace staging");
+        Hr(system->GetSurfaceLevel(0, staging.Out()), "trace staging surface");
+        Hr(real->GetRenderTargetData(surface, staging.p), "trace readback");
+        D3DLOCKED_RECT lock{};
+        Hr(staging->LockRect(&lock, nullptr, D3DLOCK_READONLY), "trace lock");
+        out << ' ' << desc.Width << 'x' << desc.Height << " fmt=" << unsigned(desc.Format);
+        ray_scene::TracePixels(out, static_cast<const unsigned char*>(lock.pBits), desc.Width,
+                               desc.Height, MmeRecordingDevice::PixelBytes(desc.Format), lock.Pitch,
+                               desc.Format == D3DFMT_A8R8G8B8 || desc.Format == D3DFMT_X8R8G8B8);
+        Hr(staging->UnlockRect(), "trace unlock");
+        out << '\n';
+    }
     unsigned fullscreen = 0;
     HRESULT STDMETHODCALLTYPE DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base, UINT first,
                                                    UINT vertices, UINT start, UINT count) override {
         const auto result = real->DrawIndexedPrimitive(type, base, first, vertices, start, count);
+        if (SUCCEEDED(result) && materials.is_open()) {
+            Com<IDirect3DSurface9> third;
+            if (SUCCEEDED(real->GetRenderTarget(2, third.Out()))) {
+                for (unsigned slot = 0; slot < 4; ++slot) {
+                    Com<IDirect3DSurface9> target;
+                    if (FAILED(real->GetRenderTarget(slot, target.Out())))
+                        break;
+                    materials << "subset=" << subset() << " indices=" << start << '+' << count
+                              << " slot=" << slot;
+                    TraceSurface(materials, target.p);
+                }
+            }
+        }
         if (FAILED(result) || !drawingLamp || !drawingLamp())
             return result;
         DWORD blend = 0, src = 0, dst = 0;
@@ -62,24 +96,13 @@ struct RayLightObserver : SnapshotDeviceFixture {
         if (SUCCEEDED(result)) {
             ++fullscreen;
             if (samples.is_open()) {
-                Com<IDirect3DSurface9> surface, staging;
-                D3DSURFACE_DESC desc{};
-                Hr(real->GetRenderTarget(0, surface.Out()), "root trace color");
-                Hr(surface->GetDesc(&desc), "root trace description");
-                Com<IDirect3DTexture9> texture;
-                Hr(real->CreateTexture(desc.Width, desc.Height, 1, 0, desc.Format,
-                                       D3DPOOL_SYSTEMMEM, texture.Out(), nullptr),
-                   "root trace staging");
-                Hr(texture->GetSurfaceLevel(0, staging.Out()), "root trace staging surface");
-                Hr(real->GetRenderTargetData(surface.p, staging.p), "root trace readback");
-                D3DLOCKED_RECT lock{};
-                Hr(staging->LockRect(&lock, nullptr, D3DLOCK_READONLY), "root trace pixels");
-                samples << fullscreen << ' ' << desc.Width << 'x' << desc.Height
-                        << " format=" << unsigned(desc.Format) << " first=";
-                for (unsigned i = 0; i < MmeRecordingDevice::PixelBytes(desc.Format); ++i)
-                    samples << unsigned(static_cast<unsigned char*>(lock.pBits)[i]) << ' ';
-                samples << '\n';
-                Hr(staging->UnlockRect(), "unlock root trace");
+                for (unsigned slot = 0; slot < 4; ++slot) {
+                    Com<IDirect3DSurface9> surface;
+                    if (FAILED(real->GetRenderTarget(slot, surface.Out())))
+                        break;
+                    samples << fullscreen << " slot=" << slot;
+                    TraceSurface(samples, surface.p);
+                }
                 Check(bool(samples), "write root trace");
             }
         }
@@ -223,6 +246,7 @@ void NativeRayScene(Fixture& f, OriginalModel& model, NativeAccessories& accesso
     Check(bool(file), "write native Ray EMM");
     engine.LoadMapping(mapping, f.window);
     const auto currentObject = mmh.Export<unsigned long long(__cdecl*)()>("GetCurrentModelID");
+    observer.subset = mmh.Export<int(__cdecl*)()>("GetCurrentSubsetIndex");
     observer.drawingLamp = [&] {
         return static_cast<DWORD>(currentObject()) ==
                static_cast<DWORD>(reinterpret_cast<std::uintptr_t>(lamp.model.get()));
@@ -240,11 +264,16 @@ void NativeRayScene(Fixture& f, OriginalModel& model, NativeAccessories& accesso
         lamp.Skin(app, world);
         r.backbufferSurface = target.color.p;
         r.depthStencilSurface = target.depth.p;
-        if (stage == "off" && std::getenv("MDS_RAY_TRACE"))
+        if (stage == "off" && std::getenv("MDS_RAY_TRACE")) {
             observer.samples.open(dir / "root-samples.txt");
+            observer.materials.open(dir / "material-samples.txt");
+            Check(observer.samples && observer.materials, "open native trace");
+        }
         const unsigned turns = draw();
         if (observer.samples.is_open())
             observer.samples.close();
+        if (observer.materials.is_open())
+            observer.materials.close();
         auto pixels = target.Pixels(dir / "final.png");
         std::vector<unsigned char> rgba;
         rgba.reserve(4 * pixels.size());

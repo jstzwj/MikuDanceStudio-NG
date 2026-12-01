@@ -493,7 +493,65 @@ use the Metal-enabled build and a native DXC. Record the adapter printed
 by the executable. An earlier Metal run on generated assets does not cover
 this scene.
 
-Set `MDS_RAY_TRACE=1` to save the first texel after each unlit root pass.
+Set `MDS_RAY_TRACE=1` to save every bound color attachment after each unlit
+root draw and the material MRT draws. `MDS_RAY_PIXELS` accepts semicolon-separated
+final-frame coordinates such as `0,0;184,109;150,63;152,84;154,184`. The
+tracers map pixel centers into smaller targets and write the underlying
+component bytes in RGBA order. Read `off/material-samples.txt` and
+`off/root-samples.txt` alongside the schedule.
 The comparison tool writes labeled PNGs and `comparison.json` before it
 returns a parity failure. Local evidence for this run is under
 `out/evidence/c3-sky-*` and `out/evidence/c3-parity-*`.
+
+### Static pose, empty edge techniques and SM3 square roots
+
+The original frame-zero harness poses and skins Sour Miku before a Bullet
+step. The portable reference now selects the same static pose before import.
+Previously two triangles from subset 8 covered (184,109) only in the modern
+fixture. For example, vertex 22431 had Y=11.694744 there and Y=11.712513 on
+DX9. Matching the pose removes that coverage discrepancy. A second draw at
+the same pixel came from the host outline. The production effect path now
+resolves the subset's main assignment for both the edge and projected shadow
+techniques. An absent technique forwards the host draw, an explicit empty one
+consumes it, and an active custom auxiliary pass reports an unsupported frame.
+At (184,109) the final unlit RGB is (236,236,237) on DX9 and (236,236,236)
+on DX11. The previous DX11 value was (19,20,31).
+
+At (150,63) transparent geometry covers a pixel with no opaque normal write.
+Ray's normal decoder can take the square root of a negative argument there.
+D3DX's SM3 square root uses RSQ and RCP for a varying argument. Native RSQ
+takes the magnitude of its source. The public MRT fixture exercises both
+`sqrt` and `rsqrt` with varying negative inputs and compares the raw FP16
+attachments to DX9. The FX9 translator preserves that instruction behavior.
+All 48 exceptional specular components are finite across off/on/off and
+resource recovery. The original and all three modern backends measure a lit
+FP16 specular peak of 0.396484375 and a zero unlit peak.
+
+The current captures use a TITAN Xp at 320 × 240. A pixel counts once if any
+RGB channel differs by more than 2/255. Alpha matches throughout.
+
+| Comparison | Unlit pixels over 2 (max channel delta) | Lit pixels over 2 (max channel delta) |
+| --- | ---: | ---: |
+| Original D3D9Ex / DX11 | 749 (180) | 814 (179) |
+| Original D3D9Ex / DX12 | 749 (180) | 814 (179) |
+| Original D3D9Ex / Vulkan | 785 (180) | 856 (178) |
+| DX11 / DX12 | 0 (0) | 0 (0) |
+| DX11 / Vulkan | 109 (52) | 88 (69) |
+
+The side-by-side frames agree on the sky, silhouette and light response at
+scene scale. The automated visual gate still fails against the original.
+At (154,184) in subset 8, the encoded normal (149,69,248,0) and FP16 depth
+match. The sampled GBuffer color is (128,121,127,37) on the original and
+(115,112,120,37) on DX11. The next comparison can start with the material
+texture, alpha and mip selection at that draw, upstream of the root shader.
+The portable trilinear profile remains the default.
+
+The hidden editor's missing-file playback recovery and the portable Qt MME
+regressions passed. The public generated effects also passed on DX11/DX12
+WARP and Vulkan lavapipe 26.2.6. Chrome's SwiftShader returned
+`render_texture_format_not_supported` for that suite. Native Metal still
+needs this PMX, the same Ray assets
+and the independent DX9 captures on Apple hardware. The current sources,
+FP16 readbacks, paired PNGs and JSON reports can be reproduced using the
+commands above. Local results are under `out/evidence/c3-pixel-*` and
+`out/evidence/c3-compare-dx9-*`.
