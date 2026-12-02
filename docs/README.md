@@ -20,6 +20,7 @@
 | [可移植内核](M1_PORTABLE_CORE.md) | 格式文档、场景会话和 Windows 适配边界 |
 | [RHI 架构](RHI_ARCHITECTURE.md) | 资源生命周期、CPU 场景输入及 DX9／DX11／DX12 预览 |
 | [RHI 功能支持](RHI_FEATURE_SUPPORT.md) | 多通道附件与资源依赖契约、后端支持及离屏验收 |
+| [Linux Vulkan 黑屏排查](LINUX_VULKAN_BLACK_VIEWPORT.md) | Xvfb／沙箱下的设备可见性、DRI3 呈现、硬件与软件截图模式 |
 | [移植与验证状态](PORTING_STATUS.md) | 最近验证结果和仍未覆盖的行为 |
 | [x64 兼容性基准](X64_RECONSTRUCTION.md) | 参考版本、数值兼容要求与验证记录 |
 | [源码格式](FORMATTING.md) | clang-format、VS Code formatter 和批量格式检查命令 |
