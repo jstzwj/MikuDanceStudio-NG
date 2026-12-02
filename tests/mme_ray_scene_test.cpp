@@ -335,6 +335,8 @@ int main(int argc, char** argv) try {
           "[point|point-off|toggle|motion|probe subset x y [reference-inputs.txt]]");
     const bool light = !lightMode.empty();
     const auto pose = ray_scene::CaptureView();
+    const bool sweep = std::string_view(pose.name) == "far-sweep";
+    Check(!sweep || lightMode == "point", "far-sweep requires the point light");
     std::cout << "Ray candidate view: " << pose.name << '\n';
     const auto ray = std::filesystem::absolute(std::filesystem::u8path(argv[4]));
     const auto model = std::filesystem::absolute(std::filesystem::u8path(argv[5]));
@@ -433,6 +435,22 @@ int main(int argc, char** argv) try {
                             options, base, frame, reason),
               reason);
         const auto targets = ValidateProducers(frame, light);
+        std::uint64_t captureTarget = frame.finalColor;
+        const bool sweepMask = sweep && std::getenv("MDS_RAY_CASCADE_MASK");
+        if (sweepMask) {
+            // ShadowBlurY reuses the ShadowMapGen output. Stop at the producer
+            // for the diagnostic run so the mask is still intact at readback.
+            const auto pass =
+                std::find_if(frame.passes.begin(), frame.passes.end(), [](const auto& p) {
+                    return !p.draws.empty() && p.draws.back().shader &&
+                           p.draws.back().shader->pipeline.program->description.name ==
+                               "DeferredLighting/ShadowMapGen";
+                });
+            Check(pass != frame.passes.end() && pass->colors.size() == 1, "sweep shadow producer");
+            captureTarget = pass->colors.front().target;
+            frame.passes.erase(pass + 1, frame.passes.end());
+            frame.finalColor = 0;
+        }
         // Compare the restored viewport's sampling policy with the preceding export frame.
         if (recovering)
             Check(ApplyMaterialSampling(frame, options.materialSampling),
@@ -445,9 +463,22 @@ int main(int argc, char** argv) try {
         Check(bool(submitted), submitted.reason);
         Check(effects.Commit(reason), reason);
         producer.Commit();
-        if (lightMode == "motion") {
+        if (lightMode == "motion" || sweep) {
             AttachmentReadback color;
-            Check(renderer.ReadTarget(1, frame.finalColor, color), "motion finalColor readback");
+            Check(renderer.ReadTarget(1, captureTarget, color), "camera sequence readback");
+            if (sweep) {
+                Check(color.description.width == ray_scene::width &&
+                          color.description.height == ray_scene::height &&
+                          color.description.format ==
+                              (sweepMask ? TextureFormat::R8Unorm : TextureFormat::Rgba8),
+                      "sweep attachment format");
+                std::filesystem::create_directories(output);
+                Save(output / (sweepMask ? "shadow.r8" : "final.rgba"), color);
+                if (const char* reference = std::getenv("MDS_RAY_SHADOW_REFERENCE");
+                    reference && !sweepMask)
+                    MeasureReferenceShadow(*native.device, frame, std::filesystem::u8path(reference) /
+                                               output.filename() / "shadow.r8", output);
+            }
             RayReadback pixels;
             pixels.final = std::move(color.bytes);
             return pixels;
@@ -475,6 +506,20 @@ int main(int argc, char** argv) try {
         return pixels;
     };
     RayReadback last;
+    if (sweep) {
+        auto view = pose;
+        SnapshotBytes first;
+        for (unsigned i = 0; i < ray_scene::sweepDistances.size(); ++i) {
+            view.distance = -float(ray_scene::sweepDistances[i]);
+            setView(view);
+            const auto current = render(true, evidence / ray_scene::SweepFrame(i));
+            if (i == 0)
+                first = current.final;
+            else if (i + 1 == ray_scene::sweepDistances.size())
+                Check(first == current.final, "sweep returns to its starting frame");
+        }
+        return 0;
+    }
     if (lightMode == "motion") {
         const auto initial = render(false, {});
         const auto start = ShadowReceiverMatrices(frame);

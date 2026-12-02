@@ -2,7 +2,9 @@
 
 The [latest same-scene qualification](#live-fx9-shadow-matrices)
 records the production DX11, DX12 and Vulkan comparison with the original
-DX9 frame. The sections below follow the implementation in chronological order.
+DX9 frame for two fixed views. The [far-camera sequence](#far-cascade-camera-sweep)
+extends coverage to transitions between shadow cascades. The sections below
+follow the implementation in chronological order.
 
 This batch imports the local, **unmodified** `Materials/material_2.0.fx` into
 the shared shader contract. It does not enable the full Ray scene on RHI.
@@ -1148,3 +1150,54 @@ parameters reproduces both matrices and every color byte. All three Windows
 backends passed. Metal still needs this sequence and both DX9 comparisons
 on Apple Silicon with the matching assets. The command is in
 [Two-view Ray qualification](#two-view-ray-qualification).
+
+## Far-cascade camera sweep
+
+The hidden DX9 fixture and offscreen DX11, DX12 and Vulkan fixtures each
+render 22 frames on one device. The camera pulls back from distance 135 to
+370 at a fixed 12° field of view, then returns to its initial position.
+The sun and point light stay fixed. One run captures the authored finalColor.
+A separate run uses the cascade-index probe and reads the R8 output of
+ShadowMapGen before the blur reuses its target. The mask encodes cascades
+one through four as 51, 102, 153 and 204. Cleared pixels read 255.
+
+On the Windows TITAN Xp all 22 cascade maps matched DX9 byte for byte on
+each of the three backends. At distance 147, the original selected cascades
+two and three at 1,829 and 1,966 pixels. At distance 356, cascades three
+and four covered 327 and 313 pixels. Returning the camera reproduced the
+initial mask and finalColor exactly on every device.
+
+| Check against DX9 | Result on each backend | Distances outside the visual criterion |
+| --- | --- | --- |
+| Authored finalColor | 19 of 22 pass, alpha exact throughout | 141, 143, 145 |
+| Signed RGB changes between adjacent frames | 17 of 21 transitions pass | Arriving at 141, 143, 145 and 345 |
+| Selected cascade at every pixel | 22 of 22 exact | None |
+
+The temporal comparison applies the existing visual metric to the increases
+and decreases of each color channel separately. The transition to 345 starts
+at 220 and covers a larger camera step than the samples near each boundary.
+The two-view front and orbit qualification remains independent.
+
+Replaying the matching original ShadowMapGen R8 into the first DX11 blur
+pass passes all 22 frame and 21 transition comparisons. At distance 141,
+pixel (173,55) in cascade two has raw shadow 82 on DX9 and 62 on DX11.
+Replaying the original shadow restores the final RGB (159,140,145).
+At distance 352, pixel (160,89) in cascade three changes from 122 to the
+original shadow 102 and recovers RGB (103,1,1). These receivers provide
+specific inputs for comparing the shadow-map depths and 25 filter samples.
+At distance 145, (162,45) still reads (185,0,1) after this replay, while
+DX9 reads (44,29,28). This pixel needs a separate material-to-final pass trace.
+
+Use the same original binaries, model and Ray assets as the two-view test.
+The native capture prints its output directory and records its input hashes.
+Pass that directory to each candidate run. Each comparison writes per-frame
+metrics and paired screenshots. The normal capture determines the exit
+status even when the optional shadow control passes.
+
+```text
+python tools/qualify_ray_scene.py sweep --backend dx9 --test <native_scene_render_test.exe> --mmd-dir <MMD-9.32-x64-dir> --model <model.pmx> --ray-dir <ray-mmd-dir> --output <evidence-dir>
+python tools/qualify_ray_scene.py sweep --backend dx11 --test <mme_ray_scene_test.exe> --dxc <dxc.exe> --model <model.pmx> --ray-dir <ray-mmd-dir> --reference <dx9-capture-dir> --output <evidence-dir> --shadow-control
+```
+
+Use `--backend dx12` or `--backend vulkan` for the other Windows backends.
+Apple Silicon execution is deferred.

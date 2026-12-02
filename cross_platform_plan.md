@@ -12,7 +12,10 @@ Ray／C3 已在 DX11、DX12、Vulkan 对真实 PMX 执行原始材质、四级 P
 SSAO 和点光源。Sour Miku 的正面与斜侧视角在 Windows TITAN Xp 上均通过了原版 DX9
 关灯、开灯、再关灯对照。斜侧视角同时覆盖前两级阴影。隐藏 Win32 编辑器已验证缺失材质时的同帧 DX9 回退。
 FX9 光照投影和四级阴影裁剪已接入实时参数求值。三后端均通过双视角整帧对照，以及移动相机、改变灯光方向、改变视野后恢复原位的回归。
-斜侧开灯时有 21 个像素的 RGB 误差超过 2/255，最大差值为 14/255。下一项验收是在 Apple Silicon 上用同一份 DX9 读回与同版本资产复测 Metal。
+斜侧开灯时有 21 个像素的 RGB 误差超过 2/255，最大差值为 14/255。Apple Silicon 上的 Metal 实机验收暂缓，保留双视角基准。
+Windows 三后端已跑完 22 帧远距离镜头。第二至第三级、第三级至第四级的级联编号图逐像素吻合原版；
+每个后端各有 3 帧整帧、4 次相邻帧变化超过视觉门限。下一步用原版阴影读回定位过滤采样差异，并追踪原版阴影回放后仍存在的局部色差。
+[远距离镜头与阴影回放结果](docs/RHI_MME_RAY_MATERIAL.md#far-cascade-camera-sweep)
 [实时矩阵与整帧结果](docs/RHI_MME_RAY_MATERIAL.md#live-fx9-shadow-matrices)
 [逐点阴影采样记录](docs/RHI_MME_RAY_MATERIAL.md#orbit-shadow-filter-at-14192)
 [双视角结果及 Metal 复验命令](docs/RHI_MME_RAY_MATERIAL.md#two-view-ray-qualification)

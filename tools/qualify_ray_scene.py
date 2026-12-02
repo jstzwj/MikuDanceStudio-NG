@@ -1,4 +1,4 @@
-"""Capture a two-view DX9 reference or qualify an offscreen backend against it."""
+"""Capture Ray references and qualify offscreen camera views and cascade transitions."""
 import argparse
 import hashlib
 import json
@@ -49,9 +49,13 @@ def inputs(args):
     return manifest
 
 
-def render(command, view, log, native=False):
+def render(command, view, log, native=False, cascade_mask=False, shadow_reference=None):
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith("MDS_RAY_")}
     env["MDS_RAY_VIEW"] = view
+    if cascade_mask:
+        env["MDS_RAY_CASCADE_MASK"] = "1"
+    if shadow_reference:
+        env["MDS_RAY_SHADOW_REFERENCE"] = str(shadow_reference)
     if native:
         env["MDS_TEST_DX9EX"] = "1"
     with log.open("wb") as output:
@@ -149,6 +153,57 @@ def qualify(args):
     return all(row["passed"] for row in report["views"].values())
 
 
+def cascade_sweep(args):
+    from compare_ray_cascades import compare as compare_sweep, sequence
+    from probe_ray_shadow_projection import prepare
+    native = args.backend == "dx9"
+    assets = inputs(args)
+    if not native:
+        ref = json.loads((args.reference / "capture.json").read_text(encoding="utf-8"))
+        if ref["backend"] != "dx9" or ref["inputs"] != assets:
+            raise ValueError("far-sweep requires a DX9 capture of the same model and Ray assets")
+    args.output.mkdir(parents=True, exist_ok=True)
+    output = Path(tempfile.mkdtemp(prefix=args.backend + "-", dir=args.output))
+    print(f"Evidence: {output}", flush=True)
+    report = {"backend": args.backend, "host": platform.platform(), "renderer_sha256": digest(args.test),
+              "inputs": assets}
+    if native:
+        report["originals"] = {n: digest(args.mmd_dir / n)
+                               for n in ("MikuMikuDance.exe", "MMHack.dll", "MMEffect.dll")}
+    else:
+        report["dxc_sha256"] = digest(args.dxc)
+        report["reference_manifest_sha256"] = digest(args.reference / "capture.json")
+    with tempfile.TemporaryDirectory(dir=output) as temp:
+        probe = Path(temp) / "ray-mmd"
+        prepare(args.ray_dir, probe, mode="cascade")
+        for mode, tree in (("color", args.ray_dir), ("mask", probe)):
+            if native:
+                command = [args.test, "--original", args.mmd_dir / "MikuMikuDance.exe",
+                           "--mmhack", args.mmd_dir / "MMHack.dll", "--mme", args.mmd_dir / "MMEffect.dll",
+                           "--output", output / mode, "--ray-dir", tree, "--model", args.model, "--hardware-vp", "1"]
+            else:
+                command = [args.test, args.backend, args.dxc, ROOT / "res/assets", tree, args.model,
+                           output / mode, "point"]
+            # On DX9 the observer can read the original R8 without interrupting
+            # the frame. Keep it for replay into the candidate's first blur pass.
+            control = args.reference / "color" if args.shadow_control and mode == "color" else None
+            log = render(command, "far-sweep", output / (mode + ".log"), native,
+                         native or mode == "mask", control)
+            prefix = args.backend + " adapter: "
+            adapter = next((s[len(prefix):] for s in log.splitlines() if s.startswith(prefix)), "")
+            pose = "Ray reference view" if native else "Ray candidate view"
+            if not adapter or adapter != report.setdefault("adapter", adapter) or f"{pose}: far-sweep" not in log:
+                raise ValueError("far-sweep capture did not confirm the pose and same adapter")
+    sequence(output)
+    (output / "capture.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    if native:
+        return True
+    passed = compare_sweep(args.reference, output, output / "comparison")
+    if args.shadow_control:
+        compare_sweep(args.reference, output, output / "shadow-control", output / "color")
+    return passed
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -161,9 +216,24 @@ def main():
     run.add_argument("--backend", choices=("metal", "vulkan", "dx11", "dx12"), required=True)
     run.add_argument("--dxc", type=Path, required=True)
     run.add_argument("--reference", type=Path, required=True)
+    sweep = commands.add_parser("sweep", parents=[common], help="capture or qualify the far-cascade camera sweep")
+    sweep.add_argument("--backend", choices=("dx9", "dx11", "dx12", "vulkan", "metal"), required=True)
+    sweep.add_argument("--dxc", type=Path)
+    sweep.add_argument("--mmd-dir", type=Path)
+    sweep.add_argument("--reference", type=Path, help="completed DX9 sweep directory")
+    sweep.add_argument("--shadow-control", action="store_true",
+                       help="also measure the candidate with the matching DX9 R8 input to the blur")
     args = parser.parse_args()
     if args.command == "reference":
         return reference(args)
+    if args.command == "sweep":
+        if args.backend == "dx9" and not args.mmd_dir:
+            parser.error("a DX9 sweep requires --mmd-dir")
+        if args.backend == "dx9" and args.shadow_control:
+            parser.error("--shadow-control applies to candidate backends")
+        if args.backend != "dx9" and not (args.dxc and args.reference):
+            parser.error("a backend sweep requires --dxc and --reference")
+        return cascade_sweep(args)
     return qualify(args)
 
 

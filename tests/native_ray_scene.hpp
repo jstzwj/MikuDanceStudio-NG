@@ -32,6 +32,7 @@ struct RayLightObserver : SnapshotDeviceFixture {
     std::ofstream samples;
     std::ofstream materials;
     std::filesystem::path traceDirectory;
+    bool sweepMask = false;
     std::function<int()> subset;
     void TraceTexture(UINT start, UINT count) {
         // A user-selected model draw has two material MRT passes. Capture
@@ -161,6 +162,12 @@ struct RayLightObserver : SnapshotDeviceFixture {
         const auto result = real->DrawPrimitiveUP(type, count, data, stride);
         if (SUCCEEDED(result)) {
             ++fullscreen;
+            if (sweepMask && fullscreen == 1) {
+                Com<IDirect3DSurface9> shadow;
+                Hr(real->GetRenderTarget(0, shadow.Out()), "native sweep shadow attachment");
+                std::ostringstream sample;
+                TraceSurface(sample, shadow.p, ray_scene::RootTraceAttachment(1));
+            }
             if (samples.is_open()) {
                 if (fullscreen == 1 && std::getenv("MDS_RAY_SHADOW_PROGRAM"))
                     TraceShadowProgram();
@@ -221,7 +228,8 @@ void NativeRayScene(Fixture& f, OriginalModel& model, NativeAccessories& accesso
     D3DXMATRIX world, view, projection;
     D3DXMatrixIdentity(&world);
     D3DXVECTOR3 center(0, 10, 0);
-    if (std::string_view(pose.name) == "orbit") {
+    const bool sweep = std::string_view(pose.name) == "far-sweep";
+    if (std::string_view(pose.name) == "orbit" || sweep) {
         app.CameraPitch() = pose.pitch;
         app.CameraYaw() = pose.yaw;
         app.CameraDistance() = pose.distance;
@@ -354,10 +362,22 @@ void NativeRayScene(Fixture& f, OriginalModel& model, NativeAccessories& accesso
         ~StopObservation() { observer.drawingLamp = {}; }
     } stop{observer};
     std::vector<DWORD> unlit;
-    for (const std::string stage : {"off", "on", "off-again"}) {
+    const std::array<std::string, 3> toggle{"off", "on", "off-again"};
+    for (unsigned index = 0; index < (sweep ? ray_scene::sweepDistances.size() : toggle.size());
+         ++index) {
+        const auto stage = sweep ? ray_scene::SweepFrame(index) : toggle.at(index);
         const auto dir = output / stage;
         std::filesystem::create_directories(dir);
-        lamp.model->morphKeys[red - lamp.model->morphs].value = stage == "on" ? 1.f : 0.f;
+        if (sweep) {
+            const float distance = -float(ray_scene::sweepDistances[index]);
+            app.CameraDistance() = distance;
+            const D3DXVECTOR3 position(center.x, center.y, distance);
+            D3DXMatrixLookAtLH(&view, &position, &center, &up);
+            queries.Sync(app);
+            observer.sweepMask = std::getenv("MDS_RAY_CASCADE_MASK") != nullptr;
+            observer.traceDirectory = dir;
+        }
+        lamp.model->morphKeys[red - lamp.model->morphs].value = sweep || stage == "on" ? 1.f : 0.f;
         lamp.Pose();
         lamp.Skin(app, world);
         r.backbufferSurface = target.color.p;
@@ -387,7 +407,12 @@ void NativeRayScene(Fixture& f, OriginalModel& model, NativeAccessories& accesso
                     observer.fullscreen);
         Check(turns > 1 && observer.fullscreen == 31, "unexpected native Ray root pass count");
         observer.SaveSpecular(dir);
-        if (stage == "off")
+        if (sweep) {
+            if (index == 0)
+                unlit = pixels;
+            else if (index + 1 == ray_scene::sweepDistances.size())
+                Check(unlit == pixels, "native sweep returns to its starting frame");
+        } else if (stage == "off")
             unlit = std::move(pixels);
         else
             Check((stage == "on") == (unlit != pixels), "native Ray light toggle response");
