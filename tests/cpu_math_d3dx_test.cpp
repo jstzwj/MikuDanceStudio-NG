@@ -56,6 +56,11 @@ int main() {
         CHECK(d3dx::Get().inverse(&nativeInverse, nullptr, &nativeA));
         CHECK(Fx9Inverse(affine, inverse));
         CHECK(Equal(inverse.data(), &nativeInverse.m[0][0], 16, 0));
+        affine[14] -= 352.f;
+        std::memcpy(&nativeA, affine.data(), 64);
+        CHECK(d3dx::Get().inverse(&nativeInverse, nullptr, &nativeA));
+        CHECK(Fx9Inverse(affine, inverse));
+        CHECK(Equal(inverse.data(), &nativeInverse.m[0][0], 16, 0));
         ++products;
     }
     // The X loader performs this identity coordinate transform even for a

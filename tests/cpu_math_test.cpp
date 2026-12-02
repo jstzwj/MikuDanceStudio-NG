@@ -31,6 +31,18 @@ int main() {
         0x1.7f4a10p-4f, 0x1.f7ba60p-1f, -0x1.389492p-3f, 0,
         -0x1.074acep-1f, 0x1.6ea712p-3f, 0x1.ad70c4p-1f, 0,
         0x1.2c5152p+5f, -0x1.88da38p+1f, -0x1.e9d4a0p+5f, 1};
+    // Independent D3DX results for the same orbit at distances 141 and 352.
+    // Moving the camera changes the inverse translation, not its basis.
+    constexpr float dollies[][4] = {
+        {0x1.166b5ep+7f, 0x1.220866p+6f, -0x1.e7c810p+3f, -0x1.d90e36p+6f},
+        {0x1.5e35b0p+8f, 0x1.6a06dcp+7f, -0x1.a825b8p+5f, -0x1.273d88p+8f}};
+    for (const auto& dolly : dollies) {
+        auto view = orbit, expected = expectedOrbit;
+        view[14] = dolly[0];
+        for (int i = 0; i < 3; ++i)
+            expected[12 + i] = dolly[1 + i];
+        CHECK(Fx9Inverse(view, view) && view == expected);
+    }
     CHECK(Fx9Inverse(orbit, orbit) && orbit == expectedOrbit);
     Matrix inverseWorld;
     CHECK(Fx9Inverse(identity, inverseWorld));
@@ -86,6 +98,9 @@ int main() {
     CHECK(Inverse(close,checked)); // near singular but float inverse is exact
     const Matrix unreliable{1,1,1,0, 1,adjacent,1,0, 1,1,adjacent,0, 0,0,0,1};
     CHECK(!Inverse(unreliable,retained) && retained==translation);
+    auto farUnreliable = unreliable;
+    farUnreliable[14] = 352;
+    CHECK(!Fx9Inverse(farUnreliable, retained) && retained == translation);
     auto overflowing=identity;overflowing[0]=std::numeric_limits<float>::denorm_min();
     CHECK(!Inverse(overflowing,retained) && retained==translation);
     auto invalid=identity; invalid[0]=std::numeric_limits<float>::infinity();

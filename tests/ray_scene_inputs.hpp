@@ -32,8 +32,9 @@ inline View CaptureView() {
         return {"front", 0, 0, -45, 45, {-.5f, -1, .5f}};
     if (std::string_view(name) == "orbit")
         return {"orbit", .18f, .55f, -73, 24, {.65f, -.85f, -.35f}};
-    if (std::string_view(name) == "far-sweep")
-        return {"far-sweep", .18f, .55f, -float(sweepDistances.front()), 12, {.65f, -.85f, -.35f}};
-    throw std::runtime_error("MDS_RAY_VIEW must be front, orbit or far-sweep");
+    for (const auto distance : sweepDistances)
+        if (std::string_view(name) == "far-sweep" || name == "far-" + std::to_string(distance))
+            return {name, .18f, .55f, -float(distance), 12, {.65f, -.85f, -.35f}};
+    throw std::runtime_error("MDS_RAY_VIEW must be front, orbit, far-sweep or far-<sweep distance>");
 }
 }

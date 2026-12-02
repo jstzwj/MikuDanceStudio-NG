@@ -147,6 +147,12 @@ def projection_inputs(source, shadow, mode, pixel=None, cascade=None):
         probe = sampling_probe(shader)
     elif mode == "receiver":
         probe = replace_once(PROBE, b"float4(viewdir.xy, proj.xy)", b"float4(receiver, depth)")
+    elif mode == "crop":
+        if cascade not in range(1, 5):
+            raise ValueError("crop requires --cascade 1..4")
+        probe = replace_once(PROBE, b"v = float4(viewdir.xy, proj.xy);",
+                             b"float4 crop = lightCropParams[%d];\n" % (cascade - 1) +
+                             b"        v = float4(proj.xy, proj.xy * crop.xy + crop.zw);")
     if mode == "taps":
         if not pixel or not 0 <= pixel[0] < 320 or not 0 <= pixel[1] < 240 or cascade not in range(1, 5):
             raise ValueError("taps requires --pixel X Y in the 320x240 frame and --cascade 1..4")
@@ -172,11 +178,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path, help="directory containing ray.fx")
     parser.add_argument("destination", type=Path, help="new diagnostic effect directory")
-    parser.add_argument("--mode", choices=("projection", "receiver", "cascade", "sampling", "taps", "uniform-control"),
-                        default="projection", help="read projection, receiver XYZ/depth, selected cascade "
-                        "(51/102/153/204 in shadow.r8), pre-filter inputs, or all 25 PCF taps")
+    parser.add_argument("--mode", choices=("projection", "receiver", "crop", "cascade", "sampling",
+                                          "taps", "uniform-control"),
+                        default="projection", help="read projection, receiver XYZ/depth, projected and "
+                        "cropped XY, selected cascade (51/102/153/204 in shadow.r8), pre-filter inputs, "
+                        "or all 25 PCF taps")
     parser.add_argument("--pixel", nargs=2, type=int, metavar=("X", "Y"), help="receiver for taps mode")
-    parser.add_argument("--cascade", type=int, choices=range(1, 5), help="one-based cascade for taps mode")
+    parser.add_argument("--cascade", type=int, choices=range(1, 5), help="one-based cascade for taps or crop mode")
     parser.add_argument("--schedule", type=Path, help="matching frame's schedule.txt for the binary64 uniform control")
     args = parser.parse_args()
     prepare(args.source, args.destination, args.mode, args.pixel, args.cascade, args.schedule)

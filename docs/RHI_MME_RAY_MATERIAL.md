@@ -1167,26 +1167,54 @@ two and three at 1,829 and 1,966 pixels. At distance 356, cascades three
 and four covered 327 and 313 pixels. Returning the camera reproduced the
 initial mask and finalColor exactly on every device.
 
-| Check against DX9 | Result on each backend | Distances outside the visual criterion |
-| --- | --- | --- |
-| Authored finalColor | 19 of 22 pass, alpha exact throughout | 141, 143, 145 |
-| Signed RGB changes between adjacent frames | 17 of 21 transitions pass | Arriving at 141, 143, 145 and 345 |
-| Selected cascade at every pixel | 22 of 22 exact | None |
+| Check against DX9 on the TITAN Xp | DX11 | DX12 | Vulkan |
+| --- | ---: | ---: | ---: |
+| Authored finalColor under the existing visual criterion | 22/22 | 22/22 | 22/22 |
+| Signed RGB changes between adjacent frames | 21/21 | 21/21 | 21/21 |
+| Selected cascade and output alpha, pixel-exact | 22/22 | 22/22 | 22/22 |
 
 The temporal comparison applies the existing visual metric to the increases
 and decreases of each color channel separately. The transition to 345 starts
 at 220 and covers a larger camera step than the samples near each boundary.
 The two-view front and orbit qualification remains independent.
 
-Replaying the matching original ShadowMapGen R8 into the first DX11 blur
-pass passes all 22 frame and 21 transition comparisons. At distance 141,
-pixel (173,55) in cascade two has raw shadow 82 on DX9 and 62 on DX11.
-Replaying the original shadow restores the final RGB (159,140,145).
-At distance 352, pixel (160,89) in cascade three changes from 122 to the
-original shadow 102 and recovers RGB (103,1,1). These receivers provide
-specific inputs for comparing the shadow-map depths and 25 filter samples.
-At distance 145, (162,45) still reads (185,0,1) after this replay, while
-DX9 reads (44,29,28). This pixel needs a separate material-to-final pass trace.
+The first sweep had three frame and four transition failures. Its DX9
+fixture aimed the device camera at the orbit center. The editor instead
+aims 80 units along +Z from the eye (`SetupFrameWorldTransform`'s device-view
+setup in `src/render/debug_geometry.cpp`). D3DX rounds the two normalized
+bases differently at some distances. Separately, the portable FX9 inverse
+could switch to the general inverse as the camera moved away. Its absolute
+residual check treated float rounding of the inverse translation as an error
+in the camera basis. The FX9 affine translation check now scales with the
+terms of each cancelling dot product. The rotation and the general inverse
+retain their existing residual limits.
+
+The table uses a fresh original-DX9 capture with the editor camera and the
+authored Ray shaders throughout. The reference manifest SHA-256 is
+`444a904a3724c8518a0f715b05da0666f686858f83f050d44577ec6d7b639b3e`.
+The qualification tool rejects older far-sweep manifests. Across all 22
+frames at most 27 pixels per frame exceeded 2/255. The largest individual
+RGB difference was 53/255 at (168,103), distance 354. The side-by-side
+frames passed the existing visual criterion. The independent front/orbit
+suite also passed all 18 light-state images and three motion checks.
+
+At distance 141, pixel (173,55) has shadow R8 **62** and final RGB
+**(133,106,111)** on all four APIs. The DX9/DX11 tap probes agree on the
+receiver, rotation and all 25 sample locations and depths. Six weights
+differ on DX11 and DX12 by at most 9.32e-9. All 25 match on Vulkan.
+At distance 352, pixel (160,89) has shadow R8 **122** and final RGB
+**(27,32,36)** on all four.
+Here the filter patterns still differ. With identical projected X (12.496826171875),
+crop scale and offset, DX9's multiply-add rounds once to -0.36961278319358826.
+DX11's separate multiply and add give -0.36961275339126587. This single
+binary32 step changes the rotation hash and 12 of the 25 weights. Both
+filters sum to the same shadow value. The distance-145 edge at (162,45)
+also matches the corrected reference, RGB **(185,0,1)**.
+
+To reproduce individual receivers, run the original and candidate fixtures
+with `MDS_RAY_VIEW=far-141` or `far-352` and the tap probe described above.
+`probe_ray_shadow_projection.py --mode crop --cascade 3` exposes the
+projected XY and cropped XY in four R32F attachments at the third cascade.
 
 Use the same original binaries, model and Ray assets as the two-view test.
 The native capture prints its output directory and records its input hashes.

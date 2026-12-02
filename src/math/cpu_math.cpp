@@ -33,16 +33,29 @@ float Fx9Minor3(const float* u, const float* v, const float* w) {
     const float z = (w[2] * (u[0] * v[1]) - x) - w[2] * (v[0] * u[1]);
     return (z - w[1] * (v[2] * u[0])) + w[1] * (u[2] * v[0]);
 }
-bool AccurateInverse(const Matrix& a, const Matrix& result) {
+bool AccurateInverse(const Matrix& a, const Matrix& result, bool affineTranslation = false) {
     for (int r = 0; r < 4; ++r)
         for (int c = 0; c < 4; ++c) {
             double left = 0, right = 0;
+            double leftScale = 0, rightScale = 0;
+            const bool translation = affineTranslation && r == 3 && c < 3;
             for (int k = 0; k < 4; ++k) {
-                left += double(a[4 * r + k]) * result[4 * k + c];
-                right += double(result[4 * r + k]) * a[4 * k + c];
+                const double leftTerm = double(a[4 * r + k]) * result[4 * k + c];
+                const double rightTerm = double(result[4 * r + k]) * a[4 * k + c];
+                left += leftTerm;
+                right += rightTerm;
+                if (translation) {
+                    leftScale += std::abs(leftTerm);
+                    rightScale += std::abs(rightTerm);
+                }
             }
+            // Only the affine translation row cancels world-space distances.
+            // A float rounding error there grows with the camera position.
+            constexpr double dotTolerance = 4 * std::numeric_limits<float>::epsilon();
             const double expected = r == c ? 1 : 0;
-            if (!(std::abs(left - expected) <= 2e-5 && std::abs(right - expected) <= 2e-5))
+            if (!std::isfinite(left) || !std::isfinite(right) ||
+                !(std::abs(left - expected) <= std::max(2e-5, dotTolerance * leftScale) &&
+                  std::abs(right - expected) <= std::max(2e-5, dotTolerance * rightScale)))
                 return false;
         }
     return true;
@@ -97,7 +110,8 @@ bool Fx9Inverse(const Matrix& m, Matrix& output) {
     const float a = m[0], b = m[5], c = m[10], z = m[14];
     Matrix adj{};
     float determinant;
-    if (m[3] == 0 && m[7] == 0 && m[11] == 0 && m[15] == 1) {
+    const bool affine = m[3] == 0 && m[7] == 0 && m[11] == 0 && m[15] == 1;
+    if (affine) {
         const auto* x = m.data();
         const auto* y = x + 4;
         const auto* zAxis = y + 4;
@@ -140,7 +154,7 @@ bool Fx9Inverse(const Matrix& m, Matrix& output) {
     const float inverse = (seed + seed) - determinant * (seed * seed);
     for (float& v : adj)
         v *= inverse;
-    if (!AccurateInverse(m, adj))
+    if (!AccurateInverse(m, adj, affine))
         return Inverse(m, output);
     output = adj;
     return true;

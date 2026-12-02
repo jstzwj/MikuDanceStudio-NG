@@ -229,7 +229,7 @@ void NativeRayScene(Fixture& f, OriginalModel& model, NativeAccessories& accesso
     D3DXMatrixIdentity(&world);
     D3DXVECTOR3 center(0, 10, 0);
     const bool sweep = std::string_view(pose.name) == "far-sweep";
-    if (std::string_view(pose.name) == "orbit" || sweep) {
+    if (pose.pitch != 0 || pose.yaw != 0) {
         app.CameraPitch() = pose.pitch;
         app.CameraYaw() = pose.yaw;
         app.CameraDistance() = pose.distance;
@@ -251,8 +251,15 @@ void NativeRayScene(Fixture& f, OriginalModel& model, NativeAccessories& accesso
         app.SceneLight().Direction = {rotated.x, rotated.y, rotated.z};
         center = {0, 0, 0};
     }
-    const D3DXVECTOR3 eye(center.x, center.y, pose.distance), up(0, 1, 0);
-    D3DXMatrixLookAtLH(&view, &eye, &center, &up);
+    // MMD's device camera looks 80 units along +Z, even on a dolly.
+    // Normalizing a vector of length |distance| changes D3DX's rounded basis.
+    const auto setView = [&](float distance) {
+        const D3DXVECTOR3 eye(center.x, center.y, distance), up(0, 1, 0);
+        const D3DXVECTOR3 at(eye.x, eye.y, eye.z + 80.f);
+        D3DXMatrixLookAtLH(&view, &eye, &at, &up);
+    };
+    setView(pose.distance);
+    std::puts("Ray reference device view: MMD +80Z");
     D3DXMatrixPerspectiveFovLH(&projection, pose.fov * 0.01745329238474369f, r.aspectRatio, 1,
                                100000);
     struct Slots {
@@ -371,8 +378,7 @@ void NativeRayScene(Fixture& f, OriginalModel& model, NativeAccessories& accesso
         if (sweep) {
             const float distance = -float(ray_scene::sweepDistances[index]);
             app.CameraDistance() = distance;
-            const D3DXVECTOR3 position(center.x, center.y, distance);
-            D3DXMatrixLookAtLH(&view, &position, &center, &up);
+            setView(distance);
             queries.Sync(app);
             observer.sweepMask = std::getenv("MDS_RAY_CASCADE_MASK") != nullptr;
             observer.traceDirectory = dir;

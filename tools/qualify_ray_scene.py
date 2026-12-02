@@ -158,15 +158,18 @@ def cascade_sweep(args):
     from probe_ray_shadow_projection import prepare
     native = args.backend == "dx9"
     assets = inputs(args)
+    device_view = "MMD +80Z"
     if not native:
         ref = json.loads((args.reference / "capture.json").read_text(encoding="utf-8"))
         if ref["backend"] != "dx9" or ref["inputs"] != assets:
             raise ValueError("far-sweep requires a DX9 capture of the same model and Ray assets")
+        if ref.get("device_view") != device_view:
+            raise ValueError("recapture the DX9 sweep with MMD's fixed +80Z device view")
     args.output.mkdir(parents=True, exist_ok=True)
     output = Path(tempfile.mkdtemp(prefix=args.backend + "-", dir=args.output))
     print(f"Evidence: {output}", flush=True)
     report = {"backend": args.backend, "host": platform.platform(), "renderer_sha256": digest(args.test),
-              "inputs": assets}
+              "inputs": assets, "device_view": device_view}
     if native:
         report["originals"] = {n: digest(args.mmd_dir / n)
                                for n in ("MikuMikuDance.exe", "MMHack.dll", "MMEffect.dll")}
@@ -192,6 +195,8 @@ def cascade_sweep(args):
             prefix = args.backend + " adapter: "
             adapter = next((s[len(prefix):] for s in log.splitlines() if s.startswith(prefix)), "")
             pose = "Ray reference view" if native else "Ray candidate view"
+            if native and f"Ray reference device view: {device_view}" not in log.splitlines():
+                raise ValueError("DX9 renderer did not confirm the device view convention")
             if not adapter or adapter != report.setdefault("adapter", adapter) or f"{pose}: far-sweep" not in log:
                 raise ValueError("far-sweep capture did not confirm the pose and same adapter")
     sequence(output)
