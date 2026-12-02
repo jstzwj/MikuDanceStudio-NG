@@ -1,5 +1,6 @@
 #include "mme_schedule_fixture.hpp"
 #include "mikudancestudio/rhi_scene_renderer.hpp"
+#include <algorithm>
 using namespace mme_test;
 using namespace mikudancestudio::rhi;
 void NullReplay(const RenderFrame& graph) {

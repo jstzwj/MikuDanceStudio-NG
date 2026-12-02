@@ -1,6 +1,7 @@
 #include "mme_render_fixture.hpp"
 #include "mikudancestudio/rhi_material_sampling.hpp"
 #include "mikudancestudio/rhi_scene_renderer.hpp"
+#include <algorithm>
 using namespace mme_test;
 int main(int argc, char** argv) try {
     Check(argc == 2, "usage: mme_shader_layout_test dxc");
