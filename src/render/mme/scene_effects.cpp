@@ -9,6 +9,12 @@
 #include <sstream>
 #include <stdexcept>
 namespace mikudancestudio::render {
+rhi::TextureFormat FxDepthFormat(rhi::Backend backend) {
+    return backend == rhi::Backend::Metal || backend == rhi::Backend::Vulkan
+               ? rhi::TextureFormat::DepthStencil
+               : rhi::TextureFormat::Depth24Stencil8;
+}
+
 using namespace mme;
 using namespace rhi;
 namespace {
@@ -387,11 +393,7 @@ bool SceneEffects::Build(const editor::EffectDocument& document, std::uint64_t r
     s.input.hostSceneDraws = true;
     s.input.hostDepthFormat = TextureFormat::DepthStencil;
     s.input.clearColor = main->color ? main->color->clear : ClearColor{};
-    // The FX depth surface is attachment-only. D3D keeps exact D24S8; Vulkan
-    // and Metal negotiate their native attachment depth format.
-    const auto fxDepth = options.backend == Backend::Metal || options.backend == Backend::Vulkan
-                             ? TextureFormat::DepthStencil
-                             : TextureFormat::Depth24Stencil8;
+    const auto fxDepth = FxDepthFormat(options.backend);
     if (!s.targets.Reconcile(s.input.effects, settings.width, settings.height, s.deviceRevision,
                              reason, fxDepth))
         Fail(reason);

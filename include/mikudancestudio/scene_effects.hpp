@@ -3,6 +3,10 @@
 #include "mme_render.hpp"
 #include "scene_frame_producer.hpp"
 namespace mikudancestudio::render {
+// FX depth targets are attachment-only. D3D keeps exact D24S8; Vulkan and
+// Metal negotiate the native attachment depth format.
+rhi::TextureFormat FxDepthFormat(rhi::Backend backend);
+
 // Render-owner service. Editor documents contain only source references and
 // logical overrides; effects, pools, compiled programs and pending writes live here.
 class SceneEffects final {
