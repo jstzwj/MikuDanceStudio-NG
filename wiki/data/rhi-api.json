@@ -1,5 +1,6 @@
 {
   "annotations": {
+    "missingCurated": [],
     "warnings": []
   },
   "branch": "main",
@@ -80,7 +81,7 @@
       "signature": "constexpr unsigned AdditionalVertexUvs(VertexLayout layout)",
       "slug": "fn-rhi-additionalvertexuvs",
       "sourceUrl": "https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi.hpp#L38",
-      "summary": "PMX additional UVs are float4 attributes, following the base float2 UV.",
+      "summary": "返回 `VertexLayout` 对应的 PMX 附加 UV 组数（0–4）；没有附加 UV 的布局返回 0。",
       "template": ""
     },
     {
@@ -2295,7 +2296,7 @@
       "signature": "ShaderResult ValidateSpirvProgram(const ShaderProgramDesc&)",
       "slug": "fn-rhi-validatespirvprogram",
       "sourceUrl": "https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_shader.hpp#L126",
-      "summary": "Validate compiled layout and VS/PS linkage without a device or native API.",
+      "summary": "不创建设备、不调用原生 API，校验已编译 SPIR-V 程序的常量布局与 VS/PS 链接。",
       "template": ""
     },
     {

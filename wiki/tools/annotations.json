@@ -1242,6 +1242,12 @@
     },
     "CopyVerifiedHistoryBoundaries": {
       "summary": "返回初始 clear 及每个原生绘制边界的图像。"
+    },
+    "rhi::AdditionalVertexUvs": {
+      "summary": "返回 `VertexLayout` 对应的 PMX 附加 UV 组数（0–4）；没有附加 UV 的布局返回 0。"
+    },
+    "rhi::ValidateSpirvProgram": {
+      "summary": "不创建设备、不调用原生 API，校验已编译 SPIR-V 程序的常量布局与 VS/PS 链接。"
     }
   }
 }

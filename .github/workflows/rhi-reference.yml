@@ -1,0 +1,38 @@
+name: RHI reference
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/rhi-reference.yml'
+      - 'include/mikudancestudio/rhi*.hpp'
+      - 'include/mikudancestudio/vulkan_surface.hpp'
+      - 'include/mikudancestudio/screen_capture.hpp'
+      - 'wiki/**'
+  pull_request:
+    paths:
+      - '.github/workflows/rhi-reference.yml'
+      - 'include/mikudancestudio/rhi*.hpp'
+      - 'include/mikudancestudio/vulkan_surface.hpp'
+      - 'include/mikudancestudio/screen_capture.hpp'
+      - 'wiki/**'
+  workflow_dispatch:
+
+concurrency:
+  group: rhi-reference-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || 'auto' }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+
+permissions:
+  contents: read
+
+jobs:
+  reference:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify RHI reference
+        run: python3 wiki/tools/gen_rhi_docs.py --check --strict --require-annotations

@@ -47,8 +47,9 @@ Rui は、自分でレンダリングエンジンを作る道も模索しまし�
 新しい描画ヘッダーを追加する場合は `wiki/tools/gen_rhi_docs.py` に登録します。
 `wiki/tools/annotations.json` に中国語の要約と使用例を追加し、
 `python3 wiki/tools/gen_rhi_docs.py` で再生成、
-`python3 wiki/tools/gen_rhi_docs.py --check` で検証します。契約の正は常に
-ヘッダーです。
+`python3 wiki/tools/gen_rhi_docs.py --check --strict --require-annotations` で
+検証します。RHI ヘッダーまたは `wiki/` が変わると、CI も同じ検査を実行します。
+契約の正は常にヘッダーです。
 
 ## 現在の進捗
 

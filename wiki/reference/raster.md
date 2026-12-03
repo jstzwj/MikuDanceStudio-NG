@@ -360,7 +360,7 @@ enum class VertexLayout
 
 #### `AdditionalVertexUvs`
 
-PMX additional UVs are float4 attributes, following the base float2 UV.
+返回 `VertexLayout` 对应的 PMX 附加 UV 组数（0–4）；没有附加 UV 的布局返回 0。
 
 ```cpp
 constexpr unsigned AdditionalVertexUvs(VertexLayout layout)

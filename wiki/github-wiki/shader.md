@@ -847,7 +847,7 @@ auto result = ValidateShaderTargetSupport(device, shaderPipeline);
 
 #### `ValidateSpirvProgram`
 
-Validate compiled layout and VS/PS linkage without a device or native API.
+不创建设备、不调用原生 API，校验已编译 SPIR-V 程序的常量布局与 VS/PS 链接。
 
 ```cpp
 ShaderResult ValidateSpirvProgram(const ShaderProgramDesc&)

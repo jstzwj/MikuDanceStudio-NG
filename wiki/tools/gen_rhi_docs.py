@@ -434,6 +434,7 @@ class Builder:
         self.function_ids: set[str] = set()
         self.constants: list[dict] = []
         self.warnings: list[str] = []
+        self.missing_annotations: set[str] = set()
         self.raw_types: list[tuple[Declaration, str]] = []
         self.raw_functions: list[tuple[Declaration, str]] = []
 
@@ -510,6 +511,8 @@ class Builder:
     def add_type(self, declaration: Declaration, header: str):
         key = declaration.key
         annotation = self.annotations_types.get(key, {})
+        if not annotation.get("summary"):
+            self.missing_annotations.add(f"type {key}")
         summary = annotation.get("summary") or declaration.doc or ""
         source_url = f"{REPO_URL}/blob/{REPO_BRANCH}/include/mikudancestudio/{header}#L{declaration.line}"
         members = []
@@ -599,6 +602,8 @@ class Builder:
         annotation = self.annotations_functions.get(
             declaration.key, self.annotations_types.get(declaration.key, {})
         )
+        if not annotation.get("summary"):
+            self.missing_annotations.add(f"constant {declaration.key}")
         group = self.group_for(declaration, header)
         record = {
             "id": declaration.key,
@@ -629,6 +634,8 @@ class Builder:
 
     def add_function(self, declaration: Declaration, header: str):
         annotation = self.annotations_functions.get(declaration.key, {})
+        if not annotation.get("summary"):
+            self.missing_annotations.add(f"function {declaration.key}")
         summary = annotation.get("summary") or declaration.doc or ""
         group = self.group_for(declaration, header)
         overload = 0
@@ -1020,7 +1027,10 @@ def build_data() -> dict:
     builder.build()
     data = builder.finalize()
     data["overview"] = annotations.get("overview", {})
-    data["annotations"] = {"warnings": builder.warnings}
+    data["annotations"] = {
+        "warnings": builder.warnings,
+        "missingCurated": sorted(builder.missing_annotations),
+    }
     return data
 
 
@@ -1029,7 +1039,9 @@ def serialize(data: dict) -> str:
     return json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
 
 
-def write_outputs(data: dict, check: bool, strict: bool) -> int:
+def write_outputs(
+    data: dict, check: bool, strict: bool, require_annotations: bool = False
+) -> int:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     REFERENCE_DIR.mkdir(parents=True, exist_ok=True)
     GITHUB_WIKI_DIR.mkdir(parents=True, exist_ok=True)
@@ -1074,15 +1086,27 @@ def write_outputs(data: dict, check: bool, strict: bool) -> int:
     else:
         hash_path.write_text(digest + "\n", encoding="utf-8")
 
+    failed = False
     if strict and data["annotations"]["warnings"]:
         for warning in data["annotations"]["warnings"]:
             print(f"strict: {warning}", file=sys.stderr)
-        return 1
+        failed = True
+    missing = data["annotations"]["missingCurated"]
+    if require_annotations and missing:
+        print(
+            "missing curated annotations in wiki/tools/annotations.json:",
+            file=sys.stderr,
+        )
+        for item in missing:
+            print(f"  {item}", file=sys.stderr)
+        failed = True
     if stale:
         print("generated RHI reference is stale:", file=sys.stderr)
         for path in stale:
             print(f"  {path}", file=sys.stderr)
         print("run: python3 wiki/tools/gen_rhi_docs.py", file=sys.stderr)
+        failed = True
+    if failed:
         return 1
     if not check:
         stats = data["stats"]
@@ -1145,9 +1169,19 @@ def main() -> int:
         action="store_true",
         help="fail when a public declaration has neither a curated nor header description",
     )
+    parser.add_argument(
+        "--require-annotations",
+        action="store_true",
+        help="fail unless every public type, function and constant has a curated summary",
+    )
     args = parser.parse_args()
     data = build_data()
-    return write_outputs(data, check=args.check, strict=args.strict)
+    return write_outputs(
+        data,
+        check=args.check,
+        strict=args.strict,
+        require_annotations=args.require_annotations,
+    )
 
 
 if __name__ == "__main__":

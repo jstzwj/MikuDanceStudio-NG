@@ -14,7 +14,7 @@
 > 以后所有在 `include/mikudancestudio/rhi*.hpp` 中新增的渲染相关类型，都必须陆续完善本 wiki：
 > 在 `wiki/tools/annotations.json` 补充中文摘要与调用示例，运行
 > `python3 wiki/tools/gen_rhi_docs.py`，并用
-> `python3 wiki/tools/gen_rhi_docs.py --check` 验证生成结果。
+> `python3 wiki/tools/gen_rhi_docs.py --check --strict --require-annotations` 验证生成结果。
 > 头文件始终是契约的唯一事实来源；本 wiki 是它的可读说明。
 
 ## 快速开始
@@ -106,11 +106,14 @@ python3 -m http.server 8080 --directory wiki
 5. **验证并提交**：
 
    ```sh
-   python3 wiki/tools/gen_rhi_docs.py --check
-   python3 wiki/tools/gen_rhi_docs.py --strict
+   python3 wiki/tools/gen_rhi_docs.py --check --strict --require-annotations
    ```
 
-   `--check` 在生成文件过期时失败；`--strict` 在某个公开声明既没有手写摘要、也没有头文件注释时失败。两个命令都通过后再提交 `wiki/` 下的生成产物。
+   - `--check`：生成文件过期时失败；
+   - `--strict`：某个公开声明既没有手写摘要、也没有头文件注释时失败；
+   - `--require-annotations`：公开类型、自由函数或常量没有在 `annotations.json` 中写中文摘要时失败。
+
+   三项都通过后再提交 `wiki/` 下的生成产物。CI 使用同一条命令。
 
 > 类型 key 的格式是相对 `mikudancestudio` 的限定名：`rhi::Device`、`rhi::TextureDesc::Mips`、
 > `render::ScreenCaptureKind`。`include/mikudancestudio` 之外的命名空间函数（例如
@@ -165,7 +168,21 @@ python3 wiki/tools/gen_rhi_docs.py --check
 
 # 在 --check 的基础上，要求每个公开声明都有说明
 python3 wiki/tools/gen_rhi_docs.py --strict
+
+# 还要求每个公开类型/函数/常量都有手写中文摘要
+python3 wiki/tools/gen_rhi_docs.py --check --strict --require-annotations
 ```
+
+### CI 门禁
+
+`.github/workflows/rhi-reference.yml` 会在以下路径变化时运行同一条检查：
+
+- `include/mikudancestudio/rhi*.hpp`
+- `include/mikudancestudio/vulkan_surface.hpp`
+- `include/mikudancestudio/screen_capture.hpp`
+- `wiki/**`
+
+生成物过期、缺少说明或新增公开条目没有手写摘要时，PR 会直接失败。
 
 生成器只依赖 Python 3 标准库，不需要编译器、Clang、Node 或平台 SDK。它的解析器是一个针对本项目头文件风格的轻量解析器：
 

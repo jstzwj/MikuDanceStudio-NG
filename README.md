@@ -75,8 +75,9 @@ For the RHI, declare it under `include/mikudancestudio/rhi*.hpp`; for a new
 rendering header, register it in `wiki/tools/gen_rhi_docs.py`. Add a Chinese
 summary and call example to `wiki/tools/annotations.json`, regenerate with
 `python3 wiki/tools/gen_rhi_docs.py`, and verify with
-`python3 wiki/tools/gen_rhi_docs.py --check`. The headers remain the source of
-truth.
+`python3 wiki/tools/gen_rhi_docs.py --check --strict --require-annotations`.
+CI runs the same check whenever the RHI headers or `wiki/` change. The headers
+remain the source of truth.
 
 ## Where we are
 

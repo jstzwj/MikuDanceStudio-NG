@@ -46,7 +46,8 @@ RHI 类型声明在 `include/mikudancestudio/rhi*.hpp`；新增其他渲染头�
 在 `wiki/tools/gen_rhi_docs.py` 中登记。请在
 `wiki/tools/annotations.json` 中补充中文摘要与调用示例，运行
 `python3 wiki/tools/gen_rhi_docs.py` 重新生成，再用
-`python3 wiki/tools/gen_rhi_docs.py --check` 验证。类型契约始终以头文件为准。
+`python3 wiki/tools/gen_rhi_docs.py --check --strict --require-annotations` 验证。
+RHI 头文件或 `wiki/` 变化时，CI 会运行同一条检查。类型契约始终以头文件为准。
 
 ## 项目现在走到哪里
 
