@@ -61,6 +61,23 @@ on the questions it left behind.
 - **A path for MME and Ray-MMD.** Shared effect descriptions, resources and pass
   scheduling, with compatibility expanded and verified effect by effect.
 
+### RHI developer reference
+
+The complete public RHI reference lives in [`wiki/`](wiki/README.md). The
+interactive site (`wiki/index.html`) lists every public type by module on the
+left and shows the declaration, members, functions, parameters, call examples
+and source location on the right. The same data generates
+[`wiki/reference/`](wiki/reference/README.md) and the
+[project wiki](https://github.com/jstzwj/MikuDanceStudio-NG/wiki).
+
+**Every new rendering-related public type must be added to this reference.**
+For the RHI, declare it under `include/mikudancestudio/rhi*.hpp`; for a new
+rendering header, register it in `wiki/tools/gen_rhi_docs.py`. Add a Chinese
+summary and call example to `wiki/tools/annotations.json`, regenerate with
+`python3 wiki/tools/gen_rhi_docs.py`, and verify with
+`python3 wiki/tools/gen_rhi_docs.py --check`. The headers remain the source of
+truth.
+
 ## Where we are
 
 NG is under active development. The portable core, CPU scene runtime and initial
@@ -114,7 +131,7 @@ details that matter to people who use MMD every day. Please include the platform
 rendering backend and steps to reproduce when reporting an issue.
 
 [Report an issue](https://github.com/jstzwj/MikuDanceStudio-NG/issues) ·
-[Documentation](docs/README.md) · [Translation guide](translations/README.md) ·
+[Documentation](docs/README.md) · [RHI reference](wiki/README.md) · [Translation guide](translations/README.md) ·
 [Release guide](docs/RELEASES.md) · [Version](VERSION)
 
 ## With thanks

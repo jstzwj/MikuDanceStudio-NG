@@ -1,0 +1,439 @@
+# 光栅与绘制
+
+固定管线和模型批次共用的光栅、深度、混合、模板、视口与绘制描述。
+
+头文件：`include/mikudancestudio/rhi.hpp`
+
+## 类型
+
+| 类型 | 种类 | 说明 |
+| --- | --- | --- |
+| [`BatchCull`](#batchcull) | 枚举 | 批次剔除方向：不剔除、顺时针或逆时针 |
+| [`BatchRasterState`](#batchrasterstate) | 结构体 | 模型批次光栅状态：深度测试/写入、Alpha 混合、深度比较、混合因子、剔除和线框 |
+| [`BlendFactor`](#blendfactor) | 枚举 | 混合因子枚举（DX9 风格），用于源/目标颜色与 alpha 混合 |
+| [`CompareOp`](#compareop) | 枚举 | 固定管线比较函数：`Always`、`LessEqual`、`Greater` 或 `GreaterEqual` |
+| [`DepthComparison`](#depthcomparison) | 枚举 | 完整深度比较函数：`Never` 到 `Always`，模型和通用着色器管线使用 |
+| [`FixedColorStage`](#fixedcolorstage) | 枚举 | 固定管线颜色阶段：仅漫反射，或纹理×漫反射 |
+| [`FixedPipelineState`](#fixedpipelinestate) | 结构体 | 固定管线完整状态：拓扑、顶点布局、混合、深度、剔除、光照、alpha test、模板和采样器 |
+| [`IndexedDraw`](#indexeddraw) | 结构体 | 索引绘制描述：顶点/索引句柄、索引范围、顶点数和顶点布局，并携带提交身份 |
+| [`ModelCapabilities`](#modelcapabilities) | 结构体 | 模型管线能力：支持的布局、索引/非索引、线段、mip、sRGB、离屏/呈现和最大绘制数 |
+| [`NonIndexedDraw`](#nonindexeddraw) | 结构体 | 非索引绘制描述：顶点句柄、首顶点、顶点数和显式布局；旧固定绘制可以省略布局 |
+| [`PrimitiveTopology`](#primitivetopology) | 枚举 | 图元拓扑：三角形列表或线段列表 |
+| [`RasterCull`](#rastercull) | 枚举 | 固定管线剔除：不剔除或逆时针 |
+| [`StencilOperation`](#stenciloperation) | 枚举 | 固定管线模板操作：`Keep` 或 `Replace` |
+| [`VertexLayout`](#vertexlayout) | 枚举 | 顶点布局：位置颜色、模型位置法线 UV、屏幕位置颜色(UV)，以及 PMX 的 1–4 组附加 UV |
+
+### BatchCull
+
+*枚举*
+
+批次剔除方向：不剔除、顺时针或逆时针。
+
+```cpp
+enum class BatchCull
+```
+
+来源：[`include/mikudancestudio/rhi.hpp:82`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi.hpp#L82)
+
+| 枚举值 | 值 | 说明 |
+| --- | --- | --- |
+| `None` | `0` | - |
+| `Clockwise` | `1` | - |
+| `CounterClockwise` | `2` | - |
+
+---
+
+### BatchRasterState
+
+*结构体*
+
+模型批次光栅状态：深度测试/写入、Alpha 混合、深度比较、混合因子、剔除和线框。
+
+```cpp
+struct BatchRasterState
+```
+
+来源：[`include/mikudancestudio/rhi.hpp:87`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi.hpp#L87)
+
+| 成员 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `depthTest` | `bool` | `true` | - |
+| `depthWrite` | `bool` | `true` | - |
+| `alphaBlend` | `bool` | `true` | - |
+| `depthCompare` | `DepthComparison` | `DepthComparison::LessEqual` | - |
+| `sourceBlend` | `BlendFactor` | `BlendFactor::SourceAlpha` | - |
+| `destinationBlend` | `BlendFactor` | `BlendFactor::InvSourceAlpha` | - |
+| `cull` | `BatchCull` | `BatchCull::CounterClockwise` | - |
+| `wireframe` | `bool` | `false` | Triangle edges retain depth, culling, interpolation and blending rules. |
+
+---
+
+### BlendFactor
+
+*枚举*
+
+混合因子枚举（DX9 风格），用于源/目标颜色与 alpha 混合。
+
+```cpp
+enum class BlendFactor
+```
+
+来源：[`include/mikudancestudio/rhi.hpp:69`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi.hpp#L69)
+
+| 枚举值 | 值 | 说明 |
+| --- | --- | --- |
+| `Zero` | `0` | - |
+| `One` | `1` | - |
+| `SourceColor` | `2` | - |
+| `InvSourceColor` | `3` | - |
+| `SourceAlpha` | `4` | - |
+| `InvSourceAlpha` | `5` | - |
+| `DestinationAlpha` | `6` | - |
+| `InvDestinationAlpha` | `7` | - |
+| `DestinationColor` | `8` | - |
+| `InvDestinationColor` | `9` | - |
+| `SourceAlphaSaturate` | `10` | - |
+
+---
+
+### CompareOp
+
+*枚举*
+
+固定管线比较函数：`Always`、`LessEqual`、`Greater` 或 `GreaterEqual`。
+
+```cpp
+enum class CompareOp
+```
+
+来源：[`include/mikudancestudio/rhi.hpp:50`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi.hpp#L50)
+
+| 枚举值 | 值 | 说明 |
+| --- | --- | --- |
+| `Always` | `0` | - |
+| `LessEqual` | `1` | - |
+| `Greater` | `2` | - |
+| `GreaterEqual` | `3` | - |
+
+---
+
+### DepthComparison
+
+*枚举*
+
+完整深度比较函数：`Never` 到 `Always`，模型和通用着色器管线使用。
+
+> Model batches use a separate, complete raster contract. Texture cascades, lights and material constants are still borrowed by the first DX9 adapter.
+
+```cpp
+enum class DepthComparison
+```
+
+来源：[`include/mikudancestudio/rhi.hpp:59`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi.hpp#L59)
+
+| 枚举值 | 值 | 说明 |
+| --- | --- | --- |
+| `Never` | `0` | - |
+| `Less` | `1` | - |
+| `Equal` | `2` | - |
+| `LessEqual` | `3` | - |
+| `Greater` | `4` | - |
+| `NotEqual` | `5` | - |
+| `GreaterEqual` | `6` | - |
+| `Always` | `7` | - |
+
+---
+
+### FixedColorStage
+
+*枚举*
+
+固定管线颜色阶段：仅漫反射，或纹理×漫反射。
+
+```cpp
+enum class FixedColorStage
+```
+
+来源：[`include/mikudancestudio/rhi.hpp:103`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi.hpp#L103)
+
+| 枚举值 | 值 | 说明 |
+| --- | --- | --- |
+| `DiffuseOnly` | `0` | - |
+| `TextureDiffuseModulate` | `1` | - |
+
+---
+
+### FixedPipelineState
+
+*结构体*
+
+固定管线完整状态：拓扑、顶点布局、混合、深度、剔除、光照、alpha test、模板和采样器。`SelectionBoxPipeline()`/`HudSpritePipeline()` 提供两个常用预设。
+
+```cpp
+struct FixedPipelineState
+```
+
+来源：[`include/mikudancestudio/rhi.hpp:405`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi.hpp#L405)
+
+| 成员 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `topology` | `PrimitiveTopology` | `PrimitiveTopology::LineList` | - |
+| `layout` | `VertexLayout` | `VertexLayout::ScreenPositionColor` | - |
+| `alphaBlend` | `bool` | `true` | - |
+| `depthTest` | `bool` | `false` | - |
+| `depthWrite` | `bool` | `false` | - |
+| `depthCompare` | `CompareOp` | `CompareOp::Always` | - |
+| `cull` | `RasterCull` | `RasterCull::None` | - |
+| `lighting` | `bool` | `false` | - |
+| `colorStage` | `FixedColorStage` | `FixedColorStage::DiffuseOnly` | - |
+| `alphaTest` | `bool` | `false` | - |
+| `alphaCompare` | `CompareOp` | `CompareOp::Always` | - |
+| `alphaReference` | `std::uint8_t` | `0` | - |
+| `stencilTest` | `bool` | `false` | - |
+| `stencilCompare` | `CompareOp` | `CompareOp::Always` | - |
+| `stencilReference` | `std::uint32_t` | `0` | - |
+| `stencilReadMask` | `std::uint32_t` | `0xff` | - |
+| `stencilWriteMask` | `std::uint32_t` | `0xffffffff` | - |
+| `stencilPass` | `StencilOperation` | `StencilOperation::Keep` | - |
+| `sampler` | `SamplerDesc` | `{}` | - |
+
+---
+
+### IndexedDraw
+
+*结构体*
+
+索引绘制描述：顶点/索引句柄、索引范围、顶点数和顶点布局，并携带提交身份。
+
+```cpp
+struct IndexedDraw
+```
+
+来源：[`include/mikudancestudio/rhi.hpp:398`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi.hpp#L398)
+
+| 成员 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `vertices` | `Handle` | - | - |
+| `indices` | `Handle` | - | - |
+| `firstIndex` | `std::uint32_t` | `0` | - |
+| `indexCount` | `std::uint32_t` | `0` | - |
+| `vertexCount` | `std::uint32_t` | `0` | - |
+| `layout` | `VertexLayout` | `VertexLayout::PositionColor` | - |
+| `submission` | `SubmissionIdentity` | `{}` | - |
+
+---
+
+### ModelCapabilities
+
+*结构体*
+
+模型管线能力：支持的布局、索引/非索引、线段、mip、sRGB、离屏/呈现和最大绘制数。
+
+```cpp
+struct ModelCapabilities
+```
+
+来源：[`include/mikudancestudio/rhi.hpp:457`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi.hpp#L457)
+
+| 成员 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `supported` | `bool` | `false` | - |
+| `positionColor` | `bool` | `false` | - |
+| `positionNormalUv` | `bool` | `false` | - |
+| `indexed` | `bool` | `false` | - |
+| `nonIndexed` | `bool` | `false` | - |
+| `lines` | `bool` | `false` | - |
+| `explicitMips` | `bool` | `false` | - |
+| `generateMips` | `bool` | `false` | - |
+| `srgb` | `bool` | `false` | - |
+| `offscreen` | `bool` | `false` | - |
+| `presentation` | `bool` | `false` | - |
+| `maxDraws` | `std::uint32_t` | `0` | - |
+
+---
+
+### NonIndexedDraw
+
+*结构体*
+
+非索引绘制描述：顶点句柄、首顶点、顶点数和显式布局；旧固定绘制可以省略布局。
+
+```cpp
+struct NonIndexedDraw
+```
+
+来源：[`include/mikudancestudio/rhi.hpp:449`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi.hpp#L449)
+
+| 成员 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `vertices` | `Handle` | - | - |
+| `firstVertex` | `std::uint32_t` | `0` | - |
+| `vertexCount` | `std::uint32_t` | `0` | - |
+| `submission` | `SubmissionIdentity` | `{}` | - |
+| `layout` | `std::optional<VertexLayout>` | - | Legacy fixed draws inherit their pipeline layout. Model draws must name their layout explicitly; a 16-byte model vertex is not a HUD vertex. |
+
+---
+
+### PrimitiveTopology
+
+*枚举*
+
+图元拓扑：三角形列表或线段列表。
+
+```cpp
+enum class PrimitiveTopology
+```
+
+来源：[`include/mikudancestudio/rhi.hpp:46`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi.hpp#L46)
+
+| 枚举值 | 值 | 说明 |
+| --- | --- | --- |
+| `TriangleList` | `0` | - |
+| `LineList` | `1` | - |
+
+---
+
+### RasterCull
+
+*枚举*
+
+固定管线剔除：不剔除或逆时针。
+
+```cpp
+enum class RasterCull
+```
+
+来源：[`include/mikudancestudio/rhi.hpp:99`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi.hpp#L99)
+
+| 枚举值 | 值 | 说明 |
+| --- | --- | --- |
+| `None` | `0` | - |
+| `CounterClockwise` | `1` | - |
+
+---
+
+### StencilOperation
+
+*枚举*
+
+固定管线模板操作：`Keep` 或 `Replace`。
+
+```cpp
+enum class StencilOperation
+```
+
+来源：[`include/mikudancestudio/rhi.hpp:107`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi.hpp#L107)
+
+| 枚举值 | 值 | 说明 |
+| --- | --- | --- |
+| `Keep` | `0` | - |
+| `Replace` | `1` | - |
+
+---
+
+### VertexLayout
+
+*枚举*
+
+顶点布局：位置颜色、模型位置法线 UV、屏幕位置颜色(UV)，以及 PMX 的 1–4 组附加 UV。`AdditionalVertexUvs`/`IsModelVertexLayout` 提供派生判断。
+
+```cpp
+enum class VertexLayout
+```
+
+来源：[`include/mikudancestudio/rhi.hpp:27`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi.hpp#L27)
+
+| 枚举值 | 值 | 说明 |
+| --- | --- | --- |
+| `PositionColor` | `0` | - |
+| `PositionNormalUv` | `1` | - |
+| `ScreenPositionColor` | `2` | - |
+| `ScreenPositionColorUv` | `3` | - |
+| `PositionNormalUv1` | `4` | - |
+| `PositionNormalUv2` | `5` | - |
+| `PositionNormalUv3` | `6` | - |
+| `PositionNormalUv4` | `7` | - |
+
+---
+
+## 自由函数
+
+#### `AdditionalVertexUvs`
+
+PMX additional UVs are float4 attributes, following the base float2 UV.
+
+```cpp
+constexpr unsigned AdditionalVertexUvs(VertexLayout layout)
+```
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `layout` | `VertexLayout` | - |
+
+返回：`unsigned`
+
+```cpp
+auto result = AdditionalVertexUvs(layout);
+```
+
+来源：[`include/mikudancestudio/rhi.hpp:38`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi.hpp#L38)
+
+---
+
+#### `HudSpritePipeline`
+
+HUD 精灵固定管线预设：在选择框预设基础上改为三角形列表和屏幕 UV 布局。
+
+```cpp
+constexpr FixedPipelineState HudSpritePipeline()
+```
+
+返回：`FixedPipelineState`
+
+```cpp
+auto result = HudSpritePipeline();
+```
+
+来源：[`include/mikudancestudio/rhi.hpp:443`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi.hpp#L443)
+
+---
+
+#### `IsModelVertexLayout`
+
+判断顶点布局是否是模型布局（含 PMX 附加 UV）。
+
+```cpp
+constexpr bool IsModelVertexLayout(VertexLayout layout)
+```
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `layout` | `VertexLayout` | - |
+
+返回：`bool`
+
+```cpp
+auto result = IsModelVertexLayout(layout);
+```
+
+来源：[`include/mikudancestudio/rhi.hpp:43`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi.hpp#L43)
+
+---
+
+#### `SelectionBoxPipeline`
+
+选择框固定管线预设：深度测试、背面剔除、光照、alpha test、模板替换。
+
+```cpp
+constexpr FixedPipelineState SelectionBoxPipeline()
+```
+
+返回：`FixedPipelineState`
+
+```cpp
+auto result = SelectionBoxPipeline();
+```
+
+来源：[`include/mikudancestudio/rhi.hpp:426`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi.hpp#L426)
+
+---

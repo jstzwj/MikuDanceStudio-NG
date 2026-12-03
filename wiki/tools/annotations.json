@@ -1,0 +1,1247 @@
+{
+  "overview": {
+    "intro": "这是 MikuDanceStudio NG 的 RHI（渲染硬件接口）公开 API 参考。站点按模块列出所有公开类型、成员、函数和典型调用方式；数据由 `include/mikudancestudio/rhi*.hpp` 自动提取，并由维护者补充中文摘要与调用示例。",
+    "principles": [
+      "数据与设备解耦：CPU 只生产不可变快照（`id + version`），GPU 资源只是缓存。",
+      "显式帧图：一帧由有序 Pass 组成，附件访问、`load/store`、采样依赖全部写成数据。",
+      "失败原子化：先校验、后变更；不支持就在准备阶段返回明确原因，绝不画半帧。",
+      "身份与完成令牌：`device identity + epoch + handle generation + completion token` 回答“这是谁的数据、还能不能用、何时能释放”。"
+    ],
+    "readingOrder": [
+      "先读 `rhi::Device` 和 `rhi::RenderFrame`，理解“设备契约 + 帧快照”两个边界。",
+      "再看 `rhi::SceneRenderer`：`Prepare → Submit → Collect` 是普通渲染的主路径。",
+      "需要窗口时读 `rhi::ScenePreviewController`、`rhi::Swapchain` 和 `rhi::WindowSurfaceSource`。",
+      "需要自定义绘制或 MME 时读 `rhi::ShaderPipeline`、`rhi::ModelPipeline` 和 `rhi::MaterialShaderInputs`。",
+      "需要移植对照时读“诊断与回放”，但生产路径不得依赖本组。"
+    ],
+    "conventions": [
+      "所有描述类型都是值语义；修改描述后需要重新 Prepare 或重新创建资源。",
+      "`rhi::Handle` 是弱句柄：`generation` 与 `device` 都非零才有效，不能只检查 index。",
+      "失败先于变更：`Prepare`、`Validate*` 和 `Begin*` 对不支持的组合必须在提交前返回原因。",
+      "帧内目标使用 `uint64_t` 身份，不能使用名称或原生句柄。",
+      "平台窗口类型只出现在“窗口表面与交换链”，不进入场景层。",
+      "矩阵为行主序、行向量乘法；投影使用 D3D 深度区间 `[0,1]`，后端负责显式转换。",
+      "本 wiki 只覆盖公开头文件；`rhi::detail` 内部实现和 `src/render/rhi_*.hpp` 私有类型不在此文档范围。"
+    ],
+    "layers": [
+      {
+        "name": "宿主 / 前端",
+        "detail": "Win32、Qt、独立预览宿主：窗口、输入、时钟、播放、PMM 文档。",
+        "owns": "窗口和会话，不拥有 GPU 资源。"
+      },
+      {
+        "name": "场景生产",
+        "detail": "SceneFrameProducer、RuntimeCpuSceneProducer、MME 前端：姿态、IK、物理、蒙皮、材质。",
+        "owns": "产出手 `RenderFrame`/`ModelReplayStream`。"
+      },
+      {
+        "name": "场景层",
+        "detail": "RenderFrame、SceneRenderer、PreparedModelFrame：校验、版本缓存、上传、提交、回收。",
+        "owns": "CPU 帧与资源版本。"
+      },
+      {
+        "name": "设备契约",
+        "detail": "Device、RenderPassState、Swapchain、CreateBackendDevice：描述、句柄、能力、帧边界。",
+        "owns": "不拥有场景语义。"
+      },
+      {
+        "name": "后端适配",
+        "detail": "Null / D3D9 / D3D11 / D3D12 / Vulkan / Metal：翻译成原生调用。",
+        "owns": "不拥有另一后端的实现细节。"
+      }
+    ],
+    "quickstart": "using namespace mikudancestudio::rhi;\n\n// frame 是上一步构造好的 RenderFrame\nBackendOptions options;\noptions.backend = DefaultBackend();\nauto native = CreateOffscreenBackendDevice(1280, 720, options);\nif (!native)\n    return 1; // native.reason 给出原因\n\nSceneRenderer renderer(*native.device);\nPreparedModelFrame prepared;\nauto preparedResult = renderer.Prepare(1, frame, prepared);\nif (!preparedResult)\n    return 1; // preparedResult.reason\n\nCompletionToken token;\nauto submitResult = renderer.Submit(prepared, token);\nif (!submitResult)\n    return 1; // submitResult.reason\n\nrenderer.Collect();\nrenderer.Unload(1);"
+  },
+  "types": {
+    "rhi::Backend": {
+      "summary": "图形后端标识。决定 `BackendAvailable` 与 `CreateBackendDevice` 选择哪套原生实现；`Null` 只用于契约测试和离屏校验。"
+    },
+    "rhi::BackendDevice": {
+      "summary": "窗口后端的创建产物：成功时同时给出 `device` 与 `swapchain`；`operator bool` 检查两者是否都非空。失败时 `reason`、`adapter`、`nativeError` 提供诊断。"
+    },
+    "rhi::BackendDriver": {
+      "summary": "后端驱动偏好：`Hardware` 使用硬件适配器，`Software` 使用 WARP（D3D11/D3D12）或软件 Vulkan 等实现。"
+    },
+    "rhi::BackendOptions": {
+      "summary": "创建后端设备的输入：后端、驱动、模型兼容选项、调试层、材质采样策略、Vulkan 库路径、宿主表面和性能分析开关。",
+      "examples": [
+        {
+          "title": "创建离屏设备",
+          "code": "using namespace mikudancestudio::rhi;\n\nBackendOptions options;\noptions.backend = Backend::Vulkan;\noptions.driver = BackendDriver::Hardware;\noptions.debugLayer = true;\n\nauto native = CreateOffscreenBackendDevice(1920, 1080, options);\nif (!native)\n    return native.reason; // 例如 \"vulkan_loader_missing\"\nauto& device = *native.device;"
+        }
+      ]
+    },
+    "rhi::Capabilities": {
+      "summary": "设备级能力集合，只在已实现的操作上为 `true`；不等同于原生 API 的全部能力。"
+    },
+    "rhi::CompletionState": {
+      "summary": "`PollCompletion` 的返回状态：`Invalid`、`Pending`、`Complete` 或 `DeviceLost`。"
+    },
+    "rhi::CompletionToken": {
+      "summary": "一次提交的完成令牌，由 `SignalCompletion` 产生。令牌与渲染目标尺寸无关，只由后端判定完成。",
+      "examples": [
+        {
+          "title": "等待 GPU 完成",
+          "code": "using namespace mikudancestudio::rhi;\n\nCompletionToken token = device.SignalCompletion();\nif (!token)\n    return false;\nif (device.PollCompletion(token) == CompletionState::Pending)\n    device.WaitCompletion(token, 5000);\nreturn device.PollCompletion(token) == CompletionState::Complete;"
+        }
+      ]
+    },
+    "rhi::Device": {
+      "summary": "所有后端的抽象设备契约：资源创建、固定/模型/通用管线绘制、显式 Pass、历史捕获、完成令牌和 reset 协议。应用层优先使用 `SceneRenderer`/`ScenePreviewController`；直接调用 `Device` 的通常是后端、测试和诊断工具。"
+    },
+    "rhi::DeviceState": {
+      "summary": "设备适配器状态：`Unknown`、`Ready`、`ResetPending` 或 `Removed`。`Ready` 描述适配器 reset 协议，不是原生 GPU 健康检查。"
+    },
+    "rhi::DeviceStatus": {
+      "summary": "设备身份与 epoch 快照，用于判断句柄、纹理和提交是否仍属于当前设备。"
+    },
+    "rhi::OffscreenBackendDevice": {
+      "summary": "离屏后端创建产物：只有 `device`，没有 `swapchain`；失败时用 `reason`、`adapter`、`nativeError` 诊断。"
+    },
+    "rhi::RasterCapabilities": {
+      "summary": "光栅能力，目前只有 `wireframe`。后端只有在真正实现线框光栅时才报告 `true`。"
+    },
+    "rhi::RenderTargetLimits": {
+      "summary": "渲染目标宽高上限；`0` 表示未知或不支持，不代表可用显存。"
+    },
+    "rhi::ResourceLifecycleCapabilities": {
+      "summary": "设备 reset/replacement 后的资源保留策略：静态 buffer、Rgba8 纹理、动态 buffer 以及原生 reset 的所有权。"
+    },
+    "rhi::ShaderCapabilities": {
+      "summary": "通用着色器能力：HLSL/SPIR-V、常量/纹理/采样器槽位、常量对齐、每帧常量上限和颜色附件数。"
+    },
+    "rhi::BufferDesc": {
+      "summary": "创建缓冲区的描述：用途、字节数、动态标记和索引格式。"
+    },
+    "rhi::BufferUsage": {
+      "summary": "缓冲区用途：顶点、索引或常量。"
+    },
+    "rhi::ClearColor": {
+      "summary": "RGBA 浮点清屏颜色，默认不透明黑。"
+    },
+    "rhi::ColorResolveRule": {
+      "summary": "多重采样历史颜色的解析规则：不解析、线性 UNORM 或 sRGB。"
+    },
+    "rhi::Handle": {
+      "summary": "设备资源的弱句柄：`index`、`generation` 与 `device` 共同防止悬空和跨设备误用。`operator bool` 同时要求 `generation` 与 `device` 非零。",
+      "examples": [
+        {
+          "title": "创建、使用并销毁纹理",
+          "code": "using namespace mikudancestudio::rhi;\n\nTextureDesc desc;\ndesc.width = 256;\ndesc.height = 256;\ndesc.format = TextureFormat::Rgba8;\n\nHandle texture = device.CreateTexture(desc);\nif (!texture)\n    return; // 分配失败\ndevice.BindTexture(0, texture);\ndevice.DrawIndexed(draw);\ndevice.Destroy(texture);"
+        }
+      ]
+    },
+    "rhi::HistoryAccess": {
+      "summary": "历史捕获/恢复的实现方式：原生、驱动扩展、绘制重放或不支持。"
+    },
+    "rhi::HistoryCapabilities": {
+      "summary": "设备显式历史能力：颜色/深度/模板的捕获与恢复、逐样本、解析颜色、线性/sRGB 解析和完整绘制重放。默认全部不支持，后端只报告已实现的操作。"
+    },
+    "rhi::HistoryData": {
+      "summary": "一次历史捕获的 CPU 数据：描述、身份、RGBA 字节和 depth/stencil 字节。"
+    },
+    "rhi::HistoryDesc": {
+      "summary": "显式跨帧历史的完整描述：尺寸、样本数、表示方式、解析规则、颜色/深度/模板通道和样本模式身份。",
+      "examples": [
+        {
+          "title": "捕获单样本历史",
+          "code": "using namespace mikudancestudio::rhi;\n\nHistoryDesc description;\ndescription.width = 1280;\ndescription.height = 720;\ndescription.representation = HistoryRepresentation::SingleSample;\ndescription.color = description.depth = description.stencil = true;\n\nif (!CanCaptureHistory(device.HistoryFeatures(), description))\n    return false;\nHistoryData data;\nreturn device.CaptureHistory(description, data) == HistoryResult::Success;"
+        }
+      ]
+    },
+    "rhi::HistoryIdentity": {
+      "summary": "历史数据的身份：场景、帧、绘制序号、源设备和设备 epoch。"
+    },
+    "rhi::HistoryReplayBoundary": {
+      "summary": "绘制重放计划的边界：目标描述、事件数量、是否从 clear 开始，以及事件/资源是否完整记录且受支持。"
+    },
+    "rhi::HistoryReplayEvent": {
+      "summary": "历史重放事件类型：`Clear`、`Draw`、`TargetChange` 或 `ResourceUpdate`。"
+    },
+    "rhi::HistoryRepresentation": {
+      "summary": "历史存储表示：单样本、逐样本或解析后颜色。"
+    },
+    "rhi::HistoryResult": {
+      "summary": "历史捕获/恢复结果：成功、不支持、参数非法或设备丢失。"
+    },
+    "rhi::IndexFormat": {
+      "summary": "索引格式：16 位或 32 位无符号整数。"
+    },
+    "rhi::SamplerAddress": {
+      "summary": "采样寻址方式：Wrap、Clamp 或透明边框。"
+    },
+    "rhi::SamplerDesc": {
+      "summary": "采样器描述：min/mag/mip 过滤、UV 寻址、各向异性和 mip 使用开关。"
+    },
+    "rhi::SamplerFilter": {
+      "summary": "采样过滤方式：Point、Linear 或 Anisotropic。"
+    },
+    "rhi::SubmissionIdentity": {
+      "summary": "一次绘制的提交身份：设备 identity 与 epoch。与当前 `DeviceStatus` 不一致时，绘制必须在提交前被拒绝。"
+    },
+    "rhi::TextureDesc": {
+      "summary": "纹理创建描述：宽高、格式和 mip 策略。",
+      "examples": [
+        {
+          "title": "创建并上传 RGBA8 纹理",
+          "code": "using namespace mikudancestudio::rhi;\n\nTextureDesc desc;\ndesc.width = image.width;\ndesc.height = image.height;\ndesc.format = TextureFormat::Rgba8;\ndesc.mips = TextureDesc::Mips::GenerateLinear;\n\nHandle texture = device.CreateTexture(desc);\nif (!texture)\n    return false;\nreturn device.UploadTexture(texture, {image.pixels.data(), image.width * 4, image.pixels.size()});"
+        }
+      ]
+    },
+    "rhi::TextureFormat": {
+      "summary": "纹理格式：`Rgba8`、`Depth24Stencil8`、`R32Float`、`Rgba16Float`、附件专用 `DepthStencil` 和 `R8Unorm`。"
+    },
+    "rhi::TextureFormatCapabilities": {
+      "summary": "某纹理格式的能力：渲染、采样、混合、回读、渲染 mip，以及支持的附件样本数位集。样本标志描述单样本能力。"
+    },
+    "rhi::TexturePixels": {
+      "summary": "CPU 侧纹理上传视图：指针、行跨度和总字节数。"
+    },
+    "rhi::TextureResidency": {
+      "summary": "设备替换/reset 后已有纹理的驻留判定：不可用、保留、需要重传或被新设备替换。"
+    },
+    "rhi::BatchCull": {
+      "summary": "批次剔除方向：不剔除、顺时针或逆时针。"
+    },
+    "rhi::BatchRasterState": {
+      "summary": "模型批次光栅状态：深度测试/写入、Alpha 混合、深度比较、混合因子、剔除和线框。"
+    },
+    "rhi::BlendFactor": {
+      "summary": "混合因子枚举（DX9 风格），用于源/目标颜色与 alpha 混合。"
+    },
+    "rhi::CompareOp": {
+      "summary": "固定管线比较函数：`Always`、`LessEqual`、`Greater` 或 `GreaterEqual`。"
+    },
+    "rhi::DepthComparison": {
+      "summary": "完整深度比较函数：`Never` 到 `Always`，模型和通用着色器管线使用。"
+    },
+    "rhi::FixedColorStage": {
+      "summary": "固定管线颜色阶段：仅漫反射，或纹理×漫反射。"
+    },
+    "rhi::FixedPipelineState": {
+      "summary": "固定管线完整状态：拓扑、顶点布局、混合、深度、剔除、光照、alpha test、模板和采样器。`SelectionBoxPipeline()`/`HudSpritePipeline()` 提供两个常用预设。"
+    },
+    "rhi::IndexedDraw": {
+      "summary": "索引绘制描述：顶点/索引句柄、索引范围、顶点数和顶点布局，并携带提交身份。"
+    },
+    "rhi::ModelCapabilities": {
+      "summary": "模型管线能力：支持的布局、索引/非索引、线段、mip、sRGB、离屏/呈现和最大绘制数。"
+    },
+    "rhi::NonIndexedDraw": {
+      "summary": "非索引绘制描述：顶点句柄、首顶点、顶点数和显式布局；旧固定绘制可以省略布局。"
+    },
+    "rhi::PrimitiveTopology": {
+      "summary": "图元拓扑：三角形列表或线段列表。"
+    },
+    "rhi::RasterCull": {
+      "summary": "固定管线剔除：不剔除或逆时针。"
+    },
+    "rhi::StencilOperation": {
+      "summary": "固定管线模板操作：`Keep` 或 `Replace`。"
+    },
+    "rhi::VertexLayout": {
+      "summary": "顶点布局：位置颜色、模型位置法线 UV、屏幕位置颜色(UV)，以及 PMX 的 1–4 组附加 UV。`AdditionalVertexUvs`/`IsModelVertexLayout` 提供派生判断。"
+    },
+    "rhi::AttachmentLoad": {
+      "summary": "附件载入操作：`Load`、`Clear` 或 `Discard`。"
+    },
+    "rhi::AttachmentReadback": {
+      "summary": "附件回读：目标描述和紧密排列的原生值字节。"
+    },
+    "rhi::AttachmentStore": {
+      "summary": "附件存储操作：`Store` 或 `Discard`。"
+    },
+    "rhi::FrameAttachment": {
+      "summary": "帧图中的附件引用：目标 id、load/store、清屏值和 resolve 目标。"
+    },
+    "rhi::FramePass": {
+      "summary": "一个有序渲染通道：颜色/深度附件、采样目标、绘制列表、MRT 颜色附件和显式 mip 生成操作。"
+    },
+    "rhi::FrameTarget": {
+      "summary": "帧图中的渲染目标：id、`RenderTextureDesc` 和可选跨帧历史清屏色。"
+    },
+    "rhi::PassAttachment": {
+      "summary": "原生 Pass 附件：纹理句柄、load/store、清屏值、resolve 目标。"
+    },
+    "rhi::RenderFrame": {
+      "summary": "一帧的不可变 CPU 描述：目标、资源版本、Pass 和可选最终颜色。交给 `SceneRenderer` 前必须通过 `ValidateRenderFrame`。",
+      "examples": [
+        {
+          "title": "构造一个最小帧",
+          "code": "using namespace mikudancestudio::rhi;\n\nRenderFrame frame;\nframe.finalColor = 1; // 可选：最终颜色输出目标\nframe.targets = {{1, {1280, 720, TextureFormat::Rgba8,\n                       TextureAccess::ColorAttachment | TextureAccess::CopySource}}};\n\nconst float vertices[][8] = {\n    {-1, -1, .5f, 0, 0, -1, 0, 0},\n    { 3, -1, .5f, 0, 0, -1, 0, 0},\n    {-1,  3, .5f, 0, 0, -1, 0, 0}};\nModelReplayResource geometry;\ngeometry.key = {1, 1};\ngeometry.bytes.resize(sizeof(vertices));\nstd::memcpy(geometry.bytes.data(), vertices, sizeof(vertices));\nframe.resources = {geometry};\n\nModelReplayDraw draw;\ndraw.indexed = false;\ndraw.vertices = geometry.key;\ndraw.drawVertexCount = 3;\n\nFramePass pass;\npass.color = FrameAttachment{1};\npass.draws = {draw};\nframe.passes = {pass};\n\nif (!ValidateRenderFrame(frame))\n    return false;"
+        }
+      ]
+    },
+    "rhi::RenderPassDesc": {
+      "summary": "原生显式渲染通道描述：单颜色/深度、采样纹理和 MRT 颜色列表。`color` 旧拼写不能与 `colors` 混用；同一 Pass 内不允许采样反馈。",
+      "examples": [
+        {
+          "title": "直接使用 Device 记录一个空 Pass",
+          "code": "using namespace mikudancestudio::rhi;\n\nRenderTextureDesc description{256, 256, TextureFormat::Rgba8,\n                              TextureAccess::ColorAttachment | TextureAccess::CopySource};\nHandle color = device.CreateRenderTexture(description);\nif (!color || !device.BeginFrame({0, 0, 0, 1}))\n    return false;\n\nRenderPassDesc pass;\npass.color = PassAttachment{color};\nconst bool recorded = device.BeginRenderPass(pass) && device.EndRenderPass();\nreturn device.EndFrame() && recorded;"
+        }
+      ]
+    },
+    "rhi::RenderPassState": {
+      "summary": "后端共享的 Pass 状态跟踪器：注册渲染纹理、校验 Pass、mip 生成、采样/读取权限和初始化状态。"
+    },
+    "rhi::RenderTextureDesc": {
+      "summary": "离屏渲染纹理描述：尺寸、格式、访问位、mip/层/样本数。多采样附件只有一级 mip，且不能直接采样或 CPU 传输。",
+      "examples": [
+        {
+          "title": "创建可采样颜色目标",
+          "code": "using namespace mikudancestudio::rhi;\n\nRenderTextureDesc description;\ndescription.width = 1024;\ndescription.height = 1024;\ndescription.format = TextureFormat::Rgba16Float;\ndescription.access = TextureAccess::ColorAttachment | TextureAccess::Sampled |\n                     TextureAccess::CopySource;\nHandle target = device.CreateRenderTexture(description);"
+        }
+      ]
+    },
+    "rhi::SharedFrameTargets": {
+      "summary": "帧内共享目标注册表：按 CPU 身份声明唯一目标，并发放可解析的租约。相同身份、相同描述复用同一 target id。",
+      "examples": [
+        {
+          "title": "多个消费者共享一个中间目标",
+          "code": "using namespace mikudancestudio::rhi;\n\nRenderFrame frame;\nSharedFrameTargets registry(frame);\nstd::string reason;\nSharedTargetLease producer, consumer;\nRenderTextureDesc description{512, 512, TextureFormat::Rgba8,\n                              TextureAccess::ColorAttachment | TextureAccess::Sampled};\n\nif (!registry.Declare(1, description, producer, reason) ||\n    !registry.Declare(1, description, consumer, reason))\n    return false; // 后一个声明复用同一个 target\n\nRenderTargetReference reference;\nreturn registry.Resolve(consumer, reference, reason);"
+        }
+      ]
+    },
+    "rhi::SharedTargetLease": {
+      "summary": "共享帧目标租约：identity + epoch。`SharedFrameTargets::Reset` 或替换帧之后租约失效。"
+    },
+    "rhi::TextureAccess": {
+      "summary": "纹理访问位掩码：颜色附件、深度模板附件、采样、拷贝源，可用 `operator|` 组合。"
+    },
+    "rhi::BuiltinShadowMode": {
+      "summary": "内置阴影阶段：`None`、`Depth`、`Material` 或 `Outline`。"
+    },
+    "rhi::BuiltinShadowState": {
+      "summary": "内置阴影绘制状态：模式、含世界变换的矩阵、颜色、光照、纹理/球面乘加和配饰光照。"
+    },
+    "rhi::MaterialColorSource": {
+      "summary": "材质颜色参数来源：光照漫反射、上一级结果或纹理。"
+    },
+    "rhi::MaterialCombine": {
+      "summary": "材质级联组合：禁用、选择纹理、调制或相加。"
+    },
+    "rhi::MaterialCoordinates": {
+      "summary": "材质纹理坐标来源：网格 UV0、UV1 或相机法线。"
+    },
+    "rhi::MaterialResourceStatus": {
+      "summary": "材质纹理加载状态：路径为空（Absent）、已就绪（Ready）或引用存在但加载失败（Missing）。"
+    },
+    "rhi::MaterialSamplingPolicy": {
+      "summary": "材质采样策略：`Native` 使用驱动各向异性；`PortableTrilinear` 固定双线性 texel + 三线性 mip，并关闭各向异性。"
+    },
+    "rhi::MaterialShaderInputs": {
+      "summary": "DX9 兼容材质着色输入：矩阵、8 盏灯、材质/顶点颜色来源、三级纹理级联、采样器、纹理变换和 alpha test。",
+      "examples": [
+        {
+          "title": "配置基础材质输入",
+          "code": "using namespace mikudancestudio::rhi;\n\nMaterialShaderInputs inputs;\ninputs.world = world;\ninputs.view = view;\ninputs.projection = projection;\nBuildShaderNormalMatrix(inputs.world, inputs.view, inputs.normalView);\ninputs.nativeDiffuse = materialDiffuse;\n\nauto& base = inputs.layout.stages[0];\nbase.role = MaterialTextureRole::Base;\nbase.coordinates = MaterialCoordinates::MeshUv0;\nbase.color = MaterialCombine::Modulate;\nbase.colorArg2 = MaterialColorSource::LitDiffuse;\ninputs.samplers[0].min = inputs.samplers[0].mag = SamplerFilter::Linear;\ninputs.lighting = inputs.normalizeNormals = true;\nif (!ValidateMaterialShaderInputs(inputs))\n    return false;"
+        }
+      ]
+    },
+    "rhi::MaterialTextureAsset": {
+      "summary": "材质纹理 CPU 资产：逻辑身份、原始/预处理内容、来源、路径、mip 策略和显式 mip 链。"
+    },
+    "rhi::MaterialTextureCache": {
+      "summary": "按材质资产身份缓存 GPU 纹理；支持 `Rebind`/`Invalidate`，并统计上传与命中。",
+      "examples": [
+        {
+          "title": "缓存并获取材质纹理",
+          "code": "using namespace mikudancestudio::rhi;\n\nMaterialTextureCache cache(device);\nHandle base = cache.Get(asset);\nif (!base)\n    return false;\n// 设备替换后：先确保旧设备仍存活，再重绑缓存\ncache.Rebind(newDevice);"
+        }
+      ]
+    },
+    "rhi::MaterialTextureInput": {
+      "summary": "材质级联中的单个阶段：角色、坐标、颜色/alpha 组合及参数来源。"
+    },
+    "rhi::MaterialTextureLayout": {
+      "summary": "三级材质纹理级联和球面操作模式。"
+    },
+    "rhi::MaterialTextureRole": {
+      "summary": "材质纹理角色：`None`、`Toon`、`Base` 或 `Sphere`。"
+    },
+    "rhi::MissingToonPolicy": {
+      "summary": "缺失 toon 的处理：不绑定，或回退默认 toon。"
+    },
+    "rhi::ModelBlendOp": {
+      "summary": "颜色/alpha 混合运算：加、减、反向减、`Min`、`Max`。"
+    },
+    "rhi::ModelCompatibility": {
+      "summary": "模型数学兼容模式：`Default` 或 `Dx9Measured`。"
+    },
+    "rhi::ModelCompatibilityResult": {
+      "summary": "模型兼容检查结果：支持、需要 shader double 或模式非法。"
+    },
+    "rhi::ModelOptions": {
+      "summary": "模型管线创建选项：兼容模式和三个 DX9 诊断开关（alpha12、texture FMA、specular FMA）。诊断开关要求 `Dx9Measured`。"
+    },
+    "rhi::ModelPipeline": {
+      "summary": "单批模型绘制的完整状态：顶点布局、材质输入、光栅、视口、混合、模板、拓扑、阴影和后处理。",
+      "examples": [
+        {
+          "title": "配置一次模型绘制",
+          "code": "using namespace mikudancestudio::rhi;\n\nModelPipeline pipeline;\npipeline.vertexLayout = VertexLayout::PositionNormalUv;\npipeline.shader.world = world;\npipeline.shader.view = view;\npipeline.shader.projection = projection;\nBuildShaderNormalMatrix(world, view, pipeline.shader.normalView);\n\npipeline.shader.layout.stages[0].role = MaterialTextureRole::Base;\npipeline.shader.layout.stages[0].color = MaterialCombine::Modulate;\npipeline.shader.layout.stages[0].colorArg2 = MaterialColorSource::LitDiffuse;\n\npipeline.raster.depthTest = pipeline.raster.depthWrite = true;\npipeline.raster.cull = BatchCull::CounterClockwise;\npipeline.topology = PrimitiveTopology::TriangleList;"
+        }
+      ]
+    },
+    "rhi::ModelStencilOp": {
+      "summary": "模型模板操作：`Keep`、`Zero`、`Replace`、加减饱和/环绕和 `Invert`。"
+    },
+    "rhi::ModelSupport": {
+      "summary": "设备报告的模型支持：shader double、所选兼容模式、各诊断开关和请求结果。"
+    },
+    "rhi::ModelTextureData": {
+      "summary": "模型纹理上传数据：显式 RGBA 级别、sRGB 与生成 mip 标记。"
+    },
+    "rhi::ModelViewport": {
+      "summary": "模型绘制视口：目标像素中的左上原点、整数覆盖和深度范围。反向、空或越界视口会被拒绝。"
+    },
+    "rhi::PostProcessMode": {
+      "summary": "后处理模式：`None`、`Copy`、`ColorTransform` 或 `LegacyScreenCapture`。"
+    },
+    "rhi::PostProcessState": {
+      "summary": "后处理参数：模式、乘加颜色、归一化 UV 矩形和线性采样标记。"
+    },
+    "rhi::SphereOperation": {
+      "summary": "球面贴图操作：禁用、乘、加或减纹理。"
+    },
+    "rhi::TextureOrigin": {
+      "summary": "纹理来源：缺失、模型文件、共享文件或内置资产。"
+    },
+    "rhi::ToonKind": {
+      "summary": "Toon 纹理来源：默认、共享 `toon01`–`toon10` 或模型文件。"
+    },
+    "rhi::ToonRequest": {
+      "summary": "Toon 纹理解析请求：类型、共享槽位、模型目录、路径和缺失策略。"
+    },
+    "rhi::ToonTextureResolver": {
+      "summary": "按共享目录优先、内置资产兜底的 toon 解析器。",
+      "examples": [
+        {
+          "title": "解析共享 toon01",
+          "code": "using namespace mikudancestudio::rhi;\n\nToonTextureResolver resolver(sharedToonDirectory, builtinAssets);\nToonRequest request;\nrequest.kind = ToonKind::Shared;\nrequest.sharedSlot = 1;\n\nMaterialTextureAsset toon;\nif (!resolver.Load(request, toon))\n    return false;"
+        }
+      ]
+    },
+    "rhi::BuiltinShadowConstants": {
+      "summary": "内置阴影 HLSL 常量布局，共 448 字节。"
+    },
+    "rhi::ModelCompatibilityConstants": {
+      "summary": "模型 DX9 兼容 HLSL 常量布局（b1），共 128 字节。"
+    },
+    "rhi::ModelVertexConstants": {
+      "summary": "模型顶点/像素 HLSL 常量布局（b0），共 1152 字节。"
+    },
+    "rhi::ShaderAlphaBlend": {
+      "summary": "通用着色器 alpha 混合：源/目标因子和混合运算。"
+    },
+    "rhi::ShaderBinding": {
+      "summary": "着色器资源绑定声明：种类、槽位、阶段掩码、字节数、常量成员和 sRGB。"
+    },
+    "rhi::ShaderBindingKind": {
+      "summary": "绑定种类：常量、纹理或采样器。"
+    },
+    "rhi::ShaderConstantBinding": {
+      "summary": "运行时常量绑定：槽位和 `SnapshotBytes`。"
+    },
+    "rhi::ShaderConstantMember": {
+      "summary": "常量成员反射：名称、类型、偏移、数组数量和显式 16 字节步长。"
+    },
+    "rhi::ShaderModule": {
+      "summary": "单个着色器阶段模块：阶段、入口点、HLSL 源码、SPIR-V 字节和旧版 HLSL 标记。"
+    },
+    "rhi::ShaderPipeline": {
+      "summary": "通用着色器管线状态：程序、顶点布局、拓扑、光栅、视口、颜色写掩码、附件格式、模板和混合。",
+      "examples": [
+        {
+          "title": "创建并验证着色器管线",
+          "code": "using namespace mikudancestudio::rhi;\n\nShaderProgramDesc description;\ndescription.name = \"post_process\";\ndescription.pixel.stage = ShaderStage::Pixel;\ndescription.pixel.entry = \"main\";\ndescription.pixel.hlsl = pixelHlsl;\ndescription.bindings.push_back(\n    {ShaderBindingKind::Texture, 0, unsigned(ShaderStage::Pixel)});\n\nShaderPipeline pipeline;\npipeline.program = std::make_shared<ShaderProgram>(description);\npipeline.vertexLayout = VertexLayout::PositionNormalUv;\npipeline.colorFormats = {TextureFormat::Rgba8};\npipeline.raster.depthTest = pipeline.raster.depthWrite = false;\npipeline.raster.cull = BatchCull::None;\n\nauto validation = ValidateShaderPipeline(pipeline, device.ShaderFeatures());\nif (!validation)\n    return validation.reason;"
+        }
+      ]
+    },
+    "rhi::ShaderProgram": {
+      "summary": "不可变 CPU 着色器程序：描述快照和程序缓存 key。设备替换时从该快照重新编译/创建，不持有原生指针。"
+    },
+    "rhi::ShaderProgramDesc": {
+      "summary": "着色器程序描述：名称、VS/PS 模块、绑定、顶点输入和颜色输出分量数。"
+    },
+    "rhi::ShaderResourceBindings": {
+      "summary": "一次绘制的通用着色器绑定集合：常量、纹理和采样器。"
+    },
+    "rhi::ShaderResult": {
+      "summary": "着色器验证结果：`supported` + `reason`，可直接转 `bool`。"
+    },
+    "rhi::ShaderSamplerBinding": {
+      "summary": "运行时采样器绑定：槽位、采样器描述和 FX9 显式采样器标记。"
+    },
+    "rhi::ShaderStage": {
+      "summary": "着色器阶段位：`Vertex = 1`、`Pixel = 2`，用于绑定阶段掩码。"
+    },
+    "rhi::ShaderStencilState": {
+      "summary": "通用着色器模板状态：掩码、比较和失败/深度失败/通过操作。"
+    },
+    "rhi::ShaderTextureBinding": {
+      "summary": "运行时纹理绑定：槽位和句柄。"
+    },
+    "rhi::ShaderTextureInfo": {
+      "summary": "纹理绑定查询结果：有效、已初始化、可采样、sRGB 和格式。"
+    },
+    "rhi::ShaderValueType": {
+      "summary": "常量成员值类型：float/float2/3/4、int、uint、float4x4。"
+    },
+    "rhi::ShaderVertexFormat": {
+      "summary": "顶点输入格式：Float2/3/4 或 RGBA8。"
+    },
+    "rhi::ShaderVertexInput": {
+      "summary": "顶点输入反射：语义、索引、location、偏移和格式。"
+    },
+    "rhi::FrameOutput": {
+      "summary": "`SceneRenderer::Prepare` 的输出用途：离屏或呈现。"
+    },
+    "rhi::ModelReplayDraw": {
+      "summary": "一次模型重放绘制：管线、可选通用着色器、资源版本、纹理/target 引用、索引/非索引范围和阴影元数据。"
+    },
+    "rhi::ModelReplayEvent": {
+      "summary": "重放事件：序号、操作、资源 key、绘制和标签。"
+    },
+    "rhi::ModelReplayOp": {
+      "summary": "重放操作：`Clear`、`PublishResource`、`Draw` 或 `Unsupported`。"
+    },
+    "rhi::ModelReplayResource": {
+      "summary": "不可变重放资源：顶点/索引/纹理、资源 key、布局、格式和字节。"
+    },
+    "rhi::ModelReplayResult": {
+      "summary": "重放/场景操作结果：`success`、`sequence`、`draws` 和 `reason`，可转 `bool`。"
+    },
+    "rhi::ModelReplayStream": {
+      "summary": "CPU 重放流：目标描述、身份、清屏、已知初始化区域、完整性和事件列表。"
+    },
+    "rhi::PreparedModelFrame": {
+      "summary": "`SceneRenderer::Prepare` 产出的已准备帧；只能移动，由 Prepare 创建、Submit 消费。"
+    },
+    "rhi::PreviewState": {
+      "summary": "预览控制器状态：`Closed`、`Ready`、`Suspended`、`Blocked` 或 `Failed`。"
+    },
+    "rhi::RenderTargetReference": {
+      "summary": "帧内可变渲染目标引用：id 与尺寸。尺寸是引用契约的一部分，改变尺寸需要重建 CPU 绘制。"
+    },
+    "rhi::ReplayResourceKey": {
+      "summary": "重放资源版本 key：`id + version`，用于不可变字节快照。"
+    },
+    "rhi::ReplayResourceKind": {
+      "summary": "重放资源种类：顶点、索引或纹理。"
+    },
+    "rhi::ReplayShader": {
+      "summary": "重放绘制使用的通用着色器：管线、常量、采样器和纹理绑定。"
+    },
+    "rhi::ReplayShaderTextureBinding": {
+      "summary": "通用着色器纹理绑定：槽位、不可变纹理 key 或帧内 target 引用。"
+    },
+    "rhi::ScenePreviewController": {
+      "summary": "窗口预览的单线程控制器：设备/交换链/场景生命周期、Resize、后端切换、Draw、Block/Resume 和 Close。平台宿主只提供窗口和 extent。",
+      "examples": [
+        {
+          "title": "打开预览并绘制一帧",
+          "code": "using namespace mikudancestudio::rhi;\n\nScenePreviewController preview;\nSwapchainDesc description;\ndescription.window = {WindowSystem::Win32, hwnd};\ndescription.width = 1280;\ndescription.height = 720;\ndescription.present = PresentMode::VSync;\n\nBackendOptions options;\noptions.backend = DefaultBackend();\n\nif (!preview.Open(description, options))\n    return preview.Reason();\nif (!preview.Draw(frame))\n    return preview.Reason();\npreview.Resize(1920, 1080);\npreview.Close();"
+        }
+      ]
+    },
+    "rhi::SceneRenderer": {
+      "summary": "场景层核心：把 `RenderFrame`/`ModelReplayStream` 校验并准备为 `PreparedModelFrame`，再提交、回收、回读和卸载；单所有者、渲染线程使用。",
+      "examples": [
+        {
+          "title": "Prepare → Submit → Collect",
+          "code": "using namespace mikudancestudio::rhi;\n\nauto native = CreateOffscreenBackendDevice(1280, 720, {});\nif (!native)\n    return false;\n\nSceneRenderer renderer(*native.device);\nPreparedModelFrame prepared;\nif (!renderer.Prepare(1, frame, prepared))\n    return false;\n\nCompletionToken token;\nif (!renderer.Submit(prepared, token))\n    return false;\nif (!native.device->WaitCompletion(token, 5000) || !renderer.Collect())\n    return false;\n\nAttachmentReadback pixels;\nif (!renderer.ReadTarget(1, 1, pixels)) // 诊断/验收\n    return false;\nreturn renderer.Unload(1);"
+        }
+      ]
+    },
+    "rhi::SceneRendererStats": {
+      "summary": "场景层统计：上传、目标重建、提交、缓冲池、常驻/退役资源和 CPU 资源计数。"
+    },
+    "rhi::ScreenTextureConsumer": {
+      "summary": "屏幕纹理消费者定位：pass 下标和 draw 下标。"
+    },
+    "rhi::ScreenTextureHistory": {
+      "summary": "屏幕纹理 CPU 历史游标：`Apply` 修改帧并申请捕获，`Commit` 在提交成功后推进历史；重建或重复准备不推进。",
+      "examples": [
+        {
+          "title": "申请屏幕历史纹理",
+          "code": "using namespace mikudancestudio::rhi;\n\nRenderFrame frame = BuildSceneFrame();\nScreenTextureHistory history;\nstd::vector<ScreenTextureConsumer> consumers{{/*pass*/ 0, /*draw*/ 0}};\n\nif (!history.Apply(frame, consumers, ScreenCaptureKind::FullFrame,\n                   /*finalColor*/ 1, /*background*/ {}, 1024))\n    return false;\nif (!renderer.Prepare(1, frame, prepared) || !renderer.Submit(prepared, token))\n    return false;\nhistory.Commit(); // 只有提交成功后才推进"
+        }
+      ]
+    },
+    "rhi::NativeWindow": {
+      "summary": "后端解释的原生窗口不透明令牌：窗口系统 + 句柄；不在 RHI 中引入 Win32 类型。"
+    },
+    "rhi::PresentMode": {
+      "summary": "呈现模式：`Immediate` 或 `VSync`。"
+    },
+    "rhi::RebuildReason": {
+      "summary": "交换链重建原因：`Resize`、`TemporaryLoss` 或 `DeviceReplacement`。"
+    },
+    "rhi::RebuildResult": {
+      "summary": "交换链重建结果：`Success`、`Invalid`、`Unsupported`、`Busy`、`RetryLater`、`ReplacementRequired` 或 `Failed`。"
+    },
+    "rhi::SurfaceColor": {
+      "summary": "表面颜色格式：`Rgba8` 或 `Rgb8`。"
+    },
+    "rhi::SurfaceDepth": {
+      "summary": "表面深度格式：`None`、`Depth16`、`Depth24Stencil8` 或 `Depth24`。"
+    },
+    "rhi::SurfaceHealth": {
+      "summary": "表面健康状态：`Ready`、`TemporaryLost`、`Resettable`、`Removed`、`Unknown`、`Suspended`、`Busy`。"
+    },
+    "rhi::SurfaceSwap": {
+      "summary": "交换效果：`Discard` 或 `Copy`（`Copy` 仅限单样本）。"
+    },
+    "rhi::Swapchain": {
+      "summary": "交换链控制器契约：描述、能力查询、健康、原生错误、重建和退役。设备必须比控制器活得久。"
+    },
+    "rhi::SwapchainDesc": {
+      "summary": "交换链完整描述：原生窗口、尺寸、颜色/深度格式、样本/质量、呈现模式、窗口化和交换效果。"
+    },
+    "rhi::SwapchainSupport": {
+      "summary": "交换链能力：支持、resize、reset、谁拥有 reset/设备替换，以及质量级别数。"
+    },
+    "rhi::VulkanSurfaceSource": {
+      "summary": "Vulkan 专用表面源：实例扩展和原生创建回调；RHI 创建并拥有 `VkSurfaceKHR`。"
+    },
+    "rhi::WindowSurfaceSource": {
+      "summary": "宿主窗口/显示/图层的租约与健康回调；不包含任何图形 API 入口点。",
+      "examples": [
+        {
+          "title": "把宿主窗口交给 RHI",
+          "code": "using namespace mikudancestudio::rhi;\n\nstd::string reason;\nauto surface = CreateWindowSurface(\n    /*NativeWindow*/ {WindowSystem::Xcb, windowId},\n    /*display*/ connection,\n    /*lease*/ hostLease,\n    [] { return SurfaceHealth::Ready; },\n    reason);\nif (!surface)\n    return reason;\n\nBackendOptions options;\noptions.surface = surface; // Vulkan 等后端使用；D3D 可只依赖 SwapchainDesc.window"
+        }
+      ]
+    },
+    "rhi::WindowSystem": {
+      "summary": "原生窗口系统：`None`、`Win32`、`Cocoa`、`Xcb`、`Wayland` 或 `Android`。"
+    },
+    "rhi::AssetId": {
+      "summary": "内置资产标识：HUD 精灵、toon00–10、配饰辅助、轴网格和场景字体。"
+    },
+    "rhi::AssetSource": {
+      "summary": "资产字节读取抽象：`Read` 返回 `false` 表示不存在或读取失败。"
+    },
+    "rhi::AtlasAsset": {
+      "summary": "一张 RGBA 图集资产及其内容 revision。"
+    },
+    "rhi::AtlasTextureCache": {
+      "summary": "按 `AssetId` 缓存 GPU 图集纹理，支持 `Rebind`/`Invalidate`，并统计上传/命中。"
+    },
+    "rhi::CallbackAssetSource": {
+      "summary": "用回调读取内置资产的 `AssetSource` 实现。"
+    },
+    "rhi::FileAssetSource": {
+      "summary": "从目录读取内置资产文件的 `AssetSource` 实现。"
+    },
+    "rhi::MipPreparationPolicy": {
+      "summary": "mip 准备策略：单级、盒式线性、DX9 自动线性或模型文件线性。不同策略不可互相替代。"
+    },
+    "rhi::PreparedMipChain": {
+      "summary": "已准备的 mip 链：策略、源/提供者/结果 revision 和各级 RGBA 图像。"
+    },
+    "rhi::RgbaImage": {
+      "summary": "紧密 RGBA8 CPU 图像：宽、高和 `SnapshotBytes` 像素。",
+      "examples": [
+        {
+          "title": "解码纹理并读取首像素",
+          "code": "using namespace mikudancestudio::rhi;\n\nRgbaImage image;\nif (!DecodeTextureRgba(bytes.data(), bytes.size(), image))\n    return false;\nif (image.width && image.height) {\n    const auto r = image.pixels[0], g = image.pixels[1];\n    const auto b = image.pixels[2], a = image.pixels[3];\n}"
+        }
+      ]
+    },
+    "rhi::SnapshotBytes": {
+      "summary": "值语义、可 seal 共享的 CPU 字节缓冲；seal 后提供指纹和索引上界缓存。写引用会分离共享存储并取消 seal。",
+      "examples": [
+        {
+          "title": "构造、seal 并共享",
+          "code": "using namespace mikudancestudio::rhi;\n\nSnapshotBytes bytes;\nbytes.resize(1024);\nbytes[0] = 0x80;\nbytes.Seal();\n\nconst auto fingerprint = bytes.Fingerprint();\nconst auto shared = bytes; // 共享不可变存储\nconst bool same = shared == bytes;"
+        }
+      ]
+    },
+    "rhi::TexturePreparer": {
+      "summary": "可选后端纹理准备服务：缩放到显式尺寸，或按策略生成 mip；失败会清空输出。"
+    },
+    "rhi::BorrowedModelTextureCache": {
+      "summary": "D3D9 借用式模型纹理缓存：在已激活场景中临时绑定材质纹理并绘制，返回前恢复外部绑定。"
+    },
+    "rhi::BorrowedOverlayCache": {
+      "summary": "D3D9 借用式覆盖层缓存：缓存 HUD 精灵/文字图集并按 revision 复用。"
+    },
+    "rhi::D3D11Bundle": {
+      "summary": "D3D11 创建产物：device、swapchain、创建阶段/错误、适配器、厂商/设备 id 和模型支持。"
+    },
+    "rhi::D3D11CreationStage": {
+      "summary": "D3D11 创建失败阶段：`Parameters`、`NativeDevice`、`Shaders`、`Targets`、`Ready`、`Compatibility`。"
+    },
+    "rhi::D3D11Driver": {
+      "summary": "D3D11 驱动类型：`Hardware` 或 `Warp`。"
+    },
+    "rhi::D3D11ReplayTiming": {
+      "summary": "D3D11 回放的 GPU 时间戳：有效/不连续标记、频率和秒数。"
+    },
+    "rhi::D3D12Bundle": {
+      "summary": "D3D12 创建产物：device、swapchain、创建阶段/错误、适配器、厂商/设备 id 和模型支持。"
+    },
+    "rhi::D3D12CreationStage": {
+      "summary": "D3D12 创建失败阶段：`Parameters`、`NativeDevice`、`Queue`、`Shaders`、`Targets`、`Ready`、`Compatibility`。"
+    },
+    "rhi::D3D12Driver": {
+      "summary": "D3D12 驱动类型：`Hardware` 或 `Warp`。"
+    },
+    "rhi::D3D12Options": {
+      "summary": "D3D12 创建选项：模型兼容选项和调试层。"
+    },
+    "rhi::D3D12Stats": {
+      "summary": "D3D12 统计：提交、完成、管线创建、资源上传、buffer 分配/复用、退役资源和调试错误。"
+    },
+    "rhi::MetalStats": {
+      "summary": "Metal 后端统计：提交、完成、呈现和回读次数。"
+    },
+    "rhi::OverlayAtlasSlot": {
+      "summary": "D3D9 覆盖层图集槽：`Sprite` 或 `Text`。"
+    },
+    "rhi::OverlayCacheStats": {
+      "summary": "覆盖层缓存统计：上传和命中次数。"
+    },
+    "rhi::VulkanBundle": {
+      "summary": "Vulkan 创建产物：device、swapchain、适配器名、创建原因/错误。"
+    },
+    "rhi::VulkanDriver": {
+      "summary": "Vulkan 驱动类型：`Hardware` 或 `Software`。"
+    },
+    "rhi::VulkanOptions": {
+      "summary": "Vulkan 创建选项：模型选项、校验层、加载器路径、表面源和性能分析。"
+    },
+    "rhi::VulkanStats": {
+      "summary": "Vulkan 统计：提交、管线、上传、缓冲、等待、校验错误、呈现、回读、时间戳和显存分配。"
+    },
+    "rhi::VulkanSurfaceLossPoint": {
+      "summary": "Vulkan 表面丢失注入点：`Acquire` 或 `Present`，仅用于验收测试。"
+    },
+    "rhi::D3D9ReplaySnapshot": {
+      "summary": "DX9 单次绘制的 CPU 快照：状态、矩阵、灯光、材质、视口、几何/纹理字节和 mip 准备结果。"
+    },
+    "rhi::D3D9ReplayState": {
+      "summary": "DX9 状态块：stage、key 和 DWORD 值。"
+    },
+    "rhi::RealBatchCapture": {
+      "summary": "真实批次诊断捕获头（不是便携文件格式），含版本、输入大小和 DX9 状态数组。"
+    },
+    "rhi::RealBatchTexture": {
+      "summary": "诊断捕获中的纹理元数据：宽高、级别和 auto-gen 标记。"
+    },
+    "rhi::TextureDesc::Mips": {
+      "summary": "纹理 mip 策略：`SingleLevel` 只上传一级；`GenerateLinear` 由后端生成线性 mip。"
+    },
+    "rhi::MaterialShaderInputs::DirectionalLight": {
+      "summary": "材质着色输入中的一盏方向光：启用标记、方向、漫反射/环境/高光颜色。"
+    },
+    "render::ScreenCaptureRect": {
+      "summary": "屏幕捕获矩形（像素，左/上/右/下）。"
+    },
+    "rhi::InSceneLineDraw": {
+      "summary": "D3D9 场景内线段绘制回调：参数为原生设备、顶点数和起始顶点；返回 HRESULT。"
+    },
+    "rhi::InSceneIndexedDraw": {
+      "summary": "D3D9 场景内索引绘制回调：参数为原生设备、首索引、索引数和起始顶点；返回 HRESULT。"
+    },
+    "rhi::D3D11ModelCompatibility": {
+      "summary": "D3D11 模型兼容模式别名（`ModelCompatibility`）。"
+    },
+    "rhi::D3D11CompatibilityResult": {
+      "summary": "D3D11 模型兼容检查结果别名（`ModelCompatibilityResult`）。"
+    },
+    "rhi::D3D11ModelOptions": {
+      "summary": "D3D11 模型选项别名（`ModelOptions`）。"
+    },
+    "rhi::D3D11ModelSupport": {
+      "summary": "D3D11 模型支持信息别名（`ModelSupport`）。"
+    },
+    "rhi::VulkanProcLookup": {
+      "summary": "Vulkan 过程地址查询函数：输入名称，返回函数指针。"
+    },
+    "rhi::D3D9ReplaySnapshot::Light": {
+      "summary": "DX9 快照中的灯光状态：索引、`D3DLIGHT9` 和启用标记。"
+    },
+    "rhi::D3D9ReplaySnapshot::Texture": {
+      "summary": "DX9 快照中的纹理信息：存在、格式、尺寸、级别、LOD、autogen 和过滤。"
+    },
+    "render::ScreenCaptureKind": {
+      "summary": "PMM/MMD 原始屏幕捕获模式：`Disabled`、`FullFrame`、`CropFourByThree`、`BackgroundRefresh`。"
+    }
+  },
+  "functions": {
+    "rhi::BackendAvailable": {
+      "summary": "查询当前进程能否创建某后端，不实际创建设备。"
+    },
+    "rhi::CreateBackendDevice": {
+      "summary": "按 `SwapchainDesc` + `BackendOptions` 创建窗口后端的 device+swapchain 组合。",
+      "examples": [
+        {
+          "title": "创建窗口后端",
+          "code": "using namespace mikudancestudio::rhi;\n\nSwapchainDesc description;\ndescription.window = {WindowSystem::Win32, hwnd};\ndescription.width = 1280;\ndescription.height = 720;\n\nBackendOptions options;\noptions.backend = DefaultBackend();\nauto backend = CreateBackendDevice(description, options);\nif (!backend)\n    return backend.reason;"
+        }
+      ]
+    },
+    "rhi::CreateNullDevice": {
+      "summary": "创建 Null 后端设备，用于帧校验、契约测试和不需要 GPU 的工具。"
+    },
+    "rhi::CreateOffscreenBackendDevice": {
+      "summary": "创建无窗口、无交换链的离屏设备。"
+    },
+    "rhi::DefaultBackend": {
+      "summary": "返回当前平台的默认后端。"
+    },
+    "rhi::ReadBackendPresentation": {
+      "summary": "显式验收工具：从指定后端的当前呈现读取 RGBA 图像；普通绘制路径不使用。"
+    },
+    "rhi::IsCurrentSubmission": {
+      "summary": "判断提交身份是否属于当前 Ready 设备（identity 与 epoch 都匹配）。"
+    },
+    "rhi::TexturePixelBytes": {
+      "summary": "返回某纹理格式每像素字节数。"
+    },
+    "rhi::IsDepthStencil": {
+      "summary": "判断格式是否是深度/模板格式。"
+    },
+    "rhi::ValidateRenderFrame": {
+      "summary": "完整校验帧图：目标、资源版本、附件、采样依赖、可见性和最终颜色。只读，不修改输入。",
+      "examples": [
+        {
+          "title": "提交前校验",
+          "code": "using namespace mikudancestudio::rhi;\n\nModelReplayResult result = ValidateRenderFrame(frame);\nif (!result)\n    return result.reason; // 例如 \"sampled_target_not_stored\"\nrenderer.Prepare(1, frame, prepared);"
+        }
+      ]
+    },
+    "rhi::ApplyFrameMultisampling": {
+      "summary": "把单样本帧图转换为多重采样附件并解析回原身份；失败保持原帧不变。"
+    },
+    "rhi::FlattenRenderFrame": {
+      "summary": "把 `RenderFrame` 转成旧资源准备路径使用的 `ModelReplayStream`。"
+    },
+    "rhi::AppendPostProcess": {
+      "summary": "原子地追加一个全屏后处理 Pass 并选择其输出。成功时 `frame.finalColor` 变为输出目标。",
+      "examples": [
+        {
+          "title": "追加全屏后处理",
+          "code": "using namespace mikudancestudio::rhi;\n\nif (!AppendPostProcess(frame, /*input*/ 1, /*output*/ 5, width, height,\n                       PostProcessState{PostProcessMode::Copy}))\n    return false;\n// frame.finalColor == 5，新 Pass 已加入 frame.passes"
+        }
+      ]
+    },
+    "rhi::AttachFullscreenTriangle": {
+      "summary": "把共享的不可变全屏三角形顶点接入绘制。"
+    },
+    "rhi::ValidateModelReplay": {
+      "summary": "校验整条重放流（包括边界之后的事件），不修改设备或流，也不做文件格式序列化。"
+    },
+    "rhi::ComposeModelReplay": {
+      "summary": "把后缀绘制追加到完整前缀历史，保留初始 clear 和已知区域；失败不修改输出。",
+      "examples": [
+        {
+          "title": "拼接两段重放",
+          "code": "using namespace mikudancestudio::rhi;\n\nModelReplayStream composed;\nauto result = ComposeModelReplay(prefix, suffix, composed);\nif (!result)\n    return result.reason;"
+        }
+      ]
+    },
+    "rhi::CreateWindowSurface": {
+      "summary": "校验并创建宿主窗口表面租约源；不创建任何图形 API 表面。"
+    },
+    "rhi::ValidWindowSurface": {
+      "summary": "检查窗口表面源是否包含句柄、租约、健康回调和平台显示信息。"
+    },
+    "rhi::ValidSwapchainDesc": {
+      "summary": "检查交换链描述的平台、尺寸、格式和样本组合是否合法。"
+    },
+    "rhi::CreateVulkanSurface": {
+      "summary": "从通用 `WindowSurfaceSource` 创建 Vulkan 专用表面源。"
+    },
+    "rhi::CreateNativeVulkanSurface": {
+      "summary": "从原生窗口参数直接创建 Vulkan 表面源。"
+    },
+    "rhi::DecodePngRgba": {
+      "summary": "在可移植边界解码 PNG 为紧密 RGBA8。"
+    },
+    "rhi::DecodeTextureRgba": {
+      "summary": "按内容（PNG/BMP/TGA，含 RLE）解码纹理为 RGBA8，不依赖文件扩展名。"
+    },
+    "rhi::ImageRevision": {
+      "summary": "计算图像内容 revision，用于缓存失效判断。"
+    },
+    "rhi::PreparePortableMipChain": {
+      "summary": "按策略准备可移植 mip 链。",
+      "examples": [
+        {
+          "title": "生成盒式线性 mip 链",
+          "code": "using namespace mikudancestudio::rhi;\n\nPreparedMipChain chain;\nif (!PreparePortableMipChain(image, MipPreparationPolicy::BoxLinear, chain))\n    return false;\n// chain.levels 从 level 0 开始，可作为显式上传数据"
+        }
+      ]
+    },
+    "rhi::SealPreparedMipChain": {
+      "summary": "用后端提供的各级图像封装并校验 mip 链。"
+    },
+    "rhi::ValidatePreparedMipChain": {
+      "summary": "校验 mip 链与源图像/策略是否一致。"
+    },
+    "rhi::PrepareTriangleDitherWrap": {
+      "summary": "复现 DX9 x64 三角形抖动 + wrap 的材质准备策略（含最多 2 倍放大）。"
+    },
+    "rhi::PrepareBackgroundImage": {
+      "summary": "把背景图准备为固定的 1024 方形图像；原始尺寸仍用于摆放。"
+    },
+    "rhi::NextPowerOfTwoTextureSize": {
+      "summary": "在给定上限内求下一个 2 的幂尺寸。"
+    },
+    "rhi::LoadAtlas": {
+      "summary": "从 `AssetSource` 载入并解码图集资产。"
+    },
+    "rhi::FloatToHalf": {
+      "summary": "float32 → IEEE binary16（就近偶数舍入），仅用于回读转换。"
+    },
+    "rhi::HalfToFloat": {
+      "summary": "IEEE binary16 → float32。"
+    },
+    "rhi::GraphicsShaderProfile": {
+      "summary": "构造第一代图形着色器能力配置（HLSL/SPIR-V 空位）。"
+    },
+    "rhi::ValidateShaderPipeline": {
+      "summary": "校验着色器管线描述与设备能力。"
+    },
+    "rhi::ValidateShaderBindings": {
+      "summary": "校验运行时资源绑定与管线布局是否匹配。"
+    },
+    "rhi::ShaderRasterAdapter": {
+      "summary": "把通用着色器管线转换为复用现有光栅实现的 `ModelPipeline`。"
+    },
+    "rhi::PostProcessProgram": {
+      "summary": "返回内置后处理着色器程序。"
+    },
+    "rhi::PostProcessBindings": {
+      "summary": "为后处理 Pass 构造资源绑定。"
+    },
+    "rhi::PostProcessPipeline": {
+      "summary": "由模型管线构造内置后处理着色器管线。"
+    },
+    "rhi::StandardShaderInputs": {
+      "summary": "返回某顶点布局的标准顶点输入反射。"
+    },
+    "rhi::QueryShaderTextureSupport": {
+      "summary": "在分配前查询某纹理描述能否作为着色器纹理。"
+    },
+    "rhi::ApplyMaterialSampling": {
+      "summary": "应用材质采样策略；`PortableTrilinear` 会把各向异性过滤降为线性并关闭各向异性。"
+    },
+    "rhi::EvaluateMaterialTextureCascade": {
+      "summary": "在已采样 RGBA 上执行材质纹理级联组合。"
+    },
+    "rhi::MaterialAlphaTest": {
+      "summary": "执行材质 alpha test 比较。"
+    },
+    "rhi::BuildShaderNormalMatrix": {
+      "summary": "由 world/view 构造法线矩阵（世界×视图线性的逆转置）。"
+    },
+    "rhi::TransformShaderVector": {
+      "summary": "用行主序矩阵变换 float4。"
+    },
+    "rhi::ValidateMaterialShaderInputs": {
+      "summary": "校验材质着色输入（矩阵、级联布局、采样器等）。"
+    },
+    "rhi::PrepareMaterialMipChain": {
+      "summary": "按策略准备材质 mip 链，可选用后端 `TexturePreparer`。"
+    },
+    "rhi::PrepareModelFileTexture": {
+      "summary": "准备模型文件纹理，先建立 D3DX_DEFAULT 的 level 0 再生成 mip。"
+    },
+    "rhi::LoadMaterialTexture": {
+      "summary": "按模型目录与引用加载材质纹理，并区分 Absent/Ready/Missing。"
+    },
+    "rhi::BuildMaterialTextureLayout": {
+      "summary": "由 PMD/PMX 的基础/球面引用构建材质级联布局。"
+    },
+    "rhi::ValidModelViewport": {
+      "summary": "校验视口是否在目标范围内且深度合法。"
+    },
+    "rhi::ContainsModelViewport": {
+      "summary": "判断内层视口是否完全包含在外层视口内。"
+    },
+    "rhi::ValidBuiltinShadowState": {
+      "summary": "校验内置阴影状态（模式、有限浮点、非负高光指数）。"
+    },
+    "rhi::ValidBuiltinShadowVertexLayout": {
+      "summary": "校验内置阴影模式与顶点布局是否匹配。"
+    },
+    "rhi::BuiltinShadowVertexLayout": {
+      "summary": "返回内置阴影模式所需的顶点布局。"
+    },
+    "rhi::ValidPostProcess": {
+      "summary": "校验后处理状态与模型管线的组合约束。"
+    },
+    "rhi::ModelPrimitiveArity": {
+      "summary": "返回图元拓扑对应的顶点数（三角形 3、线段 2）。"
+    },
+    "rhi::ModelVertexStride": {
+      "summary": "返回顶点布局的字节步长。"
+    },
+    "rhi::CheckModelCompatibility": {
+      "summary": "检查兼容模式是否需要 shader double。"
+    },
+    "rhi::operator|": {
+      "summary": "把 `TextureAccess` 位组合成 `uint32_t` 访问掩码。"
+    },
+    "rhi::ColorAttachments": {
+      "summary": "返回 Pass 的颜色附件列表（旧 `color` + 新 `colors`）。"
+    },
+    "rhi::PrimaryAttachment": {
+      "summary": "返回 Pass 的主附件（颜色优先，其次深度）。"
+    },
+    "rhi::ValidRenderTextureDesc": {
+      "summary": "校验渲染纹理描述的尺寸、样本、mip 和访问位。"
+    },
+    "rhi::EqualRenderTextureDesc": {
+      "summary": "比较两个渲染纹理描述是否完全相同。"
+    },
+    "rhi::SharedFrameTargetId": {
+      "summary": "把 CPU 身份转换成共享帧目标的 id；零或越界身份返回 0。"
+    },
+    "render::ScreenSourceRect": {
+      "summary": "按捕获模式计算源矩形；四比三裁剪保留原始双精度和向零截断。"
+    },
+    "RunIndependentRhiPreview": {
+      "summary": "独立 RHI 预览入口：在旧编辑器/MME/DX9 引导之前运行，拥有自己的导入/会话和原生窗口。"
+    },
+    "rhi::AppendD3D9ReplaySnapshot": {
+      "summary": "把 DX9 快照以事务方式追加到重放流；失败不修改流。"
+    },
+    "rhi::CaptureD3D9GeneratedMips": {
+      "summary": "通过显式点采样读取捕获 DX9 隐藏的 AUTOGEN mip 级别。"
+    },
+    "rhi::CreateD3D9Device": {
+      "summary": "包装已存在的原生 IDirect3DDevice9，创建 RHI 设备。"
+    },
+    "rhi::CreateD3D9Swapchain": {
+      "summary": "为已存在的原生 DX9 设备创建交换链控制器。"
+    },
+    "rhi::CreateD3D9TexturePreparer": {
+      "summary": "创建 DX9 纹理准备服务；DLL 缺失时返回空。"
+    },
+    "rhi::CreateD3D11Device": {
+      "summary": "创建 D3D11 窗口设备。"
+    },
+    "rhi::CreateD3D11OffscreenDevice": {
+      "summary": "创建 D3D11 离屏设备（无 HWND/交换链）。"
+    },
+    "rhi::QueryD3D11ModelSupport": {
+      "summary": "查询 D3D11 的模型兼容支持。"
+    },
+    "rhi::ReadD3D11Swapchain": {
+      "summary": "诊断读取 D3D11 交换链（EndFrame 之后、Present 之前，仅单样本 RGBA8）。"
+    },
+    "rhi::ResizeD3D11Offscreen": {
+      "summary": "调整 D3D11 离屏目标；epoch 前进并保留上传。"
+    },
+    "rhi::ReadD3D11Offscreen": {
+      "summary": "读取 D3D11 离屏目标。"
+    },
+    "rhi::CreateD3D11ModelTexture": {
+      "summary": "创建 D3D11 模型纹理。"
+    },
+    "rhi::ReplayD3D11ModelPrefix": {
+      "summary": "从 clear 到指定绘制数重放 D3D11 模型前缀，并可返回 GPU 时间。"
+    },
+    "rhi::AcquireD3D11Backbuffer": {
+      "summary": "获取 D3D11 后缓冲诊断引用；调用方必须在 ResizeBuffers 前 Release。"
+    },
+    "rhi::CreateD3D12Device": {
+      "summary": "创建 D3D12 窗口设备。"
+    },
+    "rhi::CreateD3D12OffscreenDevice": {
+      "summary": "创建 D3D12 离屏设备（无 HWND/交换链）。"
+    },
+    "rhi::QueryD3D12Stats": {
+      "summary": "查询 D3D12 后端统计。"
+    },
+    "rhi::ReadD3D12Swapchain": {
+      "summary": "读取 D3D12 交换链。"
+    },
+    "rhi::RemoveD3D12DeviceForTest": {
+      "summary": "隔离测试用：移除 D3D12 原生设备。"
+    },
+    "rhi::CreateVulkanDevice": {
+      "summary": "创建 Vulkan 窗口设备。"
+    },
+    "rhi::CreateVulkanOffscreenDevice": {
+      "summary": "创建 Vulkan 离屏设备（无线/交换链扩展）。"
+    },
+    "rhi::QueryVulkanStats": {
+      "summary": "查询 Vulkan 后端统计。"
+    },
+    "rhi::SetVulkanQueueBlockedForTest": {
+      "summary": "隔离离屏测试用：阻塞/释放 Vulkan 队列完成。"
+    },
+    "rhi::LoseVulkanSurfaceForTest": {
+      "summary": "一次性注入 Vulkan 表面丢失，用于验收真实重建路径。"
+    },
+    "rhi::DeferVulkanAcquireForTest": {
+      "summary": "一次性注入 `VK_NOT_READY` 图像获取，不破坏交换链。"
+    },
+    "rhi::ReadVulkanPresentation": {
+      "summary": "读取 Vulkan 当前呈现。"
+    },
+    "rhi::CreateMetalDevice": {
+      "summary": "创建 Metal 窗口设备。"
+    },
+    "rhi::CreateMetalOffscreenDevice": {
+      "summary": "创建 Metal 离屏设备。"
+    },
+    "rhi::QueryMetalStats": {
+      "summary": "查询 Metal 后端统计。"
+    },
+    "rhi::ReadMetalPresentation": {
+      "summary": "读取 Metal 当前呈现。"
+    },
+    "rhi::CreateBorrowedModelTextureCache": {
+      "summary": "创建 D3D9 借用式模型纹理缓存。"
+    },
+    "rhi::CreateBorrowedOverlayCache": {
+      "summary": "创建 D3D9 借用式覆盖层缓存。"
+    },
+    "rhi::ForgetApplicationOverlayCache": {
+      "summary": "释放应用级 D3D9 覆盖层缓存。"
+    },
+    "rhi::ApplicationOverlayCacheStats": {
+      "summary": "读取应用级 D3D9 覆盖层缓存统计。"
+    },
+    "rhi::DrawCachedHudSpriteInScene": {
+      "summary": "在已激活 DX9 场景中绘制缓存 HUD 精灵。"
+    },
+    "rhi::DrawSelectionBoxInScene": {
+      "summary": "在已激活 DX9 场景中绘制选择框。"
+    },
+    "rhi::DrawHudSpriteInScene": {
+      "summary": "在已激活 DX9 场景中绘制 HUD 精灵。"
+    },
+    "rhi::DrawModelBatchInScene": {
+      "summary": "在已激活 DX9 场景中借用材质状态绘制一个模型批次。"
+    },
+    "rhi::CheckD3D11ModelCompatibility": {
+      "summary": "D3D11 模型兼容检查（兼容旧拼写）。"
+    },
+    "rhi::IsModelVertexLayout": {
+      "summary": "判断顶点布局是否是模型布局（含 PMX 附加 UV）。"
+    },
+    "rhi::ValidHistoryDesc": {
+      "summary": "校验显式历史描述：尺寸、样本、表示、解析规则、通道和样本模式是否自洽。"
+    },
+    "rhi::ValidHistoryData": {
+      "summary": "校验历史数据字节数与描述一致。"
+    },
+    "rhi::CanReplayHistory": {
+      "summary": "判断设备能力与重放边界是否允许完整的绘制重放。"
+    },
+    "rhi::CanCaptureHistory": {
+      "summary": "判断设备能否按描述捕获历史（按颜色/深度/模板分别检查）。"
+    },
+    "rhi::CanRestoreHistory": {
+      "summary": "判断设备能否把历史恢复到目标描述。"
+    },
+    "rhi::ClassifyTexture": {
+      "summary": "按当前/上传时的设备身份与生命周期能力判断纹理驻留状态。"
+    },
+    "rhi::SelectionBoxPipeline": {
+      "summary": "选择框固定管线预设：深度测试、背面剔除、光照、alpha test、模板替换。"
+    },
+    "rhi::HudSpritePipeline": {
+      "summary": "HUD 精灵固定管线预设：在选择框预设基础上改为三角形列表和屏幕 UV 布局。"
+    },
+    "rhi::GraphicsTextureSlots": {
+      "summary": "第一代图形管线的纹理槽位上限（16）。"
+    },
+    "rhi::FramePassLimit": {
+      "summary": "单帧 Pass 数量上限（4096）。"
+    },
+    "rhi::ValidateShaderTargetSupport": {
+      "summary": "校验着色器管线与指定设备目标/附件支持。"
+    },
+    "rhi::ValidateShaderAttachments": {
+      "summary": "校验管线颜色附件格式与数量。"
+    },
+    "rhi::ShaderConstantBytes": {
+      "summary": "计算管线每绘制常量字节数（按能力对齐后）。"
+    },
+    "BeginHistoryReplay": {
+      "summary": "开始一次历史重放记录（诊断构建）。"
+    },
+    "CpuSceneFamilyRequested": {
+      "summary": "查询是否请求了 CPU 场景绘制族。"
+    },
+    "CpuSceneHistoryRecording": {
+      "summary": "查询 CPU 场景历史是否正在记录。"
+    },
+    "StageCpuSceneHistoryDraw": {
+      "summary": "暂存一次 CPU 场景历史绘制。"
+    },
+    "RecordHistoryDraw": {
+      "summary": "记录一次原生 DX9 绘制边界（诊断构建）。"
+    },
+    "RecordHistoryMesh": {
+      "summary": "记录一次原生 DX9 mesh 绘制（诊断构建）。"
+    },
+    "ResetHistoryReplay": {
+      "summary": "重置历史重放状态。"
+    },
+    "SuspendHistoryReplay": {
+      "summary": "暂停历史重放记录。"
+    },
+    "ReadVerifiedHistoryImage": {
+      "summary": "从原生设备读取已验证历史图像。"
+    },
+    "BlockHistoryReplay": {
+      "summary": "把历史重放标记为不可用并记录原因。"
+    },
+    "SetHistoryReplayPass": {
+      "summary": "为后续绘制设置重放 Pass 名称。"
+    },
+    "CompareHistoryReplay": {
+      "summary": "比较重放结果与原生绘制边界。"
+    },
+    "CompleteHistoryReplay": {
+      "summary": "完成历史重放并提交对照结果。"
+    },
+    "PrepareDiagnosticSceneDepth": {
+      "summary": "准备诊断场景深度（诊断构建）。"
+    },
+    "BeginDiagnosticHistoryAudit": {
+      "summary": "开始诊断历史审计（诊断构建）。"
+    },
+    "AuditDiagnosticHistoryDraw": {
+      "summary": "审计一次原生绘制（诊断构建）。"
+    },
+    "EndDiagnosticHistoryAudit": {
+      "summary": "结束诊断历史审计（诊断构建）。"
+    },
+    "ReadDiagnosticSceneHistory": {
+      "summary": "读取诊断场景历史颜色和深度/模板（诊断构建）。"
+    },
+    "DiagnosticHistoryFeatures": {
+      "summary": "返回诊断设备的历史能力（诊断构建）。"
+    },
+    "CaptureDiagnosticHistory": {
+      "summary": "捕获诊断历史数据（诊断构建）。"
+    },
+    "RestartHistoryReplay": {
+      "summary": "开始新诊断帧，保留一次性 gate。"
+    },
+    "CopyCpuSceneHistoryReplay": {
+      "summary": "复制经过审计的 CPU 场景历史重放流。"
+    },
+    "CopyPortableHistoryReplay": {
+      "summary": "复制便携历史重放流（仅完整校验前缀可用）。"
+    },
+    "CopyVerifiedHistoryImage": {
+      "summary": "读取与原生边界对照通过的 RGBA 图像。"
+    },
+    "CopyVerifiedHistoryBoundaries": {
+      "summary": "返回初始 clear 及每个原生绘制边界的图像。"
+    }
+  }
+}

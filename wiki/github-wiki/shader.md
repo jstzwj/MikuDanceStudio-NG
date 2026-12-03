@@ -1,0 +1,868 @@
+# 着色器程序
+
+通用着色器程序描述、反射布局、资源绑定和验证入口；MME/FX9 由上层前端生成本组中的描述。
+
+头文件：`include/mikudancestudio/rhi_model_shader_constants.hpp`, `include/mikudancestudio/rhi_shader.hpp`
+
+## 类型
+
+| 类型 | 种类 | 说明 |
+| --- | --- | --- |
+| [`BuiltinShadowConstants`](#builtinshadowconstants) | 结构体 | 内置阴影 HLSL 常量布局，共 448 字节 |
+| [`ModelCompatibilityConstants`](#modelcompatibilityconstants) | 结构体 | 模型 DX9 兼容 HLSL 常量布局（b1），共 128 字节 |
+| [`ModelVertexConstants`](#modelvertexconstants) | 结构体 | 模型顶点/像素 HLSL 常量布局（b0），共 1152 字节 |
+| [`ShaderAlphaBlend`](#shaderalphablend) | 结构体 | 通用着色器 alpha 混合：源/目标因子和混合运算 |
+| [`ShaderBinding`](#shaderbinding) | 结构体 | 着色器资源绑定声明：种类、槽位、阶段掩码、字节数、常量成员和 sRGB |
+| [`ShaderBindingKind`](#shaderbindingkind) | 枚举 | 绑定种类：常量、纹理或采样器 |
+| [`ShaderConstantBinding`](#shaderconstantbinding) | 结构体 | 运行时常量绑定：槽位和 `SnapshotBytes` |
+| [`ShaderConstantMember`](#shaderconstantmember) | 结构体 | 常量成员反射：名称、类型、偏移、数组数量和显式 16 字节步长 |
+| [`ShaderModule`](#shadermodule) | 结构体 | 单个着色器阶段模块：阶段、入口点、HLSL 源码、SPIR-V 字节和旧版 HLSL 标记 |
+| [`ShaderPipeline`](#shaderpipeline) | 结构体 | 通用着色器管线状态：程序、顶点布局、拓扑、光栅、视口、颜色写掩码、附件格式、模板和混合 |
+| [`ShaderProgram`](#shaderprogram) | 类 | 不可变 CPU 着色器程序：描述快照和程序缓存 key |
+| [`ShaderProgramDesc`](#shaderprogramdesc) | 结构体 | 着色器程序描述：名称、VS/PS 模块、绑定、顶点输入和颜色输出分量数 |
+| [`ShaderResourceBindings`](#shaderresourcebindings) | 结构体 | 一次绘制的通用着色器绑定集合：常量、纹理和采样器 |
+| [`ShaderResult`](#shaderresult) | 结构体 | 着色器验证结果：`supported` + `reason`，可直接转 `bool` |
+| [`ShaderSamplerBinding`](#shadersamplerbinding) | 结构体 | 运行时采样器绑定：槽位、采样器描述和 FX9 显式采样器标记 |
+| [`ShaderStage`](#shaderstage) | 枚举 | 着色器阶段位：`Vertex = 1`、`Pixel = 2`，用于绑定阶段掩码 |
+| [`ShaderStencilState`](#shaderstencilstate) | 结构体 | 通用着色器模板状态：掩码、比较和失败/深度失败/通过操作 |
+| [`ShaderTextureBinding`](#shadertexturebinding) | 结构体 | 运行时纹理绑定：槽位和句柄 |
+| [`ShaderTextureInfo`](#shadertextureinfo) | 结构体 | 纹理绑定查询结果：有效、已初始化、可采样、sRGB 和格式 |
+| [`ShaderValueType`](#shadervaluetype) | 枚举 | 常量成员值类型：float/float2/3/4、int、uint、float4x4 |
+| [`ShaderVertexFormat`](#shadervertexformat) | 枚举 | 顶点输入格式：Float2/3/4 或 RGBA8 |
+| [`ShaderVertexInput`](#shadervertexinput) | 结构体 | 顶点输入反射：语义、索引、location、偏移和格式 |
+
+### BuiltinShadowConstants
+
+*结构体*
+
+内置阴影 HLSL 常量布局，共 448 字节。
+
+```cpp
+struct BuiltinShadowConstants
+```
+
+来源：[`include/mikudancestudio/rhi_model_shader_constants.hpp:25`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_model_shader_constants.hpp#L25)
+
+| 成员 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `light` | `std::array<float, 16>` | - | - |
+| `camera` | `std::array<float, 16>` | - | - |
+| `rotation` | `std::array<float, 16>` | - | - |
+| `color` | `std::array<float, 4>` | - | - |
+| `toon` | `std::array<float, 4>` | - | - |
+| `specular` | `std::array<float, 4>` | - | - |
+| `direction` | `std::array<float, 4>` | - | - |
+| `eye` | `std::array<float, 4>` | - | - |
+| `options` | `std::array<unsigned, 4>` | - | - |
+| `dimensions` | `std::array<float, 4>` | - | - |
+| `textureMultiply` | `std::array<float, 4>` | - | - |
+| `textureAdd` | `std::array<float, 4>` | - | - |
+| `sphereMultiply` | `std::array<float, 4>` | - | - |
+| `sphereAdd` | `std::array<float, 4>` | - | - |
+| `lightingWorld` | `std::array<float, 16>` | - | - |
+| `diffuse` | `std::array<float, 4>` | - | - |
+
+---
+
+### ModelCompatibilityConstants
+
+*结构体*
+
+模型 DX9 兼容 HLSL 常量布局（b1），共 128 字节。
+
+> Backend compatibility transport (b1), separate from semantic scene inputs.
+
+```cpp
+struct ModelCompatibilityConstants
+```
+
+来源：[`include/mikudancestudio/rhi_model_shader_constants.hpp:21`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_model_shader_constants.hpp#L21)
+
+| 成员 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `combined` | `std::array<float, 16>` | `{}` | - |
+| `worldView` | `std::array<float, 16>` | `{}` | - |
+
+---
+
+### ModelVertexConstants
+
+*结构体*
+
+模型顶点/像素 HLSL 常量布局（b0），共 1152 字节。
+
+> Constant-buffer transport for the optional shader probe, matching HLSL b0. The semantic scene contract remains MaterialShaderInputs.
+
+```cpp
+struct ModelVertexConstants
+```
+
+来源：[`include/mikudancestudio/rhi_model_shader_constants.hpp:6`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_model_shader_constants.hpp#L6)
+
+| 成员 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `w` | `std::array<float, 16>` | - | - |
+| `v` | `std::array<float, 16>` | - | - |
+| `p` | `std::array<float, 16>` | - | - |
+| `n` | `std::array<float, 16>` | - | - |
+| `transforms` | `std::array<std::array<float, 16>, 3>` | - | - |
+| `diffuse` | `std::array<float, 4>` | - | - |
+| `ambient` | `std::array<float, 4>` | - | - |
+| `specular` | `std::array<float, 4>` | - | - |
+| `emissive` | `std::array<float, 4>` | - | - |
+| `globalAmbient` | `std::array<float, 4>` | - | - |
+| `direction` | `std::array<std::array<float, 4>, 8>` | - | - |
+| `lightDiffuse` | `std::array<std::array<float, 4>, 8>` | - | - |
+| `lightAmbient` | `std::array<std::array<float, 4>, 8>` | - | - |
+| `lightSpecular` | `std::array<std::array<float, 4>, 8>` | - | - |
+| `flags` | `std::array<unsigned, 4>` | - | coordinates.w: four 2-bit material-source selections, bit 8 colorVertex. Only the PositionColor VS consumes these material-source selectors. |
+| `coordinates` | `std::array<unsigned, 4>` | - | - |
+| `parameters` | `std::array<float, 4>` | - | - |
+| `combined` | `std::array<float, 16>` | - | Position transform is prepared once, with the native matrix product's float rounding. world/view remain independent inputs for lighting. |
+
+---
+
+### ShaderAlphaBlend
+
+*结构体*
+
+通用着色器 alpha 混合：源/目标因子和混合运算。
+
+```cpp
+struct ShaderAlphaBlend
+```
+
+来源：[`include/mikudancestudio/rhi_shader.hpp:80`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_shader.hpp#L80)
+
+| 成员 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `source` | `BlendFactor` | - | - |
+| `destination` | `BlendFactor` | - | - |
+| `operation` | `ModelBlendOp` | - | - |
+
+---
+
+### ShaderBinding
+
+*结构体*
+
+着色器资源绑定声明：种类、槽位、阶段掩码、字节数、常量成员和 sRGB。
+
+```cpp
+struct ShaderBinding
+```
+
+来源：[`include/mikudancestudio/rhi_shader.hpp:40`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_shader.hpp#L40)
+
+| 成员 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `kind` | `ShaderBindingKind` | `ShaderBindingKind::Constants` | - |
+| `slot` | `unsigned` | `0` | - |
+| `stages` | `unsigned` | `unsigned(ShaderStage::Pixel)` | - |
+| `bytes` | `unsigned` | `0` | - |
+| `members` | `std::vector<ShaderConstantMember>` | - | - |
+| `srgb` | `bool` | `false` | - |
+
+---
+
+### ShaderBindingKind
+
+*枚举*
+
+绑定种类：常量、纹理或采样器。
+
+```cpp
+enum class ShaderBindingKind
+```
+
+来源：[`include/mikudancestudio/rhi_shader.hpp:12`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_shader.hpp#L12)
+
+| 枚举值 | 值 | 说明 |
+| --- | --- | --- |
+| `Constants` | `0` | - |
+| `Texture` | `1` | - |
+| `Sampler` | `2` | - |
+
+---
+
+### ShaderConstantBinding
+
+*结构体*
+
+运行时常量绑定：槽位和 `SnapshotBytes`。
+
+```cpp
+struct ShaderConstantBinding
+```
+
+来源：[`include/mikudancestudio/rhi_shader.hpp:95`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_shader.hpp#L95)
+
+| 成员 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `slot` | `unsigned` | `0` | - |
+| `bytes` | `SnapshotBytes` | - | - |
+
+---
+
+### ShaderConstantMember
+
+*结构体*
+
+常量成员反射：名称、类型、偏移、数组数量和显式 16 字节步长。
+
+```cpp
+struct ShaderConstantMember
+```
+
+来源：[`include/mikudancestudio/rhi_shader.hpp:32`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_shader.hpp#L32)
+
+| 成员 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `name` | `std::string` | - | - |
+| `type` | `ShaderValueType` | `ShaderValueType::Float4` | - |
+| `offset` | `unsigned` | `0` | - |
+| `count` | `unsigned` | `1` | Matrices are explicitly row-major float4 rows. Arrays use a 16-byte stride (64 bytes for float4x4); no native C++ packing is inferred. |
+
+---
+
+### ShaderModule
+
+*结构体*
+
+单个着色器阶段模块：阶段、入口点、HLSL 源码、SPIR-V 字节和旧版 HLSL 标记。
+
+```cpp
+struct ShaderModule
+```
+
+来源：[`include/mikudancestudio/rhi_shader.hpp:51`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_shader.hpp#L51)
+
+| 成员 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `stage` | `ShaderStage` | `ShaderStage::Vertex` | - |
+| `entry` | `std::string` | `"main"` | - |
+| `hlsl` | `std::string` | - | - |
+| `spirv` | `SnapshotBytes` | - | - |
+| `legacyHlsl` | `bool` | `false` | FX9 expressions use the legacy component-wise conditional operators. |
+
+---
+
+### ShaderPipeline
+
+*结构体*
+
+通用着色器管线状态：程序、顶点布局、拓扑、光栅、视口、颜色写掩码、附件格式、模板和混合。
+
+```cpp
+struct ShaderPipeline
+```
+
+来源：[`include/mikudancestudio/rhi_shader.hpp:84`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_shader.hpp#L84)
+
+**创建并验证着色器管线**
+
+```cpp
+using namespace mikudancestudio::rhi;
+
+ShaderProgramDesc description;
+description.name = "post_process";
+description.pixel.stage = ShaderStage::Pixel;
+description.pixel.entry = "main";
+description.pixel.hlsl = pixelHlsl;
+description.bindings.push_back(
+    {ShaderBindingKind::Texture, 0, unsigned(ShaderStage::Pixel)});
+
+ShaderPipeline pipeline;
+pipeline.program = std::make_shared<ShaderProgram>(description);
+pipeline.vertexLayout = VertexLayout::PositionNormalUv;
+pipeline.colorFormats = {TextureFormat::Rgba8};
+pipeline.raster.depthTest = pipeline.raster.depthWrite = false;
+pipeline.raster.cull = BatchCull::None;
+
+auto validation = ValidateShaderPipeline(pipeline, device.ShaderFeatures());
+if (!validation)
+    return validation.reason;
+```
+
+| 成员 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `program` | `std::shared_ptr<const ShaderProgram>` | - | - |
+| `vertexLayout` | `VertexLayout` | `VertexLayout::PositionNormalUv` | - |
+| `topology` | `PrimitiveTopology` | `PrimitiveTopology::TriangleList` | - |
+| `raster` | `BatchRasterState` | - | - |
+| `viewport` | `std::optional<ModelViewport>` | - | - |
+| `colorWriteMask` | `std::uint8_t` | `15` | - |
+| `colorFormats` | `std::vector<TextureFormat>` | `{TextureFormat::Rgba8}` | - |
+| `stencil` | `std::optional<ShaderStencilState>` | - | - |
+| `alphaBlend` | `std::optional<ShaderAlphaBlend>` | - | - |
+
+---
+
+### ShaderProgram
+
+*类*
+
+不可变 CPU 着色器程序：描述快照和程序缓存 key。设备替换时从该快照重新编译/创建，不持有原生指针。
+
+> Immutable CPU description. Native program caches belong to each Device; replacement recompiles/recreates from this snapshot, never native pointers.
+
+```cpp
+class ShaderProgram
+```
+
+来源：[`include/mikudancestudio/rhi_shader.hpp:68`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_shader.hpp#L68)
+
+| 成员 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `description` | `const ShaderProgramDesc` | - | - |
+| `key` | `const std::string` | - | - |
+
+**方法**
+
+<details><summary><code>explicit ShaderProgram(ShaderProgramDesc)</code></summary>
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `-` | `ShaderProgramDesc` | - |
+
+```cpp
+ShaderProgram instance(shaderProgramDesc);
+```
+
+</details>
+
+---
+
+### ShaderProgramDesc
+
+*结构体*
+
+着色器程序描述：名称、VS/PS 模块、绑定、顶点输入和颜色输出分量数。
+
+```cpp
+struct ShaderProgramDesc
+```
+
+来源：[`include/mikudancestudio/rhi_shader.hpp:58`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_shader.hpp#L58)
+
+| 成员 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `name` | `std::string` | - | - |
+| `vertex` | `ShaderModule` | - | - |
+| `pixel` | `ShaderModule` | `{ShaderStage::Pixel}` | - |
+| `bindings` | `std::vector<ShaderBinding>` | - | - |
+| `inputs` | `std::vector<ShaderVertexInput>` | - | - |
+| `colorOutputs` | `std::vector<unsigned>` | `{4}` | Number of float components written to each dense SV_TargetN output. |
+
+---
+
+### ShaderResourceBindings
+
+*结构体*
+
+一次绘制的通用着色器绑定集合：常量、纹理和采样器。
+
+```cpp
+struct ShaderResourceBindings
+```
+
+来源：[`include/mikudancestudio/rhi_shader.hpp:109`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_shader.hpp#L109)
+
+| 成员 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `constants` | `std::vector<ShaderConstantBinding>` | - | - |
+| `textures` | `std::vector<ShaderTextureBinding>` | - | - |
+| `samplers` | `std::vector<ShaderSamplerBinding>` | - | - |
+
+---
+
+### ShaderResult
+
+*结构体*
+
+着色器验证结果：`supported` + `reason`，可直接转 `bool`。
+
+```cpp
+struct ShaderResult
+```
+
+来源：[`include/mikudancestudio/rhi_shader.hpp:114`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_shader.hpp#L114)
+
+| 成员 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `supported` | `bool` | `false` | - |
+| `reason` | `std::string` | - | - |
+
+**方法**
+
+<details><summary><code>explicit operator bool() const</code></summary>
+
+</details>
+
+---
+
+### ShaderSamplerBinding
+
+*结构体*
+
+运行时采样器绑定：槽位、采样器描述和 FX9 显式采样器标记。
+
+```cpp
+struct ShaderSamplerBinding
+```
+
+来源：[`include/mikudancestudio/rhi_shader.hpp:103`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_shader.hpp#L103)
+
+| 成员 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `slot` | `unsigned` | `0` | - |
+| `sampler` | `SamplerDesc` | `{SamplerFilter::Linear, SamplerFilter::Linear, SamplerFilter::Linear}` | - |
+| `explicitFx9` | `bool` | `false` | Set by the FX9 importer for an authored sampler_state block. |
+
+---
+
+### ShaderStage
+
+*枚举*
+
+着色器阶段位：`Vertex = 1`、`Pixel = 2`，用于绑定阶段掩码。
+
+```cpp
+enum class ShaderStage : unsigned
+```
+
+来源：[`include/mikudancestudio/rhi_shader.hpp:8`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_shader.hpp#L8)
+
+继承/实现：`unsigned`
+
+| 枚举值 | 值 | 说明 |
+| --- | --- | --- |
+| `Vertex` | `1` | - |
+| `Pixel` | `2` | - |
+
+---
+
+### ShaderStencilState
+
+*结构体*
+
+通用着色器模板状态：掩码、比较和失败/深度失败/通过操作。
+
+```cpp
+struct ShaderStencilState
+```
+
+来源：[`include/mikudancestudio/rhi_shader.hpp:74`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_shader.hpp#L74)
+
+| 成员 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `reference` | `std::uint8_t` | `0` | - |
+| `readMask` | `std::uint8_t` | `255` | - |
+| `writeMask` | `std::uint8_t` | `255` | - |
+| `compare` | `DepthComparison` | `DepthComparison::Always` | - |
+| `fail` | `ModelStencilOp` | `ModelStencilOp::Keep` | - |
+| `depthFail` | `ModelStencilOp` | `ModelStencilOp::Keep` | - |
+| `pass` | `ModelStencilOp` | `ModelStencilOp::Keep` | - |
+
+---
+
+### ShaderTextureBinding
+
+*结构体*
+
+运行时纹理绑定：槽位和句柄。
+
+```cpp
+struct ShaderTextureBinding
+```
+
+来源：[`include/mikudancestudio/rhi_shader.hpp:99`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_shader.hpp#L99)
+
+| 成员 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `slot` | `unsigned` | `0` | - |
+| `texture` | `Handle` | - | - |
+
+---
+
+### ShaderTextureInfo
+
+*结构体*
+
+纹理绑定查询结果：有效、已初始化、可采样、sRGB 和格式。
+
+```cpp
+struct ShaderTextureInfo
+```
+
+来源：[`include/mikudancestudio/rhi_shader.hpp:119`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_shader.hpp#L119)
+
+| 成员 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `valid` | `bool` | `false` | - |
+| `initialized` | `bool` | `false` | - |
+| `sampleable` | `bool` | `false` | - |
+| `srgb` | `bool` | `false` | - |
+| `format` | `TextureFormat` | `TextureFormat::Rgba8` | - |
+
+---
+
+### ShaderValueType
+
+*枚举*
+
+常量成员值类型：float/float2/3/4、int、uint、float4x4。
+
+```cpp
+enum class ShaderValueType
+```
+
+来源：[`include/mikudancestudio/rhi_shader.hpp:17`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_shader.hpp#L17)
+
+| 枚举值 | 值 | 说明 |
+| --- | --- | --- |
+| `Float` | `0` | - |
+| `Float2` | `1` | - |
+| `Float3` | `2` | - |
+| `Float4` | `3` | - |
+| `Int` | `4` | - |
+| `UInt` | `5` | - |
+| `Matrix4x4` | `6` | - |
+
+---
+
+### ShaderVertexFormat
+
+*枚举*
+
+顶点输入格式：Float2/3/4 或 RGBA8。
+
+```cpp
+enum class ShaderVertexFormat
+```
+
+来源：[`include/mikudancestudio/rhi_shader.hpp:26`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_shader.hpp#L26)
+
+| 枚举值 | 值 | 说明 |
+| --- | --- | --- |
+| `Float2` | `0` | - |
+| `Float3` | `1` | - |
+| `Float4` | `2` | - |
+| `Rgba8` | `3` | - |
+
+---
+
+### ShaderVertexInput
+
+*结构体*
+
+顶点输入反射：语义、索引、location、偏移和格式。
+
+```cpp
+struct ShaderVertexInput
+```
+
+来源：[`include/mikudancestudio/rhi_shader.hpp:46`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_shader.hpp#L46)
+
+| 成员 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `semantic` | `std::string` | - | - |
+| `semanticIndex` | `unsigned` | `0` | - |
+| `location` | `unsigned` | `0` | - |
+| `offset` | `unsigned` | `0` | - |
+| `format` | `ShaderVertexFormat` | `ShaderVertexFormat::Float3` | - |
+
+---
+
+## 自由函数
+
+#### `GraphicsShaderProfile`
+
+构造第一代图形着色器能力配置（HLSL/SPIR-V 空位）。
+
+```cpp
+ShaderCapabilities GraphicsShaderProfile(bool hlsl, bool spirv)
+```
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `hlsl` | `bool` | - |
+| `spirv` | `bool` | - |
+
+返回：`ShaderCapabilities`
+
+```cpp
+auto result = GraphicsShaderProfile(hlsl, spirv);
+```
+
+来源：[`include/mikudancestudio/rhi_shader.hpp:123`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_shader.hpp#L123)
+
+---
+
+#### `PostProcessBindings`
+
+为后处理 Pass 构造资源绑定。
+
+```cpp
+ShaderResourceBindings PostProcessBindings(const ModelPipeline&, Handle source)
+```
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `-` | `const ModelPipeline&` | - |
+| `source` | `Handle` | - |
+
+返回：`ShaderResourceBindings`
+
+```cpp
+auto result = PostProcessBindings(modelPipeline, source);
+```
+
+来源：[`include/mikudancestudio/rhi_builtin_programs.hpp:5`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_builtin_programs.hpp#L5)
+
+---
+
+#### `PostProcessPipeline`
+
+由模型管线构造内置后处理着色器管线。
+
+```cpp
+ShaderPipeline PostProcessPipeline(const ModelPipeline&)
+```
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `-` | `const ModelPipeline&` | - |
+
+返回：`ShaderPipeline`
+
+```cpp
+auto result = PostProcessPipeline(modelPipeline);
+```
+
+来源：[`include/mikudancestudio/rhi_builtin_programs.hpp:6`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_builtin_programs.hpp#L6)
+
+---
+
+#### `PostProcessProgram`
+
+返回内置后处理着色器程序。
+
+```cpp
+std::shared_ptr<const ShaderProgram> PostProcessProgram()
+```
+
+返回：`std::shared_ptr<const ShaderProgram>`
+
+```cpp
+auto result = PostProcessProgram();
+```
+
+来源：[`include/mikudancestudio/rhi_builtin_programs.hpp:4`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_builtin_programs.hpp#L4)
+
+---
+
+#### `QueryShaderTextureSupport`
+
+在分配前查询某纹理描述能否作为着色器纹理。
+
+```cpp
+ShaderResult QueryShaderTextureSupport(const Device&, const RenderTextureDesc&)
+```
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `-` | `const Device&` | - |
+| `-` | `const RenderTextureDesc&` | - |
+
+返回：`ShaderResult`
+
+```cpp
+auto result = QueryShaderTextureSupport(device, renderTextureDesc);
+```
+
+来源：[`include/mikudancestudio/rhi_shader.hpp:133`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_shader.hpp#L133)
+
+---
+
+#### `ShaderConstantBytes`
+
+计算管线每绘制常量字节数（按能力对齐后）。
+
+```cpp
+std::uint64_t ShaderConstantBytes(const ShaderPipeline&, ShaderCapabilities)
+```
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `-` | `const ShaderPipeline&` | - |
+| `-` | `ShaderCapabilities` | - |
+
+返回：`std::uint64_t`
+
+```cpp
+auto result = ShaderConstantBytes(shaderPipeline, shaderCapabilities);
+```
+
+来源：[`include/mikudancestudio/rhi_shader.hpp:129`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_shader.hpp#L129)
+
+---
+
+#### `ShaderRasterAdapter`
+
+把通用着色器管线转换为复用现有光栅实现的 `ModelPipeline`。
+
+```cpp
+ModelPipeline ShaderRasterAdapter(const ShaderPipeline&)
+```
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `-` | `const ShaderPipeline&` | - |
+
+返回：`ModelPipeline`
+
+```cpp
+auto result = ShaderRasterAdapter(shaderPipeline);
+```
+
+来源：[`include/mikudancestudio/rhi_shader.hpp:137`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_shader.hpp#L137)
+
+---
+
+#### `StandardShaderInputs`
+
+返回某顶点布局的标准顶点输入反射。
+
+```cpp
+std::vector<ShaderVertexInput> StandardShaderInputs(VertexLayout)
+```
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `-` | `VertexLayout` | - |
+
+返回：`std::vector<ShaderVertexInput>`
+
+```cpp
+auto result = StandardShaderInputs(vertexLayout);
+```
+
+来源：[`include/mikudancestudio/rhi_shader.hpp:134`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_shader.hpp#L134)
+
+---
+
+#### `ValidateShaderAttachments`
+
+校验管线颜色附件格式与数量。
+
+```cpp
+ShaderResult ValidateShaderAttachments(const ShaderPipeline&, const std::vector<TextureFormat>&)
+```
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `-` | `const ShaderPipeline&` | - |
+| `-` | `const std::vector<TextureFormat>&` | - |
+
+返回：`ShaderResult`
+
+```cpp
+auto result = ValidateShaderAttachments(shaderPipeline, textureFormat);
+```
+
+来源：[`include/mikudancestudio/rhi_shader.hpp:128`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_shader.hpp#L128)
+
+---
+
+#### `ValidateShaderBindings`
+
+校验运行时资源绑定与管线布局是否匹配。
+
+```cpp
+ShaderResult ValidateShaderBindings(const ShaderPipeline&, const ShaderResourceBindings&, const std::function<ShaderTextureInfo(Handle)>&)
+```
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `-` | `const ShaderPipeline&` | - |
+| `-` | `const ShaderResourceBindings&` | - |
+| `-` | `const std::function<ShaderTextureInfo(Handle)>&` | - |
+
+返回：`ShaderResult`
+
+```cpp
+auto result = ValidateShaderBindings(shaderPipeline, shaderResourceBindings, callback);
+```
+
+来源：[`include/mikudancestudio/rhi_shader.hpp:130`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_shader.hpp#L130)
+
+---
+
+#### `ValidateShaderPipeline`
+
+校验着色器管线描述与设备能力。
+
+```cpp
+ShaderResult ValidateShaderPipeline(const ShaderPipeline&, ShaderCapabilities)
+```
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `-` | `const ShaderPipeline&` | - |
+| `-` | `ShaderCapabilities` | - |
+
+返回：`ShaderResult`
+
+```cpp
+auto result = ValidateShaderPipeline(shaderPipeline, shaderCapabilities);
+```
+
+来源：[`include/mikudancestudio/rhi_shader.hpp:124`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_shader.hpp#L124)
+
+---
+
+#### `ValidateShaderTargetSupport`
+
+校验着色器管线与指定设备目标/附件支持。
+
+```cpp
+ShaderResult ValidateShaderTargetSupport(const Device&, const ShaderPipeline&)
+```
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `-` | `const Device&` | - |
+| `-` | `const ShaderPipeline&` | - |
+
+返回：`ShaderResult`
+
+```cpp
+auto result = ValidateShaderTargetSupport(device, shaderPipeline);
+```
+
+来源：[`include/mikudancestudio/rhi_shader.hpp:127`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_shader.hpp#L127)
+
+---
+
+#### `ValidateSpirvProgram`
+
+Validate compiled layout and VS/PS linkage without a device or native API.
+
+```cpp
+ShaderResult ValidateSpirvProgram(const ShaderProgramDesc&)
+```
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `-` | `const ShaderProgramDesc&` | - |
+
+返回：`ShaderResult`
+
+```cpp
+auto result = ValidateSpirvProgram(shaderProgramDesc);
+```
+
+来源：[`include/mikudancestudio/rhi_shader.hpp:126`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_shader.hpp#L126)
+
+---

@@ -34,6 +34,22 @@ Rui は、自分でレンダリングエンジンを作る道も模索しまし�
 - **より多くの言語で使える UI。** 3 プラットフォーム共通の Qt エディターに 15 言語を用意しています。**ファイル → 環境設定 → 言語** から選択できます。
 - **MME と Ray-MMD へ続く道。** 共通のエフェクト記述、リソース、Pass スケジューリングを整え、エフェクトごとに互換性を広げ、検証します。
 
+### RHI 開発者リファレンス
+
+公開 RHI API の完全なリファレンスを [`wiki/`](wiki/README.md) で管理しています。
+インタラクティブ版は `wiki/index.html` です。
+左側にはモジュール別の型、右側には宣言・メンバー・関数・引数・呼び出し例・
+ソース位置を表示し、同じデータから
+[`wiki/reference/`](wiki/reference/README.md) とプロジェクト Wiki も生成します。
+
+**レンダリング関連の公開型を追加した場合は、必ずこのリファレンスも
+更新してください。** RHI の型は `include/mikudancestudio/rhi*.hpp` に宣言し、
+新しい描画ヘッダーを追加する場合は `wiki/tools/gen_rhi_docs.py` に登録します。
+`wiki/tools/annotations.json` に中国語の要約と使用例を追加し、
+`python3 wiki/tools/gen_rhi_docs.py` で再生成、
+`python3 wiki/tools/gen_rhi_docs.py --check` で検証します。契約の正は常に
+ヘッダーです。
+
 ## 現在の進捗
 
 NG は開発中です。移植可能なコア、CPU シーンランタイム、クロスプラットフォーム描画の基礎にあたる **P0–P3 は完了**しています。**P4 エディターは変更後の範囲で段階的に受け入れ済み**です。異なる実 DPI のモニター間の移動テストは既知の制限として後日実施し、次は [P5：クロスプラットフォーム MME](docs/CROSS_PLATFORM_P5.md) に進みます。MME と Ray-MMD の完全な互換性についても開発を続けており、現在の対応範囲は検証済みのエフェクトのサブセットです。
@@ -65,7 +81,7 @@ cmake --build out/build --config Release --target dist --parallel 3
 
 動きの違うシーン、読み込めないエフェクト、より自然な翻訳、あるいはパッチ。その一つひとつが、開発を前に進めてくれます。小さく再現できる例があると、日々 MMD を使う人にとって大切な細部を守りやすくなります。不具合を報告する際は、プラットフォーム、描画バックエンド、再現手順を添えてください。
 
-[不具合の報告](https://github.com/jstzwj/MikuDanceStudio-NG/issues) · [ドキュメント](docs/README.md) · [翻訳ガイド](translations/README.md) · [リリースガイド](docs/RELEASES.md) · [バージョン](VERSION)
+[不具合の報告](https://github.com/jstzwj/MikuDanceStudio-NG/issues) · [ドキュメント](docs/README.md) · [RHI リファレンス](wiki/README.md) · [翻訳ガイド](translations/README.md) · [リリースガイド](docs/RELEASES.md) · [バージョン](VERSION)
 
 ## 感謝を込めて
 

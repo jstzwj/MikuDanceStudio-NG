@@ -34,6 +34,20 @@ Rui 也尝试过另一条路：自己写一个渲染引擎。他为此投入了�
 - **更多人能读懂的界面。** 三平台共用 Qt 编辑器，提供 15 种界面语言，在 **文件 → 首选项 → 语言** 中选择。
 - **为 MME 和 Ray-MMD 铺路。** 建立共享的效果描述、资源和 Pass 调度，按效果逐项扩展、验证兼容范围。
 
+### RHI 开发者参考
+
+完整的公开 RHI API 参考维护在 [`wiki/`](wiki/README.md)：交互站点为
+`wiki/index.html`，左侧按模块列出类型，右侧展示声明、成员、函数、参数、
+调用示例和源码位置；同一份数据还会生成
+[`wiki/reference/`](wiki/reference/README.md) 与项目 Wiki。
+
+**以后所有渲染相关的新增公开类型，都需要陆续完善这份文档。**
+RHI 类型声明在 `include/mikudancestudio/rhi*.hpp`；新增其他渲染头文件时，
+在 `wiki/tools/gen_rhi_docs.py` 中登记。请在
+`wiki/tools/annotations.json` 中补充中文摘要与调用示例，运行
+`python3 wiki/tools/gen_rhi_docs.py` 重新生成，再用
+`python3 wiki/tools/gen_rhi_docs.py --check` 验证。类型契约始终以头文件为准。
+
 ## 项目现在走到哪里
 
 NG 仍在积极开发中。可移植内核、CPU 场景运行时和跨平台渲染基础对应的 **P0–P3 已完成**。**P4 编辑器已按调整后的范围阶段验收**，真实混合 DPI 跨屏测试作为已知限制延后补验；下一阶段为 [P5 跨平台 MME](docs/CROSS_PLATFORM_P5.md)。完整 MME 与 Ray-MMD 兼容仍在推进，当前支持范围以已经记录和验证的效果子集为准。
@@ -65,7 +79,7 @@ cmake --build out/build --config Release --target dist --parallel 3
 
 一个表现不同的场景、一个加载失败的特效、一句更自然的翻译，或是一份补丁，都能让项目向前走一点。尽量提供小而可复现的例子，帮助我们把日常使用中真正重要的细节留下来。反馈问题时，请附上平台、渲染后端和复现步骤。
 
-[反馈问题](https://github.com/jstzwj/MikuDanceStudio-NG/issues) · [文档索引](docs/README.md) · [翻译指南](translations/README.md) · [发布指南](docs/RELEASES.md) · [版本](VERSION)
+[反馈问题](https://github.com/jstzwj/MikuDanceStudio-NG/issues) · [文档索引](docs/README.md) · [RHI 开发者参考](wiki/README.md) · [翻译指南](translations/README.md) · [发布指南](docs/RELEASES.md) · [版本](VERSION)
 
 ## 感谢
 
