@@ -7,6 +7,8 @@
 
 ![RHI 开发者参考首页](assets/preview-home.png)
 
+线上版本：<https://github.com/jstzwj/MikuDanceStudio-NG/wiki>
+
 > **维护规则（强制）**
 >
 > 以后所有在 `include/mikudancestudio/rhi*.hpp` 中新增的渲染相关类型，都必须陆续完善本 wiki：
