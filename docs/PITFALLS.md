@@ -1,0 +1,183 @@
+# 踩坑与排障记录
+
+本文件只收录**可复用、可复现**的踩坑结论；一次性失败、完整验收数据和逐像素证据仍留在对应阶段记录和 `docs/evidence/`。每条按“现象 → 根因 → 判断 → 处理 → 证据 → 适用范围”组织。
+
+## 1. Linux Qt 视口全黑：先查设备和 DRI3，不要先改渲染代码
+
+**现象**
+
+Qt 编辑器主界面正常，只有 3D 视口全黑；底部状态栏可能出现：
+
+```text
+vulkan_1_3_features_unavailable: [lvmpipe (LLVM 21.1.8, 256 bits)
+                                  Vulkan 1.4 type=4 driver-or-api-mismatch]
+```
+
+**根因**
+
+不是 PMM/模型加载失败，也不是 Linux 没有 Vulkan，而是当前进程拿不到能用于该窗口呈现的 Vulkan 设备：
+
+- `bwrap --dev /dev` 会重建最小 `/dev`，里面没有 `/dev/dri`，只能枚举到 lavapipe；
+- Xvfb 没有 DRI3，真实 GPU 即使被枚举到，也无法通过 `vkGetPhysicalDeviceSurfaceSupportKHR` 的呈现队列检查；
+- lavapipe 是 CPU 设备（`VK_PHYSICAL_DEVICE_TYPE_CPU`），硬件选择器会拒绝它；
+- 没有 device/swapchain 时 `Viewport::Render` 在 `controller_.Open` 就失败，连 `PresentError` 都没有设备可用，原生子窗口保持全黑。错误原因只在状态栏，`app.log` 可能为空。
+
+**判断**
+
+```bash
+ls -l /dev/dri/
+env | grep -E 'MDS_GPU|VK_'
+xdpyinfo | grep -w DRI3
+```
+
+再用同一环境跑离屏 CLI，确认是环境问题还是渲染代码问题：
+
+```bash
+source .toolchain/env.sh
+./build/cpu/mds_render_cli \
+  --input tests/data/p4_composite/scene.pmx --assets res/assets \
+  --output /tmp/hw --backend vulkan --driver hardware \
+  --frames 2 --width 320 --height 240
+```
+
+**处理**
+
+- 在真实桌面会话中运行，确保有 `/dev/dri/renderD128` 和 DRI3；
+- 不要把 `MDS_GPU_DRIVER=software`、`VK_ICD_FILENAMES=...lvp_icd.json` 等遗留到硬件路径；
+- 必须用沙箱时至少 `--dev-bind /dev /dev`，不要用 `--dev /dev`；
+- SSH/systemd/沙箱缺少 render ACL 时，把用户加入 `render,video` 组后重新登录；
+- Xvfb 上硬件 Vulkan 不可用，这是 X server 没有 DRI3 的限制；无头截图走 `MDS_SHOT_MODE=xvfb` 的软件路径。
+
+**边界**
+
+`LIBGL_ALWAYS_SOFTWARE=1` 只影响 OpenGL，不会让 Vulkan 退回 lavapipe；`MDS_GPU_DRIVER=software` 也不是本项目自研的 CPU 渲染路径，而是图形 API 自带的软件设备。详见 [Linux Vulkan 黑屏排查](LINUX_VULKAN_BLACK_VIEWPORT.md)。
+
+## 2. Vulkan/RADV 没有 D24S8：FX 深度附件要用协商格式
+
+**现象**
+
+Ray-MMD 场景在 Vulkan 上还没提交任何 pass 就失败：
+
+```text
+vulkan adapter: AMD Radeon Graphics (RADV RENOIR)
+render_texture_format_not_supported
+```
+
+**根因**
+
+FX 深度附件请求的是 exact `TextureFormat::Depth24Stencil8`。在 RADV/Mesa 26.0.8 上：
+
+```text
+VK_FORMAT_D24_UNORM_S8_UINT optimalTilingFeatures = 0
+VK_FORMAT_D32_SFLOAT_S8_UINT 支持的深度附件格式
+```
+
+Vulkan 中 D24S8 是**可选**格式，不能假定所有驱动都支持。RHI 本身已经为附件专用的 `DepthStencil` 协商了 `attachmentDepthFormat`，但 `SceneEffects` 之前只对 Metal 使用协商格式，对 Vulkan 仍硬编码 exact D24S8。
+
+**判断**
+
+在失败目标上打印格式、用途、mips/samples 和 `render/sampled/readback` 能力；本次定位到 `fmt=Depth24Stencil8, access=DepthStencilAttachment, render=0`。也可以直接用 `vkGetPhysicalDeviceFormatProperties` 查 `optimalTilingFeatures`。
+
+**处理**
+
+深度格式策略集中到 `FxDepthFormat()`：
+
+```cpp
+rhi::TextureFormat FxDepthFormat(rhi::Backend backend) {
+    return backend == rhi::Backend::Metal || backend == rhi::Backend::Vulkan
+               ? rhi::TextureFormat::DepthStencil
+               : rhi::TextureFormat::Depth24Stencil8;
+}
+```
+
+- Vulkan/Metal：用附件专用的协商深度格式；
+- D3D（含 D3D9/D3D11/D3D12）和 Null：保留 exact D24S8；
+- 不要通过放宽 `FormatFeatures` 或伪造 D24S8 能力来“修”这个问题。
+
+**证据**
+
+- 修复提交：`18bb018`
+- 回归测试：`5fd4adf`，测试名 `mme_fx_depth_format`
+- 临时改回旧行为时测试失败：`Vulkan: expected 4, got 1`；恢复后通过
+- 实机：AMD RADV RENOIR 上 `mme_ray_scene_test` 的 front/orbit 点光开关、motion、22 帧远距扫描通过
+
+**边界**
+
+这次 Ray 实机用的是生成 PMX fixture（单个三角形），没有 Sour Miku，也没有 DX9 A/B；它证明的是执行链路和深度格式协商，不是完整 Ray-MMD 视觉等价。D3D11/DX12 路径保持 D24S8，本次未在 Windows 上复验。
+
+## 3. Qt 媒体容器的时长/帧率头不可信
+
+**现象**
+
+导出的 Matroska/PCM 一秒片段被声明成 **1.783 秒**；AVI/MJPEG 的帧率头出现**十倍**错误；Qt 的 QuickTime 选项实际映射到 MP4。
+
+**根因**
+
+Qt 6.8 的写入器在这些容器/编解码组合上会生成错误的时长或帧率元数据；这是容器层问题，不是场景时间或编码帧数算错。
+
+**处理**
+
+- 只开放经过实际封装时长检查的容器；
+- 首批只承诺 MP4 的 MPEG-4/AAC 和 MJPEG/PCM（`ipcm`）两档；
+- 不把 QuickTime 命名为 MOV，不在成品文件上事后修补元数据；
+- 每个档位都核对实际编码器、标称帧率、容器总时长和解码内容；PCM 样本数要精确；
+- 六小时时长/任意实体音频设备的墙钟资格仍单独验收，不能用逻辑消费代替。
+
+**证据**
+
+[CROSS_PLATFORM_P6.md](CROSS_PLATFORM_P6.md) 的 P6.1/P6.3 记录；首批能力范围只到明确的 SDR 子集。
+
+## 4. FX9/Ray 的部分 `static` 不是编译期常量：必须按 draw 参数求值
+
+**现象**
+
+严格源码导入在 Ray 根效果上失败：
+
+```text
+MME_legacy_static_initializer at ray.fx:61, mSSAOScale
+```
+
+实例初始化随后报告：
+
+```text
+MME_runtime/mSSAOScale/default_reference_or_function
+```
+
+下一个是依赖视口宽高比的 `BloomScale`。此外，测试配置中 18 个 sampler 声明带有执行 profile 之外的状态（例如 `Gbuffer1Map` 的 min/mag `NONE`、`BloomSamp1st` 的 black border），测试配置里单 pass 最多 13 个原生像素采样绑定。
+
+**根因**
+
+- FX9 的非 const `static` 初始化器可以依赖**当前 draw 的实时 controller 值**（`mSSAOScale`、`BloomScale` 等），不是源码里的常量；
+- sampler 的 min/mag/mip、border、compile arguments 可以是 pass 级甚至 pass 内特化的，不能按全局声明一把抓；
+- FX9 preshader 的 multiply-add 顺序、D3DX 相机逆矩阵/Direction 舍入会进入最终像素；只替换一个矩阵求逆 helper 可能让差异更大（实测 lit D3D outlier 从 74 增到 90）。
+
+**处理**
+
+- 从当前 draw 的参数快照求值 shader-private 初始化器，再写入编译后的常量块；不要要求调用方把它们改成全局参数；
+- 视口相关 `static const`（如 `BloomScale`）交给 shader 编译/特化阶段；
+- 按实际 use 做 pass-local sampler 分配和 compile-argument 特化，保留 16 槽布局和 13 个同时绑定的上限；
+- 数值诊断要逐层比较 native register bytes、插值方向和投影 XY，不能只看最终图；
+- 目标格式（A8/L8/R32F）和通道语义按 DX9 实测建模，不要用 RGBA8 近似。
+
+**证据**
+
+[RHI_MME_RAY_MATERIAL.md](RHI_MME_RAY_MATERIAL.md) 的 “Controller-derived shader initializers”“Viewport constants and target declarations”“Root rendering with generated inputs”和预 shading/preshader 章节；`ray.fx` SHA-256 为 `602f106f...1408b4`，与 Windows 记录一致。
+
+**边界**
+
+以上结论来自已测的 Ray 配置和公开 fixture，不代表任意 FX9、任意 Ray 场景或所有平台都已通过。Metal 实机、完整角色资产和严格 DX9 全帧 A/B 仍需单独验收；Qt 编辑器在 Windows 仍有同帧 DX9 回退，macOS/Linux 没有等价回退。
+
+## 5. 其他已有记录
+
+这些主题已经有专门文档，复用前先看最新章节，不要直接套用旧结论：
+
+| 主题 | 入口 |
+|---|---|
+| CI 缓存、DXC 下载、历史红灯 | [CI_STATUS.md](CI_STATUS.md) |
+| 原生 EDIT/IME/多行、字体裁切、混合 DPI | [P4_PMM_COMPATIBILITY.md](P4_PMM_COMPATIBILITY.md)、[P4_EDIT_CLIENT_PARITY.md](P4_EDIT_CLIENT_PARITY.md)、[P4_SHOWN_UI_QUALIFICATION.md](P4_SHOWN_UI_QUALIFICATION.md) |
+| x87/D3DX 舍入、结构布局、Kinect/OpenNI | [X64_RECONSTRUCTION.md](X64_RECONSTRUCTION.md)、[PORTING_STATUS.md](PORTING_STATUS.md) |
+| RHI 数值差异与后端契约 | [RHI_ARCHITECTURE.md](RHI_ARCHITECTURE.md)、[RHI_FEATURE_SUPPORT.md](RHI_FEATURE_SUPPORT.md) 及各 `RHI_*.md` |
+| 发布签名、dSYM、便携包重定位 | [RELEASES.md](RELEASES.md)、[DISTRIBUTION.md](DISTRIBUTION.md) |
+| 手动诊断工具 | [tools/README.md](../tools/README.md) |
+
+维护规则：新增踩坑条目必须能给出复现条件、判断依据和适用范围；一次性失败留在阶段记录或 Git 历史，不把单次环境异常写成通用结论。
