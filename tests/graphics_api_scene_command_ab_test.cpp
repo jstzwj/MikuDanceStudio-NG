@@ -80,8 +80,11 @@ int main() {
         RenderTextureHandle newTarget;
         CHECK(scene->BuildCommandBuffer(commands, newTarget, reason));
         CHECK(newTarget.value != 0);
+        const auto statsBefore = Graphics::Stats();
         RenderTargetReadback newReadback;
         CHECK(RenderNew(*host, commands, newTarget, newReadback, reason));
+        const auto statsAfter = Graphics::Stats();
+        CHECK(statsAfter.compiledPasses > statsBefore.compiledPasses);
 
         CHECK(oldReadback.width == newReadback.width);
         CHECK(oldReadback.height == newReadback.height);

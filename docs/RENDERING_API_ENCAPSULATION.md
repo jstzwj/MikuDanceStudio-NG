@@ -4527,7 +4527,8 @@ M7 边界：
   - logical/render scene id。
 - `GraphicsHost::SubmitFrame` 不再调用 `SceneFrameAccess::Get`；
 - 删除 `SceneFrameAccess::Get` 这个 native frame 暴露桥；
-- `graphics_api_model_ab` 与 `graphics_api_scene_command_ab` 继续通过。
+- `graphics_api_model_ab` 与 `graphics_api_scene_command_ab` 继续通过；
+- 新路径 `SubmitCommandBuffer` 后 `compiledPasses` 增加。
 
 验证：52 个 graphics CTest，51 通过、1 个窗口测试 skip。
 
