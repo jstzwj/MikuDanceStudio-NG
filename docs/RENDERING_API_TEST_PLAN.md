@@ -780,6 +780,11 @@ M7 stage 1 追加覆盖：
 
 - `graphics_api_pmm_command_ab`：PMM/accessory frame 0..10 新旧路径字节一致。
 - `GraphicsHost::SubmitFrame` 走 CommandBuffer 后，既有 48 项 graphics 测试仍通过。
+M7 权限迁移验证：
+
+- `graphics_api_permission`：公共 `graphics.hpp` 可编译，内部 `graphics_runtime.hpp` 不可达。
+- RHI 头已移入 `src/render/rhi/include/`，公共 include 不再包含 RHI。
+- 全量 50 项 graphics 测试：49 通过、1 个窗口测试 skip。
 
 M6bx 追加覆盖：
 

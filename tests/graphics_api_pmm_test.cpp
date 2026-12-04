@@ -191,7 +191,6 @@ int main() {
     CHECK(reason == "playback_time_too_short");
 
     scene->ClearPlaybackRange();
-    std::uint32_t clearedStart = 0, clearedEnd = 0;
     CHECK(!scene->PlaybackRange(clearedStart, clearedEnd));
     CHECK(scene->Seek(0, reason));
     CHECK(scene->CurrentFrame() == 0);

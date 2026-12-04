@@ -2,7 +2,7 @@
 
 内置资产、PNG/BMP/TGA 解码、mip 准备、RGBA 图像、共享快照字节和 half-float 转换。
 
-头文件：`include/mikudancestudio/rhi_assets.hpp`, `include/mikudancestudio/rhi_image.hpp`, `include/mikudancestudio/rhi_snapshot_bytes.hpp`
+头文件：`src/render/rhi/include/mikudancestudio/rhi_assets.hpp`, `src/render/rhi/include/mikudancestudio/rhi_image.hpp`, `src/render/rhi/include/mikudancestudio/rhi_snapshot_bytes.hpp`
 
 ## 类型
 
@@ -30,7 +30,7 @@
 enum class AssetId : std::uint16_t
 ```
 
-来源：[`include/mikudancestudio/rhi_assets.hpp:9`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_assets.hpp#L9)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_assets.hpp:9`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_assets.hpp#L9)
 
 继承/实现：`std`, `::`, `uint16_t`
 
@@ -64,7 +64,7 @@ enum class AssetId : std::uint16_t
 class AssetSource
 ```
 
-来源：[`include/mikudancestudio/rhi_assets.hpp:27`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_assets.hpp#L27)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_assets.hpp:27`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_assets.hpp#L27)
 
 **方法**
 
@@ -97,7 +97,7 @@ auto result = assetSource.Read(id, bytes);
 struct AtlasAsset
 ```
 
-来源：[`include/mikudancestudio/rhi_assets.hpp:52`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_assets.hpp#L52)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_assets.hpp:52`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_assets.hpp#L52)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -116,7 +116,7 @@ struct AtlasAsset
 class AtlasTextureCache
 ```
 
-来源：[`include/mikudancestudio/rhi_assets.hpp:58`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_assets.hpp#L58)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_assets.hpp:58`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_assets.hpp#L58)
 
 **方法**
 
@@ -219,7 +219,7 @@ auto result = atlasTextureCache.Hits();
 class CallbackAssetSource final : public AssetSource
 ```
 
-来源：[`include/mikudancestudio/rhi_assets.hpp:42`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_assets.hpp#L42)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_assets.hpp:42`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_assets.hpp#L42)
 
 继承/实现：`public`, `AssetSource`
 
@@ -266,7 +266,7 @@ auto result = callbackAssetSource.Read(id, bytes);
 class FileAssetSource final : public AssetSource
 ```
 
-来源：[`include/mikudancestudio/rhi_assets.hpp:33`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_assets.hpp#L33)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_assets.hpp:33`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_assets.hpp#L33)
 
 继承/实现：`public`, `AssetSource`
 
@@ -311,7 +311,7 @@ mip 准备策略：单级、盒式线性、DX9 自动线性或模型文件线性
 enum class MipPreparationPolicy
 ```
 
-来源：[`include/mikudancestudio/rhi_image.hpp:17`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_image.hpp#L17)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_image.hpp:17`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_image.hpp#L17)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -332,7 +332,7 @@ enum class MipPreparationPolicy
 struct PreparedMipChain
 ```
 
-来源：[`include/mikudancestudio/rhi_image.hpp:24`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_image.hpp#L24)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_image.hpp:24`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_image.hpp#L24)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -354,7 +354,7 @@ struct PreparedMipChain
 struct RgbaImage
 ```
 
-来源：[`include/mikudancestudio/rhi_image.hpp:9`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_image.hpp#L9)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_image.hpp:9`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_image.hpp#L9)
 
 **解码纹理并读取首像素**
 
@@ -390,7 +390,7 @@ if (image.width && image.height) {
 class SnapshotBytes
 ```
 
-来源：[`include/mikudancestudio/rhi_snapshot_bytes.hpp:18`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_snapshot_bytes.hpp#L18)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_snapshot_bytes.hpp:18`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_snapshot_bytes.hpp#L18)
 
 **构造、seal 并共享**
 
@@ -898,7 +898,7 @@ snapshotBytes.swap(b);
 class TexturePreparer
 ```
 
-来源：[`include/mikudancestudio/rhi_image.hpp:35`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_image.hpp#L35)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_image.hpp:35`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_image.hpp#L35)
 
 **方法**
 
@@ -974,7 +974,7 @@ bool DecodePngRgba(const void* bytes, std::size_t length, RgbaImage& image)
 auto result = DecodePngRgba(bytes, length, image);
 ```
 
-来源：[`include/mikudancestudio/rhi_image.hpp:51`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_image.hpp#L51)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_image.hpp:51`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_image.hpp#L51)
 
 ---
 
@@ -998,7 +998,7 @@ bool DecodeTextureRgba(const void* bytes, std::size_t length, RgbaImage& image)
 auto result = DecodeTextureRgba(bytes, length, image);
 ```
 
-来源：[`include/mikudancestudio/rhi_image.hpp:53`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_image.hpp#L53)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_image.hpp:53`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_image.hpp#L53)
 
 ---
 
@@ -1020,7 +1020,7 @@ inline std::uint16_t FloatToHalf(float value)
 auto result = FloatToHalf(value);
 ```
 
-来源：[`include/mikudancestudio/rhi_float.hpp:7`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_float.hpp#L7)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_float.hpp:7`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_float.hpp#L7)
 
 ---
 
@@ -1042,7 +1042,7 @@ inline float HalfToFloat(std::uint16_t h)
 auto result = HalfToFloat(h);
 ```
 
-来源：[`include/mikudancestudio/rhi_float.hpp:34`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_float.hpp#L34)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_float.hpp:34`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_float.hpp#L34)
 
 ---
 
@@ -1064,7 +1064,7 @@ std::uint64_t ImageRevision(const RgbaImage& image)
 auto result = ImageRevision(image);
 ```
 
-来源：[`include/mikudancestudio/rhi_image.hpp:54`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_image.hpp#L54)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_image.hpp:54`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_image.hpp#L54)
 
 ---
 
@@ -1088,7 +1088,7 @@ bool LoadAtlas(const AssetSource& source, AssetId id, AtlasAsset& atlas)
 auto result = LoadAtlas(source, id, atlas);
 ```
 
-来源：[`include/mikudancestudio/rhi_assets.hpp:56`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_assets.hpp#L56)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_assets.hpp:56`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_assets.hpp#L56)
 
 ---
 
@@ -1112,7 +1112,7 @@ bool NextPowerOfTwoTextureSize(std::uint32_t source, std::uint32_t limit, std::u
 auto result = NextPowerOfTwoTextureSize(source, limit, target);
 ```
 
-来源：[`include/mikudancestudio/rhi_image.hpp:65`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_image.hpp#L65)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_image.hpp:65`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_image.hpp#L65)
 
 ---
 
@@ -1135,7 +1135,7 @@ bool PrepareBackgroundImage(const RgbaImage& source, RgbaImage& prepared)
 auto result = PrepareBackgroundImage(source, prepared);
 ```
 
-来源：[`include/mikudancestudio/rhi_image.hpp:64`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_image.hpp#L64)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_image.hpp:64`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_image.hpp#L64)
 
 ---
 
@@ -1159,7 +1159,7 @@ bool PreparePortableMipChain(const RgbaImage&, MipPreparationPolicy, PreparedMip
 auto result = PreparePortableMipChain(rgbaImage, mipPreparationPolicy, preparedMipChain);
 ```
 
-来源：[`include/mikudancestudio/rhi_image.hpp:29`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_image.hpp#L29)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_image.hpp:29`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_image.hpp#L29)
 
 ---
 
@@ -1184,7 +1184,7 @@ bool PrepareTriangleDitherWrap(const RgbaImage& source, std::uint32_t width, std
 auto result = PrepareTriangleDitherWrap(source, width, height, prepared);
 ```
 
-来源：[`include/mikudancestudio/rhi_image.hpp:60`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_image.hpp#L60)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_image.hpp:60`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_image.hpp#L60)
 
 ---
 
@@ -1210,7 +1210,7 @@ bool SealPreparedMipChain(const RgbaImage&, MipPreparationPolicy, std::uint64_t 
 auto result = SealPreparedMipChain(rgbaImage, mipPreparationPolicy, providerRevision, rgbaImage2, preparedMipChain);
 ```
 
-来源：[`include/mikudancestudio/rhi_image.hpp:30`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_image.hpp#L30)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_image.hpp:30`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_image.hpp#L30)
 
 ---
 
@@ -1233,6 +1233,6 @@ bool ValidatePreparedMipChain(const RgbaImage&, const PreparedMipChain&)
 auto result = ValidatePreparedMipChain(rgbaImage, preparedMipChain);
 ```
 
-来源：[`include/mikudancestudio/rhi_image.hpp:32`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_image.hpp#L32)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_image.hpp:32`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_image.hpp#L32)
 
 ---

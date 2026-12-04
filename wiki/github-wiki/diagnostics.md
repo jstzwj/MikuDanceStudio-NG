@@ -2,7 +2,7 @@
 
 仅在 MIKUDANCESTUDIO_DIAG 或 CPU 渲染移植路径中启用的历史审计、DX9 快照和真实批次捕获。普通渲染不得依赖本组。
 
-头文件：`include/mikudancestudio/rhi_d3d9_replay_conversion.hpp`, `include/mikudancestudio/rhi_real_batch_capture.hpp`
+头文件：`src/render/rhi/include/mikudancestudio/rhi_d3d9_replay_conversion.hpp`, `src/render/rhi/include/mikudancestudio/rhi_real_batch_capture.hpp`
 
 ## 类型
 
@@ -25,7 +25,7 @@ DX9 单次绘制的 CPU 快照：状态、矩阵、灯光、材质、视口、�
 struct D3D9ReplaySnapshot
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d9_replay_conversion.hpp:11`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d9_replay_conversion.hpp#L11)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d9_replay_conversion.hpp:11`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d9_replay_conversion.hpp#L11)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -72,7 +72,7 @@ DX9 状态块：stage、key 和 DWORD 值。
 struct D3D9ReplayState
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d9_replay_conversion.hpp:5`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d9_replay_conversion.hpp#L5)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d9_replay_conversion.hpp:5`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d9_replay_conversion.hpp#L5)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -94,7 +94,7 @@ struct D3D9ReplayState
 struct RealBatchCapture
 ```
 
-来源：[`include/mikudancestudio/rhi_real_batch_capture.hpp:8`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_real_batch_capture.hpp#L8)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_real_batch_capture.hpp:8`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_real_batch_capture.hpp#L8)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -131,7 +131,7 @@ struct RealBatchCapture
 struct RealBatchTexture
 ```
 
-来源：[`include/mikudancestudio/rhi_real_batch_capture.hpp:20`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_real_batch_capture.hpp#L20)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_real_batch_capture.hpp:20`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_real_batch_capture.hpp#L20)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -154,7 +154,7 @@ DX9 快照中的灯光状态：索引、`D3DLIGHT9` 和启用标记。
 struct Light
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d9_replay_conversion.hpp:14`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d9_replay_conversion.hpp#L14)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d9_replay_conversion.hpp:14`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d9_replay_conversion.hpp#L14)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -174,7 +174,7 @@ DX9 快照中的纹理信息：存在、格式、尺寸、级别、LOD、autogen
 struct Texture
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d9_replay_conversion.hpp:34`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d9_replay_conversion.hpp#L34)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d9_replay_conversion.hpp:34`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d9_replay_conversion.hpp#L34)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -211,7 +211,7 @@ ModelReplayResult AppendD3D9ReplaySnapshot(ModelReplayStream&, const D3D9ReplayS
 auto result = AppendD3D9ReplaySnapshot(modelReplayStream, d3D9ReplaySnapshot, allowPositionColor);
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d9_replay_conversion.hpp:49`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d9_replay_conversion.hpp#L49)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d9_replay_conversion.hpp:49`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d9_replay_conversion.hpp#L49)
 
 ---
 
@@ -236,7 +236,7 @@ void AuditDiagnosticHistoryDraw(IDirect3DDevice9* device, unsigned primitiveType
 AuditDiagnosticHistoryDraw(device, primitiveType, primitiveCount, indexed);
 ```
 
-来源：[`include/mikudancestudio/rhi_scene_history.hpp:10`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_scene_history.hpp#L10)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_scene_history.hpp:10`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_scene_history.hpp#L10)
 
 ---
 
@@ -258,7 +258,7 @@ void BeginDiagnosticHistoryAudit(IDirect3DDevice9* device)
 BeginDiagnosticHistoryAudit(device);
 ```
 
-来源：[`include/mikudancestudio/rhi_scene_history.hpp:9`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_scene_history.hpp#L9)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_scene_history.hpp:9`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_scene_history.hpp#L9)
 
 ---
 
@@ -284,7 +284,7 @@ void BeginHistoryReplay(IDirect3DDevice9*, unsigned clearFlags, unsigned color, 
 BeginHistoryReplay(data, clearFlags, color, z, stencil);
 ```
 
-来源：[`include/mikudancestudio/rhi_history_replay.hpp:15`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_history_replay.hpp#L15)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_history_replay.hpp:15`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_history_replay.hpp#L15)
 
 ---
 
@@ -306,7 +306,7 @@ void BlockHistoryReplay(const char* reason)
 BlockHistoryReplay(reason);
 ```
 
-来源：[`include/mikudancestudio/rhi_history_replay.hpp:37`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_history_replay.hpp#L37)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_history_replay.hpp:37`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_history_replay.hpp#L37)
 
 ---
 
@@ -329,7 +329,7 @@ rhi::HistoryResult CaptureDiagnosticHistory(IDirect3DDevice9* device, rhi::Histo
 auto result = CaptureDiagnosticHistory(device, output);
 ```
 
-来源：[`include/mikudancestudio/rhi_scene_history.hpp:17`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_scene_history.hpp#L17)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_scene_history.hpp:17`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_scene_history.hpp#L17)
 
 ---
 
@@ -354,7 +354,7 @@ void CompareHistoryReplay(IDirect3DDevice9*, unsigned slot, unsigned material, u
 CompareHistoryReplay(data, slot, material, indices);
 ```
 
-来源：[`include/mikudancestudio/rhi_history_replay.hpp:39`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_history_replay.hpp#L39)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_history_replay.hpp:39`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_history_replay.hpp#L39)
 
 ---
 
@@ -377,7 +377,7 @@ void CompleteHistoryReplay(IDirect3DDevice9*, unsigned material)
 CompleteHistoryReplay(data, material);
 ```
 
-来源：[`include/mikudancestudio/rhi_history_replay.hpp:40`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_history_replay.hpp#L40)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_history_replay.hpp:40`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_history_replay.hpp#L40)
 
 ---
 
@@ -399,7 +399,7 @@ bool CopyCpuSceneHistoryReplay(rhi::ModelReplayStream&)
 auto result = CopyCpuSceneHistoryReplay(modelReplayStream);
 ```
 
-来源：[`include/mikudancestudio/rhi_history_replay.hpp:21`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_history_replay.hpp#L21)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_history_replay.hpp:21`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_history_replay.hpp#L21)
 
 ---
 
@@ -421,7 +421,7 @@ bool CopyPortableHistoryReplay(rhi::ModelReplayStream&)
 auto result = CopyPortableHistoryReplay(modelReplayStream);
 ```
 
-来源：[`include/mikudancestudio/rhi_history_replay.hpp:30`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_history_replay.hpp#L30)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_history_replay.hpp:30`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_history_replay.hpp#L30)
 
 ---
 
@@ -443,7 +443,7 @@ bool CopyVerifiedHistoryBoundaries(std::vector<rhi::RgbaImage>&)
 auto result = CopyVerifiedHistoryBoundaries(rgbaImage);
 ```
 
-来源：[`include/mikudancestudio/rhi_history_replay.hpp:35`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_history_replay.hpp#L35)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_history_replay.hpp:35`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_history_replay.hpp#L35)
 
 ---
 
@@ -465,7 +465,7 @@ bool CopyVerifiedHistoryImage(rhi::RgbaImage& before)
 auto result = CopyVerifiedHistoryImage(before);
 ```
 
-来源：[`include/mikudancestudio/rhi_history_replay.hpp:33`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_history_replay.hpp#L33)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_history_replay.hpp:33`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_history_replay.hpp#L33)
 
 ---
 
@@ -487,7 +487,7 @@ bool CpuSceneFamilyRequested(render::SceneDrawFamily)
 auto result = CpuSceneFamilyRequested(sceneDrawFamily);
 ```
 
-来源：[`include/mikudancestudio/rhi_history_replay.hpp:17`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_history_replay.hpp#L17)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_history_replay.hpp:17`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_history_replay.hpp#L17)
 
 ---
 
@@ -505,7 +505,7 @@ bool CpuSceneHistoryRecording()
 auto result = CpuSceneHistoryRecording();
 ```
 
-来源：[`include/mikudancestudio/rhi_history_replay.hpp:18`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_history_replay.hpp#L18)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_history_replay.hpp:18`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_history_replay.hpp#L18)
 
 ---
 
@@ -527,7 +527,7 @@ rhi::HistoryCapabilities DiagnosticHistoryFeatures(IDirect3DDevice9* device)
 auto result = DiagnosticHistoryFeatures(device);
 ```
 
-来源：[`include/mikudancestudio/rhi_scene_history.hpp:16`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_scene_history.hpp#L16)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_scene_history.hpp:16`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_scene_history.hpp#L16)
 
 ---
 
@@ -552,7 +552,7 @@ void EndDiagnosticHistoryAudit(IDirect3DDevice9* device, unsigned slot, unsigned
 EndDiagnosticHistoryAudit(device, slot, material, indexCount);
 ```
 
-来源：[`include/mikudancestudio/rhi_scene_history.hpp:12`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_scene_history.hpp#L12)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_scene_history.hpp:12`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_scene_history.hpp#L12)
 
 ---
 
@@ -574,7 +574,7 @@ bool PrepareDiagnosticSceneDepth(IDirect3DDevice9* device)
 auto result = PrepareDiagnosticSceneDepth(device);
 ```
 
-来源：[`include/mikudancestudio/rhi_scene_history.hpp:8`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_scene_history.hpp#L8)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_scene_history.hpp:8`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_scene_history.hpp#L8)
 
 ---
 
@@ -598,7 +598,7 @@ bool ReadDiagnosticSceneHistory(IDirect3DDevice9* device, std::vector<std::uint8
 auto result = ReadDiagnosticSceneHistory(device, color, depthStencil);
 ```
 
-来源：[`include/mikudancestudio/rhi_scene_history.hpp:14`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_scene_history.hpp#L14)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_scene_history.hpp:14`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_scene_history.hpp#L14)
 
 ---
 
@@ -621,7 +621,7 @@ bool ReadVerifiedHistoryImage(IDirect3DDevice9*, rhi::RgbaImage&)
 auto result = ReadVerifiedHistoryImage(data, rgbaImage);
 ```
 
-来源：[`include/mikudancestudio/rhi_history_replay.hpp:36`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_history_replay.hpp#L36)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_history_replay.hpp:36`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_history_replay.hpp#L36)
 
 ---
 
@@ -650,7 +650,7 @@ void RecordHistoryDraw(IDirect3DDevice9*, unsigned type, bool indexed, int base,
 RecordHistoryDraw(data, type, indexed, base, minimum, vertices, start, count);
 ```
 
-来源：[`include/mikudancestudio/rhi_history_replay.hpp:22`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_history_replay.hpp#L22)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_history_replay.hpp:22`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_history_replay.hpp#L22)
 
 ---
 
@@ -674,7 +674,7 @@ void RecordHistoryMesh(IDirect3DDevice9*, ID3DXMesh*, unsigned attribute)
 RecordHistoryMesh(data, data2, attribute);
 ```
 
-来源：[`include/mikudancestudio/rhi_history_replay.hpp:24`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_history_replay.hpp#L24)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_history_replay.hpp:24`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_history_replay.hpp#L24)
 
 ---
 
@@ -692,7 +692,7 @@ void ResetHistoryReplay()
 ResetHistoryReplay();
 ```
 
-来源：[`include/mikudancestudio/rhi_history_replay.hpp:25`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_history_replay.hpp#L25)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_history_replay.hpp:25`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_history_replay.hpp#L25)
 
 ---
 
@@ -710,7 +710,7 @@ void RestartHistoryReplay()
 RestartHistoryReplay();
 ```
 
-来源：[`include/mikudancestudio/rhi_history_replay.hpp:27`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_history_replay.hpp#L27)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_history_replay.hpp:27`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_history_replay.hpp#L27)
 
 ---
 
@@ -732,7 +732,7 @@ void SetHistoryReplayPass(const char* name)
 SetHistoryReplayPass(name);
 ```
 
-来源：[`include/mikudancestudio/rhi_history_replay.hpp:38`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_history_replay.hpp#L38)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_history_replay.hpp:38`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_history_replay.hpp#L38)
 
 ---
 
@@ -754,7 +754,7 @@ void StageCpuSceneHistoryDraw(render::SceneDrawReplacement)
 StageCpuSceneHistoryDraw(sceneDrawReplacement);
 ```
 
-来源：[`include/mikudancestudio/rhi_history_replay.hpp:19`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_history_replay.hpp#L19)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_history_replay.hpp:19`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_history_replay.hpp#L19)
 
 ---
 
@@ -772,6 +772,6 @@ void SuspendHistoryReplay()
 SuspendHistoryReplay();
 ```
 
-来源：[`include/mikudancestudio/rhi_history_replay.hpp:28`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_history_replay.hpp#L28)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_history_replay.hpp:28`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_history_replay.hpp#L28)
 
 ---

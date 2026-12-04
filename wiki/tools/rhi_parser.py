@@ -1,7 +1,7 @@
 """Lightweight declaration parser for the MikuDanceStudio RHI headers.
 
 This is deliberately not a C++ compiler front end. It understands the subset of
-C++ used by ``include/mikudancestudio/rhi*.hpp``: enums, structs/classes with
+C++ used by ``src/render/rhi/include/mikudancestudio/rhi*.hpp``: enums, structs/classes with
 public members, aliases, constants and free functions. Comments immediately
 above a declaration become its documentation.
 

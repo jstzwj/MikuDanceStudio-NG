@@ -1,7 +1,7 @@
 # RHI 设计总览：一份可验证的 MMD 渲染边界
 
 > 这份文档回答三个问题：RHI 想解决什么、它用什么结构解决、代价是什么。
-> 结论来自当前源码（`include/mikudancestudio/rhi*.hpp`、`src/render/rhi_*.cpp`）与 `docs/RHI_*.md`；
+> 结论来自当前源码（`src/render/rhi/include/mikudancestudio/rhi*.hpp`、`src/render/rhi_*.cpp`）与 `docs/RHI_*.md`；
 > 具体测量范围与例外，以各专题文档为准。
 
 ## 0. 先看结论
@@ -90,7 +90,7 @@ RenderFrameScene / 宿主窗口
 
 ## 3. 契约层：用描述和句柄取代原生指针
 
-核心头文件是 [`rhi.hpp`](../include/mikudancestudio/rhi.hpp)。它只包含标准库头，不包含 `Windows.h`、`d3d11.h`、`vulkan.h` 或 Metal 头。原生窗口也只是一个不透明 token（`NativeWindow{system, handle}`），由后端自行解释。
+核心头文件是 [`rhi.hpp`](../src/render/rhi/include/mikudancestudio/rhi.hpp)。它只包含标准库头，不包含 `Windows.h`、`d3d11.h`、`vulkan.h` 或 Metal 头。原生窗口也只是一个不透明 token（`NativeWindow{system, handle}`），由后端自行解释。
 
 ### 3.1 关键类型
 
@@ -480,16 +480,16 @@ surface 抽象覆盖 Win32、Cocoa、XCB、Wayland、Android；各平台实际�
 
 | 文件 | 职责 |
 | --- | --- |
-| [`include/mikudancestudio/rhi.hpp`](../include/mikudancestudio/rhi.hpp) | 设备契约、句柄、描述、能力、完成令牌 |
-| [`rhi_render_pass.hpp`](../include/mikudancestudio/rhi_render_pass.hpp) / [`rhi_render_pass.cpp`](../src/render/rhi_render_pass.cpp) | Pass 声明与共享校验器 |
-| [`rhi_frame_passes.hpp`](../include/mikudancestudio/rhi_frame_passes.hpp) / [`rhi_frame_passes.cpp`](../src/render/rhi_frame_passes.cpp) | `RenderFrame`、帧图校验、MSAA 变换 |
-| [`rhi_scene_renderer.hpp`](../include/mikudancestudio/rhi_scene_renderer.hpp) / [`rhi_scene_renderer.cpp`](../src/render/rhi_scene_renderer.cpp) | 资源版本缓存、Prepare/Submit/Collect、缓冲池 |
-| [`rhi_model_replay.hpp`](../include/mikudancestudio/rhi_model_replay.hpp) | CPU 绘制流：资源、draw、事件、校验 |
-| [`rhi_model_pipeline.hpp`](../include/mikudancestudio/rhi_model_pipeline.hpp) | `ModelPipeline`、视口、混合/深度/stencil |
-| [`rhi_material_textures.hpp`](../include/mikudancestudio/rhi_material_textures.hpp) | 材质纹理、级联、`MaterialShaderInputs` |
-| [`rhi_shader.hpp`](../include/mikudancestudio/rhi_shader.hpp) / [`rhi_shader.cpp`](../src/render/rhi_shader.cpp) | 通用 `ShaderProgram`、绑定、反射/校验 |
-| [`rhi_backend.hpp`](../include/mikudancestudio/rhi_backend.hpp) / [`rhi_backend.cpp`](../src/render/rhi_backend.cpp) | 后端工厂、编译期可用性、离屏设备 |
-| [`rhi_swapchain.hpp`](../include/mikudancestudio/rhi_swapchain.hpp) / [`rhi_surface.hpp`](../include/mikudancestudio/rhi_surface.hpp) | 交换链、窗口租约、呈现健康 |
+| [`src/render/rhi/include/mikudancestudio/rhi.hpp`](../src/render/rhi/include/mikudancestudio/rhi.hpp) | 设备契约、句柄、描述、能力、完成令牌 |
+| [`rhi_render_pass.hpp`](../src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp) / [`rhi_render_pass.cpp`](../src/render/rhi_render_pass.cpp) | Pass 声明与共享校验器 |
+| [`rhi_frame_passes.hpp`](../src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp) / [`rhi_frame_passes.cpp`](../src/render/rhi_frame_passes.cpp) | `RenderFrame`、帧图校验、MSAA 变换 |
+| [`rhi_scene_renderer.hpp`](../src/render/rhi/include/mikudancestudio/rhi_scene_renderer.hpp) / [`rhi_scene_renderer.cpp`](../src/render/rhi_scene_renderer.cpp) | 资源版本缓存、Prepare/Submit/Collect、缓冲池 |
+| [`rhi_model_replay.hpp`](../src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp) | CPU 绘制流：资源、draw、事件、校验 |
+| [`rhi_model_pipeline.hpp`](../src/render/rhi/include/mikudancestudio/rhi_model_pipeline.hpp) | `ModelPipeline`、视口、混合/深度/stencil |
+| [`rhi_material_textures.hpp`](../src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp) | 材质纹理、级联、`MaterialShaderInputs` |
+| [`rhi_shader.hpp`](../src/render/rhi/include/mikudancestudio/rhi_shader.hpp) / [`rhi_shader.cpp`](../src/render/rhi_shader.cpp) | 通用 `ShaderProgram`、绑定、反射/校验 |
+| [`rhi_backend.hpp`](../src/render/rhi/include/mikudancestudio/rhi_backend.hpp) / [`rhi_backend.cpp`](../src/render/rhi_backend.cpp) | 后端工厂、编译期可用性、离屏设备 |
+| [`rhi_swapchain.hpp`](../src/render/rhi/include/mikudancestudio/rhi_swapchain.hpp) / [`rhi_surface.hpp`](../src/render/rhi/include/mikudancestudio/rhi_surface.hpp) | 交换链、窗口租约、呈现健康 |
 | [`rhi_d3d11.cpp`](../src/render/rhi_d3d11.cpp) / [`rhi_d3d12.cpp`](../src/render/rhi_d3d12.cpp) | DX11 / DX12 适配器 |
 | [`rhi_vulkan.cpp`](../src/render/rhi_vulkan.cpp) / [`rhi_metal.mm`](../src/render/rhi_metal.mm) | Vulkan / Metal 适配器 |
 | [`rhi_null.cpp`](../src/render/rhi_null.cpp) | 无 GPU 的契约实现（测试 oracle） |

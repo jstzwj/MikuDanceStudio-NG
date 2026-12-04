@@ -2,7 +2,7 @@
 
 MMD 模型/配饰的材质级输入、toon/sphere 级联、采样策略、阴影与后处理状态。
 
-头文件：`include/mikudancestudio/rhi_material_sampling.hpp`, `include/mikudancestudio/rhi_material_textures.hpp`, `include/mikudancestudio/rhi_model_pipeline.hpp`
+头文件：`src/render/rhi/include/mikudancestudio/rhi_material_sampling.hpp`, `src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp`, `src/render/rhi/include/mikudancestudio/rhi_model_pipeline.hpp`
 
 ## 类型
 
@@ -49,7 +49,7 @@ MMD 模型/配饰的材质级输入、toon/sphere 级联、采样策略、阴影
 enum class BuiltinShadowMode
 ```
 
-来源：[`include/mikudancestudio/rhi_model_pipeline.hpp:82`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_model_pipeline.hpp#L82)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_model_pipeline.hpp:82`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_model_pipeline.hpp#L82)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -70,7 +70,7 @@ enum class BuiltinShadowMode
 struct BuiltinShadowState
 ```
 
-来源：[`include/mikudancestudio/rhi_model_pipeline.hpp:88`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_model_pipeline.hpp#L88)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_model_pipeline.hpp:88`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_model_pipeline.hpp#L88)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -106,7 +106,7 @@ struct BuiltinShadowState
 enum class MaterialColorSource
 ```
 
-来源：[`include/mikudancestudio/rhi_material_textures.hpp:84`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_material_textures.hpp#L84)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp:84`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp#L84)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -126,7 +126,7 @@ enum class MaterialColorSource
 enum class MaterialCombine
 ```
 
-来源：[`include/mikudancestudio/rhi_material_textures.hpp:72`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_material_textures.hpp#L72)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp:72`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp#L72)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -147,7 +147,7 @@ enum class MaterialCombine
 enum class MaterialCoordinates
 ```
 
-来源：[`include/mikudancestudio/rhi_material_textures.hpp:67`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_material_textures.hpp#L67)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp:67`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp#L67)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -169,7 +169,7 @@ enum class MaterialCoordinates
 enum class MaterialResourceStatus
 ```
 
-来源：[`include/mikudancestudio/rhi_material_textures.hpp:52`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_material_textures.hpp#L52)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp:52`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp#L52)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -191,7 +191,7 @@ enum class MaterialResourceStatus
 enum class MaterialSamplingPolicy
 ```
 
-来源：[`include/mikudancestudio/rhi_material_sampling.hpp:7`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_material_sampling.hpp#L7)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_material_sampling.hpp:7`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_material_sampling.hpp#L7)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -210,7 +210,7 @@ DX9 兼容材质着色输入：矩阵、8 盏灯、材质/顶点颜色来源、�
 struct MaterialShaderInputs
 ```
 
-来源：[`include/mikudancestudio/rhi_material_textures.hpp:109`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_material_textures.hpp#L109)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp:109`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp#L109)
 
 **配置基础材质输入**
 
@@ -280,7 +280,7 @@ if (!ValidateMaterialShaderInputs(inputs))
 struct MaterialTextureAsset
 ```
 
-来源：[`include/mikudancestudio/rhi_material_textures.hpp:29`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_material_textures.hpp#L29)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp:29`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp#L29)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -306,7 +306,7 @@ struct MaterialTextureAsset
 class MaterialTextureCache
 ```
 
-来源：[`include/mikudancestudio/rhi_material_textures.hpp:171`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_material_textures.hpp#L171)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp:171`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp#L171)
 
 **缓存并获取材质纹理**
 
@@ -421,7 +421,7 @@ auto result = materialTextureCache.Hits();
 struct MaterialTextureInput
 ```
 
-来源：[`include/mikudancestudio/rhi_material_textures.hpp:89`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_material_textures.hpp#L89)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp:89`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp#L89)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -446,7 +446,7 @@ struct MaterialTextureInput
 struct MaterialTextureLayout
 ```
 
-来源：[`include/mikudancestudio/rhi_material_textures.hpp:99`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_material_textures.hpp#L99)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp:99`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp#L99)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -465,7 +465,7 @@ struct MaterialTextureLayout
 enum class MaterialTextureRole
 ```
 
-来源：[`include/mikudancestudio/rhi_material_textures.hpp:61`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_material_textures.hpp#L61)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp:61`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp#L61)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -486,7 +486,7 @@ enum class MaterialTextureRole
 enum class MissingToonPolicy
 ```
 
-来源：[`include/mikudancestudio/rhi_material_textures.hpp:12`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_material_textures.hpp#L12)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp:12`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp#L12)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -505,7 +505,7 @@ enum class MissingToonPolicy
 enum class ModelBlendOp
 ```
 
-来源：[`include/mikudancestudio/rhi_model_pipeline.hpp:75`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_model_pipeline.hpp#L75)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_model_pipeline.hpp:75`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_model_pipeline.hpp#L75)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -529,7 +529,7 @@ enum class ModelBlendOp
 enum class ModelCompatibility
 ```
 
-来源：[`include/mikudancestudio/rhi_model_pipeline.hpp:8`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_model_pipeline.hpp#L8)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_model_pipeline.hpp:8`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_model_pipeline.hpp#L8)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -548,7 +548,7 @@ enum class ModelCompatibility
 enum class ModelCompatibilityResult
 ```
 
-来源：[`include/mikudancestudio/rhi_model_pipeline.hpp:12`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_model_pipeline.hpp#L12)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_model_pipeline.hpp:12`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_model_pipeline.hpp#L12)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -568,7 +568,7 @@ enum class ModelCompatibilityResult
 struct ModelOptions
 ```
 
-来源：[`include/mikudancestudio/rhi_model_pipeline.hpp:24`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_model_pipeline.hpp#L24)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_model_pipeline.hpp:24`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_model_pipeline.hpp#L24)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -589,7 +589,7 @@ struct ModelOptions
 struct ModelPipeline
 ```
 
-来源：[`include/mikudancestudio/rhi_model_pipeline.hpp:141`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_model_pipeline.hpp#L141)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_model_pipeline.hpp:141`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_model_pipeline.hpp#L141)
 
 **配置一次模型绘制**
 
@@ -650,7 +650,7 @@ pipeline.topology = PrimitiveTopology::TriangleList;
 enum class ModelStencilOp
 ```
 
-来源：[`include/mikudancestudio/rhi_model_pipeline.hpp:65`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_model_pipeline.hpp#L65)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_model_pipeline.hpp:65`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_model_pipeline.hpp#L65)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -675,7 +675,7 @@ enum class ModelStencilOp
 struct ModelSupport
 ```
 
-来源：[`include/mikudancestudio/rhi_model_pipeline.hpp:39`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_model_pipeline.hpp#L39)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_model_pipeline.hpp:39`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_model_pipeline.hpp#L39)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -698,7 +698,7 @@ struct ModelSupport
 struct ModelTextureData
 ```
 
-来源：[`include/mikudancestudio/rhi_model_pipeline.hpp:197`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_model_pipeline.hpp#L197)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_model_pipeline.hpp:197`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_model_pipeline.hpp#L197)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -720,7 +720,7 @@ struct ModelTextureData
 struct ModelViewport
 ```
 
-来源：[`include/mikudancestudio/rhi_model_pipeline.hpp:49`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_model_pipeline.hpp#L49)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_model_pipeline.hpp:49`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_model_pipeline.hpp#L49)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -743,7 +743,7 @@ struct ModelViewport
 enum class PostProcessMode
 ```
 
-来源：[`include/mikudancestudio/rhi_model_pipeline.hpp:128`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_model_pipeline.hpp#L128)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_model_pipeline.hpp:128`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_model_pipeline.hpp#L128)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -764,7 +764,7 @@ enum class PostProcessMode
 struct PostProcessState
 ```
 
-来源：[`include/mikudancestudio/rhi_model_pipeline.hpp:134`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_model_pipeline.hpp#L134)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_model_pipeline.hpp:134`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_model_pipeline.hpp#L134)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -786,7 +786,7 @@ struct PostProcessState
 enum class SphereOperation
 ```
 
-来源：[`include/mikudancestudio/rhi_material_textures.hpp:78`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_material_textures.hpp#L78)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp:78`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp#L78)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -807,7 +807,7 @@ enum class SphereOperation
 enum class TextureOrigin
 ```
 
-来源：[`include/mikudancestudio/rhi_material_textures.hpp:16`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_material_textures.hpp#L16)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp:16`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp#L16)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -828,7 +828,7 @@ Toon 纹理来源：默认、共享 `toon01`–`toon10` 或模型文件。
 enum class ToonKind
 ```
 
-来源：[`include/mikudancestudio/rhi_material_textures.hpp:7`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_material_textures.hpp#L7)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp:7`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp#L7)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -848,7 +848,7 @@ Toon 纹理解析请求：类型、共享槽位、模型目录、路径和缺失
 struct ToonRequest
 ```
 
-来源：[`include/mikudancestudio/rhi_material_textures.hpp:22`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_material_textures.hpp#L22)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp:22`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp#L22)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -872,7 +872,7 @@ struct ToonRequest
 class ToonTextureResolver
 ```
 
-来源：[`include/mikudancestudio/rhi_material_textures.hpp:162`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_material_textures.hpp#L162)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp:162`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp#L162)
 
 **解析共享 toon01**
 
@@ -931,7 +931,7 @@ auto result = toonTextureResolver.Load(request, asset);
 struct DirectionalLight
 ```
 
-来源：[`include/mikudancestudio/rhi_material_textures.hpp:116`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_material_textures.hpp#L116)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp:116`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp#L116)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -964,7 +964,7 @@ inline bool ApplyMaterialSampling(ModelPipeline& pipeline, MaterialSamplingPolic
 auto result = ApplyMaterialSampling(pipeline, policy);
 ```
 
-来源：[`include/mikudancestudio/rhi_material_sampling.hpp:11`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_material_sampling.hpp#L11)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_material_sampling.hpp:11`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_material_sampling.hpp#L11)
 
 ---
 
@@ -987,7 +987,7 @@ inline bool ApplyMaterialSampling(RenderFrame& frame, MaterialSamplingPolicy pol
 auto result = ApplyMaterialSampling(frame, policy);
 ```
 
-来源：[`include/mikudancestudio/rhi_material_sampling.hpp:25`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_material_sampling.hpp#L25)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_material_sampling.hpp:25`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_material_sampling.hpp#L25)
 
 ---
 
@@ -1013,7 +1013,7 @@ bool BuildMaterialTextureLayout(bool pmd, const std::filesystem::path& base, con
 auto result = BuildMaterialTextureLayout(pmd, base, sphere, sphereMode, layout);
 ```
 
-来源：[`include/mikudancestudio/rhi_material_textures.hpp:106`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_material_textures.hpp#L106)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp:106`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp#L106)
 
 ---
 
@@ -1037,7 +1037,7 @@ bool BuildShaderNormalMatrix(const std::array<float, 16>& world, const std::arra
 auto result = BuildShaderNormalMatrix(world, view, normal);
 ```
 
-来源：[`include/mikudancestudio/rhi_material_textures.hpp:148`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_material_textures.hpp#L148)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp:148`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp#L148)
 
 ---
 
@@ -1059,7 +1059,7 @@ inline VertexLayout BuiltinShadowVertexLayout(BuiltinShadowMode mode)
 auto result = BuiltinShadowVertexLayout(mode);
 ```
 
-来源：[`include/mikudancestudio/rhi_model_pipeline.hpp:120`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_model_pipeline.hpp#L120)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_model_pipeline.hpp:120`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_model_pipeline.hpp#L120)
 
 ---
 
@@ -1082,7 +1082,7 @@ constexpr ModelCompatibilityResult CheckModelCompatibility(ModelCompatibility mo
 auto result = CheckModelCompatibility(mode, shaderDoubles);
 ```
 
-来源：[`include/mikudancestudio/rhi_model_pipeline.hpp:17`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_model_pipeline.hpp#L17)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_model_pipeline.hpp:17`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_model_pipeline.hpp#L17)
 
 ---
 
@@ -1105,7 +1105,7 @@ inline bool ContainsModelViewport(const ModelViewport& outer, const ModelViewpor
 auto result = ContainsModelViewport(outer, inner);
 ```
 
-来源：[`include/mikudancestudio/rhi_model_pipeline.hpp:58`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_model_pipeline.hpp#L58)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_model_pipeline.hpp:58`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_model_pipeline.hpp#L58)
 
 ---
 
@@ -1130,7 +1130,7 @@ bool EvaluateMaterialTextureCascade(const MaterialTextureLayout& layout, const s
 auto result = EvaluateMaterialTextureCascade(layout, litDiffuse, samples, output);
 ```
 
-来源：[`include/mikudancestudio/rhi_material_textures.hpp:152`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_material_textures.hpp#L152)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp:152`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp#L152)
 
 ---
 
@@ -1154,7 +1154,7 @@ MaterialResourceStatus LoadMaterialTexture(const std::filesystem::path& modelDir
 auto result = LoadMaterialTexture(modelDirectory, reference, asset);
 ```
 
-来源：[`include/mikudancestudio/rhi_material_textures.hpp:57`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_material_textures.hpp#L57)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp:57`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp#L57)
 
 ---
 
@@ -1180,7 +1180,7 @@ bool MaterialAlphaTest(float alpha, bool enabled, DepthComparison comparison, st
 auto result = MaterialAlphaTest(alpha, enabled, comparison, reference, fixed12);
 ```
 
-来源：[`include/mikudancestudio/rhi_material_textures.hpp:156`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_material_textures.hpp#L156)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp:156`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp#L156)
 
 ---
 
@@ -1202,7 +1202,7 @@ inline unsigned ModelPrimitiveArity(PrimitiveTopology topology)
 auto result = ModelPrimitiveArity(topology);
 ```
 
-来源：[`include/mikudancestudio/rhi_model_pipeline.hpp:187`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_model_pipeline.hpp#L187)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_model_pipeline.hpp:187`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_model_pipeline.hpp#L187)
 
 ---
 
@@ -1224,7 +1224,7 @@ inline unsigned ModelVertexStride(VertexLayout layout)
 auto result = ModelVertexStride(layout);
 ```
 
-来源：[`include/mikudancestudio/rhi_model_pipeline.hpp:192`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_model_pipeline.hpp#L192)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_model_pipeline.hpp:192`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_model_pipeline.hpp#L192)
 
 ---
 
@@ -1249,7 +1249,7 @@ bool PrepareMaterialMipChain(MaterialTextureAsset&, MipPreparationPolicy, Textur
 auto result = PrepareMaterialMipChain(materialTextureAsset, mipPreparationPolicy, backend, sceneActive);
 ```
 
-来源：[`include/mikudancestudio/rhi_material_textures.hpp:43`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_material_textures.hpp#L43)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp:43`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp#L43)
 
 ---
 
@@ -1274,7 +1274,7 @@ bool PrepareModelFileTexture(MaterialTextureAsset&, MipPreparationPolicy = MipPr
 auto result = PrepareModelFileTexture(materialTextureAsset, mipPreparationPolicy, backend, sceneActive);
 ```
 
-来源：[`include/mikudancestudio/rhi_material_textures.hpp:47`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_material_textures.hpp#L47)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp:47`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp#L47)
 
 ---
 
@@ -1297,7 +1297,7 @@ std::array<float, 4> TransformShaderVector(const std::array<float, 4>& vector, c
 auto result = TransformShaderVector(vector, matrix);
 ```
 
-来源：[`include/mikudancestudio/rhi_material_textures.hpp:158`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_material_textures.hpp#L158)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp:158`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp#L158)
 
 ---
 
@@ -1319,7 +1319,7 @@ bool ValidateMaterialShaderInputs(const MaterialShaderInputs& inputs)
 auto result = ValidateMaterialShaderInputs(inputs);
 ```
 
-来源：[`include/mikudancestudio/rhi_material_textures.hpp:147`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_material_textures.hpp#L147)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp:147`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp#L147)
 
 ---
 
@@ -1341,7 +1341,7 @@ inline bool ValidBuiltinShadowState(const BuiltinShadowState& s)
 auto result = ValidBuiltinShadowState(s);
 ```
 
-来源：[`include/mikudancestudio/rhi_model_pipeline.hpp:102`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_model_pipeline.hpp#L102)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_model_pipeline.hpp:102`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_model_pipeline.hpp#L102)
 
 ---
 
@@ -1364,7 +1364,7 @@ inline bool ValidBuiltinShadowVertexLayout(BuiltinShadowMode mode, VertexLayout 
 auto result = ValidBuiltinShadowVertexLayout(mode, layout);
 ```
 
-来源：[`include/mikudancestudio/rhi_model_pipeline.hpp:124`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_model_pipeline.hpp#L124)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_model_pipeline.hpp:124`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_model_pipeline.hpp#L124)
 
 ---
 
@@ -1388,7 +1388,7 @@ inline bool ValidModelViewport(const ModelViewport& v, std::uint32_t width, std:
 auto result = ValidModelViewport(v, width, height);
 ```
 
-来源：[`include/mikudancestudio/rhi_model_pipeline.hpp:53`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_model_pipeline.hpp#L53)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_model_pipeline.hpp:53`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_model_pipeline.hpp#L53)
 
 ---
 
@@ -1410,6 +1410,6 @@ inline bool ValidPostProcess(const ModelPipeline& p)
 auto result = ValidPostProcess(p);
 ```
 
-来源：[`include/mikudancestudio/rhi_model_pipeline.hpp:162`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_model_pipeline.hpp#L162)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_model_pipeline.hpp:162`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_model_pipeline.hpp#L162)
 
 ---

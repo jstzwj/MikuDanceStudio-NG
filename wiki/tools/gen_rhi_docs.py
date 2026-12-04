@@ -33,6 +33,16 @@ from rhi_parser import Declaration, Member, Parameter, parse_header  # noqa: E40
 
 ROOT = Path(__file__).resolve().parents[2]
 INCLUDE = ROOT / "include" / "mikudancestudio"
+RHI_INCLUDE = ROOT / "src" / "render" / "rhi" / "include" / "mikudancestudio"
+
+
+def header_path(header: str) -> Path:
+    private = RHI_INCLUDE / header
+    return private if private.exists() else INCLUDE / header
+
+
+def header_rel(header: str) -> str:
+    return str(header_path(header).relative_to(ROOT))
 WIKI = ROOT / "wiki"
 DATA_DIR = WIKI / "data"
 REFERENCE_DIR = WIKI / "reference"
@@ -463,10 +473,10 @@ class Builder:
     # -- collection ---------------------------------------------------------
     def collect(self):
         for header in HEADER_ORDER:
-            path = INCLUDE / header
+            path = header_path(header)
             if not path.exists():
                 raise SystemExit(f"missing header: {path}")
-            declarations = parse_header(path, f"include/mikudancestudio/{header}")
+            declarations = parse_header(path, f"{header_rel(header)}")
             for declaration in declarations:
                 if "detail" in declaration.namespace:
                     continue
@@ -536,7 +546,7 @@ class Builder:
         if not annotation.get("summary"):
             self.missing_annotations.add(f"type {key}")
         summary = annotation.get("summary") or declaration.doc or ""
-        source_url = f"{REPO_URL}/blob/{REPO_BRANCH}/include/mikudancestudio/{header}#L{declaration.line}"
+        source_url = f"{REPO_URL}/blob/{REPO_BRANCH}/{header_rel(header)}#L{declaration.line}"
         members = []
         used_anchors: dict[str, int] = {}
         for member in declaration.members:
@@ -569,7 +579,7 @@ class Builder:
                 "callable": callable_value,
                 "call": call,
                 "line": member.line,
-                "sourceUrl": f"{REPO_URL}/blob/{REPO_BRANCH}/include/mikudancestudio/{header}#L{member.line}",
+                "sourceUrl": f"{REPO_URL}/blob/{REPO_BRANCH}/{header_rel(header)}#L{member.line}",
             }
             members.append(record)
 
@@ -595,7 +605,7 @@ class Builder:
             "parentName": "",
             "kind": declaration.kind,
             "kindLabel": KIND_LABELS.get(declaration.kind, declaration.kind),
-            "header": f"include/mikudancestudio/{header}",
+            "header": f"{header_rel(header)}",
             "headerName": header,
             "line": declaration.line,
             "sourceUrl": source_url,
@@ -636,10 +646,10 @@ class Builder:
             "cat": "constant",
             "kindLabel": "常量",
             "namespace": "::".join(declaration.namespace),
-            "header": f"include/mikudancestudio/{header}",
+            "header": f"{header_rel(header)}",
             "headerName": header,
             "line": declaration.line,
-            "sourceUrl": f"{REPO_URL}/blob/{REPO_BRANCH}/include/mikudancestudio/{header}#L{declaration.line}",
+            "sourceUrl": f"{REPO_URL}/blob/{REPO_BRANCH}/{header_rel(header)}#L{declaration.line}",
             "group": group,
             "summary": annotation.get("summary") or declaration.doc or "",
             "doc": declaration.doc,
@@ -679,10 +689,10 @@ class Builder:
             "cat": "function",
             "kindLabel": "函数",
             "namespace": "::".join(declaration.namespace),
-            "header": f"include/mikudancestudio/{header}",
+            "header": f"{header_rel(header)}",
             "headerName": header,
             "line": declaration.line,
-            "sourceUrl": f"{REPO_URL}/blob/{REPO_BRANCH}/include/mikudancestudio/{header}#L{declaration.line}",
+            "sourceUrl": f"{REPO_URL}/blob/{REPO_BRANCH}/{header_rel(header)}#L{declaration.line}",
             "group": group,
             "summary": summary,
             "doc": declaration.doc,
@@ -842,7 +852,7 @@ def render_markdown(data: dict, wiki: bool = False) -> dict[str, str]:
             "",
             group["description"],
             "",
-            ("头文件：" + ", ".join(f"`include/mikudancestudio/{h}`" for h in headers))
+            ("头文件：" + ", ".join(f"`{header_rel(h)}`" for h in headers))
             if headers
             else "",
             "",

@@ -66,7 +66,7 @@ int TestClear(GraphicsContext& context) {
     CHECK(context.Submit(stream, token, reason));
     CHECK(context.WaitAndCollect(token, 5000, reason));
     rhi::AttachmentReadback readback;
-    CHECK(context.ReadTarget(RenderTextureHandle{1}, readback, reason));
+    CHECK(context.ReadTarget(1, RenderTextureHandle{1}, readback, reason));
     CHECK(CheckRed(readback, reason));
     return 0;
 }
@@ -84,7 +84,7 @@ int TestBlit(GraphicsContext& context) {
     CHECK(context.Submit(stream, token, reason));
     CHECK(context.WaitAndCollect(token, 5000, reason));
     rhi::AttachmentReadback readback;
-    CHECK(context.ReadTarget(RenderTextureHandle{2}, readback, reason));
+    CHECK(context.ReadTarget(1, RenderTextureHandle{2}, readback, reason));
     CHECK(CheckRed(readback, reason));
     return 0;
 }

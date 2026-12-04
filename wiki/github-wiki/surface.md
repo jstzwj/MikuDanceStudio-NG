@@ -2,7 +2,7 @@
 
 宿主窗口租约、交换链描述、表面健康状态和重建结果。平台窗口类型只在本组出现，不进入场景层。
 
-头文件：`include/mikudancestudio/rhi_surface.hpp`, `include/mikudancestudio/rhi_swapchain.hpp`, `include/mikudancestudio/vulkan_surface.hpp`
+头文件：`src/render/rhi/include/mikudancestudio/rhi_surface.hpp`, `src/render/rhi/include/mikudancestudio/rhi_swapchain.hpp`, `src/render/rhi/include/mikudancestudio/vulkan_surface.hpp`
 
 ## 类型
 
@@ -33,7 +33,7 @@
 struct NativeWindow
 ```
 
-来源：[`include/mikudancestudio/rhi_swapchain.hpp:14`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_swapchain.hpp#L14)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_swapchain.hpp:14`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_swapchain.hpp#L14)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -52,7 +52,7 @@ struct NativeWindow
 enum class PresentMode
 ```
 
-来源：[`include/mikudancestudio/rhi_swapchain.hpp:28`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_swapchain.hpp#L28)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_swapchain.hpp:28`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_swapchain.hpp#L28)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -71,7 +71,7 @@ enum class PresentMode
 enum class RebuildReason
 ```
 
-来源：[`include/mikudancestudio/rhi_swapchain.hpp:70`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_swapchain.hpp#L70)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_swapchain.hpp:70`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_swapchain.hpp#L70)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -91,7 +91,7 @@ enum class RebuildReason
 enum class RebuildResult
 ```
 
-来源：[`include/mikudancestudio/rhi_swapchain.hpp:75`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_swapchain.hpp#L75)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_swapchain.hpp:75`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_swapchain.hpp#L75)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -115,7 +115,7 @@ enum class RebuildResult
 enum class SurfaceColor
 ```
 
-来源：[`include/mikudancestudio/rhi_swapchain.hpp:18`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_swapchain.hpp#L18)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_swapchain.hpp:18`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_swapchain.hpp#L18)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -134,7 +134,7 @@ enum class SurfaceColor
 enum class SurfaceDepth
 ```
 
-来源：[`include/mikudancestudio/rhi_swapchain.hpp:22`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_swapchain.hpp#L22)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_swapchain.hpp:22`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_swapchain.hpp#L22)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -155,7 +155,7 @@ enum class SurfaceDepth
 enum class SurfaceHealth
 ```
 
-来源：[`include/mikudancestudio/rhi_swapchain.hpp:59`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_swapchain.hpp#L59)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_swapchain.hpp:59`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_swapchain.hpp#L59)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -179,7 +179,7 @@ enum class SurfaceHealth
 enum class SurfaceSwap
 ```
 
-来源：[`include/mikudancestudio/rhi_swapchain.hpp:32`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_swapchain.hpp#L32)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_swapchain.hpp:32`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_swapchain.hpp#L32)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -200,7 +200,7 @@ enum class SurfaceSwap
 class Swapchain
 ```
 
-来源：[`include/mikudancestudio/rhi_swapchain.hpp:91`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_swapchain.hpp#L91)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_swapchain.hpp:91`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_swapchain.hpp#L91)
 
 **方法**
 
@@ -281,7 +281,7 @@ auto result = swapchain.Retire();
 struct SwapchainDesc
 ```
 
-来源：[`include/mikudancestudio/rhi_swapchain.hpp:36`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_swapchain.hpp#L36)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_swapchain.hpp:36`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_swapchain.hpp#L36)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -308,7 +308,7 @@ struct SwapchainDesc
 struct SwapchainSupport
 ```
 
-来源：[`include/mikudancestudio/rhi_swapchain.hpp:84`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_swapchain.hpp#L84)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_swapchain.hpp:84`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_swapchain.hpp#L84)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -331,7 +331,7 @@ Vulkan 专用表面源：实例扩展和原生创建回调；RHI 创建并拥有
 struct VulkanSurfaceSource : WindowSurfaceSource
 ```
 
-来源：[`include/mikudancestudio/vulkan_surface.hpp:12`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/vulkan_surface.hpp#L12)
+来源：[`src/render/rhi/include/mikudancestudio/vulkan_surface.hpp:12`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/vulkan_surface.hpp#L12)
 
 继承/实现：`WindowSurfaceSource`
 
@@ -354,7 +354,7 @@ struct VulkanSurfaceSource : WindowSurfaceSource
 struct WindowSurfaceSource
 ```
 
-来源：[`include/mikudancestudio/rhi_surface.hpp:12`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_surface.hpp#L12)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_surface.hpp:12`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_surface.hpp#L12)
 
 **把宿主窗口交给 RHI**
 
@@ -396,7 +396,7 @@ options.surface = surface; // Vulkan 等后端使用；D3D 可只依赖 Swapchai
 enum class WindowSystem
 ```
 
-来源：[`include/mikudancestudio/rhi_swapchain.hpp:6`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_swapchain.hpp#L6)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_swapchain.hpp:6`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_swapchain.hpp#L6)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -425,7 +425,7 @@ Vulkan 过程地址查询函数：输入名称，返回函数指针。
 using VulkanProcLookup = std::function<void*(const char*)>;
 ```
 
-来源：[`include/mikudancestudio/vulkan_surface.hpp:11`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/vulkan_surface.hpp#L11)
+来源：[`src/render/rhi/include/mikudancestudio/vulkan_surface.hpp:11`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/vulkan_surface.hpp#L11)
 
 ---
 
@@ -453,7 +453,7 @@ std::shared_ptr<const VulkanSurfaceSource> CreateNativeVulkanSurface(NativeWindo
 auto result = CreateNativeVulkanSurface(nativeWindow, display, lease, health, reason);
 ```
 
-来源：[`include/mikudancestudio/vulkan_surface.hpp:22`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/vulkan_surface.hpp#L22)
+来源：[`src/render/rhi/include/mikudancestudio/vulkan_surface.hpp:22`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/vulkan_surface.hpp#L22)
 
 ---
 
@@ -476,7 +476,7 @@ std::shared_ptr<const VulkanSurfaceSource> CreateVulkanSurface(std::shared_ptr<c
 auto result = CreateVulkanSurface(windowSurfaceSource, reason);
 ```
 
-来源：[`include/mikudancestudio/vulkan_surface.hpp:17`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/vulkan_surface.hpp#L17)
+来源：[`src/render/rhi/include/mikudancestudio/vulkan_surface.hpp:17`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/vulkan_surface.hpp#L17)
 
 ---
 
@@ -502,7 +502,7 @@ inline std::shared_ptr<const WindowSurfaceSource> CreateWindowSurface(NativeWind
 auto result = CreateWindowSurface(window, display, lease, health, reason);
 ```
 
-来源：[`include/mikudancestudio/rhi_surface.hpp:25`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_surface.hpp#L25)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_surface.hpp:25`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_surface.hpp#L25)
 
 ---
 
@@ -524,7 +524,7 @@ inline bool ValidSwapchainDesc(const SwapchainDesc& d)
 auto result = ValidSwapchainDesc(d);
 ```
 
-来源：[`include/mikudancestudio/rhi_swapchain.hpp:46`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_swapchain.hpp#L46)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_swapchain.hpp:46`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_swapchain.hpp#L46)
 
 ---
 
@@ -546,6 +546,6 @@ inline bool ValidWindowSurface(const WindowSurfaceSource& source)
 auto result = ValidWindowSurface(source);
 ```
 
-来源：[`include/mikudancestudio/rhi_surface.hpp:18`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_surface.hpp#L18)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_surface.hpp:18`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_surface.hpp#L18)
 
 ---

@@ -63,7 +63,7 @@ DX12 现已实现原生设备、交换链、graphics queue、fence、三帧资�
 **投影阴影不等于自阴影贴图**：`RenderShadowMap` 的目标切换仍明确阻断历史重放。
 已通过的图像来自此前捕获数据；不代表新应用会话、多个动画帧或整套 MME 效果已通过。
 
-源码锚点：`include/mikudancestudio/rhi_d3d11.hpp`、
+源码锚点：`src/render/rhi/include/mikudancestudio/rhi_d3d11.hpp`、
 `src/render/rhi_d3d11.cpp`、`src/render/rhi_model_replay.cpp`、
 `src/render/rhi_history_replay.cpp`、`src/render/model_renderers.cpp`、
 `src/app/frame_driver.cpp`、`third_party/mmeffect/src/mmeffect/effect_engine.h`。

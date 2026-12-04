@@ -4484,13 +4484,26 @@ A/B 扩展：
 
 验证：49 个 graphics CTest，48 通过、1 个窗口测试 skip。
 
-M7 stage 1 **仍未完成**：
+### 9.224 M7 物理权限迁移（2026-12-04）
 
-- 模型 draw 尚未拆成公共 `DrawMesh`/纹理/材质命令；
-- 编译场景载荷仍是 native RenderFrame；
-- `GraphicsHost::SubmitFrame` 现在是兼容包装，但内部仍是 native RenderFrame 载荷；
-- 模型 draw 尚未拆成公共 `DrawMesh`/纹理/材质命令；
-- 下一阶段必须真正编译命令，而不是只证明传输桥。
+已完成：
+
+- `rhi*.hpp`、`vulkan_surface.hpp`、`screen_capture.hpp`、`render_snapshot.hpp` 共 36 个头文件移入：
+  `src/render/rhi/include/mikudancestudio/`。
+- 根 CMake 与 `cmake/portable-editor` 增加私有 include；
+- 公共 Graphics 目标的 `INTERFACE_INCLUDE_DIRECTORIES` 仍只有 `include/`；
+- `graphics_api_permission` 的编译探针通过：
+  - 公共 `graphics.hpp` 仅用 `include/` 可编译；
+  - 内部 `graphics_runtime.hpp` 等不可达。
+- `gen_rhi_docs.py` 改为从私有路径提取 RHI 文档，生成/严格检查通过。
+
+验证：50 个 graphics CTest，49 通过、1 个窗口测试 skip。
+
+M7 边界：
+
+- RHI 头的私有路径通过目录属性暴露给内部目标，不是安装/导出隔离；
+- 旧的非 Graphics 公共头如果直接 include RHI，已随迁移变为内部头；
+- 下一阶段仍需把模型 draw 真正编译为 CommandBuffer 命令，而不是 native payload。
 
 ### 9.86 M6cc 相机 perspective 模式（2026-12-04）
 
@@ -4615,10 +4628,10 @@ M6ay 边界：
 | --- | --- |
 | [`docs/UNITY_RENDERING_API_REFERENCE.md`](UNITY_RENDERING_API_REFERENCE.md) | Unity 四对象语义参考 |
 | [`docs/RENDERING_API_TEST_PLAN.md`](RENDERING_API_TEST_PLAN.md) | 单元测试、A/B、CI 与验收 |
-| [`include/mikudancestudio/rhi_scene_renderer.hpp`](../include/mikudancestudio/rhi_scene_renderer.hpp) | 现有帧/资源生命周期 |
-| [`include/mikudancestudio/rhi_frame_passes.hpp`](../include/mikudancestudio/rhi_frame_passes.hpp) | 现有 Pass 图 IR |
+| [`src/render/rhi/include/mikudancestudio/rhi_scene_renderer.hpp`](../src/render/rhi/include/mikudancestudio/rhi_scene_renderer.hpp) | 现有帧/资源生命周期 |
+| [`src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp`](../src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp) | 现有 Pass 图 IR |
 | [`src/render/rhi_frame_passes.cpp`](../src/render/rhi_frame_passes.cpp) | 帧图校验、MSAA 变换 |
-| [`include/mikudancestudio/rhi_scene_preview.hpp`](../include/mikudancestudio/rhi_scene_preview.hpp) | 现有控制器（未来宿主内部化） |
+| [`src/render/rhi/include/mikudancestudio/rhi_scene_preview.hpp`](../src/render/rhi/include/mikudancestudio/rhi_scene_preview.hpp) | 现有控制器（未来宿主内部化） |
 | [`src/render/frame_scene.cpp`](../src/render/frame_scene.cpp) | 现有帧选择与回退 |
 | [`src/render/scene_frame_producer.cpp`](../src/render/scene_frame_producer.cpp) | 现有编辑/导出帧生产 |
 | [`docs/RHI_DESIGN_OVERVIEW.md`](RHI_DESIGN_OVERVIEW.md) | 现有 RHI 分层与不变量 |

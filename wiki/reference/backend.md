@@ -2,7 +2,7 @@
 
 D3D9 / D3D11 / D3D12 / Vulkan / Metal 的工厂、统计、诊断读取和后端专属辅助类型。
 
-头文件：`include/mikudancestudio/rhi_d3d11.hpp`, `include/mikudancestudio/rhi_d3d12.hpp`, `include/mikudancestudio/rhi_d3d9.hpp`, `include/mikudancestudio/rhi_metal.hpp`, `include/mikudancestudio/rhi_vulkan.hpp`
+头文件：`src/render/rhi/include/mikudancestudio/rhi_d3d11.hpp`, `src/render/rhi/include/mikudancestudio/rhi_d3d12.hpp`, `src/render/rhi/include/mikudancestudio/rhi_d3d9.hpp`, `src/render/rhi/include/mikudancestudio/rhi_metal.hpp`, `src/render/rhi/include/mikudancestudio/rhi_vulkan.hpp`
 
 ## 类型
 
@@ -38,7 +38,7 @@ D3D9 借用式模型纹理缓存：在已激活场景中临时绑定材质纹理
 class BorrowedModelTextureCache
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d9.hpp:40`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d9.hpp#L40)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d9.hpp:40`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d9.hpp#L40)
 
 **方法**
 
@@ -115,7 +115,7 @@ D3D9 借用式覆盖层缓存：缓存 HUD 精灵/文字图集并按 revision �
 class BorrowedOverlayCache
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d9.hpp:30`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d9.hpp#L30)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d9.hpp:30`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d9.hpp#L30)
 
 **方法**
 
@@ -172,7 +172,7 @@ D3D11 创建产物：device、swapchain、创建阶段/错误、适配器、厂�
 struct D3D11Bundle
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d11.hpp:37`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d11.hpp#L37)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d11.hpp:37`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d11.hpp#L37)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -204,7 +204,7 @@ D3D11 创建失败阶段：`Parameters`、`NativeDevice`、`Shaders`、`Targets`
 enum class D3D11CreationStage
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d11.hpp:13`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d11.hpp#L13)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d11.hpp:13`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d11.hpp#L13)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -227,7 +227,7 @@ D3D11 驱动类型：`Hardware` 或 `Warp`。
 enum class D3D11Driver
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d11.hpp:9`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d11.hpp#L9)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d11.hpp:9`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d11.hpp#L9)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -246,7 +246,7 @@ D3D11 回放的 GPU 时间戳：有效/不连续标记、频率和秒数。
 struct D3D11ReplayTiming
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d11.hpp:31`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d11.hpp#L31)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d11.hpp:31`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d11.hpp#L31)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -269,7 +269,7 @@ D3D12 创建产物：device、swapchain、创建阶段/错误、适配器、厂�
 struct D3D12Bundle
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d12.hpp:36`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d12.hpp#L36)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d12.hpp:36`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d12.hpp#L36)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -301,7 +301,7 @@ D3D12 创建失败阶段：`Parameters`、`NativeDevice`、`Queue`、`Shaders`�
 enum class D3D12CreationStage
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d12.hpp:12`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d12.hpp#L12)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d12.hpp:12`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d12.hpp#L12)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -325,7 +325,7 @@ D3D12 驱动类型：`Hardware` 或 `Warp`。
 enum class D3D12Driver
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d12.hpp:8`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d12.hpp#L8)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d12.hpp:8`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d12.hpp#L8)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -344,7 +344,7 @@ D3D12 创建选项：模型兼容选项和调试层。
 struct D3D12Options
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d12.hpp:21`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d12.hpp#L21)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d12.hpp:21`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d12.hpp#L21)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -363,7 +363,7 @@ D3D12 统计：提交、完成、管线创建、资源上传、buffer 分配/复
 struct D3D12Stats
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d12.hpp:25`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d12.hpp#L25)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d12.hpp:25`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d12.hpp#L25)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -390,7 +390,7 @@ Metal 后端统计：提交、完成、呈现和回读次数。
 struct MetalStats
 ```
 
-来源：[`include/mikudancestudio/rhi_metal.hpp:5`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_metal.hpp#L5)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_metal.hpp:5`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_metal.hpp#L5)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -411,7 +411,7 @@ D3D9 覆盖层图集槽：`Sprite` 或 `Text`。
 enum class OverlayAtlasSlot
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d9.hpp:22`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d9.hpp#L22)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d9.hpp:22`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d9.hpp#L22)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -430,7 +430,7 @@ enum class OverlayAtlasSlot
 struct OverlayCacheStats
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d9.hpp:26`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d9.hpp#L26)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d9.hpp:26`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d9.hpp#L26)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -449,7 +449,7 @@ Vulkan 创建产物：device、swapchain、适配器名、创建原因/错误。
 struct VulkanBundle
 ```
 
-来源：[`include/mikudancestudio/rhi_vulkan.hpp:38`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_vulkan.hpp#L38)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_vulkan.hpp:38`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_vulkan.hpp#L38)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -477,7 +477,7 @@ Vulkan 驱动类型：`Hardware` 或 `Software`。
 enum class VulkanDriver
 ```
 
-来源：[`include/mikudancestudio/rhi_vulkan.hpp:7`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_vulkan.hpp#L7)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_vulkan.hpp:7`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_vulkan.hpp#L7)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -496,7 +496,7 @@ Vulkan 创建选项：模型选项、校验层、加载器路径、表面源和�
 struct VulkanOptions
 ```
 
-来源：[`include/mikudancestudio/rhi_vulkan.hpp:11`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_vulkan.hpp#L11)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_vulkan.hpp:11`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_vulkan.hpp#L11)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -518,7 +518,7 @@ Vulkan 统计：提交、管线、上传、缓冲、等待、校验错误、呈�
 struct VulkanStats
 ```
 
-来源：[`include/mikudancestudio/rhi_vulkan.hpp:19`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_vulkan.hpp#L19)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_vulkan.hpp:19`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_vulkan.hpp#L19)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -561,7 +561,7 @@ Vulkan 表面丢失注入点：`Acquire` 或 `Present`，仅用于验收测试�
 enum class VulkanSurfaceLossPoint
 ```
 
-来源：[`include/mikudancestudio/rhi_vulkan.hpp:57`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_vulkan.hpp#L57)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_vulkan.hpp:57`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_vulkan.hpp#L57)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -589,7 +589,7 @@ D3D11 模型兼容检查结果别名（`ModelCompatibilityResult`）。
 using D3D11CompatibilityResult = ModelCompatibilityResult;
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d11.hpp:24`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d11.hpp#L24)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d11.hpp:24`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d11.hpp#L24)
 
 ---
 
@@ -605,7 +605,7 @@ D3D11 模型兼容模式别名（`ModelCompatibility`）。
 using D3D11ModelCompatibility = ModelCompatibility;
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d11.hpp:23`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d11.hpp#L23)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d11.hpp:23`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d11.hpp#L23)
 
 ---
 
@@ -619,7 +619,7 @@ D3D11 模型选项别名（`ModelOptions`）。
 using D3D11ModelOptions = ModelOptions;
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d11.hpp:29`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d11.hpp#L29)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d11.hpp:29`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d11.hpp#L29)
 
 ---
 
@@ -633,7 +633,7 @@ D3D11 模型支持信息别名（`ModelSupport`）。
 using D3D11ModelSupport = ModelSupport;
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d11.hpp:30`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d11.hpp#L30)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d11.hpp:30`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d11.hpp#L30)
 
 ---
 
@@ -647,7 +647,7 @@ D3D9 场景内索引绘制回调：参数为原生设备、首索引、索引数
 using InSceneIndexedDraw = std::function<long(IDirect3DDevice9*, unsigned, unsigned, unsigned)>;
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d9.hpp:21`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d9.hpp#L21)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d9.hpp:21`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d9.hpp#L21)
 
 ---
 
@@ -663,7 +663,7 @@ D3D9 场景内线段绘制回调：参数为原生设备、顶点数和起始顶
 using InSceneLineDraw = std::function<long(IDirect3DDevice9*, unsigned, unsigned)>;
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d9.hpp:20`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d9.hpp#L20)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d9.hpp:20`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d9.hpp#L20)
 
 ---
 
@@ -688,7 +688,7 @@ bool AcquireD3D11Backbuffer(Device&, ID3D11Texture2D**)
 auto result = AcquireD3D11Backbuffer(device, data);
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d11.hpp:70`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d11.hpp#L70)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d11.hpp:70`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d11.hpp#L70)
 
 ---
 
@@ -711,7 +711,7 @@ OverlayCacheStats ApplicationOverlayCacheStats(IDirect3DDevice9* device, Overlay
 auto result = ApplicationOverlayCacheStats(device, slot);
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d9.hpp:74`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d9.hpp#L74)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d9.hpp:74`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d9.hpp#L74)
 
 ---
 
@@ -736,7 +736,7 @@ HRESULT CaptureD3D9GeneratedMips(IDirect3DDevice9*, IDirect3DTexture9*, bool sce
 auto result = CaptureD3D9GeneratedMips(data, data2, sceneActive, modelTextureData);
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d9_mip_capture.hpp:11`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d9_mip_capture.hpp#L11)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d9_mip_capture.hpp:11`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d9_mip_capture.hpp#L11)
 
 ---
 
@@ -759,7 +759,7 @@ constexpr D3D11CompatibilityResult CheckD3D11ModelCompatibility(D3D11ModelCompat
 auto result = CheckD3D11ModelCompatibility(mode, shaderDoubles);
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d11.hpp:25`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d11.hpp#L25)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d11.hpp:25`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d11.hpp#L25)
 
 ---
 
@@ -781,7 +781,7 @@ std::unique_ptr<BorrowedModelTextureCache> CreateBorrowedModelTextureCache(IDire
 auto result = CreateBorrowedModelTextureCache(data);
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d9.hpp:61`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d9.hpp#L61)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d9.hpp:61`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d9.hpp#L61)
 
 ---
 
@@ -803,7 +803,7 @@ std::unique_ptr<BorrowedOverlayCache> CreateBorrowedOverlayCache(IDirect3DDevice
 auto result = CreateBorrowedOverlayCache(device);
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d9.hpp:72`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d9.hpp#L72)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d9.hpp:72`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d9.hpp#L72)
 
 ---
 
@@ -827,7 +827,7 @@ D3D11Bundle CreateD3D11Device(const SwapchainDesc&, D3D11Driver, D3D11ModelOptio
 auto result = CreateD3D11Device(swapchainDesc, d3D11Driver, d3D11ModelOptions);
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d11.hpp:49`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d11.hpp#L49)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d11.hpp:49`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d11.hpp#L49)
 
 ---
 
@@ -850,7 +850,7 @@ Handle CreateD3D11ModelTexture(Device&, const ModelTextureData&)
 auto result = CreateD3D11ModelTexture(device, modelTextureData);
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d11.hpp:61`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d11.hpp#L61)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d11.hpp:61`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d11.hpp#L61)
 
 ---
 
@@ -875,7 +875,7 @@ D3D11Bundle CreateD3D11OffscreenDevice(std::uint32_t width, std::uint32_t height
 auto result = CreateD3D11OffscreenDevice(width, height, d3D11Driver, d3D11ModelOptions);
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d11.hpp:51`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d11.hpp#L51)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d11.hpp:51`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d11.hpp#L51)
 
 ---
 
@@ -899,7 +899,7 @@ D3D12Bundle CreateD3D12Device(const SwapchainDesc&, D3D12Driver, D3D12Options = 
 auto result = CreateD3D12Device(swapchainDesc, d3D12Driver, d3D12Options);
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d12.hpp:47`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d12.hpp#L47)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d12.hpp:47`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d12.hpp#L47)
 
 ---
 
@@ -924,7 +924,7 @@ D3D12Bundle CreateD3D12OffscreenDevice(std::uint32_t width, std::uint32_t height
 auto result = CreateD3D12OffscreenDevice(width, height, d3D12Driver, d3D12Options);
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d12.hpp:49`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d12.hpp#L49)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d12.hpp:49`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d12.hpp#L49)
 
 ---
 
@@ -946,7 +946,7 @@ std::unique_ptr<Device> CreateD3D9Device(IDirect3DDevice9* device)
 auto result = CreateD3D9Device(device);
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d9.hpp:11`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d9.hpp#L11)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d9.hpp:11`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d9.hpp#L11)
 
 ---
 
@@ -969,7 +969,7 @@ std::unique_ptr<Swapchain> CreateD3D9Swapchain(Device&, IDirect3DDevice9*)
 auto result = CreateD3D9Swapchain(device, data);
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d9.hpp:13`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d9.hpp#L13)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d9.hpp:13`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d9.hpp#L13)
 
 ---
 
@@ -991,7 +991,7 @@ std::unique_ptr<TexturePreparer> CreateD3D9TexturePreparer(IDirect3DDevice9* dev
 auto result = CreateD3D9TexturePreparer(device);
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d9.hpp:15`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d9.hpp#L15)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d9.hpp:15`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d9.hpp#L15)
 
 ---
 
@@ -1014,7 +1014,7 @@ BackendDevice CreateMetalDevice(const SwapchainDesc&, const BackendOptions&)
 auto result = CreateMetalDevice(swapchainDesc, backendOptions);
 ```
 
-来源：[`include/mikudancestudio/rhi_metal.hpp:10`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_metal.hpp#L10)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_metal.hpp:10`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_metal.hpp#L10)
 
 ---
 
@@ -1038,7 +1038,7 @@ OffscreenBackendDevice CreateMetalOffscreenDevice(unsigned width, unsigned heigh
 auto result = CreateMetalOffscreenDevice(width, height, backendOptions);
 ```
 
-来源：[`include/mikudancestudio/rhi_metal.hpp:8`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_metal.hpp#L8)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_metal.hpp:8`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_metal.hpp#L8)
 
 ---
 
@@ -1062,7 +1062,7 @@ VulkanBundle CreateVulkanDevice(const SwapchainDesc&, VulkanDriver = VulkanDrive
 auto result = CreateVulkanDevice(swapchainDesc, vulkanDriver, vulkanOptions);
 ```
 
-来源：[`include/mikudancestudio/rhi_vulkan.hpp:67`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_vulkan.hpp#L67)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_vulkan.hpp:67`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_vulkan.hpp#L67)
 
 ---
 
@@ -1087,7 +1087,7 @@ VulkanBundle CreateVulkanOffscreenDevice(std::uint32_t width, std::uint32_t heig
 auto result = CreateVulkanOffscreenDevice(width, height, vulkanDriver, vulkanOptions);
 ```
 
-来源：[`include/mikudancestudio/rhi_vulkan.hpp:51`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_vulkan.hpp#L51)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_vulkan.hpp:51`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_vulkan.hpp#L51)
 
 ---
 
@@ -1109,7 +1109,7 @@ bool DeferVulkanAcquireForTest(Device&)
 auto result = DeferVulkanAcquireForTest(device);
 ```
 
-来源：[`include/mikudancestudio/rhi_vulkan.hpp:65`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_vulkan.hpp#L65)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_vulkan.hpp:65`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_vulkan.hpp#L65)
 
 ---
 
@@ -1141,7 +1141,7 @@ bool DrawCachedHudSpriteInScene(IDirect3DDevice9* device, OverlayAtlasSlot slot,
 auto result = DrawCachedHudSpriteInScene(device, slot, revision, texture, pixels, vertices, bytes, sampler, draw, drawResult, readOnlyDepthStencil);
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d9.hpp:75`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d9.hpp#L75)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d9.hpp:75`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d9.hpp#L75)
 
 ---
 
@@ -1171,7 +1171,7 @@ bool DrawHudSpriteInScene(IDirect3DDevice9* device, TextureDesc texture, Texture
 auto result = DrawHudSpriteInScene(device, texture, pixels, vertices, bytes, sampler, draw, drawResult, readOnlyDepthStencil);
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d9.hpp:83`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d9.hpp#L83)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d9.hpp:83`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d9.hpp#L83)
 
 ---
 
@@ -1204,7 +1204,7 @@ bool DrawModelBatchInScene(IDirect3DDevice9* device, const void* vertices, std::
 auto result = DrawModelBatchInScene(device, vertices, vertexBytes, indices, indexBytes, firstIndex, indexCount, raster, draw, drawResult, readOnlyDepthStencil, drawIssued);
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d9.hpp:66`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d9.hpp#L66)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d9.hpp:66`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d9.hpp#L66)
 
 ---
 
@@ -1231,7 +1231,7 @@ bool DrawSelectionBoxInScene(IDirect3DDevice9* device, const void* vertices, std
 auto result = DrawSelectionBoxInScene(device, vertices, bytes, draw, drawResult, readOnlyDepthStencil);
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d9.hpp:80`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d9.hpp#L80)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d9.hpp:80`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d9.hpp#L80)
 
 ---
 
@@ -1253,7 +1253,7 @@ void ForgetApplicationOverlayCache(IDirect3DDevice9* device)
 ForgetApplicationOverlayCache(device);
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d9.hpp:73`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d9.hpp#L73)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d9.hpp:73`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d9.hpp#L73)
 
 ---
 
@@ -1276,7 +1276,7 @@ bool LoseVulkanSurfaceForTest(Device&, VulkanSurfaceLossPoint)
 auto result = LoseVulkanSurfaceForTest(device, vulkanSurfaceLossPoint);
 ```
 
-来源：[`include/mikudancestudio/rhi_vulkan.hpp:63`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_vulkan.hpp#L63)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_vulkan.hpp:63`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_vulkan.hpp#L63)
 
 ---
 
@@ -1299,7 +1299,7 @@ D3D11ModelSupport QueryD3D11ModelSupport(Device&, D3D11ModelCompatibility)
 auto result = QueryD3D11ModelSupport(device, d3D11ModelCompatibility);
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d11.hpp:53`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d11.hpp#L53)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d11.hpp:53`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d11.hpp#L53)
 
 ---
 
@@ -1321,7 +1321,7 @@ D3D12Stats QueryD3D12Stats(Device&)
 auto result = QueryD3D12Stats(device);
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d12.hpp:51`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d12.hpp#L51)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d12.hpp:51`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d12.hpp#L51)
 
 ---
 
@@ -1343,7 +1343,7 @@ MetalStats QueryMetalStats(Device&)
 auto result = QueryMetalStats(device);
 ```
 
-来源：[`include/mikudancestudio/rhi_metal.hpp:11`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_metal.hpp#L11)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_metal.hpp:11`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_metal.hpp#L11)
 
 ---
 
@@ -1365,7 +1365,7 @@ VulkanStats QueryVulkanStats(Device&)
 auto result = QueryVulkanStats(device);
 ```
 
-来源：[`include/mikudancestudio/rhi_vulkan.hpp:53`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_vulkan.hpp#L53)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_vulkan.hpp:53`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_vulkan.hpp#L53)
 
 ---
 
@@ -1388,7 +1388,7 @@ bool ReadD3D11Offscreen(Device&, RgbaImage&)
 auto result = ReadD3D11Offscreen(device, rgbaImage);
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d11.hpp:60`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d11.hpp#L60)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d11.hpp:60`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d11.hpp#L60)
 
 ---
 
@@ -1411,7 +1411,7 @@ bool ReadD3D11Swapchain(Device&, RgbaImage&)
 auto result = ReadD3D11Swapchain(device, rgbaImage);
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d11.hpp:57`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d11.hpp#L57)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d11.hpp:57`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d11.hpp#L57)
 
 ---
 
@@ -1434,7 +1434,7 @@ bool ReadD3D12Swapchain(Device&, RgbaImage&)
 auto result = ReadD3D12Swapchain(device, rgbaImage);
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d12.hpp:52`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d12.hpp#L52)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d12.hpp:52`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d12.hpp#L52)
 
 ---
 
@@ -1457,7 +1457,7 @@ bool ReadMetalPresentation(Device&, RgbaImage&)
 auto result = ReadMetalPresentation(device, rgbaImage);
 ```
 
-来源：[`include/mikudancestudio/rhi_metal.hpp:12`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_metal.hpp#L12)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_metal.hpp:12`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_metal.hpp#L12)
 
 ---
 
@@ -1480,7 +1480,7 @@ bool ReadVulkanPresentation(Device&, RgbaImage&)
 auto result = ReadVulkanPresentation(device, rgbaImage);
 ```
 
-来源：[`include/mikudancestudio/rhi_vulkan.hpp:66`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_vulkan.hpp#L66)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_vulkan.hpp:66`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_vulkan.hpp#L66)
 
 ---
 
@@ -1502,7 +1502,7 @@ bool RemoveD3D12DeviceForTest(Device&)
 auto result = RemoveD3D12DeviceForTest(device);
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d12.hpp:56`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d12.hpp#L56)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d12.hpp:56`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d12.hpp#L56)
 
 ---
 
@@ -1528,7 +1528,7 @@ ModelReplayResult ReplayD3D11ModelPrefix(Device&, const ModelReplayStream&, std:
 auto result = ReplayD3D11ModelPrefix(device, modelReplayStream, drawCount, rgbaImage, timing);
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d11.hpp:67`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d11.hpp#L67)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d11.hpp:67`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d11.hpp#L67)
 
 ---
 
@@ -1552,7 +1552,7 @@ bool ResizeD3D11Offscreen(Device&, std::uint32_t width, std::uint32_t height)
 auto result = ResizeD3D11Offscreen(device, width, height);
 ```
 
-来源：[`include/mikudancestudio/rhi_d3d11.hpp:59`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_d3d11.hpp#L59)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_d3d11.hpp:59`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_d3d11.hpp#L59)
 
 ---
 
@@ -1575,6 +1575,6 @@ bool SetVulkanQueueBlockedForTest(Device&, bool blocked)
 auto result = SetVulkanQueueBlockedForTest(device, blocked);
 ```
 
-来源：[`include/mikudancestudio/rhi_vulkan.hpp:56`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_vulkan.hpp#L56)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_vulkan.hpp:56`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_vulkan.hpp#L56)
 
 ---

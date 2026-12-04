@@ -2,7 +2,7 @@
 
 后端选择、设备抽象、能力查询、完成令牌和资源生命周期。应用代码通常不直接持有 Device，而是通过 SceneRenderer 或 ScenePreviewController 使用它。
 
-头文件：`include/mikudancestudio/rhi.hpp`, `include/mikudancestudio/rhi_backend.hpp`
+头文件：`src/render/rhi/include/mikudancestudio/rhi.hpp`, `src/render/rhi/include/mikudancestudio/rhi_backend.hpp`
 
 ## 类型
 
@@ -34,7 +34,7 @@
 enum class Backend
 ```
 
-来源：[`include/mikudancestudio/rhi.hpp:10`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi.hpp#L10)
+来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:10`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L10)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -59,7 +59,7 @@ enum class Backend
 struct BackendDevice
 ```
 
-来源：[`include/mikudancestudio/rhi_backend.hpp:28`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_backend.hpp#L28)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_backend.hpp:28`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_backend.hpp#L28)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -87,7 +87,7 @@ struct BackendDevice
 enum class BackendDriver
 ```
 
-来源：[`include/mikudancestudio/rhi_backend.hpp:10`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_backend.hpp#L10)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_backend.hpp:10`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_backend.hpp#L10)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -106,7 +106,7 @@ enum class BackendDriver
 struct BackendOptions
 ```
 
-来源：[`include/mikudancestudio/rhi_backend.hpp:14`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_backend.hpp#L14)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_backend.hpp:14`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_backend.hpp#L14)
 
 **创建离屏设备**
 
@@ -147,7 +147,7 @@ auto& device = *native.device;
 struct Capabilities
 ```
 
-来源：[`include/mikudancestudio/rhi.hpp:292`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi.hpp#L292)
+来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:292`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L292)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -168,7 +168,7 @@ struct Capabilities
 enum class CompletionState
 ```
 
-来源：[`include/mikudancestudio/rhi.hpp:470`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi.hpp#L470)
+来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:470`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L470)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -191,7 +191,7 @@ enum class CompletionState
 struct CompletionToken
 ```
 
-来源：[`include/mikudancestudio/rhi.hpp:466`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi.hpp#L466)
+来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:466`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L466)
 
 **等待 GPU 完成**
 
@@ -229,7 +229,7 @@ return device.PollCompletion(token) == CompletionState::Complete;
 class Device
 ```
 
-来源：[`include/mikudancestudio/rhi.hpp:489`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi.hpp#L489)
+来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:489`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L489)
 
 **方法**
 
@@ -794,7 +794,7 @@ auto result = device.RestoreAfterReset();
 enum class DeviceState
 ```
 
-来源：[`include/mikudancestudio/rhi.hpp:317`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi.hpp#L317)
+来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:317`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L317)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -815,7 +815,7 @@ enum class DeviceState
 struct DeviceStatus
 ```
 
-来源：[`include/mikudancestudio/rhi.hpp:323`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi.hpp#L323)
+来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:323`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L323)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -835,7 +835,7 @@ struct DeviceStatus
 struct OffscreenBackendDevice
 ```
 
-来源：[`include/mikudancestudio/rhi_backend.hpp:38`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_backend.hpp#L38)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_backend.hpp:38`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_backend.hpp#L38)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -862,7 +862,7 @@ struct OffscreenBackendDevice
 struct RasterCapabilities
 ```
 
-来源：[`include/mikudancestudio/rhi.hpp:96`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi.hpp#L96)
+来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:96`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L96)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -880,7 +880,7 @@ struct RasterCapabilities
 struct RenderTargetLimits
 ```
 
-来源：[`include/mikudancestudio/rhi.hpp:298`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi.hpp#L298)
+来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:298`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L298)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -899,7 +899,7 @@ struct RenderTargetLimits
 struct ResourceLifecycleCapabilities
 ```
 
-来源：[`include/mikudancestudio/rhi.hpp:327`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi.hpp#L327)
+来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:327`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L327)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -921,7 +921,7 @@ struct ResourceLifecycleCapabilities
 struct ShaderCapabilities
 ```
 
-来源：[`include/mikudancestudio/rhi.hpp:303`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi.hpp#L303)
+来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:303`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L303)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -959,7 +959,7 @@ bool BackendAvailable(Backend)
 auto result = BackendAvailable(backend);
 ```
 
-来源：[`include/mikudancestudio/rhi_backend.hpp:35`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_backend.hpp#L35)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_backend.hpp:35`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_backend.hpp#L35)
 
 ---
 
@@ -982,7 +982,7 @@ BackendDevice CreateBackendDevice(const SwapchainDesc&, const BackendOptions&)
 auto result = CreateBackendDevice(swapchainDesc, backendOptions);
 ```
 
-来源：[`include/mikudancestudio/rhi_backend.hpp:37`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_backend.hpp#L37)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_backend.hpp:37`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_backend.hpp#L37)
 
 ---
 
@@ -1000,7 +1000,7 @@ std::unique_ptr<Device> CreateNullDevice()
 auto result = CreateNullDevice();
 ```
 
-来源：[`include/mikudancestudio/rhi.hpp:580`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi.hpp#L580)
+来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:580`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L580)
 
 ---
 
@@ -1024,7 +1024,7 @@ OffscreenBackendDevice CreateOffscreenBackendDevice(std::uint32_t width, std::ui
 auto result = CreateOffscreenBackendDevice(width, height, backendOptions);
 ```
 
-来源：[`include/mikudancestudio/rhi_backend.hpp:44`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_backend.hpp#L44)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_backend.hpp:44`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_backend.hpp#L44)
 
 ---
 
@@ -1042,7 +1042,7 @@ Backend DefaultBackend()
 auto result = DefaultBackend();
 ```
 
-来源：[`include/mikudancestudio/rhi_backend.hpp:36`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_backend.hpp#L36)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_backend.hpp:36`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_backend.hpp#L36)
 
 ---
 
@@ -1065,7 +1065,7 @@ inline bool IsCurrentSubmission(DeviceStatus status, SubmissionIdentity submissi
 auto result = IsCurrentSubmission(status, submission);
 ```
 
-来源：[`include/mikudancestudio/rhi.hpp:339`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi.hpp#L339)
+来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:339`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L339)
 
 ---
 
@@ -1089,7 +1089,7 @@ bool ReadBackendPresentation(Backend, Device&, RgbaImage&)
 auto result = ReadBackendPresentation(backend, device, rgbaImage);
 ```
 
-来源：[`include/mikudancestudio/rhi_backend.hpp:47`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/rhi_backend.hpp#L47)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_backend.hpp:47`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_backend.hpp#L47)
 
 ---
 
