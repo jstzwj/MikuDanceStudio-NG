@@ -3,7 +3,9 @@
 #include "mikudancestudio/model.hpp"
 #include "mikudancestudio/ported_funcs.hpp"
 
+#include <algorithm>
 #include <array>
+#include <string>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -211,6 +213,7 @@ void Test(bool pmx, bool facial) {
     expected.U(8, 1);
     expected.U(1, 1);
     expected.U(3, 4);
+    const auto fieldOffset = expected.data.size();
     expected.Text("skin.png*shine.sph", 20);
     expected.U(1, 2);
     expected.Text("root", 20);
@@ -285,6 +288,42 @@ void Test(bool pmx, bool facial) {
     Check(
         actual == expected.data,
         "PMD stream preserves field widths, index stride, morph remap, display groups and physics");
+    if (!pmx && !facial) {
+        const auto field = [&](const std::wstring& texture, const std::wstring& sphere,
+                               const std::string& encoded) {
+            wcscpy_s(material.texturePath, texture.c_str());
+            wcscpy_s(material.spherePath, sphere.c_str());
+            Check(SavePmdFile(*model, file.path, renderer.get()) == 0, "representable field");
+            const auto bytes = file.Read();
+            std::array<unsigned char, 20> want{};
+            std::copy(encoded.begin(), encoded.end(), want.begin());
+            Check(bytes.size() == actual.size() &&
+                      std::equal(want.begin(), want.end(), bytes.begin() + fieldOffset),
+                  "complete CP932 field and zero padding");
+        };
+        field(L"root\\" + std::wstring(19, L'x'), L"", std::string(19, 'x'));
+        field(L"root\\" + std::wstring(20, L'x'), L"", std::string(20, 'x'));
+        field(L"root\\" + std::wstring(18, L'x') + L"\u3042", L"",
+              std::string(18, 'x') + "\x82\xa0");
+        field(L"", L"root\\shine.sph", "*shine.sph");
+        field(L"", L"", "");
+        const auto before = file.Read();
+        vertices[1].position[0] = -17;
+        wcscpy_s(model->path, L"original.pmd");
+        const auto rejects = [&](const std::wstring& texture, const std::wstring& sphere) {
+            wcscpy_s(material.texturePath, texture.c_str());
+            wcscpy_s(material.spherePath, sphere.c_str());
+            Check(SavePmdFile(*model, file.path, renderer.get()) != 0, "invalid field rejected");
+            Check(file.Read() == before && vertices[1].position[0] == -17 &&
+                      wcscmp(model->path, L"original.pmd") == 0,
+                  "failed preflight preserves destination and model");
+        };
+        rejects(L"root\\" + std::wstring(21, L'x'), L"");
+        rejects(L"root\\" + std::wstring(19, L'x') + L"\u3042", L"");
+        rejects(L"root\\texture123.png", L"root\\sphere.sph");
+        rejects(L"root\\\U0001F600.png", L"");
+        rejects(L"other\\texture.png", L"");
+    }
 }
 } // namespace
 int main() {

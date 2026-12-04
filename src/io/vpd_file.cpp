@@ -43,6 +43,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
+#include <string_view>
+#include <vector>
 
 #include "mikudancestudio/d3dx_api.hpp"
 #include "mikudancestudio/bone_axis.hpp"
@@ -132,7 +135,30 @@ void LoadVpdFile(const wchar_t* path) {
     std::fclose(fp);
     if (!parsed)
         return;
-    const int count = static_cast<int>(document.bones.size());
+    // Undo intentionally differs from MMD: one original pose per matched model bone.
+    // Unknown names and repeated file entries must never generate placeholder snapshots.
+    std::map<std::string_view, std::vector<std::uint32_t>> targets;
+    for (const auto& pose : document.bones)
+        targets.try_emplace(pose.name);
+    std::vector<mdl::BonePoseSnapshot> snapshots;
+    auto* const bones = model->boneTable;
+    for (std::uint32_t i = 0; i < model->boneCount; ++i) {
+        const auto found = targets.find(bones[i].name);
+        if (found == targets.end())
+            continue;
+        found->second.push_back(i);
+        mdl::BonePoseSnapshot rec{};
+        rec.boneIndex = i;
+        std::memcpy(rec.position, bones[i].trans, sizeof rec.position);
+        std::memcpy(rec.rotation, bones[i].rotQuat, sizeof rec.rotation);
+        rec.poseEdited = model->bonePhysicsState[i];
+        snapshots.push_back(rec);
+    }
+    if (snapshots.empty())
+        return;
+    auto* snap = static_cast<mdl::BonePoseSnapshot*>(
+        ::operator new(sizeof(mdl::BonePoseSnapshot) * snapshots.size()));
+    std::memcpy(snap, snapshots.data(), sizeof(*snap) * snapshots.size());
 
     const HWND hwnd = static_cast<HWND>(app->Hwnd());
     EnableWindow(GetDlgItem(hwnd, panel::kUndoButton), TRUE);
@@ -150,42 +176,19 @@ void LoadVpdFile(const wchar_t* path) {
 
     mdl::UndoRecord& undo = model->undoRings[0].slots[ring];
     undo.operation = mdl::UndoOperation::BonePose;
-    undo.recordCount = count;
-    if (undo.bonePose != nullptr) {
-        ::operator delete(undo.bonePose);
-        undo.bonePose = nullptr;
-    }
-    mdl::BonePoseSnapshot* const snap =
-        static_cast<mdl::BonePoseSnapshot*>(operator new(sizeof(mdl::BonePoseSnapshot) * count));
+    ::operator delete(undo.bonePose);
     undo.bonePose = snap;
-    std::memset(snap, 0, sizeof(mdl::BonePoseSnapshot) * count);
-    undo.recordCount = count;
+    undo.recordCount = static_cast<int>(snapshots.size());
 
-    const int boneCnt = modelRecord.boneCount;
-    mikudancestudio::mdl::BoneRecord* const bones = (model)->boneTable;
     unsigned char* const selBits = modelRecord.boneSelection;
     unsigned char* const regBits = modelRecord.bonePhysicsState;
     const bool pmx = modelRecord.physicsMode == 2; // 0x418FC4
 
-    for (int k = 0; k < count; ++k) {
-        const format::VpdBone& pose = document.bones[k];
-        float trans[3];
-        float quat[4];
-        std::memcpy(trans, pose.translation, sizeof trans);
-        std::memcpy(quat, pose.rotation, sizeof quat);
-
-        for (int i = 0; i < boneCnt; ++i) {
-            mikudancestudio::mdl::BoneRecord* const bone = bones + i;
-            if (std::strcmp(pose.name.c_str(), bone->name) != 0)
-                continue;
-
-            // snapshot the pre-load pose into the undo record (0x418E2D..)
-            mdl::BonePoseSnapshot& rec = snap[k];
-            rec.boneIndex = i;
-            std::memcpy(rec.position, bone->trans, sizeof rec.position);
-            std::memcpy(rec.rotation, bone->rotQuat, sizeof rec.rotation);
-            rec.poseEdited = regBits[i];
-
+    for (const auto& pose : document.bones) {
+        for (const auto i : targets.at(pose.name)) {
+            auto* const bone = bones + i;
+            float quat[4];
+            std::memcpy(quat, pose.rotation, sizeof quat);
             // twist correction - same algorithm as registrar 0x49D880
             // (0x418F5C): ((u16@&bone->flags & 0x400) && type==4) || type==8
             const mdl::BoneType btype = bone->type;
@@ -207,7 +210,7 @@ void LoadVpdFile(const wchar_t* path) {
 
             selBits[i] = 1; // 0x419226
             regBits[i] = 1;
-            std::memcpy(bone->trans, trans, 12); // 0x419256
+            std::memcpy(bone->trans, pose.translation, sizeof pose.translation); // 0x419256
             std::memcpy(bone->rotQuat, quat, 16);
             // No break: 0x419240's bone loop keeps scanning after a match,
             // so EVERY bone whose name equals the VPD bone gets the pose.

@@ -609,10 +609,13 @@ void TestVpd() {
         model.boneTable[i].trans[0] = 10.f + i;
         model.edited[i] = static_cast<unsigned char>(4 + i);
     }
+    model.boneTable[0].trans[0] = 37;
+    model.edited[0] = 8;
     model.record->UndoCursor() = mdl::kUndoHistoryDepth - 1;
-    file.Write("Vocaloid Pose Data file\n\nfixture.osm;\n2;\n\n"
-               "Bone0{target\n  1,2,3;\n  0.36,-0.48,0,0.8;\n}\n\n"
-               "Bone1{missing\n  4,5,6;\n  0,0,0,1;\n}\n\n");
+    file.Write("Vocaloid Pose Data file\n\nfixture.osm;\n3;\n\n"
+               "Bone0{target\n  7,8,9;\n  0,0,0,1;\n}\n\n"
+               "Bone1{missing\n  4,5,6;\n  0,0,0,1;\n}\n\n"
+               "Bone2{target\n  1,2,3;\n  0.36,-0.48,0,0.8;\n}\n\n");
     LoadVpdFile(file.path);
     for (int i : {1, 2}) {
         const auto& bone = model.boneTable[i];
@@ -624,13 +627,29 @@ void TestVpd() {
             "VPD matches every duplicate name and constrains rotation to the bone's own fixed axis");
     }
     const auto& undo = model.record->undoRings[0].slots[0];
-    Check(
-        model.record->UndoCursor() == 0 && model.record->LatestUndoCursor() == 0 &&
-            undo.operation == mdl::UndoOperation::BonePose && undo.recordCount == 2 &&
-            undo.bonePose[0].boneIndex == 2 && undo.bonePose[0].position[0] == 12 &&
-            undo.bonePose[0].poseEdited == 6 && undo.bonePose[1].boneIndex == 0 &&
-            undo.bonePose[1].position[0] == 0,
-        "VPD preserves file-record snapshots, last duplicate match, unmatched zeros and undo wrap");
+    Check(model.record->UndoCursor() == 0 && model.record->LatestUndoCursor() == 0 &&
+              undo.operation == mdl::UndoOperation::BonePose && undo.recordCount == 2 &&
+              undo.bonePose[0].boneIndex == 1 && undo.bonePose[0].position[0] == 11 &&
+              undo.bonePose[0].poseEdited == 5 && undo.bonePose[1].boneIndex == 2 &&
+              undo.bonePose[1].position[0] == 12 && undo.bonePose[1].poseEdited == 6,
+          "VPD records the initial pose once per affected model bone");
+    std::int32_t frame = 0;
+    UndoModelEdit(model.record.get(), frame);
+    for (int i : {1, 2})
+        Check(model.boneTable[i].trans[0] == 10 + i && model.edited[i] == 4 + i,
+              "VPD undo restores initial pose and edit flag");
+    file.Write("Vocaloid Pose Data file\n\nfixture.osm;\n1;\n\n"
+               "Bone0{missing\n  4,5,6;\n  0,0,0,1;\n}\n\n");
+    LoadVpdFile(file.path);
+    Check(model.record->UndoCursor() == mdl::kUndoHistoryDepth - 1 &&
+              model.record->LatestUndoCursor() == 0,
+          "unmatched VPD retains redo history");
+    RedoModelEdit(model.record.get(), frame);
+    for (int i : {1, 2})
+        Check(model.boneTable[i].trans[0] == 1 && model.edited[i] == 1,
+              "VPD redo restores the final occurrence");
+    Check(model.boneTable[0].trans[0] == 37 && model.edited[0] == 8,
+          "untouched bone zero survives undo and redo");
 }
 }
 namespace mikudancestudio {

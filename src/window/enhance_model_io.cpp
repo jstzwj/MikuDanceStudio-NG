@@ -110,7 +110,13 @@ int CollectToonFileNames(HWND hDlg) { // VA 0x0041EA20
 
 // The menu resolves the selected model immediately before writing.
 void SaveEnhancedModel(MMDApp* app, const wchar_t* path) { // VA 0x0041EC10
-    SavePmdFile(*app->SelectedModel(), path, app->Renderer());
+    if (SavePmdFile(*app->SelectedModel(), path, app->Renderer()) != 0)
+        MessageBoxW(
+            static_cast<HWND>(app->Hwnd()),
+            app->EnglishUI()
+                ? L"Cannot save PMD. Check the output path and the 20-byte texture names."
+                : L"PMDを保存できません。保存先とテクスチャ名（20バイト以内）を確認してください。",
+            L"PMD", MB_ICONERROR);
 }
 
 // ===========================================================================
