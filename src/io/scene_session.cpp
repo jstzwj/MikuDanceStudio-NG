@@ -775,7 +775,7 @@ bool SceneSession::Save(WritePmmBytes write, void* context) const {
     Bytes bytes;
     const auto v1 = scene_.envelope.header.version == PmmVersion::V1;
     if (!WritePmmSceneDocument(AppendBytes, &bytes, scene_, v1 ? ResolveStoredV1 : nullptr,
-                               v1 ? const_cast<SceneSession*>(this) : nullptr))
+                               v1 ? const_cast<SceneSession*>(this) : nullptr, v1))
         return false;
     return write(context, bytes.data.data(), bytes.data.size());
 }

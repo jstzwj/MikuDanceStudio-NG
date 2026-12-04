@@ -134,6 +134,8 @@ def audit(program, manifest, stage='P1'):
                     continue
                 raise RuntimeError(f'forbidden project dependency: {path.name} -> {name}')
             candidates = [path.parent / name, ROOT / 'include' / name,
+                          ROOT / 'src/render/rhi/include' / name,
+                          ROOT / 'src/render/rhi/include/mikudancestudio' / name,
                           ROOT / 'recipes/bullet275/bullet-src/src' / name]
             if stage == 'P5':
                 candidates.append(ROOT / 'third_party/mmeffect/include' / name)

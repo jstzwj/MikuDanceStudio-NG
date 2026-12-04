@@ -344,7 +344,8 @@ bool SameEdits(const PmmSceneDocument& expected, const PmmSceneDocument& actual)
 }
 
 bool WritePmmSceneDocument(WritePmmBytes write, void* context, const PmmSceneDocument& scene,
-                           ResolvePmmV1ModelLayout resolveV1, void* resolverContext) {
+                           ResolvePmmV1ModelLayout resolveV1, void* resolverContext,
+                           bool normalizeV1CameraParents) {
     if (!write || (scene.envelope.header.version == PmmVersion::V1 && !resolveV1) ||
         !ValidFlags(scene.envelope.settings, scene.timeline))
         return false;
@@ -476,7 +477,7 @@ bool WritePmmSceneDocument(WritePmmBytes write, void* context, const PmmSceneDoc
     if (!ReadPmmDocument(Read, &input, reread) ||
         !ParsePmmSceneDocument(reread, resolveV1, resolverContext, checked))
         return false;
-    if (version == PmmVersion::V1) {
+    if (version == PmmVersion::V1 && normalizeV1CameraParents) {
         PmmSceneDocument expected = scene;
         for (auto& key : expected.cameraKeys.dense) {
             key.parentModel = 0;

@@ -158,5 +158,6 @@ bool ReadPmmSceneDocument(ReadPmmBytesResult read, void* context, ResolvePmmV1Mo
 // No output is written if validation fails.
 bool WritePmmSceneDocument(WritePmmBytes write, void* context, const PmmSceneDocument& scene,
                            ResolvePmmV1ModelLayout resolveV1 = nullptr,
-                           void* resolverContext = nullptr);
+                           void* resolverContext = nullptr,
+                           bool normalizeV1CameraParents = false);
 }

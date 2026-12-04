@@ -4624,7 +4624,8 @@ native RenderFrame
 修复：
 
 - `GraphicsScene::SaveScene` 不再直接拒绝 v1；
-- `WritePmmSceneDocument` 在 v1 的最终 `SameEdits` 校验前，把期望相机 key 的 parent 字段归零；
+- `WritePmmSceneDocument` 的 v1 归一化只由 `SceneSession::Save` 开启：在最终 `SameEdits` 校验前，把期望相机 key 的 parent 字段归零；
+- `SceneSession::Edit` 不开启归一化，所以 v1 不可表示的 parent 编辑仍被拒绝；
 - v1 磁盘格式本身仍不写 parent 字段。
 
 测试：
