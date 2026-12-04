@@ -180,12 +180,21 @@ int main() {
     auto modelOnly = GraphicsScene::Load(modelOnlyDescription, reason);
     if (!modelOnly)
         return Fail(__LINE__, reason.c_str());
+    // Optional fixed camera for visual evidence. The A/B scene above still
+    // uses the supplied VMD camera, if any.
+    if (const char* fixed = std::getenv("MDS_AB_FIXED_CAMERA"); fixed && std::string(fixed) == "1") {
+        GraphicsCamera camera;
+        camera.position = {0, 10, 0};
+        camera.distance = -45;
+        camera.fov = 45;
+        CHECK(modelOnly->SetCamera(camera, reason));
+    }
     const char* outputDirectory = std::getenv("MDS_AB_OUTPUT_DIR");
     if (outputDirectory)
         std::filesystem::create_directories(outputDirectory);
     std::vector<std::uint8_t> modelOnlyFirst;
     std::vector<std::uint8_t> modelOnlyLast;
-    for (const auto frame : {probeFrames.front(), probeFrames.back()}) {
+    for (const auto frame : probeFrames) {
         CHECK(modelOnly->Seek(frame, reason));
         SceneFrame modelOnlyFrame;
         CHECK(modelOnly->Build(modelOnlyFrame, reason));
