@@ -89,6 +89,21 @@ int main() {
         CHECK(oldReadback.bytes == newReadback.bytes);
         bytes = oldReadback.bytes.size();
     }
+    CHECK(scene->Seek(0, reason));
+    CommandBuffer firstCommands, secondCommands;
+    RenderTextureHandle firstTarget, secondTarget;
+    CHECK(scene->BuildCommandBuffer(firstCommands, firstTarget, reason));
+    CHECK(scene->Seek(10, reason));
+    CHECK(scene->BuildCommandBuffer(secondCommands, secondTarget, reason));
+    GraphicsFence firstFence, secondFence;
+    CHECK(host->SubmitCommandBuffer(firstCommands, &firstFence, reason));
+    CHECK(host->SubmitCommandBuffer(secondCommands, &secondFence, reason));
+    CHECK(firstFence.Wait(10000));
+    CHECK(secondFence.Wait(10000));
+    RenderTargetReadback firstReadback, secondReadback;
+    CHECK(host->ReadTarget(firstTarget, firstReadback, reason));
+    CHECK(host->ReadTarget(secondTarget, secondReadback, reason));
+    CHECK(!firstReadback.bytes.empty() && !secondReadback.bytes.empty());
     std::printf("graphics_api_scene_command_ab passed (bytes=%zu)\n", bytes);
     return 0;
 }

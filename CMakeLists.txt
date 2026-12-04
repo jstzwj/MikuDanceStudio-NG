@@ -377,6 +377,18 @@ if(BUILD_TESTING)
     set_tests_properties(graphics_api_load_order PROPERTIES LABELS "graphics;gpu;model"
                          SKIP_RETURN_CODE 77
                          ENVIRONMENT "MDS_TEST_ASSETS=${CMAKE_CURRENT_SOURCE_DIR}/res/assets;MDS_TEST_CAMERA=$ENV{HOME}/Public/mmd_resource/mmd-vmd/一騎當千Camera.vmd")
+    add_executable(graphics_api_pmm_unicode_command_ab_test
+                   tests/graphics_api_pmm_unicode_command_ab_test.cpp)
+    target_link_libraries(graphics_api_pmm_unicode_command_ab_test
+                          PRIVATE mikudancestudio_graphics_scene mikudancestudio_rhi)
+    add_test(NAME graphics_api_pmm_unicode_command_ab
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_graphics_pmm_unicode_command_ab.py
+                     --binary $<TARGET_FILE:graphics_api_pmm_unicode_command_ab_test>
+                     --assets ${CMAKE_CURRENT_SOURCE_DIR}/res/assets)
+    set_tests_properties(graphics_api_pmm_unicode_command_ab
+                         PROPERTIES LABELS "graphics;gpu;model"
+                         SKIP_RETURN_CODE 77)
     add_executable(graphics_api_pmm_command_ab_test
                    tests/graphics_api_pmm_command_ab_test.cpp)
     target_link_libraries(graphics_api_pmm_command_ab_test

@@ -339,22 +339,32 @@ bool GraphicsHost::EndFrame(std::string& reason) {
 
 bool GraphicsHost::SubmitCommandBuffer(CommandBuffer& commands, GraphicsFence* fence,
                                        std::string& reason) {
-    if (!BeginFrame(reason))
+    auto* runtime = detail::ActiveRuntime();
+    if (!runtime) {
+        reason = "graphics_not_initialized";
         return false;
+    }
+    if (runtime->frameBegun) {
+        reason = "frame_in_progress";
+        return false;
+    }
+    runtime->stream = {};
+    runtime->frameBegun = true;
     const auto executed = Graphics::ExecuteCommandBuffer(commands);
     if (!executed) {
+        runtime->frameBegun = false;
         reason = executed.reason;
-        EndFrame(reason);
         return false;
     }
     GraphicsFence local;
     if (!Graphics::Submit(&local)) {
+        runtime->frameBegun = false;
+        runtime->stream = {};
         reason = "command_buffer_submit_failed";
-        EndFrame(reason);
         return false;
     }
-    if (!EndFrame(reason))
-        return false;
+    runtime->frameBegun = false;
+    runtime->stream = {};
     if (fence)
         *fence = local;
     return true;
