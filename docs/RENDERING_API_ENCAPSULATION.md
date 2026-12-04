@@ -4515,6 +4515,28 @@ M7 边界：
 - 旧的非 Graphics 公共头如果直接 include RHI，已随迁移变为内部头；
 - 下一阶段仍需把模型 draw 真正编译为 CommandBuffer 命令，而不是 native payload。
 
+### 9.225 M7 stage 2 SceneFrame slim（2026-12-04）
+
+已完成：
+
+- `SceneFrame` 不再保存 native `rhi::RenderFrame`；
+- 只保留：
+  - `CommandBuffer` 载荷；
+  - final target；
+  - pass count；
+  - logical/render scene id。
+- `GraphicsHost::SubmitFrame` 不再调用 `SceneFrameAccess::Get`；
+- 删除 `SceneFrameAccess::Get` 这个 native frame 暴露桥；
+- `graphics_api_model_ab` 与 `graphics_api_scene_command_ab` 继续通过。
+
+验证：52 个 graphics CTest，51 通过、1 个窗口测试 skip。
+
+剩余：
+
+- `CommandBuffer` 载荷内部仍是 native RenderFrame；
+- 模型 draw 尚未拆成公共命令；
+- 窗口 Present 与 render graph 优化未完成。
+
 ### 9.86 M6cc 相机 perspective 模式（2026-12-04）
 
 已完成：

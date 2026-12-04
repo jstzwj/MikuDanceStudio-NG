@@ -787,6 +787,12 @@ M7 权限迁移验证：
 - `graphics_api_permission` 额外探测 `rhi.hpp` / `rhi_scene_renderer.hpp` / `rhi_frame_passes.hpp` 不可达。
 - 全量 52 项 graphics 测试：51 通过、1 个窗口测试 skip。
 
+M7 stage 2 追加验证：
+
+- `SceneFrame` 不再保存 native RenderFrame；
+- `SceneFrameAccess::Get` 删除；
+- `graphics_api_model_ab`、`graphics_api_scene_command_ab` 仍通过。
+
 M6bx 追加覆盖：
 
 - `graphics_api_camera_keys` 对三轴 rotation 比较线性/曲线中点。

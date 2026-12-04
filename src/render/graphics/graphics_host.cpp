@@ -145,18 +145,18 @@ bool GraphicsHost::SubmitFrame(const SceneFrame& frame, GraphicsFence* fence,
         reason = "frame_in_progress";
         return false;
     }
-    const auto* native = detail::SceneFrameAccess::Get(frame);
-    if (!native || native->passes.empty()) {
+    if (frame.Empty()) {
         reason = "empty_scene_frame";
         return false;
     }
-    const auto renderScene = detail::SceneFrameAccess::RenderScene(frame);
-    CommandBuffer commands;
-    detail::CommandBufferAccess::AttachCompiledScene(commands, *native, frame.SceneId(),
-                                                     renderScene, frame.FinalTarget());
+    auto commands = detail::SceneFrameAccess::Commands(frame);
+    if (!commands) {
+        reason = "scene_frame_not_command_buffer";
+        return false;
+    }
     runtime->stream = {};
     runtime->frameBegun = true;
-    const auto scheduled = Graphics::ExecuteCommandBuffer(commands);
+    const auto scheduled = Graphics::ExecuteCommandBuffer(*commands);
     if (!scheduled) {
         runtime->frameBegun = false;
         reason = scheduled.reason;

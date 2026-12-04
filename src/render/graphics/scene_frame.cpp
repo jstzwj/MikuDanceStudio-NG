@@ -1,12 +1,16 @@
 #include "scene_frame_internal.hpp"
+#include "mikudancestudio/graphics/command_buffer.hpp"
+#include "command_buffer_internal.hpp"
 #include "graphics_runtime.hpp"
 
 namespace mikudancestudio::graphics {
 
 struct SceneFrame::Impl {
-    rhi::RenderFrame frame;
+    std::uint64_t finalTarget = 0;
+    std::uint32_t passCount = 0;
     std::uint64_t scene = 1;
     std::uint64_t renderScene = 1;
+    std::shared_ptr<CommandBuffer> commands;
 };
 
 SceneFrame::SceneFrame() : impl_(std::make_unique<Impl>()) {}
@@ -32,11 +36,11 @@ SceneFrame& SceneFrame::operator=(SceneFrame&&) noexcept = default;
 SceneFrame::SceneFrame(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
 
 bool SceneFrame::Empty() const {
-    return !impl_ || impl_->frame.passes.empty();
+    return !impl_ || impl_->passCount == 0;
 }
 
 RenderTextureHandle SceneFrame::FinalTarget() const {
-    return impl_ ? RenderTextureHandle{impl_->frame.finalColor} : RenderTextureHandle{};
+    return impl_ ? RenderTextureHandle{impl_->finalTarget} : RenderTextureHandle{};
 }
 
 std::uint64_t SceneFrame::SceneId() const {
@@ -48,9 +52,14 @@ namespace detail {
 SceneFrame SceneFrameAccess::Make(rhi::RenderFrame frame, std::uint64_t scene,
                                   std::uint64_t renderScene) {
     auto impl = std::make_unique<SceneFrame::Impl>();
-    impl->frame = std::move(frame);
+    impl->finalTarget = frame.finalColor;
+    impl->passCount = static_cast<std::uint32_t>(frame.passes.size());
     impl->scene = scene ? scene : 1;
     impl->renderScene = renderScene ? renderScene : impl->scene;
+    impl->commands = std::make_shared<CommandBuffer>();
+    CommandBufferAccess::AttachCompiledScene(*impl->commands, std::move(frame), impl->scene,
+                                             impl->renderScene,
+                                             RenderTextureHandle{impl->finalTarget});
     return SceneFrame(std::move(impl));
 }
 
@@ -58,8 +67,8 @@ std::uint64_t SceneFrameAccess::RenderScene(const SceneFrame& frame) {
     return frame.impl_ ? frame.impl_->renderScene : 0;
 }
 
-const rhi::RenderFrame* SceneFrameAccess::Get(const SceneFrame& frame) {
-    return frame.impl_ ? &frame.impl_->frame : nullptr;
+std::shared_ptr<CommandBuffer> SceneFrameAccess::Commands(const SceneFrame& frame) {
+    return frame.impl_ ? frame.impl_->commands : nullptr;
 }
 
 } // namespace detail
