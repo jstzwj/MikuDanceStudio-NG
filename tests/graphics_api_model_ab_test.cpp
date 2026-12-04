@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <vector>
 #include <string>
 
 using namespace mikudancestudio;
@@ -32,6 +33,19 @@ int Read(void* context, void* output, std::size_t size) {
     auto& file = *static_cast<std::ifstream*>(context);
     file.read(static_cast<char*>(output), static_cast<std::streamsize>(size));
     return static_cast<int>(file.gcount());
+}
+
+void WritePpm(const std::filesystem::path& path, unsigned width, unsigned height,
+              const std::vector<std::uint8_t>& rgba) {
+    std::ofstream out(path, std::ios::binary);
+    if (!out)
+        return;
+    out << "P6\n" << width << ' ' << height << "\n255\n";
+    for (std::size_t i = 0; i + 3 < rgba.size(); i += 4) {
+        out.put(static_cast<char>(rgba[i]));
+        out.put(static_cast<char>(rgba[i + 1]));
+        out.put(static_cast<char>(rgba[i + 2]));
+    }
 }
 
 std::filesystem::path ModelPath() {
@@ -131,6 +145,15 @@ int main() {
     CHECK(publicReadback.width == nativeReadback.description.width);
     CHECK(publicReadback.height == nativeReadback.description.height);
     CHECK(publicReadback.bytes == nativeReadback.bytes);
+    if (const char* output = std::getenv("MDS_AB_OUTPUT_DIR")) {
+        const std::filesystem::path directory = output;
+        std::filesystem::create_directories(directory);
+        const auto stem = path.stem().string();
+        WritePpm(directory / (stem + "-a-native.ppm"), nativeReadback.description.width,
+                 nativeReadback.description.height, nativeReadback.bytes);
+        WritePpm(directory / (stem + "-b-commandbuffer.ppm"), publicReadback.width,
+                 publicReadback.height, publicReadback.bytes);
+    }
     std::printf("graphics_api_model_ab passed (frame passes=%zu, bytes=%zu)\n",
                 frame.passes.size(), nativeReadback.bytes.size());
     return 0;
