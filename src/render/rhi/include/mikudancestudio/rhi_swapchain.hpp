@@ -97,6 +97,10 @@ public:
     // Native diagnostic only; portable callers branch on RebuildResult.
     virtual std::int64_t LastNativeError() const { return 0; }
     virtual RebuildResult Rebuild(const SwapchainDesc&, RebuildReason) = 0;
+    // Wait for all submitted presentation work without retiring the swapchain.
+    // Close paths must call this before releasing resources referenced by the
+    // last presented command buffer.
+    virtual bool WaitIdle() { return true; }
     // Terminal: stop old submissions before application replaces the device.
     // Release/rebind caches first when possible; keep CPU assets for reupload.
     virtual bool Retire() = 0;

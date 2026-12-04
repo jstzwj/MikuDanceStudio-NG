@@ -287,7 +287,13 @@ bool ScenePreviewController::Draw(const RenderFrame& source, RgbaImage* acceptan
     return FinishDraw(acceptanceImage);
 }
 bool ScenePreviewController::Close() {
-    bool okay = Unload();
+    bool okay = true;
+    // The last presented command buffer may still reference scene buffers.
+    // Wait before Unload/Detach releases them; Retire alone happens too late.
+    if (backend.swapchain && !backend.swapchain->WaitIdle())
+        okay = false;
+    if (!Unload())
+        okay = false;
     if (renderer && !renderer->Detach())
         okay = false;
     renderer.reset();

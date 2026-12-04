@@ -259,6 +259,16 @@ auto result = swapchain.Rebuild(swapchainDesc, rebuildReason);
 
 </details>
 
+<details><summary><code>virtual bool WaitIdle()</code></summary>
+
+Wait for all submitted presentation work without retiring the swapchain. Close paths must call this before releasing resources referenced by the last presented command buffer.
+
+```cpp
+auto result = swapchain.WaitIdle();
+```
+
+</details>
+
 <details><summary><code>virtual bool Retire() = 0</code></summary>
 
 Terminal: stop old submissions before application replaces the device. Release/rebind caches first when possible; keep CPU assets for reupload.

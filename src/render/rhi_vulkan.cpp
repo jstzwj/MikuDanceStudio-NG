@@ -1752,12 +1752,17 @@ public:
         return reason == RebuildReason::DeviceReplacement ? RebuildResult::ReplacementRequired
                                                           : device.RebuildSurface(d);
     }
+    bool WaitIdle() override {
+        if (device.retired || device.lost)
+            return true;
+        if (device.inFrame || !device.native || !device.vkDeviceWaitIdle)
+            return false;
+        return device.Check(device.vkDeviceWaitIdle(device.native));
+    }
     bool Retire() override {
         if (device.retired)
             return true;
-        if (device.inFrame)
-            return false;
-        if (!device.lost && !device.Check(device.vkDeviceWaitIdle(device.native)))
+        if (!WaitIdle())
             return false;
         device.ReleaseSurface();
         device.retired = device.pending = true;
@@ -2729,7 +2734,8 @@ VkSampler VulkanDevice::Sampler(const SamplerDesc& d, bool explicitFx9) {
     constexpr bool qualifiedDriver = false;
 #endif
     const bool matchFx9 = qualifiedDriver && explicitFx9 && d.mipmaps && d.maxAnisotropy == 16 &&
-                          d.min == SamplerFilter::Anisotropic && d.mag == SamplerFilter::Anisotropic &&
+                          d.min == SamplerFilter::Anisotropic &&
+                          d.mag == SamplerFilter::Anisotropic &&
                           d.mip == SamplerFilter::Anisotropic;
     std::ostringstream key;
     for (auto v : {unsigned(d.min), unsigned(d.mag), unsigned(d.mip), unsigned(d.u), unsigned(d.v),

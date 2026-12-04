@@ -1438,13 +1438,19 @@ public:
         return reason == RebuildReason::DeviceReplacement ? RebuildResult::ReplacementRequired
                                                           : device.RebuildSurface(d);
     }
-    bool Retire() override {
+    bool WaitIdle() override {
         if (device.retired)
             return true;
         if (device.inFrame)
             return false;
-        if (device.Live() && device.issued &&
-            !device.WaitCompletion({device.status.identity, device.issued}, 5000))
+        if (!device.issued)
+            return true;
+        return device.WaitCompletion({device.status.identity, device.issued}, 5000);
+    }
+    bool Retire() override {
+        if (device.retired)
+            return true;
+        if (!WaitIdle())
             return false;
         device.retired = true;
         ++device.status.epoch;
