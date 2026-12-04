@@ -516,10 +516,12 @@ static bool LoadSceneV1_ModelBlock(PmmV1LoadContext& ctx, int fd) {
                 model, main, ofnFile, wrap,
                 static_cast<int>(reinterpret_cast<std::uintptr_t>(s->state.exeDir)), 0,
                 s->EnglishUI(), s->Physics(), paths)) {
-            // retry failed: box + CONTINUE (no abort)   // 0x459BCC
+            // A failed replacement has no model tables for the PMM state below.
             MessageBoxA(main,
                         s->EnglishUI() != 0 ? "Cannot open the model file" : kJpCannotOpenModel,
                         s->EnglishUI() != 0 ? "open file" : kJpOpenCaption, 0);
+            AbortV1Load(s, fd);
+            return false;
         }
     }
 

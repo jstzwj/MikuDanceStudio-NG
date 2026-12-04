@@ -58,7 +58,6 @@ void LoadModelFile(MMDApp* app, const wchar_t* path) { // 0x460430
     if (block == nullptr)                   //  thunk 0x4C46F0 in original)
         return;
     mdl::ModelRecord* model = static_cast<mdl::ModelRecord*>(block);
-    app->ModelSlot(slot) = model;
     std::memset(model, 0, mdl::kSize);
     ModelInitDefaults(model); // 0x4A8DC0
 
@@ -67,6 +66,7 @@ void LoadModelFile(MMDApp* app, const wchar_t* path) { // 0x460430
                      app->EnglishUI(),        // a7: -> m+12740
                      app->Physics(),          // a8: -> m+60 scene
                      app->PathWorkspace())) { // 0x4BF3E0
+        app->ModelSlot(slot) = model;
         app->SceneModified() = 1;
         const char* name = app->EnglishUI() == 0 ? model->name : model->nameEn;
         model->comboSelIndex = static_cast<std::uint8_t>(
@@ -144,12 +144,7 @@ void LoadModelFile(MMDApp* app, const wchar_t* path) { // 0x460430
         EnableWindow(GetDlgItem(hwnd, panel::kReversePasteButton), 0);
         InvalidateSelectionReadouts(app); // 0x40D070
     } else {
-        mdl::ModelRecord* oldModel = app->ModelSlot(slot);
-        if (oldModel != nullptr) {
-            ModelDispose(oldModel); // 0x48F830
-            ::operator delete(oldModel);
-            app->ModelSlot(slot) = nullptr;
-        }
+        ::operator delete(model); // ModelLoadPMD released partial resources.
     }
 }
 

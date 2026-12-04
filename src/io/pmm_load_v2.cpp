@@ -1056,8 +1056,10 @@ static bool LoadSceneV2_ModelBlock(PmmV2LoadContext& ctx, int fd, PmmModelLoadWo
             }
         } else if (r == 3) {
             doSkip = true; // 0x4508FC
+        } else {
+            AbortV2Load(s, fd, workspaces, modelCount);
+            return false;
         }
-        // other results fall through to the success path
     }
 
     if (doSkip) {

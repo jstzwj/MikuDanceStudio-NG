@@ -94,10 +94,11 @@ void ModelDispose(mdl::ModelRecord* m) {
     PhysicsScene* scene = model.scenePtr;
 
     // ---- joints -----------------------------------------------------------
-    if (model.jointCount > 0) {
+    if (model.jointTable) {
         for (std::uint32_t i = 0; i < model.jointCount; ++i) {
             mdl::JointRecord* jt = &model.jointTable[i];
-            ReleasePhysConstraint(scene, jt->constraint);
+            if (jt->constraint >= 0)
+                ReleasePhysConstraint(scene, jt->constraint);
             DeleteOwnedStorage(jt->jpText);
             DeleteOwnedStorage(jt->enText);
         }
@@ -105,7 +106,7 @@ void ModelDispose(mdl::ModelRecord* m) {
     DeleteOwnedStorage(model.jointTable);
 
     // ---- rigid bodies -----------------------------------------------------
-    if (model.rigidCount > 0) {
+    if (model.rigidTable) {
         for (std::uint32_t i = 0; i < model.rigidCount; ++i) {
             mdl::RigidRecord* rb = &model.rigidTable[i];
             ReleasePhysRigid(scene, rb->body);
@@ -194,7 +195,7 @@ void ModelDispose(mdl::ModelRecord* m) {
     DeleteOwnedStorage(model.boneTrackActive);
 
     // ---- bones -------------------------------------------------------------
-    if (model.boneCount > 0) {
+    if (model.boneTable) {
         mikudancestudio::mdl::BoneRecord* bones = model.boneTable;
         for (std::uint32_t i = 0; i < model.boneCount; ++i) {
             mikudancestudio::mdl::BoneRecord* bone = &bones[i];

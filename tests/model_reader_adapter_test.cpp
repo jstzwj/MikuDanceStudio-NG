@@ -36,6 +36,85 @@ int OpenFixture(const model_reader_fixture::Bytes& fixture, wchar_t (&path)[MAX_
     _lseek(file, 0, SEEK_SET);
     return file;
 }
+void TestReferences(bool pmd) {
+    using namespace mikudancestudio;
+    auto storage = std::make_unique<mdl::ModelRecord>();
+    ModelInitDefaults(storage.get());
+    PathResolutionWorkspace paths{};
+    const auto load = [&](const model_reader_fixture::Bytes& data, bool expected) {
+        wchar_t path[MAX_PATH]{};
+        _close(OpenFixture(data, path));
+        const bool loaded = ModelLoadPMD(storage.get(), nullptr, path, nullptr, 0, 0, 1, nullptr,
+                                         paths, ModelResourceMode::CpuOnly);
+        DeleteFileW(path);
+        Check(loaded == expected && bool(storage->loadComplete) == expected,
+              "reference validation");
+        if (loaded) {
+            ModelDispose(storage.get());
+            ModelInitDefaults(storage.get());
+        } else {
+            Check(!storage->boneTable && !storage->morphs && !storage->rawVertices &&
+                      !storage->pmxVertices && !storage->boneCount,
+                  "failed load cleans slot for retry");
+        }
+    };
+    model_reader_fixture::ReferenceOffsets refs;
+    if (pmd) {
+        const auto base = model_reader_fixture::Pmd(false, false, &refs);
+        auto changed = [&](std::size_t offset, unsigned value) {
+            auto file = base;
+            file.data[offset] = std::uint8_t(value);
+            file.data[offset + 1] = std::uint8_t(value >> 8);
+            return file;
+        };
+        load(changed(refs.bone - 2, 0), false);  // no synthetic root
+        load(changed(refs.bone + 20, 1), false); // parent
+        load(changed(refs.bone + 22, 1), false); // tail bone
+        for (unsigned index : {1u, 32767u, 65535u}) {
+            auto grant = changed(refs.bone + 25, index);
+            grant.data[refs.bone + 24] = 5;
+            load(grant, false);
+        }
+        load(changed(refs.ik + 4, 1), false);     // effector
+        load(changed(refs.ik + 13, 1), false);    // link
+        load(changed(refs.morph + 25, 1), false); // base vertex
+        auto remap = base;
+        remap.data[refs.morph - 2] = 2;
+        remap.data.insert(remap.data.begin() + refs.facial, base.data.begin() + refs.morph,
+                          base.data.begin() + refs.facial);
+        remap.data[refs.facial + 25] = 1; // second morph indexes the one-entry base
+        load(remap, false);
+        load(changed(refs.facial + 1, 1), false);
+        load(changed(refs.displayBone + 4, 1), false);
+        load(changed(refs.bone + 25, 65535), true); // unused source sentinel
+    } else {
+        const auto base = model_reader_fixture::Pmx(false, false, &refs);
+        auto inherit = base;
+        inherit.data[refs.bone + 1] |= 1;
+        inherit.data.insert(inherit.data.begin() + refs.bone + 3, {1, 0, 0, 0, 0});
+        load(inherit, false);
+        auto group = base;
+        // Prefix the existing vertex morph with a group morph; indices use one byte.
+        model_reader_fixture::Bytes entry;
+        entry.text('G');
+        entry.text();
+        entry.byte(4);
+        entry.byte(0);
+        entry.dword(1);
+        const auto index = refs.morph + 4 + entry.data.size();
+        entry.byte(1);
+        entry.number(1);
+        group.data[refs.morph] = 2;
+        group.data.insert(group.data.begin() + refs.morph + 4, entry.data.begin(),
+                          entry.data.end());
+        group.data[index] = 2;
+        load(group, false);
+        group.data[index] = 0xff;
+        load(group, false);
+        group.data[index] = 1;
+        load(group, true); // legal forward reference, same slot after failed retries
+    }
+}
 void CompareStream(model_reader_fixture::Bytes fixture) {
     mikudancestudio::format::ModelDocument memory, fileDocument;
     Check(mikudancestudio::format::ReadModelDocument(model_reader_fixture::Bytes::read, &fixture,
@@ -193,6 +272,8 @@ int main(int argc, char** argv) {
             CompareStream(model_reader_fixture::Pmd());
         else
             CompareStream(model_reader_fixture::Pmx());
+        if (pmd || pmx)
+            TestReferences(pmd);
         HWND window = CreateWindowW(L"STATIC", L"Model reader parity", WS_OVERLAPPED, 0, 0, 64, 64,
                                     nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
         if (!window)

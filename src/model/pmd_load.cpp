@@ -51,6 +51,7 @@
 #include "mikudancestudio/ported_funcs.hpp"
 #include "mikudancestudio/model_cpu_bridge.hpp"
 #include "model_format_win.hpp"
+#include "legacy_model_references.hpp"
 #include "mikudancestudio/model_geometry.hpp"
 #include "mikudancestudio/model_sections.hpp"
 
@@ -106,11 +107,11 @@ inline void LogPmdRigid(const wchar_t*, std::uint32_t, std::int32_t, std::uint32
 
 } // namespace
 
-bool ModelLoadPMD(mdl::ModelRecord* modelRecord, HWND hwnd, const wchar_t* path,
-                  D3DRenderer* renderer, int legacyOption, std::uint8_t showLoadMessages,
-                  std::uint8_t englishUI, PhysicsScene* physicsScene,
-                  PathResolutionWorkspace& paths,
-                  ModelResourceMode resources) { // 0x4BF3E0
+static bool ReadLegacyModel(mdl::ModelRecord* modelRecord, HWND hwnd, const wchar_t* path,
+                            D3DRenderer* renderer, int legacyOption, std::uint8_t showLoadMessages,
+                            std::uint8_t englishUI, PhysicsScene* physicsScene,
+                            PathResolutionWorkspace& paths,
+                            ModelResourceMode resources) { // 0x4BF3E0
     // Arg map (original 0x46050F call site, pushes -0x20..-0x4; the
     // trailing (aN) tags are the original decompiler parameter names):
     //   a2 hwnd, a3 path, a4 sub1d574 (device), legacyOption (a5) app+0xA06CE
@@ -293,7 +294,7 @@ bool ModelLoadPMD(mdl::ModelRecord* modelRecord, HWND hwnd, const wchar_t* path,
         }
         for (std::uint32_t j = 0; j < idxCount; ++j) {
             std::uint16_t index = 0;
-            if (!format::ReadPmdIndex(ReadModelFileBytes, &fh, index)) {
+            if (!format::ReadPmdIndex(ReadModelFileBytes, &fh, index) || index >= vertCount) {
                 if (dev)
                     modelRecord->indexBuffer->Unlock();
                 _close(fh);
@@ -313,6 +314,7 @@ bool ModelLoadPMD(mdl::ModelRecord* modelRecord, HWND hwnd, const wchar_t* path,
         return false;
     }
     const std::uint32_t matCount = modelRecord->materialCount;
+    std::uint32_t remainingIndices = idxCount;
     if (matCount != 0) {
         mdl::ModelMaterialRecord*& materials = model.materials;
         materials =
@@ -321,7 +323,9 @@ bool ModelLoadPMD(mdl::ModelRecord* modelRecord, HWND hwnd, const wchar_t* path,
         for (std::uint32_t i = 0; i < matCount; ++i) {
             mdl::ModelMaterialRecord& mat = materials[i];
             format::MaterialData disk;
-            if (!format::ReadPmdMaterial(ReadModelFileBytes, &fh, disk)) {
+            if (!format::ReadPmdMaterial(ReadModelFileBytes, &fh, disk) ||
+                disk.faceVertexCount < 0 ||
+                std::uint32_t(disk.faceVertexCount) > remainingIndices) {
                 _close(fh);
                 return false;
             }
@@ -333,6 +337,7 @@ bool ModelLoadPMD(mdl::ModelRecord* modelRecord, HWND hwnd, const wchar_t* path,
             mat.toonReference = disk.toonReference;
             mat.doubleSided = disk.flags ? 1 : 0;
             mat.faceVertexCount = disk.faceVertexCount;
+            remainingIndices -= disk.faceVertexCount;
             char texName[24] = {};
             std::memcpy(texName, disk.pmdTexture, 20);
             if (texName[0] != '\0') {
@@ -341,15 +346,18 @@ bool ModelLoadPMD(mdl::ModelRecord* modelRecord, HWND hwnd, const wchar_t* path,
                 if (star != nullptr) {
                     *star = '\0';
                     D3DRenderer* subBytes = renderer;
-                    ConvertMaterialName(cpuOnly ? nullptr : subBytes, texName, wide1, 0x100, dirW);
-                    swprintf_s(wide2, 0x180, L"%s%s", dirW, wide1);
-                    if (!cpuOnly)
-                        LoadTextureShared(subBytes, wide2); // 0x407490
+                    if (*texName) {
+                        ConvertMaterialName(cpuOnly ? nullptr : subBytes, texName, wide1, 0x100,
+                                            dirW);
+                        swprintf_s(wide2, 0x180, L"%s%s", dirW, wide1);
+                        if (!cpuOnly)
+                            LoadTextureShared(subBytes, wide2);
+                        wcscpy_s(mat.texturePath, 0x118, wide2);
+                    }
                     ConvertMaterialName(cpuOnly ? nullptr : subBytes, star + 1, wide1, 0x100, dirW);
                     swprintf_s(wide3, 0x180, L"%s%s", dirW, wide1);
                     if (cpuOnly || LoadTextureShared(subBytes, wide3))
                         wcscpy_s(mat.spherePath, 0x118, wide3);
-                    wcscpy_s(mat.texturePath, 0x118, wide2);
                 } else {
                     D3DRenderer* subBytes = renderer;
                     ConvertMaterialName(cpuOnly ? nullptr : subBytes, texName, wide1, 0x100, dirW);
@@ -363,7 +371,8 @@ bool ModelLoadPMD(mdl::ModelRecord* modelRecord, HWND hwnd, const wchar_t* path,
     }
 
     // ---- bones ------------------------------------------------------------
-    if (!ReadModelFileCount(fh, 2, model.boneCount)) {
+    // The legacy UI always publishes a root display group from bone zero.
+    if (!ReadModelFileCount(fh, 2, model.boneCount) || !model.boneCount) {
         _close(fh);
         return false;
     }
@@ -390,7 +399,8 @@ bool ModelLoadPMD(mdl::ModelRecord* modelRecord, HWND hwnd, const wchar_t* path,
     for (std::uint32_t i = 0; i < boneCount; ++i) {
         mikudancestudio::mdl::BoneRecord* bone = &bones[i];
         format::BoneData disk;
-        if (!format::ReadPmdBone(ReadModelFileBytes, &fh, disk)) {
+        if (!format::ReadPmdBone(ReadModelFileBytes, &fh, disk) ||
+            !legacy_model::PmdBoneReferences(disk, boneCount)) {
             _close(fh);
             return false;
         }
@@ -427,7 +437,8 @@ bool ModelLoadPMD(mdl::ModelRecord* modelRecord, HWND hwnd, const wchar_t* path,
         for (std::uint32_t i = 0; i < ikCount; ++i) {
             mdl::IkChain& ik = (modelRecord)->ikChains[i];
             format::PmdIkData disk;
-            if (!format::ReadPmdIk(ReadModelFileBytes, &fh, disk)) {
+            if (!format::ReadPmdIk(ReadModelFileBytes, &fh, disk) ||
+                !legacy_model::PmdIkReferences(disk, boneCount)) {
                 _close(fh);
                 return false;
             }
@@ -452,13 +463,12 @@ bool ModelLoadPMD(mdl::ModelRecord* modelRecord, HWND hwnd, const wchar_t* path,
         bone->hasFlag = 0;
         const std::int32_t parent = bone->parent;
         const std::int32_t tail = bone->tailIdx;
-        const mikudancestudio::mdl::BoneType tailType = bones[tail].type;
         const bool arm1 = parent >= 0 && model.boneTable[parent].hasFlag != 0;
         const bool arm2 = (bone->type == mikudancestudio::mdl::BoneType::RotateGrant ||
                            ((bone->flags & mikudancestudio::mdl::kBoneFlagInheritMask) != 0 &&
                             model.physicsMode == 2)) &&
-                          (tailType == mikudancestudio::mdl::BoneType::Ik ||
-                           tailType == mikudancestudio::mdl::BoneType::UnderIk);
+                          (bones[tail].type == mikudancestudio::mdl::BoneType::Ik ||
+                           bones[tail].type == mikudancestudio::mdl::BoneType::UnderIk);
         bone->hasFlag = (arm1 || arm2) ? 1 : 0;
     }
     InitBoneSortOrder(modelRecord); // x86 0x490070; bone_sort.cpp
@@ -470,7 +480,7 @@ bool ModelLoadPMD(mdl::ModelRecord* modelRecord, HWND hwnd, const wchar_t* path,
     //  port invented both, writing past the 136-byte records and
     //  desynchronising the stream - heap corruption with real models,
     //  docs/ARCHITECTURE.md §8.)
-    if (!ReadModelFileCount(fh, 2, model.morphCount)) {
+    if (!ReadModelFileCount(fh, 2, model.morphCount) || model.morphCount > mdl::kMorphKeyCapacity) {
         _close(fh);
         return false;
     }
@@ -503,7 +513,9 @@ bool ModelLoadPMD(mdl::ModelRecord* modelRecord, HWND hwnd, const wchar_t* path,
             std::memset(morph.vertexEntries, 0, sizeof(mdl::PmdVertexMorphEntry) * n);
             for (std::uint32_t k = 0; k < n; ++k) {
                 format::PmdMorphOffsetData disk;
-                if (!format::ReadPmdMorphOffset(ReadModelFileBytes, &fh, disk)) {
+                if (!format::ReadPmdMorphOffset(ReadModelFileBytes, &fh, disk) ||
+                    disk.vertexIndex >=
+                        (i == 0 ? vertCount : std::uint32_t(morphs[0].offsetCount))) {
                     _close(fh);
                     return false;
                 }
@@ -546,7 +558,8 @@ bool ModelLoadPMD(mdl::ModelRecord* modelRecord, HWND hwnd, const wchar_t* path,
         std::memset(model.displayFrames, 0, sizeof(*model.displayFrames) * model.facialFrameCount);
         for (std::uint8_t i = 0; i < model.facialFrameCount; ++i) {
             mdl::FrameGroup& frame = model.displayFrames[i];
-            if (!format::ReadPmdDisplayTarget(ReadModelFileBytes, &fh, frame.targetIndex)) {
+            if (!format::ReadPmdDisplayTarget(ReadModelFileBytes, &fh, frame.targetIndex) ||
+                frame.targetIndex >= morphCount) {
                 _close(fh);
                 return false;
             }
@@ -554,7 +567,8 @@ bool ModelLoadPMD(mdl::ModelRecord* modelRecord, HWND hwnd, const wchar_t* path,
             strcpy_s(frame.name, sizeof(frame.name), model.morphs[frame.targetIndex].name);
         }
     }
-    if (!ReadModelFileCount(fh, 1, model.groupCount)) {
+    if (!ReadModelFileCount(fh, 1, model.groupCount) ||
+        model.groupCount > UINT8_MAX - (model.facialFrameCount ? 3 : 2)) {
         _close(fh);
         return false;
     }
@@ -599,7 +613,9 @@ bool ModelLoadPMD(mdl::ModelRecord* modelRecord, HWND hwnd, const wchar_t* path,
     for (std::uint32_t i = 0; i < rbGroupCount; ++i) {
         mdl::FrameGroup& rb = displayBones[i];
         std::uint8_t diskGroup = 0;
-        if (!format::ReadPmdBoneFrame(ReadModelFileBytes, &fh, rb.targetIndex, diskGroup)) {
+        if (!format::ReadPmdBoneFrame(ReadModelFileBytes, &fh, rb.targetIndex, diskGroup) ||
+            rb.targetIndex >= boneCount ||
+            diskGroup + (model.facialFrameCount ? 2 : 1) >= grpCount) {
             _close(fh);
             return false;
         }
@@ -741,7 +757,8 @@ bool ModelLoadPMD(mdl::ModelRecord* modelRecord, HWND hwnd, const wchar_t* path,
         for (std::uint32_t i = 0; i < rigidCount; ++i) {
             mdl::RigidRecord& rigid = rigids[i];
             format::RigidData disk;
-            if (!format::ReadPmdRigid(ReadModelFileBytes, &fh, disk)) {
+            if (!format::ReadPmdRigid(ReadModelFileBytes, &fh, disk) ||
+                !legacy_model::OptionalIndex(disk.boneIndex, boneCount)) {
                 _close(fh);
                 return false;
             }
@@ -825,10 +842,14 @@ bool ModelLoadPMD(mdl::ModelRecord* modelRecord, HWND hwnd, const wchar_t* path,
             sizeof(mdl::JointRecord) * (jointCount ? jointCount : 1)));
         model.jointTable = joints;
         std::memset(joints, 0, sizeof(mdl::JointRecord) * (jointCount ? jointCount : 1));
+        for (std::uint32_t i = 0; i < jointCount; ++i)
+            joints[i].constraint = -1;
         for (std::uint32_t i = 0; i < jointCount; ++i) {
             mdl::JointRecord& joint = joints[i];
             format::JointData disk;
-            if (!format::ReadPmdJoint(ReadModelFileBytes, &fh, disk)) {
+            if (!format::ReadPmdJoint(ReadModelFileBytes, &fh, disk) ||
+                !legacy_model::Index(disk.rigidA, rigidCount) ||
+                !legacy_model::Index(disk.rigidB, rigidCount)) {
                 _close(fh);
                 return false;
             }
@@ -955,6 +976,22 @@ bool ModelLoadPMD(mdl::ModelRecord* modelRecord, HWND hwnd, const wchar_t* path,
     if (!cpuOnly)
         PostLoadInit(modelRecord); // 0x49C850
     return true;
+}
+
+bool ModelLoadPMD(mdl::ModelRecord* model, HWND hwnd, const wchar_t* path, D3DRenderer* renderer,
+                  int legacyOption, std::uint8_t showLoadMessages, std::uint8_t englishUI,
+                  PhysicsScene* physicsScene, PathResolutionWorkspace& paths,
+                  ModelResourceMode resources) {
+    model->loadComplete = 0;
+    if (ReadLegacyModel(model, hwnd, path, renderer, legacyOption, showLoadMessages, englishUI,
+                        physicsScene, paths, resources))
+        return true;
+    // PMM can retry in the same slot. Release partial tables before restoring defaults.
+    ModelDispose(model);
+    std::memset(model, 0, sizeof(*model));
+    ModelInitDefaults(model);
+    model->loadComplete = 0;
+    return false;
 }
 
 } // namespace mikudancestudio
