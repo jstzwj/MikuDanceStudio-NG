@@ -267,7 +267,8 @@ bool ResourceRegistry::RemoveMaterial(MaterialHandle handle) {
 }
 
 bool ResourceRegistry::AddProgram(std::uint32_t id, rhi::ModelReplayDraw draw,
-                                  std::vector<rhi::ModelReplayResource> resources) {
+                                  std::shared_ptr<const std::vector<rhi::ModelReplayResource>>
+                                      resources) {
     if (id == 0 || programs_.count(id))
         return false;
     programs_.emplace(id, ProgramRecord{std::move(draw), std::move(resources)});

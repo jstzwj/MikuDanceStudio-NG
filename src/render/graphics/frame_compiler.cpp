@@ -345,7 +345,11 @@ bool ApplyDraw(CompileState& state, const RecordedCommand& command,
             state.reason = "unknown_color_target";
             return false;
         }
-        for (const auto& resource : program->resources)
+        if (!program->resources) {
+            state.reason = "program_resources_missing";
+            return false;
+        }
+        for (const auto& resource : *program->resources)
             if (!AddResource(state.frame, resource, state.reason))
                 return false;
         auto& pass = state.frame.passes[*state.pass];

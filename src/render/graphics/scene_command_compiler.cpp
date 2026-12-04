@@ -59,6 +59,8 @@ bool CompileSceneCommands(const rhi::RenderFrame& frame, FrameCommandStream& com
             return false;
     }
 
+    auto sharedResources =
+        std::make_shared<const std::vector<rhi::ModelReplayResource>>(frame.resources);
     CommandBuffer buffer;
     std::uint32_t nextProgram = 1;
     std::uint64_t nextMaterial = 0x700000000ull;
@@ -97,12 +99,8 @@ bool CompileSceneCommands(const rhi::RenderFrame& frame, FrameCommandStream& com
             buffer.SetRenderTargets(colors, colorCount, depthPtr);
 
         for (const auto& source : pass.draws) {
-            std::vector<rhi::ModelReplayResource> resources;
-            resources.reserve(frame.resources.size());
-            for (const auto& resource : frame.resources)
-                resources.push_back(resource);
             const std::uint32_t program = nextProgram++;
-            if (!registry.AddProgram(program, source, std::move(resources))) {
+            if (!registry.AddProgram(program, source, sharedResources)) {
                 reason = "scene_program_duplicate";
                 return false;
             }

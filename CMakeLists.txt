@@ -414,6 +414,15 @@ if(BUILD_TESTING)
     set_tests_properties(graphics_api_pmm_command_ab
                          PROPERTIES LABELS "graphics;gpu;model"
                          SKIP_RETURN_CODE 77)
+    add_executable(graphics_api_scene_compiler_test
+                   tests/graphics_api_scene_compiler_test.cpp)
+    target_link_libraries(graphics_api_scene_compiler_test
+                          PRIVATE mikudancestudio_graphics)
+    target_include_directories(graphics_api_scene_compiler_test
+                               PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/render/graphics)
+    add_test(NAME graphics_api_scene_compiler COMMAND graphics_api_scene_compiler_test)
+    set_tests_properties(graphics_api_scene_compiler
+                         PROPERTIES LABELS "graphics;headless")
     add_executable(graphics_api_scene_command_ab_test
                    tests/graphics_api_scene_command_ab_test.cpp)
     target_link_libraries(graphics_api_scene_command_ab_test

@@ -36,7 +36,7 @@ struct MaterialRecord {
 
 struct ProgramRecord {
     rhi::ModelReplayDraw draw;
-    std::vector<rhi::ModelReplayResource> resources;
+    std::shared_ptr<const std::vector<rhi::ModelReplayResource>> resources;
 };
 
 class ResourceRegistry {
@@ -60,7 +60,7 @@ public:
     bool RemoveMaterial(MaterialHandle handle);
 
     bool AddProgram(std::uint32_t id, rhi::ModelReplayDraw draw,
-                    std::vector<rhi::ModelReplayResource> resources);
+                    std::shared_ptr<const std::vector<rhi::ModelReplayResource>> resources);
     const ProgramRecord* FindProgram(std::uint32_t id) const;
 
 private:

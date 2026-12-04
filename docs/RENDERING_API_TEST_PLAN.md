@@ -800,6 +800,12 @@ M7 stage 3 追加验证：
 - 全部 scene/PMM/Unicode/multiscene 命令 A/B 通过；
 - `model_ab` 仍以直接 RHI 为旧路径基准通过。
 
+M7 stage 3b 追加验证：
+
+- `graphics_api_scene_compiler`：program 共享同一资源表；
+- 命令流声明 target；
+- 全量 53 项 graphics 测试：52 通过、1 个窗口测试 skip。
+
 M6bx 追加覆盖：
 
 - `graphics_api_camera_keys` 对三轴 rotation 比较线性/曲线中点。

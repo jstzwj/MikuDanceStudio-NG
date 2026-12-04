@@ -4577,6 +4577,24 @@ native RenderFrame
 - program 仍是“整 draw 不透明记录”，还不是 mesh/texture/material 独立资源命令；
 - 窗口 Present 与 render graph 优化未完成。
 
+### 9.227 M7 stage 3b 资源表共享（2026-12-04）
+
+优化：
+
+- `CompileSceneCommands` 每帧只创建一份共享资源表；
+- 每个 program 用 `shared_ptr<const vector<ModelReplayResource>>` 指向同一份；
+- 不再为每个 draw 复制整个 frame.resources；
+- `FrameCompiler` 在 draw 时只读取共享表。
+
+新增测试：
+
+- `graphics_api_scene_compiler`：
+  - 两个 program 的 `resources.get()` 必须相同；
+  - `use_count >= 2`；
+  - 命令流包含 target 声明。
+
+验证：53 个 graphics CTest，52 通过、1 个窗口测试 skip。
+
 ### 9.86 M6cc 相机 perspective 模式（2026-12-04）
 
 已完成：
