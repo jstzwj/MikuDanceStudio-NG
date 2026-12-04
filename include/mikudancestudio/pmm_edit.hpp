@@ -74,8 +74,7 @@ bool PmmTrackChains(const PmmKeyTrack<T>& track, std::vector<std::vector<T>>& ch
                     // even for another channel. Only the first active key can
                     // retain this native shift artifact; forward edges remain
                     // ordered, unique and acyclic.
-                    if (index != root || previous == next->first ||
-                        previous < track.dense.size() ||
+                    if (index != root || previous == next->first || previous < track.dense.size() ||
                         (!sparse.count(previous) && !clearedMorphSlot(previous)))
                         return false;
                 } else
@@ -195,8 +194,9 @@ bool RestorePmmKeyRecords(PmmKeyTrack<T>& track, const std::map<std::uint32_t, T
             old.emplace(index, next.dense[index]);
             next.dense[index] = key;
         } else {
+            const auto slot = index;
             auto found = std::find_if(next.sparse.begin(), next.sparse.end(),
-                                      [&](const auto& record) { return record.index == index; });
+                                      [slot](const auto& record) { return record.index == slot; });
             old.emplace(index, found != next.sparse.end() ? found->value
                                : next.unused.count(index) ? next.unused.at(index)
                                                           : T{});

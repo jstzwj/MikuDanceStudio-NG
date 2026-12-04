@@ -43,6 +43,91 @@ int main(int argc, char** argv) {
     CHECK(format::EncodeVmdBoneInterpolation(curve.data(), 1.1f, true) == expected);
     CHECK(format::DecodeVmdBoneInterpolation(expected) == curve);
     const auto root = std::filesystem::absolute(argv[1]);
+    {
+        EditorSession session;
+        CHECK(session.ImportModel(root / "vpd-duplicates.pmd", reason));
+        CHECK(session.SetBone(0, 1, {7, 0, 0}, {0, 0, 0, 1}, reason));
+        CHECK(session.SelectBones({1}, 1, reason));
+        format::VpdDocument pose;
+        CHECK(session.ExportPose(0, pose, reason) && pose.bones.size() == 1);
+        CHECK(pose.bones[0].name == "same" && pose.bones[0].translation[0] == 7);
+        CHECK(session.ImportModel(root / "vpd-duplicates.pmd", reason));
+        CHECK(session.SelectBones({}, -1, reason));
+        format::VpdDocument empty;
+        CHECK(session.ExportPose(1, empty, reason) && empty.bones.empty());
+        CHECK(session.ExportPose(0, empty, reason) && empty.bones.size() == 1);
+        CHECK(session.SelectBones({3}, 3, reason));
+        CHECK(session.Edit(
+            "physics-flag",
+            [](auto& d, auto&) {
+                d.models[1].bonePose[2].flags[0] = 1;
+                return true;
+            },
+            reason));
+        pose.bones.push_back(pose.bones.front());
+        pose.bones.back().translation[0] = 19;
+        CHECK(session.ImportPose(pose, 1, reason));
+        CHECK(session.Selected().bones == (std::vector<std::uint32_t>{1, 2, 3}));
+        const auto& bones = session.Document().models[1].bonePose;
+        for (unsigned i : {1u, 2u}) {
+            CHECK(bones[i].components[0] == 19 && bones[i].flags[1] && bones[i].flags[2]);
+            CHECK(bones[i].flags[0] == (i == 2));
+        }
+        CHECK(session.ImportPose(pose, 0, reason));
+        CHECK(session.Selected().bones == (std::vector<std::uint32_t>{1, 2, 3}));
+        CHECK(session.ExportPose(0, pose, reason) && pose.bones.size() == 2);
+    }
+    {
+        EditorSession session;
+        CHECK(session.Edit(
+            "selected global tracks",
+            [](auto& d, auto&) {
+                const auto populate = [](auto& track, unsigned frame) {
+                    auto active = track.dense.front();
+                    active.frame = frame;
+                    active.next = active.previous = 0;
+                    active.selected = 1;
+                    auto detached = active;
+                    detached.frame += 3;
+                    detached.selected = 1;
+                    track.dense[0].next = 5;
+                    track.dense[0].selected = 0;
+                    track.sparse = {{5, 0, active}, {2, 0, detached}};
+                    track.unused[8].selected = 1;
+                };
+                populate(d.cameraKeys, 10);
+                populate(d.lightKeys, 20);
+                populate(d.selfShadowKeys, 30);
+                d.lightKeys.sparse[0].value.selected = 0;
+                return true;
+            },
+            reason));
+        format::VmdDocument motion;
+        const auto revision = session.Revision();
+        CHECK(session.ExportMotion(255, motion, reason));
+        CHECK(motion.cameras.size() == 2 && motion.cameras[0].frame == 3 &&
+              motion.cameras[1].frame == 0);
+        CHECK(motion.lights.size() == 1 && motion.lights[0].frame == 13);
+        CHECK(motion.shadows.size() == 2 && motion.shadows[0].frame == 23 &&
+              motion.shadows[1].frame == 20);
+        CHECK(session.Revision() == revision && session.Document().lightKeys.dense[0].next == 5);
+        CHECK(session.Edit(
+            "select root",
+            [](auto& d, auto&) {
+                d.lightKeys.dense[0].selected = 1;
+                return true;
+            },
+            reason));
+        CHECK(session.ExportMotion(255, motion, reason));
+        CHECK(motion.lights.size() == 2 && motion.lights.front().frame == 0 &&
+              motion.cameras.back().frame == 10);
+        CHECK(session.SetSelectedKeys(
+            {}, reason, {{Track::Camera, 255}, {Track::Light, 255}, {Track::Shadow, 255}}));
+        CHECK(session.ExportMotion(255, motion, reason));
+        CHECK(motion.cameras.empty() && motion.lights.empty() && motion.shadows.empty());
+        CHECK(session.Document().cameraKeys.dense[0].next == 5 &&
+              session.Document().cameraKeys.sparse.size() == 2);
+    }
     for (const char* file : {"articulated.pmd", "articulated.pmx"}) {
         EditorSession order;
         for (unsigned i = 0; i < 3; ++i)
@@ -881,9 +966,11 @@ int main(int argc, char** argv) {
     CHECK(!editor.SetBone(0, 0, {0, 0, 0}, {0, 0, 0, 0}, reason));
     CHECK(editor.Revision() == revision);
     CHECK(editor.CanRedo());
+    editor.SelectKeys(0, 60, {KeyScopeKind::Bones, {}});
     format::VmdDocument motion;
-    CHECK(editor.ExportMotion(0, motion, reason));
+    CHECK(editor.ExportMotion(0, motion, reason) && !motion.bones.empty());
     format::VpdDocument pose;
+    CHECK(editor.SelectBones({0}, 0, reason));
     CHECK(editor.ExportPose(0, pose, reason));
     CHECK(editor.SetBone(0, 0, {1, 4, 9}, {0, 0, 0, 1}, reason));
     CHECK(editor.Save(root / "editor.pmm", Write, reason));

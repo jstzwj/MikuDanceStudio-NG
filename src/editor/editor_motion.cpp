@@ -7,7 +7,7 @@
 namespace mikudancestudio::editor {
 using namespace format;
 namespace {
-PmmSceneModel* Find(PmmSceneDocument& d, std::uint8_t slot) {
+template <class Document> auto Find(Document& d, std::uint8_t slot) -> decltype(&d.models.front()) {
     for (auto& m : d.models)
         if (m.slot == slot)
             return &m;
@@ -20,11 +20,27 @@ template <std::size_t N> bool Name(const std::vector<char>& bytes, std::array<ch
     std::copy(bytes.begin(), bytes.end(), out.begin());
     return true;
 }
-template <class T> std::vector<T> All(const PmmKeyTrack<T>& track) {
-    std::vector<T> result = track.dense;
-    for (const auto& k : track.sparse)
-        result.push_back(k.value);
-    return result;
+// Emit occupied native slots in index order, including detached records whose
+// channel is determined by their predecessor. Free-slot marks do not select a key.
+template <class T, class Emit>
+bool ExportSelected(const PmmKeyTrack<T>& track, std::uint8_t T::* mark, Emit emit,
+                    std::string& reason) {
+    std::map<std::uint32_t, std::uint32_t> channels;
+    if (!PmmRecordChannels(track, channels)) {
+        reason = "invalid-vmd-export-track";
+        return false;
+    }
+    for (std::size_t i = 0; i < track.dense.size(); ++i)
+        if (track.dense[i].*mark && !emit(i, track.dense[i]))
+            return false;
+    std::map<std::uint32_t, const T*> selected;
+    for (const auto& entry : track.sparse)
+        if (entry.value.*mark)
+            selected.emplace(entry.index, &entry.value);
+    for (const auto& [index, key] : selected)
+        if (!emit(channels.at(index), *key))
+            return false;
+    return true;
 }
 }
 bool EditorSession::ImportMotion(const VmdDocument& motion, std::uint8_t slot,
@@ -86,7 +102,7 @@ bool EditorSession::ImportMotion(const VmdDocument& motion, std::uint8_t slot,
                 return false;
             const auto& resource = *state_.assets.models.at(slot);
             for (std::size_t i = 0; i < clip->BoneTracks().size(); ++i)
-                if (boneNames.count(resource.BoneNames()[i])) {
+                if (boneNames.erase(resource.BoneNames()[i])) {
                     auto encoded = std::vector<char>{};
                     std::string name;
                     text::EncodeCp932(resource.BoneNames()[i], name);
@@ -113,7 +129,7 @@ bool EditorSession::ImportMotion(const VmdDocument& motion, std::uint8_t slot,
                     }
                 }
             for (std::size_t i = 0; i < clip->MorphTracks().size(); ++i)
-                if (morphNames.count(resource.MorphNames()[i])) {
+                if (morphNames.erase(resource.MorphNames()[i])) {
                     std::string name;
                     text::EncodeCp932(resource.MorphNames()[i], name);
                     auto found = std::find(m->morphNames.begin(), m->morphNames.end(),
@@ -161,38 +177,47 @@ bool EditorSession::ImportPose(const VpdDocument& pose, std::uint8_t slot, std::
         return false;
     }
     std::shared_ptr<const runtime::MotionClip> validated;
-    if (!runtime::MotionClip::Create(resource->second, pose, validated, reason))
+    std::vector<std::size_t> matched;
+    if (!runtime::MotionClip::Create(resource->second, pose, validated, reason, &matched))
         return false;
-    return Edit(
-        "import-pose",
-        [&](auto& d, auto&) {
-            auto* m = Find(d, slot);
-            if (!m)
-                return false;
-            for (const auto& source : pose.bones) {
-                std::string name;
-                text::DecodeCp932(source.name, name);
-                const auto& names = resource->second->BoneNames();
-                auto found = std::find(names.begin(), names.end(), name);
-                auto disk = std::find(m->boneNames.begin(), m->boneNames.end(),
-                                      std::vector<char>(source.name.begin(), source.name.end()));
-                if (found == names.end() || disk == m->boneNames.end())
-                    continue;
-                const auto& key = validated->BoneTracks()[std::size_t(found - names.begin())][0];
-                auto& target = m->bonePose[std::size_t(disk - m->boneNames.begin())];
-                std::copy(key.position.begin(), key.position.end(), target.components.begin());
-                std::copy(key.rotation.begin(), key.rotation.end(), target.components.begin() + 3);
-            }
-            return true;
-        },
-        reason);
+    if (matched.empty())
+        return true;
+    auto next = Current();
+    auto* model = Find(next.document, slot);
+    if (!model) {
+        reason = "pose-model-unavailable";
+        return false;
+    }
+    std::vector<std::uint32_t> changed;
+    for (const auto index : matched) {
+        int disk;
+        if (!runtime_->ResourceBoneIndex(slot, int(index), disk, reason))
+            return false;
+        changed.push_back(std::uint32_t(disk));
+    }
+    auto history = CaptureHistory(*model, HistoryKind::Pose,
+                                  std::uint32_t(next.document.timeline.currentFrame), changed);
+    for (std::size_t i = 0; i < matched.size(); ++i) {
+        const auto& key = validated->BoneTracks()[matched[i]][0];
+        auto& target = model->bonePose[changed[i]];
+        std::copy(key.position.begin(), key.position.end(), target.components.begin());
+        std::copy(key.rotation.begin(), key.rotation.end(), target.components.begin() + 3);
+        target.flags[1] = target.flags[2] = 1;
+    }
+    if (next.selection.model == slot) {
+        next.selection.bones.clear();
+        for (std::size_t i = 0; i < model->bonePose.size(); ++i)
+            if (model->bonePose[i].flags[2])
+                next.selection.bones.push_back(std::uint32_t(i));
+    }
+    return Commit(std::move(next), reason, {{slot, std::move(history)}});
 }
 bool EditorSession::ExportMotion(std::uint8_t slot, VmdDocument& output,
                                  std::string& reason) const {
     VmdDocument result;
-    auto d = Document();
+    const auto& d = Document();
     if (slot == 255) {
-        for (const auto& k : All(d.cameraKeys)) {
+        const auto camera = [&](std::size_t, const PmmCameraKey& k) {
             VmdCameraKey out;
             out.frame = k.frame;
             out.distance = k.distance;
@@ -204,16 +229,24 @@ bool EditorSession::ExportMotion(std::uint8_t slot, VmdDocument& output,
                 for (int p = 0; p < 4; ++p)
                     out.interpolation[c][p] = k.interpolation[p == 1 ? 2 : p == 2 ? 1 : p][c];
             result.cameras.push_back(out);
-        }
-        for (const auto& k : All(d.lightKeys)) {
+            return true;
+        };
+        const auto light = [&](std::size_t, const PmmLightKey& k) {
             VmdLightKey out;
             out.frame = k.frame;
             std::copy(k.color.begin(), k.color.end(), out.color);
             std::copy(k.direction.begin(), k.direction.end(), out.direction);
             result.lights.push_back(out);
-        }
-        for (const auto& k : All(d.selfShadowKeys))
+            return true;
+        };
+        const auto shadow = [&](std::size_t, const PmmSelfShadowKey& k) {
             result.shadows.push_back({k.frame, k.mode, k.distance});
+            return true;
+        };
+        if (!ExportSelected(d.cameraKeys, &PmmCameraKey::selected, camera, reason) ||
+            !ExportSelected(d.lightKeys, &PmmLightKey::selected, light, reason) ||
+            !ExportSelected(d.selfShadowKeys, &PmmSelfShadowKey::selected, shadow, reason))
+            return false;
     } else {
         auto* m = Find(d, slot);
         if (!m) {
@@ -224,36 +257,32 @@ bool EditorSession::ExportMotion(std::uint8_t slot, VmdDocument& output,
             reason = "vmd-model-name-too-long";
             return false;
         }
-        std::vector<std::vector<PmmBoneKey>> bones;
-        std::vector<std::vector<PmmMorphKey>> morphs;
-        if (!PmmTrackChains(m->boneKeys, bones) || !PmmTrackChains(m->morphKeys, morphs))
-            return false;
-        for (std::size_t i = 0; i < bones.size(); ++i)
-            for (const auto& k : bones[i]) {
-                VmdBoneKey out;
-                if (!Name(m->boneNames[i], out.name)) {
-                    reason = "vmd-bone-name-too-long";
-                    return false;
-                }
-                out.frame = k.frame;
-                std::copy(k.position.begin(), k.position.end(), out.position);
-                std::copy(k.rotation.begin(), k.rotation.end(), out.rotation);
-                out.interpolation = EncodeVmdBoneInterpolation(
-                    k.interpolation.data(), k.position[0], k.physicsDisabled != 0);
-                result.bones.push_back(out);
+        const auto bone = [&](std::size_t i, const PmmBoneKey& k) {
+            VmdBoneKey out;
+            if (!Name(m->boneNames[i], out.name)) {
+                reason = "vmd-bone-name-too-long";
+                return false;
             }
-        for (std::size_t i = 0; i < morphs.size(); ++i)
-            for (const auto& k : morphs[i]) {
-                VmdMorphKey out;
-                if (!Name(m->morphNames[i], out.name)) {
-                    reason = "vmd-morph-name-too-long";
-                    return false;
-                }
-                out.frame = k.frame;
-                out.value = k.value;
-                result.morphs.push_back(out);
+            out.frame = k.frame;
+            std::copy(k.position.begin(), k.position.end(), out.position);
+            std::copy(k.rotation.begin(), k.rotation.end(), out.rotation);
+            out.interpolation = EncodeVmdBoneInterpolation(k.interpolation.data(), k.position[0],
+                                                           k.physicsDisabled != 0);
+            result.bones.push_back(out);
+            return true;
+        };
+        const auto morph = [&](std::size_t i, const PmmMorphKey& k) {
+            VmdMorphKey out;
+            if (!Name(m->morphNames[i], out.name)) {
+                reason = "vmd-morph-name-too-long";
+                return false;
             }
-        for (const auto& k : All(m->displayKeys)) {
+            out.frame = k.frame;
+            out.value = k.value;
+            result.morphs.push_back(out);
+            return true;
+        };
+        const auto display = [&](std::size_t, const PmmDisplayKey& k) {
             VmdIkKey out;
             out.frame = k.frame;
             out.visible = k.visible;
@@ -267,14 +296,34 @@ bool EditorSession::ExportMotion(std::uint8_t slot, VmdDocument& output,
                 out.entries.push_back(entry);
             }
             result.ik.push_back(std::move(out));
-        }
+            return true;
+        };
+        if (!ExportSelected(m->boneKeys, &PmmBoneKey::allocated, bone, reason) ||
+            !ExportSelected(m->morphKeys, &PmmMorphKey::allocated, morph, reason) ||
+            !ExportSelected(m->displayKeys, &PmmDisplayKey::allocated, display, reason))
+            return false;
     }
+    std::uint32_t first = UINT32_MAX;
+    const auto visitFrames = [&](auto visit) {
+        const auto section = [&](auto& keys) {
+            for (auto& key : keys)
+                visit(key.frame);
+        };
+        section(result.bones);
+        section(result.morphs);
+        section(result.ik);
+        section(result.cameras);
+        section(result.lights);
+        section(result.shadows);
+    };
+    visitFrames([&](auto frame) { first = std::min(first, frame); });
+    visitFrames([&](auto& frame) { frame -= first; });
     output = std::move(result);
     reason.clear();
     return true;
 }
 bool EditorSession::ExportPose(std::uint8_t slot, VpdDocument& output, std::string& reason) const {
-    auto d = Document();
+    const auto& d = Document();
     auto* m = Find(d, slot);
     if (!m) {
         reason = "pose-model-unavailable";
@@ -283,6 +332,8 @@ bool EditorSession::ExportPose(std::uint8_t slot, VpdDocument& output, std::stri
     VpdDocument result;
     result.modelName.assign(m->name.begin(), m->name.end());
     for (std::size_t i = 0; i < m->bonePose.size(); ++i) {
+        if (!m->bonePose[i].flags[2])
+            continue;
         VpdBone out;
         out.name.assign(m->boneNames[i].begin(), m->boneNames[i].end());
         std::copy_n(m->bonePose[i].components.begin(), 3, out.translation);

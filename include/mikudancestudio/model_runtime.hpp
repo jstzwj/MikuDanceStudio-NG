@@ -97,7 +97,8 @@ public:
     static bool Create(std::shared_ptr<const ModelResource>, const format::VmdDocument&,
                        std::shared_ptr<const MotionClip>&, std::string& reason);
     static bool Create(std::shared_ptr<const ModelResource>, const format::VpdDocument&,
-                       std::shared_ptr<const MotionClip>&, std::string& reason);
+                       std::shared_ptr<const MotionClip>&, std::string& reason,
+                       std::vector<std::size_t>* matchedBones = nullptr);
     const std::vector<std::string>& Warnings() const { return warnings_; }
     const std::vector<std::vector<format::PmmBoneKey>>& BoneTracks() const { return bones_; }
     const std::vector<std::vector<format::VmdMorphKey>>& MorphTracks() const { return morphs_; }

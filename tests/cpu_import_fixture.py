@@ -319,6 +319,7 @@ def write(directory):
     (root / 'drag-roots.pmd').write_bytes(pmd(bones=('root', 'child', 'other'), bone_types=(1, 1, 1), bone_parents=(65535, 0, 65535)))
     (root / 'drag-axes.pmd').write_bytes(pmd(bones=('root', '\u53f3\u8155', '\u5de6\u8155', '\u6307', 'tail'), bone_types=(1, 1, 1, 1, 1)))
     (root / 'drag.pmd').write_bytes(pmd(bones=('root', 'child', 'other'), bone_types=(1, 1, 1)))
+    (root / 'vpd-duplicates.pmd').write_bytes(pmd(bones=('root', 'same', 'same', 'tip')))
     (root / 'pose.pmd').write_bytes(pmd(bones=('center', 'A\u5de6arm', 'B\u53f3arm',
         'C\u53f3arm', '\u5de6leg', 'neutral', 'tail', 'unused')))
     (root / 'grouped.pmx').write_bytes(pmx(display_groups=True))

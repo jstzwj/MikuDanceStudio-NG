@@ -102,11 +102,19 @@ int main(int argc, char** argv) {
         CHECK(session.SetBone(0, 0, {1, 2, 3}, {0, 0, 0, 1}, reason));
         format::VpdDocument pose;
         format::VmdDocument motion;
-        CHECK(session.ExportPose(0, pose, reason) && session.ExportMotion(0, motion, reason));
+        CHECK(session.SelectBones({}, -1, reason));
+        CHECK(session.ExportPose(0, pose, reason) && pose.bones.empty());
+        CHECK(session.SelectBones({0}, 0, reason));
+        CHECK(session.ExportPose(0, pose, reason) && pose.bones.size() == 1);
+        CHECK(session.ExportMotion(0, motion, reason));
         CHECK(Write(root / "drop.vpd", pose, format::WriteVpd));
         CHECK(Write(root / "drop.vmd", motion, format::WriteVmd));
         CHECK(session.SetBone(0, 0, {0, 0, 0}, {0, 0, 0, 1}, reason));
+        CHECK(session.SelectBones({}, -1, reason));
         CHECK(Drop(&window, {url("drop.vpd")}));
+        CHECK(session.Selected().bones == std::vector<std::uint32_t>{0});
+        CHECK(session.Document().models[0].bonePose[0].flags[1] &&
+              session.Document().models[0].bonePose[0].flags[2]);
         CHECK(session.Document().models[0].bonePose[0].components[0] == 1);
         CHECK(Drop(&window, {url("drop.vmd")}));
         CHECK(Drop(&window, {url("missing.pmd"), url("pose.pmd")}));

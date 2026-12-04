@@ -10,6 +10,7 @@
 #include <atomic>
 #include <cmath>
 #include <limits>
+#include <set>
 #include <map>
 
 namespace mikudancestudio::runtime {
@@ -429,11 +430,16 @@ bool MotionClip::Create(std::shared_ptr<const ModelResource> resource,
 
 bool MotionClip::Create(std::shared_ptr<const ModelResource> resource,
                         const format::VpdDocument& source,
-                        std::shared_ptr<const MotionClip>& output, std::string& reason) {
+                        std::shared_ptr<const MotionClip>& output, std::string& reason,
+                        std::vector<std::size_t>* matchedBones) {
     std::shared_ptr<const MotionClip> empty;
     if (!Create(resource, format::VmdDocument{}, empty, reason))
         return false;
     auto clip = std::shared_ptr<MotionClip>(new MotionClip(*empty));
+    std::map<std::string, std::vector<std::size_t>> byName;
+    for (std::size_t i = 0; i < resource->BoneNames().size(); ++i)
+        byName[resource->BoneNames()[i]].push_back(i);
+    std::set<std::size_t> matched;
     for (const auto& sourceBone : source.bones) {
         std::string name;
         if (!text::DecodeCp932(sourceBone.name, name) || name.empty())
@@ -445,20 +451,23 @@ bool MotionClip::Create(std::shared_ptr<const ModelResource> resource,
             squared += q * q;
         if (std::abs(squared - 1) > 1e-3f)
             return Fail(reason, "unsupported-nonunit-rotation");
-        const auto found =
-            std::find(resource->BoneNames().begin(), resource->BoneNames().end(), name);
-        if (found == resource->BoneNames().end()) {
+        const auto found = byName.find(name);
+        if (found == byName.end()) {
             clip->warnings_.push_back("unbound-vpd-bone:" + name);
             continue;
         }
-        const auto index = std::size_t(found - resource->BoneNames().begin());
-        auto& key = clip->bones_[index][0];
-        std::copy_n(sourceBone.translation, 3, key.position.begin());
-        std::copy_n(sourceBone.rotation, 4, key.rotation.begin());
-        ConstrainRotation(key.rotation.data(), resource->Document().bones[index].fields);
-        if (!Finite(key.rotation))
-            return Fail(reason, "invalid-constrained-rotation");
+        for (const auto index : found->second) {
+            auto& key = clip->bones_[index][0];
+            std::copy_n(sourceBone.translation, 3, key.position.begin());
+            std::copy_n(sourceBone.rotation, 4, key.rotation.begin());
+            ConstrainRotation(key.rotation.data(), resource->Document().bones[index].fields);
+            if (!Finite(key.rotation))
+                return Fail(reason, "invalid-constrained-rotation");
+            matched.insert(index);
+        }
     }
+    if (matchedBones)
+        matchedBones->assign(matched.begin(), matched.end());
     output = std::move(clip);
     reason.clear();
     return true;

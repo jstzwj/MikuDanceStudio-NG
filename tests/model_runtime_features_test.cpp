@@ -146,6 +146,10 @@ int main() {
     doc = Basic();
     doc.pmx.bones[0].fields.flags = 0x408;
     doc.pmx.bones[0].fields.axis[0] = 1;
+    auto duplicate = doc.pmx.bones[0];
+    duplicate.fields.axis[0] = 0;
+    duplicate.fields.axis[2] = 1;
+    doc.pmx.bones.push_back(duplicate);
     CHECK(ModelResource::Create(doc, resource, reason));
     format::VpdDocument vpd;
     vpd.bones.resize(1);
@@ -158,6 +162,8 @@ int main() {
     CHECK(fixed.BindMotion(clip, reason) && fixed.Seek(0, reason));
     CHECK(Near(fixed.Snapshot().bones[0].rotation[0], std::sqrt(.5f)) &&
           fixed.Snapshot().bones[0].rotation[1] == 0);
+    CHECK(Near(fixed.Snapshot().bones[1].rotation[2], std::sqrt(.5f)) &&
+          fixed.Snapshot().bones[1].rotation[0] == 0);
     // PMD base morph indices refer to the base table, not the global vertex ID.
     format::ModelDocument pmd;
     pmd.kind = format::ModelKind::Pmd;
