@@ -818,6 +818,13 @@ M7 stage 3d 追加验证：
   - accessory 场景渲染；
   - 再加载保存场景首帧字节一致。
 
+M7 stage 3e 追加验证：
+
+- `graphics_api_scene_compiler`：
+  - dead pass 删除；
+  - 同 target/load/store 的连续 pass 合并；
+  - draw 顺序保留。
+
 M6bx 追加覆盖：
 
 - `graphics_api_camera_keys` 对三轴 rotation 比较线性/曲线中点。

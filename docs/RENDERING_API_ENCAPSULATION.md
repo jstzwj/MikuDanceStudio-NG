@@ -4613,6 +4613,23 @@ native RenderFrame
 - 只覆盖 Unicode PMM + accessory；
 - 不改变 PMM v1 `SaveScene` 的已知限制。
 
+### 9.230 M7 stage 3e 保守 pass 合并（2026-12-05）
+
+新增：
+
+- `OptimizeRenderFrame` 在 dead pass 消除后执行保守合并：
+  - 两个连续 pass 都只有单个 color target；
+  - target 相同；
+  - 前一个 store=Store；
+  - 后一个 load=Load 且非 Clear；
+  - 两侧都无 depth/sample/mip；
+  - 合并 draw 顺序，删除后一个 pass。
+- `graphics_api_scene_compiler` 增加合成合并断言：
+  - 3 个 draw 合并进 1 个 pass；
+  - dead pass 同时删除。
+
+验证：53 个 graphics CTest，52 通过、1 个窗口测试 skip。
+
 ### 9.228 M7 stage 3c dead pass 消除（2026-12-04）
 
 新增：

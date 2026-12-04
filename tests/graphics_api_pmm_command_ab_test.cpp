@@ -52,7 +52,9 @@ int main() {
         std::printf("graphics_api_pmm_command_ab skipped: %s\n", reason.c_str());
         return 77;
     }
-    for (std::uint32_t frame = 0; frame <= 10; ++frame) {
+    const auto frameCount = scene->FrameCount();
+    const std::uint32_t lastFrame = frameCount > 0 ? frameCount - 1 : 30;
+    for (std::uint32_t frame = 0; frame <= lastFrame; ++frame) {
         CHECK(scene->Seek(frame, reason));
         SceneFrame oldFrame;
         CHECK(scene->Build(oldFrame, reason));
@@ -71,6 +73,6 @@ int main() {
         CHECK(!oldReadback.bytes.empty());
         CHECK(oldReadback.bytes == newReadback.bytes);
     }
-    std::printf("graphics_api_pmm_command_ab passed (frames 0..10)\n");
+    std::printf("graphics_api_pmm_command_ab passed (frames 0..%u)\n", lastFrame);
     return 0;
 }

@@ -60,6 +60,25 @@ void OptimizeRenderFrame(rhi::RenderFrame& frame) {
                                   !pass.depthStencil;
                        }),
         frame.passes.end());
+
+    // Conservative merge: consecutive passes that write the same single
+    // color target, where the later pass loads the previous store, can share
+    // one pass. Both passes must be plain draws (no samples/mips/clear).
+    for (std::size_t i = 1; i < frame.passes.size();) {
+        auto& before = frame.passes[i - 1];
+        auto& after = frame.passes[i];
+        if (before.color && after.color && before.color->target == after.color->target &&
+            before.color->store == rhi::AttachmentStore::Store &&
+            after.color->load == rhi::AttachmentLoad::Load &&
+            before.depthStencil == std::nullopt && after.depthStencil == std::nullopt &&
+            before.sampled.empty() && after.sampled.empty() && !before.generateMips &&
+            !after.generateMips && after.color->load != rhi::AttachmentLoad::Clear) {
+            before.draws.insert(before.draws.end(), after.draws.begin(), after.draws.end());
+            frame.passes.erase(frame.passes.begin() + static_cast<std::ptrdiff_t>(i));
+        } else {
+            ++i;
+        }
+    }
 }
 
 bool CompileSceneCommands(const rhi::RenderFrame& frame, FrameCommandStream& commands,

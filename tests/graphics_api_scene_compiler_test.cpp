@@ -41,13 +41,27 @@ int main() {
     }
     frame.passes.push_back(pass);
 
+    rhi::FramePass second;
+    second.name = "second";
+    rhi::FrameAttachment secondAttachment = attachment;
+    secondAttachment.load = rhi::AttachmentLoad::Load;
+    second.color = secondAttachment;
+    rhi::ModelReplayDraw secondDraw;
+    secondDraw.vertices = {10, 1};
+    second.draws.push_back(secondDraw);
+    frame.passes.push_back(second);
+
     rhi::FramePass dead;
     dead.name = "dead";
     frame.passes.push_back(dead);
     OptimizeRenderFrame(frame);
     if (frame.passes.size() != 1) {
-        std::printf("graphics_api_scene_compiler: dead pass not removed\n");
+        std::printf("graphics_api_scene_compiler: dead pass not removed or merge failed\n");
         return 6;
+    }
+    if (frame.passes[0].draws.size() != 3) {
+        std::printf("graphics_api_scene_compiler: passes not merged exactly once\n");
+        return 7;
     }
 
     FrameCommandStream commands;
