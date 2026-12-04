@@ -4613,6 +4613,23 @@ native RenderFrame
 - 只覆盖 Unicode PMM + accessory；
 - v1 `SaveScene` 已在 9.231 修复。
 
+### 9.232 VMD 动画命令 A/B（2026-12-05）
+
+新增 `graphics_api_motion_command_ab`：
+
+- 从 `miku.pmx` 的 PMX 骨骼名生成真实 VMD 骨骼轨道（0/30 帧）；
+- 同时支持 `MDS_TEST_CAMERA` 相机 VMD；
+- 模型动画单独场景（无相机 VMD）：
+  - 比较 frame 0 与 frame 30 的 GPU readback，必须不同；
+- 相机 + 模型动画场景：
+  - frame 0/10/20/30；
+  - A = `GraphicsScene::Build` → `SubmitFrame`；
+  - B = `BuildCommandBuffer` → `SubmitCommandBuffer`；
+  - 两条路径逐字节一致；
+  - 连续动画帧 readback 发生变化。
+
+验证：54 个 graphics CTest，53 通过、1 个窗口测试 skip。
+
 ### 9.231 PMM v1 SaveScene 修复（2026-12-05）
 
 根因：

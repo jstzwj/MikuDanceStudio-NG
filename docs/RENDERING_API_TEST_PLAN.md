@@ -831,6 +831,12 @@ M7 stage 3f 追加验证：
 - v1 相机 parent 字段在保存校验时归零；
 - v2/Unicode 保存回归继续通过。
 
+动画 VMD A/B：
+
+- `graphics_api_motion_command_ab`：
+  - 模型 VMD frame 0 vs 30 必须改变 GPU readback；
+  - 相机 VMD + 模型动画 frame 0/10/20/30 新旧入口字节一致。
+
 M6bx 追加覆盖：
 
 - `graphics_api_camera_keys` 对三轴 rotation 比较线性/曲线中点。
