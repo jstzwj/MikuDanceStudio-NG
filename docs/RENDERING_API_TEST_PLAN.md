@@ -772,6 +772,15 @@ M6hk 追加覆盖：
 
 - enforce 后 ClearPlaybackRange，Seek 0 恢复。
 
+M7 stage 1 当前落地的 CTest：
+
+- `graphics_api_scene_command_ab`：旧 SceneFrame 提交 vs 新 BuildCommandBuffer，frame 0..10 字节级一致。
+
+M7 stage 1 追加覆盖：
+
+- `graphics_api_pmm_command_ab`：PMM/accessory frame 0..10 新旧路径字节一致。
+- `GraphicsHost::SubmitFrame` 走 CommandBuffer 后，既有 48 项 graphics 测试仍通过。
+
 M6bx 追加覆盖：
 
 - `graphics_api_camera_keys` 对三轴 rotation 比较线性/曲线中点。

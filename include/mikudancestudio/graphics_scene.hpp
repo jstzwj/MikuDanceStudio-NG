@@ -87,6 +87,11 @@ public:
     void SetPlaybackLoop(bool enabled);
     bool PlaybackLoop() const;
     bool Build(SceneFrame& frame, std::string& reason) const;
+    // Compile the current scene frame into the public command-buffer transport.
+    // Stage 1 carries an already compiled scene payload; submission goes through
+    // Graphics::ExecuteCommandBuffer/Submit rather than GraphicsHost::SubmitFrame.
+    bool BuildCommandBuffer(CommandBuffer& commands, RenderTextureHandle& target,
+                            std::string& reason) const;
     std::uint64_t SceneId() const;
     // Highest camera/model VMD frame + 1; zero when no motion track is loaded.
     std::uint32_t FrameCount() const;

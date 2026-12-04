@@ -1322,6 +1322,22 @@ auto result = graphicsHost.SubmitFrame(frame, fence, reason);
 
 </details>
 
+<details><summary><code>bool SubmitCommandBuffer(CommandBuffer& commands, GraphicsFence* fence, std::string& reason)</code></summary>
+
+Execute a compiled CommandBuffer through the public scheduling path and finish the implicit frame. Caller must not have BeginFrame active.
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `commands` | `CommandBuffer&` | - |
+| `fence` | `GraphicsFence*` | - |
+| `reason` | `std::string&` | - |
+
+```cpp
+auto result = graphicsHost.SubmitCommandBuffer(commands, fence, reason);
+```
+
+</details>
+
 <details><summary><code>bool UnloadScene(std::uint64_t scene, std::string& reason)</code></summary>
 
 | 参数 | 类型 | 默认值 |
@@ -1666,6 +1682,22 @@ auto result = graphicsScene.PlaybackLoop();
 
 ```cpp
 auto result = graphicsScene.Build(frame, reason);
+```
+
+</details>
+
+<details><summary><code>bool BuildCommandBuffer(CommandBuffer& commands, RenderTextureHandle& target, std::string& reason) const</code></summary>
+
+Compile the current scene frame into the public command-buffer transport. Stage 1 carries an already compiled scene payload; submission goes through Graphics::ExecuteCommandBuffer/Submit rather than GraphicsHost::SubmitFrame.
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `commands` | `CommandBuffer&` | - |
+| `target` | `RenderTextureHandle&` | - |
+| `reason` | `std::string&` | - |
+
+```cpp
+auto result = graphicsScene.BuildCommandBuffer(commands, target, reason);
 ```
 
 </details>

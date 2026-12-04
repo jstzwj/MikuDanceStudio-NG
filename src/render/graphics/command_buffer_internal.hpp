@@ -1,5 +1,6 @@
 #pragma once
 #include "mikudancestudio/graphics/command_buffer.hpp"
+#include "mikudancestudio/rhi_frame_passes.hpp"
 #include <string>
 #include <vector>
 
@@ -60,13 +61,28 @@ struct CommandBufferSnapshot {
     std::vector<RecordedCommand> commands;
 };
 
+struct CompiledSceneCommand {
+    rhi::RenderFrame frame;
+    std::uint64_t logicalScene = 0;
+    std::uint64_t renderScene = 0;
+    RenderTextureHandle target{};
+};
+
 struct FrameCommandStream {
     std::vector<CommandBufferSnapshot> buffers;
+    std::vector<CompiledSceneCommand> compiledScenes;
 };
 
 class CommandBufferAccess {
 public:
     static CommandBufferSnapshot Capture(const CommandBuffer& buffer);
+    static void AttachCompiledScene(CommandBuffer& buffer, rhi::RenderFrame frame,
+                                    std::uint64_t logicalScene, std::uint64_t renderScene,
+                                    RenderTextureHandle target);
+    static const rhi::RenderFrame* CompiledSceneFrame(const CommandBuffer& buffer);
+    static std::uint64_t CompiledLogicalScene(const CommandBuffer& buffer);
+    static std::uint64_t CompiledRenderScene(const CommandBuffer& buffer);
+    static RenderTextureHandle CompiledTarget(const CommandBuffer& buffer);
 };
 
 } // namespace mikudancestudio::graphics::detail

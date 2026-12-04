@@ -1,4 +1,5 @@
 #include "mikudancestudio/graphics_scene.hpp"
+#include "mikudancestudio/graphics/command_buffer.hpp"
 #include "graphics_scene_internal.hpp"
 #include "scene_frame_internal.hpp"
 #include "graphics_runtime.hpp"
@@ -770,6 +771,27 @@ bool GraphicsScene::Build(SceneFrame& frame, std::string& reason) const {
     }
     frame = detail::SceneFrameAccess::Make(std::move(native), impl_->scene,
                                            NextRenderSceneId());
+    return true;
+}
+
+bool GraphicsScene::BuildCommandBuffer(CommandBuffer& commands, RenderTextureHandle& target,
+                                       std::string& reason) const {
+    if (!impl_) {
+        reason = "graphics_scene_not_loaded";
+        return false;
+    }
+    rhi::RenderFrame native;
+    if (!impl_->producer.Build(impl_->runtime, impl_->settings, native, reason))
+        return false;
+    const auto validation = rhi::ValidateRenderFrame(native);
+    if (!validation) {
+        reason = validation.reason;
+        return false;
+    }
+    target = RenderTextureHandle{native.finalColor};
+    detail::CommandBufferAccess::AttachCompiledScene(commands, std::move(native), impl_->scene,
+                                                     NextRenderSceneId(), target);
+    reason.clear();
     return true;
 }
 

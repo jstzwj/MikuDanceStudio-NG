@@ -4449,6 +4449,49 @@ M6hk 边界：
 - 只验证 Seek 0，不验证区间外帧。
 - 窗口 Present 仍未验证。
 
+### 9.223 M7 stage 1 command transport（2026-12-04）
+
+已完成：
+
+- 新增 `GraphicsScene::BuildCommandBuffer`：
+  - 复用 SceneFrameProducer 产出 native frame；
+  - 通过内部 `CommandBufferAccess` 作为编译场景载荷挂到公共 `CommandBuffer`。
+- `Graphics::ExecuteCommandBuffer` 识别编译场景载荷；
+- `Graphics::Submit` 通过 RHI `SubmitFrame` 调度，不使用 `GraphicsHost::SubmitFrame`；
+- `GraphicsHost::SubmitFrame` 也已切到“SceneFrame → CommandBuffer 载荷 → ExecuteCommandBuffer → Submit”；
+- 新增 `GraphicsHost::SubmitCommandBuffer` 封装 Begin/Execute/Submit/EndFrame；
+- 新增 `graphics_api_scene_command_ab`：
+  - 旧 `SceneFrame → GraphicsHost::SubmitFrame`；
+  - 新 `BuildCommandBuffer → SubmitCommandBuffer`；
+  - frame 0..10 全帧 36,864 字节逐字节一致。
+- 新增 `graphics_api_scene_order` / `graphics_api_load_order` 等顺序回归。
+
+验证：48 个 graphics CTest，47 通过、1 个窗口测试 skip。
+
+M7 stage 1 边界：
+
+- 这是传输桥，不是最终 command 语义：模型 draw 尚未拆成公共 DrawMesh/纹理/材质命令；
+- 编译场景载荷仍是 native RenderFrame；
+- 下一阶段必须把模型 draw 编译为真正的 CommandBuffer 命令，再删除载荷桥。
+
+A/B 扩展：
+
+- 新增 `graphics_api_pmm_command_ab`：
+  - `bound-v2.pmm` + accessory；
+  - 旧路径 vs `BuildCommandBuffer → SubmitCommandBuffer`；
+  - frame 0..10 全帧字节一致。
+- 现已覆盖直出模型与 PMM/accessory 两类场景。
+
+验证：49 个 graphics CTest，48 通过、1 个窗口测试 skip。
+
+M7 stage 1 **仍未完成**：
+
+- 模型 draw 尚未拆成公共 `DrawMesh`/纹理/材质命令；
+- 编译场景载荷仍是 native RenderFrame；
+- `GraphicsHost::SubmitFrame` 现在是兼容包装，但内部仍是 native RenderFrame 载荷；
+- 模型 draw 尚未拆成公共 `DrawMesh`/纹理/材质命令；
+- 下一阶段必须真正编译命令，而不是只证明传输桥。
+
 ### 9.86 M6cc 相机 perspective 模式（2026-12-04）
 
 已完成：

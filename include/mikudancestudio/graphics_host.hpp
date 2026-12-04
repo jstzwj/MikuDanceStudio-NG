@@ -71,6 +71,10 @@ public:
                     std::string& reason);
     bool ReadPresentation(RenderTargetReadback& readback, std::string& reason);
     bool SubmitFrame(const SceneFrame& frame, GraphicsFence* fence, std::string& reason);
+    // Execute a compiled CommandBuffer through the public scheduling path and
+    // finish the implicit frame. Caller must not have BeginFrame active.
+    bool SubmitCommandBuffer(CommandBuffer& commands, GraphicsFence* fence,
+                             std::string& reason);
     bool UnloadScene(std::uint64_t scene, std::string& reason);
     // Release one frame's render-scene resources; later frames of the same
     // logical scene remain readable.

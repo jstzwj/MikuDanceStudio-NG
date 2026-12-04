@@ -26,6 +26,17 @@ GraphicsResult Graphics::ExecuteCommandBuffer(CommandBuffer& buffer) {
         return {false, "graphics_not_initialized"};
     if (!runtime->frameBegun)
         return {false, "frame_not_begun"};
+    if (const auto* compiled = detail::CommandBufferAccess::CompiledSceneFrame(buffer)) {
+        if (!runtime->stream.buffers.empty() || !runtime->stream.compiledScenes.empty())
+            return {false, "compiled_scene_batch_not_supported"};
+        detail::CompiledSceneCommand command;
+        command.frame = *compiled;
+        command.logicalScene = detail::CommandBufferAccess::CompiledLogicalScene(buffer);
+        command.renderScene = detail::CommandBufferAccess::CompiledRenderScene(buffer);
+        command.target = detail::CommandBufferAccess::CompiledTarget(buffer);
+        runtime->stream.compiledScenes.push_back(std::move(command));
+        return {true, {}};
+    }
     auto snapshot = detail::CommandBufferAccess::Capture(buffer);
     runtime->stream.buffers.push_back(std::move(snapshot));
     runtime->stats.commandsRecorded += runtime->stream.buffers.back().commands.size();
@@ -40,19 +51,35 @@ GraphicsResult Graphics::Submit(GraphicsFence* fence) {
         return {false, "graphics_not_initialized"};
     if (!runtime->frameBegun)
         return {false, "frame_not_begun"};
-    if (runtime->stream.buffers.empty())
+    if (runtime->stream.buffers.empty() && runtime->stream.compiledScenes.empty())
         return {false, "empty_frame"};
+    if (!runtime->stream.buffers.empty() && !runtime->stream.compiledScenes.empty())
+        return {false, "compiled_scene_batch_not_supported"};
+    if (runtime->stream.compiledScenes.size() > 1)
+        return {false, "compiled_scene_batch_not_supported"};
     std::string reason;
+    std::uint64_t submittedScene = 1;
     rhi::CompletionToken token;
-    if (!runtime->context->Submit(runtime->stream, token, reason)) {
+    if (!runtime->stream.compiledScenes.empty()) {
+        const auto& compiled = runtime->stream.compiledScenes.front();
+        if (!runtime->context->SubmitFrame(compiled.frame, compiled.renderScene, token,
+                                           reason)) {
+            ++runtime->stats.validationFailures;
+            return {false, reason};
+        }
+        submittedScene = compiled.renderScene;
+        runtime->sceneFrames[compiled.logicalScene].insert(compiled.renderScene);
+        runtime->stats.compiledPasses += compiled.frame.passes.size();
+    } else if (!runtime->context->Submit(runtime->stream, token, reason)) {
         ++runtime->stats.validationFailures;
         return {false, reason};
     }
     runtime->stream.buffers.clear();
+    runtime->stream.compiledScenes.clear();
     runtime->pendingToken = token;
     runtime->lastSubmittedFence = token.value;
     runtime->pendingFences[token.value] = token;
-    runtime->lastScene = 1;
+    runtime->lastScene = submittedScene;
     if (fence)
         *fence = {token.value};
     ++runtime->stats.executions;

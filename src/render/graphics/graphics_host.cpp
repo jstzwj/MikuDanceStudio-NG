@@ -1,7 +1,10 @@
 #include "mikudancestudio/graphics_host.hpp"
+#include "mikudancestudio/graphics/command_buffer.hpp"
+#include "mikudancestudio/graphics/graphics.hpp"
 #include "mikudancestudio/rhi_vulkan.hpp"
 #include "graphics_runtime.hpp"
 #include "scene_frame_internal.hpp"
+#include "command_buffer_internal.hpp"
 #include "mikudancestudio/rhi_render_pass.hpp"
 #include "mikudancestudio/rhi_surface.hpp"
 #include "mikudancestudio/rhi_swapchain.hpp"
@@ -148,19 +151,28 @@ bool GraphicsHost::SubmitFrame(const SceneFrame& frame, GraphicsFence* fence,
         return false;
     }
     const auto renderScene = detail::SceneFrameAccess::RenderScene(frame);
-    rhi::CompletionToken token;
-    if (!runtime->context->SubmitFrame(*native, renderScene, token, reason))
+    CommandBuffer commands;
+    detail::CommandBufferAccess::AttachCompiledScene(commands, *native, frame.SceneId(),
+                                                     renderScene, frame.FinalTarget());
+    runtime->stream = {};
+    runtime->frameBegun = true;
+    const auto scheduled = Graphics::ExecuteCommandBuffer(commands);
+    if (!scheduled) {
+        runtime->frameBegun = false;
+        reason = scheduled.reason;
         return false;
-    runtime->pendingToken = token;
-    runtime->lastSubmittedFence = token.value;
-    runtime->pendingFences[token.value] = token;
-    runtime->sceneFrames[frame.SceneId()].insert(renderScene);
-    runtime->lastScene = renderScene;
-    ++runtime->stats.executions;
-    ++runtime->stats.compiledFrames;
-    runtime->stats.compiledPasses += native->passes.size();
+    }
+    GraphicsFence submitted;
+    if (!Graphics::Submit(&submitted)) {
+        runtime->frameBegun = false;
+        runtime->stream = {};
+        reason = "scene_command_submit_failed";
+        return false;
+    }
+    runtime->frameBegun = false;
+    runtime->stream = {};
     if (fence)
-        *fence = {token.value};
+        *fence = submitted;
     return true;
 }
 
@@ -322,6 +334,29 @@ bool GraphicsHost::EndFrame(std::string& reason) {
     }
     runtime->frameBegun = false;
     runtime->stream = {};
+    return true;
+}
+
+bool GraphicsHost::SubmitCommandBuffer(CommandBuffer& commands, GraphicsFence* fence,
+                                       std::string& reason) {
+    if (!BeginFrame(reason))
+        return false;
+    const auto executed = Graphics::ExecuteCommandBuffer(commands);
+    if (!executed) {
+        reason = executed.reason;
+        EndFrame(reason);
+        return false;
+    }
+    GraphicsFence local;
+    if (!Graphics::Submit(&local)) {
+        reason = "command_buffer_submit_failed";
+        EndFrame(reason);
+        return false;
+    }
+    if (!EndFrame(reason))
+        return false;
+    if (fence)
+        *fence = local;
     return true;
 }
 
