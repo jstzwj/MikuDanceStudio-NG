@@ -4,7 +4,7 @@
 
 这是 MikuDanceStudio NG 的 RHI（渲染硬件接口）公开 API 参考。站点按模块列出所有公开类型、成员、函数和典型调用方式；数据由 `include/mikudancestudio/rhi*.hpp` 自动提取，并由维护者补充中文摘要与调用示例。
 
-当前收录 **252** 个公开类型（另有 4 个嵌套类型）、**1167** 个成员、**352** 个枚举值、**151** 个自由函数。
+当前收录 **257** 个公开类型（另有 4 个嵌套类型）、**1195** 个成员、**352** 个枚举值、**153** 个自由函数。
 
 ## 快速开始
 
@@ -47,7 +47,7 @@ renderer.Unload(1);
 | [设备与能力](device.md) | Device & capabilities | 15 |
 | [资源描述](resources.md) | Resource descriptions | 24 |
 | [光栅与绘制](raster.md) | Raster state & draws | 14 |
-| [帧图与渲染通道](frame.md) | Frame graph & passes | 14 |
+| [帧图与渲染通道](frame.md) | Frame graph & passes | 19 |
 | [材质与模型管线](material.md) | Materials & model pipeline | 30 |
 | [着色器程序](shader.md) | Shader programs | 22 |
 | [场景提交与预览](scene.md) | Scene submission & preview | 21 |

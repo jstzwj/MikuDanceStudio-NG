@@ -1087,11 +1087,13 @@ M6h 当前落地的覆盖：
 | GRAPH-009 | finalColor | 显式选择；未初始化/不可 CopySource → 失败 |
 | GRAPH-010 | 死代码消除（M6） | 未被消费的 Pass/资源被删除；输出不变 |
 | GRAPH-011 | Pass 合并（M6） | 可合并 Pass 合并；像素逐字节不变；Pass 数下降 |
-| GRAPH-012 | 别名/load-store（M6） | 生命周期不重叠的临时目标可别名；load/store 消除后像素不变 |
+| GRAPH-012 | 别名/load-store 规划（M6） | 生命周期不重叠的临时目标有别名候选统计；Store 裁剪后像素不变 |
 | GRAPH-013 | Hash/缓存 | 同一输入 → 同一 hash；不同输入 → 不同 hash |
 | GRAPH-014 | 预算 | 超过 target/pass/draw 上限 → 提交前失败 |
 
-> GRAPH-010..012 仅在 M6 打开优化时运行；关闭优化时必须走 GRAPH-001..009。
+> GRAPH-010..011 已由 `rhi_render_graph` 覆盖；GRAPH-012 的目标生命周期与别名候选
+> 已有统计，但尚未把两个目标身份重写成同一原生分配。关闭 `FrameGraphOptions`
+> 对应开关时仍走 GRAPH-001..009 的顺序路径。
 
 ### 3.6 URP 调度契约（SCHED）
 
@@ -1259,7 +1261,7 @@ M6h 当前落地的覆盖：
 | --- | --- |
 | 录制/编译开销 | 池化、编译缓存；L5 性能门禁 |
 | 调度/复用 | GAPI-CB-003..005、POOL-003 |
-| 图优化改变像素 | GRAPH-010..012 + 逐字节 A/B；默认关闭 |
+| 图优化改变像素 | GRAPH-010..012 + 逐字节 A/B；`FrameGraphOptions` 分项开关 |
 | 设备替换/句柄失效 | GAPI-GPU-013、PERM-007 |
 | MSAA/历史边界 | GAPI-GPU-007/010、GRAPH-007/008 |
 | MME 回退 | GAPI-GPU-015；失败不进入新路径 |

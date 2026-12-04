@@ -172,6 +172,16 @@ int main() {
     motion.bones.back().name[0] = char(0x81);
     CHECK(!MotionClip::Create(original, motion, other, reason) &&
           reason.find("invalid-vmd-name-encoding") == 0);
+    // VMD names live in fixed 15-byte fields. MMD truncates a multi-byte
+    // CP932 name at the boundary; the dangling lead byte is tolerated, while
+    // the decoded prefix still binds normally.
+    motion.bones.back().name.fill(0);
+    std::memcpy(motion.bones.back().name.data(), "root", 4);
+    motion.bones.back().name[4] = char(0x81);
+    motion.bones.back().position[0] = 4;
+    CHECK(MotionClip::Create(original, motion, other, reason));
+    CHECK(instance.BindMotion(other, reason) && instance.Seek(10, reason));
+    CHECK(Near(instance.Snapshot().vertices[0].position[0], 5));
     motion = Motion();
     motion.bones[0].rotation[3] = 0;
     CHECK(!MotionClip::Create(original, motion, other, reason));

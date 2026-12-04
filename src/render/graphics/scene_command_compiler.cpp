@@ -1,5 +1,6 @@
 #include "scene_command_compiler.hpp"
 #include "mikudancestudio/graphics/command_buffer.hpp"
+#include "mikudancestudio/rhi_render_graph.hpp"
 #include <algorithm>
 
 namespace mikudancestudio::graphics::detail {
@@ -51,7 +52,11 @@ RenderTextureDesc MapTarget(const rhi::RenderTextureDesc& source) {
 
 } // namespace
 
-void OptimizeRenderFrame(rhi::RenderFrame& frame) {
+namespace {
+// Structural cleanup for callers that have not built a complete frame yet
+// (for example the compiler unit test). Full frames use the graph compiler,
+// which also validates before and after scheduling.
+void ConservativelyOptimize(rhi::RenderFrame& frame) {
     frame.passes.erase(
         std::remove_if(frame.passes.begin(), frame.passes.end(),
                        [](const rhi::FramePass& pass) {
@@ -60,10 +65,6 @@ void OptimizeRenderFrame(rhi::RenderFrame& frame) {
                                   !pass.depthStencil;
                        }),
         frame.passes.end());
-
-    // Conservative merge: consecutive passes that write the same single
-    // color target, where the later pass loads the previous store, can share
-    // one pass. Both passes must be plain draws (no samples/mips/clear).
     for (std::size_t i = 1; i < frame.passes.size();) {
         auto& before = frame.passes[i - 1];
         auto& after = frame.passes[i];
@@ -79,6 +80,13 @@ void OptimizeRenderFrame(rhi::RenderFrame& frame) {
             ++i;
         }
     }
+}
+} // namespace
+
+void OptimizeRenderFrame(rhi::RenderFrame& frame) {
+    rhi::FrameGraphStats stats;
+    if (!rhi::CompileRenderGraph(frame, rhi::FrameGraphOptions{}, &stats))
+        ConservativelyOptimize(frame);
 }
 
 bool CompileSceneCommands(const rhi::RenderFrame& frame, FrameCommandStream& commands,

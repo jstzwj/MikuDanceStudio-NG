@@ -30,7 +30,22 @@ bool Name(const format::PmxText& bytes, std::string& output) {
            output.find('\0') == std::string::npos;
 }
 template <std::size_t N> bool MotionName(const std::array<char, N>& bytes, std::string& output) {
-    return Cp932Identifier(bytes.data(), bytes.size(), output);
+    std::size_t length = 0;
+    while (length < bytes.size() && bytes[length])
+        ++length;
+    if (!length)
+        return false;
+    if (text::DecodeCp932({bytes.data(), length}, output))
+        return output.find('\0') == std::string::npos;
+    // VMD bone/morph names are fixed 15-byte fields. MMD truncates a
+    // multi-byte CP932 name at the field boundary, leaving a dangling lead
+    // byte. Drop only that final truncated byte; a lone lead byte or an
+    // invalid sequence in the middle still fails.
+    const auto lead = static_cast<unsigned char>(bytes[length - 1]);
+    if (length > 1 && ((lead >= 0x81 && lead <= 0x9f) || (lead >= 0xe0 && lead <= 0xfc)) &&
+        text::DecodeCp932({bytes.data(), length - 1}, output))
+        return !output.empty() && output.find('\0') == std::string::npos;
+    return false;
 }
 void ConstrainRotation(float* rotation, const format::BoneData& bone) {
     if (bone.flags & cpu_bone::kBoneFlagFixedAxis) {

@@ -75,68 +75,99 @@ int main() {
         document.pmx.bones.empty())
         return Fail(__LINE__, "read model bones");
 
-    // Build a real VMD bone animation. Prefer the center bone so the model
-    // remains recognizable while its weighted vertices are re-skinned.
-    format::VmdDocument motion;
-    motion.hasCameraSection = false;
-    motion.modelName.fill('\0');
-    std::string selectedName;
-    std::string selectedEncoded;
-    for (const auto& bone : document.pmx.bones) {
-        if (bone.names[0].empty())
-            continue;
-        std::string utf8, encoded;
-        if (!text::DecodeUtf16Le(bone.names[0].data(), bone.names[0].size(), utf8) ||
-            !text::EncodeCp932(utf8, encoded) || encoded.empty() || encoded.size() >= 15)
-            continue;
-        if (selectedEncoded.empty()) {
-            selectedName = utf8;
-            selectedEncoded = encoded;
+    // Prefer a real dance VMD when the caller provides one. Otherwise build a
+    // deterministic center-bone rotation so the test still runs everywhere.
+    const char* configuredMotion = std::getenv("MDS_TEST_MOTION");
+    const bool useConfiguredMotion =
+        configuredMotion && std::filesystem::is_regular_file(configuredMotion);
+    std::filesystem::path motionPath;
+    bool temporaryMotion = false;
+    std::vector<std::uint32_t> probeFrames{0, 10, 20, 30};
+    if (useConfiguredMotion) {
+        motionPath = configuredMotion;
+        std::FILE* input = std::fopen(motionPath.string().c_str(), "rb");
+        CHECK(input != nullptr);
+        format::VmdDocument realMotion;
+        const bool read = format::ReadVmd(input, realMotion);
+        CHECK(std::fclose(input) == 0);
+        CHECK(read);
+        std::uint32_t maxFrame = 0;
+        for (const auto& key : realMotion.bones)
+            maxFrame = std::max(maxFrame, key.frame);
+        for (const auto& key : realMotion.morphs)
+            maxFrame = std::max(maxFrame, key.frame);
+        for (const auto& key : realMotion.cameras)
+            maxFrame = std::max(maxFrame, key.frame);
+        CHECK(maxFrame >= 30);
+        probeFrames = {0, maxFrame / 3, (maxFrame * 2) / 3, maxFrame};
+        std::printf("graphics_api_motion_command_ab motion=%s bones=%zu frames=%u\n",
+                    motionPath.filename().string().c_str(), realMotion.bones.size(), maxFrame);
+    } else {
+        format::VmdDocument motion;
+        motion.hasCameraSection = false;
+        motion.modelName.fill('\0');
+        std::string selectedEncoded;
+        for (const auto& bone : document.pmx.bones) {
+            if (bone.names[0].empty())
+                continue;
+            std::string utf8, encoded;
+            if (!text::DecodeUtf16Le(bone.names[0].data(), bone.names[0].size(), utf8) ||
+                !text::EncodeCp932(utf8, encoded) || encoded.empty() || encoded.size() >= 15)
+                continue;
+            if (selectedEncoded.empty())
+                selectedEncoded = encoded;
+            if (utf8.find("センター") != std::string::npos ||
+                utf8.find("center") != std::string::npos) {
+                selectedEncoded = encoded;
+                break;
+            }
         }
-        if (utf8.find("センター") != std::string::npos ||
-            utf8.find("center") != std::string::npos) {
-            selectedName = utf8;
-            selectedEncoded = encoded;
-            break;
-        }
+        CHECK(!selectedEncoded.empty());
+        format::VmdBoneKey first;
+        format::VmdBoneKey second;
+        std::memcpy(first.name.data(), selectedEncoded.data(), selectedEncoded.size());
+        second.name = first.name;
+        first.frame = 0;
+        second.frame = 30;
+        first.rotation[3] = 1;
+        // 10 degrees around Y: visible weighted deformation without large framing drift.
+        const float rotation[4] = {0, 0.087156f, 0, 0.996195f};
+        std::copy_n(rotation, 4, second.rotation);
+        motion.bones.push_back(first);
+        motion.bones.push_back(second);
+        CHECK(!motion.bones.empty());
+
+        motionPath = std::filesystem::temp_directory_path() /
+                     ("mds_motion_command_ab_" +
+                      std::to_string(static_cast<unsigned long>(std::rand())) + ".vmd");
+        std::FILE* vmd = std::fopen(motionPath.string().c_str(), "wb");
+        CHECK(vmd != nullptr);
+        const bool wrote = format::WriteVmd(vmd, motion);
+        CHECK(std::fclose(vmd) == 0);
+        CHECK(wrote);
+        temporaryMotion = true;
     }
-    CHECK(!selectedEncoded.empty());
-    format::VmdBoneKey first;
-    format::VmdBoneKey second;
-    std::memcpy(first.name.data(), selectedEncoded.data(), selectedEncoded.size());
-    second.name = first.name;
-    first.frame = 0;
-    second.frame = 30;
-    first.rotation[3] = 1;
-    // 10 degrees around Y: visible weighted deformation without large framing drift.
-    const float rotation[4] = {0, 0.087156f, 0, 0.996195f};
-    std::copy_n(rotation, 4, second.rotation);
-    motion.bones.push_back(first);
-    motion.bones.push_back(second);
-    CHECK(!motion.bones.empty());
 
-    const auto motionPath = std::filesystem::temp_directory_path() /
-                            ("mds_motion_command_ab_" +
-                             std::to_string(static_cast<unsigned long>(std::rand())) + ".vmd");
-    std::FILE* vmd = std::fopen(motionPath.string().c_str(), "wb");
-    CHECK(vmd != nullptr);
-    const bool wrote = format::WriteVmd(vmd, motion);
-    CHECK(std::fclose(vmd) == 0);
-    CHECK(wrote);
-
+    unsigned size = 96;
+    if (const char* configuredSize = std::getenv("MDS_AB_SIZE")) {
+        const int parsed = std::atoi(configuredSize);
+        if (parsed >= 64 && parsed <= 1024)
+            size = static_cast<unsigned>(parsed);
+    }
     GraphicsSceneDesc description;
     description.modelPath = modelPath;
     description.assetsDirectory = assets;
     description.modelMotionPath = motionPath;
     if (configuredCamera && std::filesystem::exists(configuredCamera))
         description.cameraMotionPath = configuredCamera;
-    description.width = 96;
-    description.height = 96;
+    description.width = size;
+    description.height = size;
     std::string reason;
     auto scene = GraphicsScene::Load(description, reason);
-    CHECK(scene != nullptr);
+    if (!scene)
+        return Fail(__LINE__, reason.c_str());
 
-    auto host = GraphicsHost::CreateOffscreen(96, 96, GraphicsDeviceType::Vulkan, reason);
+    auto host = GraphicsHost::CreateOffscreen(size, size, GraphicsDeviceType::Vulkan, reason);
     if (!host) {
         std::printf("graphics_api_motion_command_ab skipped: %s\n", reason.c_str());
         return 77;
@@ -147,19 +178,20 @@ int main() {
     GraphicsSceneDesc modelOnlyDescription = description;
     modelOnlyDescription.cameraMotionPath.clear();
     auto modelOnly = GraphicsScene::Load(modelOnlyDescription, reason);
-    CHECK(modelOnly != nullptr);
+    if (!modelOnly)
+        return Fail(__LINE__, reason.c_str());
     const char* outputDirectory = std::getenv("MDS_AB_OUTPUT_DIR");
     if (outputDirectory)
         std::filesystem::create_directories(outputDirectory);
     std::vector<std::uint8_t> modelOnlyFirst;
     std::vector<std::uint8_t> modelOnlyLast;
-    for (std::uint32_t frame : {0u, 30u}) {
+    for (const auto frame : {probeFrames.front(), probeFrames.back()}) {
         CHECK(modelOnly->Seek(frame, reason));
         SceneFrame modelOnlyFrame;
         CHECK(modelOnly->Build(modelOnlyFrame, reason));
         RenderTargetReadback modelOnlyReadback;
         CHECK(RenderOld(*host, modelOnlyFrame, modelOnlyReadback, reason));
-        if (frame == 0)
+        if (frame == probeFrames.front())
             modelOnlyFirst = modelOnlyReadback.bytes;
         else
             modelOnlyLast = modelOnlyReadback.bytes;
@@ -174,8 +206,7 @@ int main() {
 
     std::vector<std::uint8_t> previousOld;
     bool motionChangedGpuData = false;
-    const std::uint32_t frames[] = {0, 10, 20, 30};
-    for (std::uint32_t frame : frames) {
+    for (const auto frame : probeFrames) {
         CHECK(scene->Seek(frame, reason));
         SceneFrame oldFrame;
         CHECK(scene->Build(oldFrame, reason));
@@ -205,8 +236,9 @@ int main() {
         previousOld = oldReadback.bytes;
     }
     CHECK(motionChangedGpuData);
-    std::filesystem::remove(motionPath);
-    std::printf("graphics_api_motion_command_ab passed (frames 0,10,20,30, bytes=%zu)\n",
-                previousOld.size());
+    if (temporaryMotion)
+        std::filesystem::remove(motionPath);
+    std::printf("graphics_api_motion_command_ab passed (frames=%zu, bytes=%zu)\n",
+                probeFrames.size(), previousOld.size());
     return 0;
 }

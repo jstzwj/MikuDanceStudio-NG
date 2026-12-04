@@ -118,6 +118,7 @@ endif()
 add_library(mikudancestudio_rhi STATIC
     src/render/rhi_null.cpp
     src/render/rhi_frame_passes.cpp
+    src/render/rhi_render_graph.cpp
     src/render/rhi_assets.cpp
     src/render/rhi_material_textures.cpp)
 target_link_libraries(mikudancestudio_rhi PUBLIC mikudancestudio_images mikudancestudio_render_contracts)
@@ -423,7 +424,7 @@ if(BUILD_TESTING)
     set_tests_properties(graphics_api_motion_command_ab
                          PROPERTIES LABELS "graphics;gpu;model"
                          SKIP_RETURN_CODE 77
-                         ENVIRONMENT "MDS_TEST_ASSETS=${CMAKE_CURRENT_SOURCE_DIR}/res/assets;MDS_TEST_CAMERA=$ENV{HOME}/Public/mmd_resource/mmd-vmd/桃源恋歌 Mercy镜头数据.vmd")
+                         ENVIRONMENT "MDS_TEST_ASSETS=${CMAKE_CURRENT_SOURCE_DIR}/res/assets;MDS_TEST_CAMERA=$ENV{HOME}/Public/mmd_resource/mmd-vmd/桃源恋歌 Mercy镜头数据.vmd;MDS_TEST_MOTION=$ENV{HOME}/Public/mmd_resource/motions/models/恋ダンス/恋/恋_woman(S).vmd")
     add_executable(graphics_api_scene_compiler_test
                    tests/graphics_api_scene_compiler_test.cpp)
     target_link_libraries(graphics_api_scene_compiler_test
@@ -782,6 +783,10 @@ if(BUILD_TESTING)
     add_executable(rhi_frame_passes_test tests/rhi_frame_passes_test.cpp)
     target_link_libraries(rhi_frame_passes_test PRIVATE mikudancestudio_rhi)
     add_test(NAME rhi_frame_passes COMMAND rhi_frame_passes_test)
+    add_executable(rhi_render_graph_test tests/rhi_render_graph_test.cpp)
+    target_link_libraries(rhi_render_graph_test PRIVATE mikudancestudio_rhi)
+    add_test(NAME rhi_render_graph COMMAND rhi_render_graph_test)
+    set_tests_properties(rhi_render_graph PROPERTIES LABELS "rhi;frame;headless")
     add_executable(rhi_scene_frame_test tests/rhi_scene_frame_test.cpp)
     target_link_libraries(rhi_scene_frame_test PRIVATE mikudancestudio_rhi)
     add_test(NAME rhi_scene_frame COMMAND rhi_scene_frame_test)

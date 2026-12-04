@@ -302,16 +302,49 @@ struct RenderFrame {
 
 失败不改变任何内容状态；Null 与支持显式 Pass 的原生后端跑**同一套规则**——这是"可验证"的关键：很多错误在无 GPU 的测试里就能被抓住。
 
-### 6.3 为什么是顺序列表，而不是通用 DAG
+### 6.3 从有序 Pass 列表到帧图编译器
 
-当前 `RenderFrame` 是单队列、顺序执行的 Pass 列表，而不是带自动调度/别名/屏障推导的图编译器。这是有意的：
+`RenderFrame` 仍是唯一的帧 IR，但生产者在交给 `SceneRenderer` 之前可以先经过
+`CompileRenderGraph`。它不是另一套后端 API，而是对同一份显式 Pass 数据做一次
+**依赖分析 + 调度 + 结构性优化**：
 
-- MMD 的帧结构本身接近线性：阴影 → 场景 → 后处理 → 屏幕捕获（覆盖层是后续、独立的关注点）。
-- 顺序列表让"读后写"依赖可被简单、确定地验证。
-- 原生屏障由后端根据声明的访问推导，而不是把 DX12/Vulkan 的同步语义泄漏到上层。
-- MSAA 是一个显式的图变换：`ApplyFrameMultisampling` 先复制帧图，把附件镜像成多采样目标，并在 Pass 末尾 resolve 回原身份；阴影图与跨帧 history 保持单采样。
+```text
+RenderFrame（有序 Pass）
+  → Access / Timeline（每个 Pass 读什么、写什么）
+  → RAW / WAR / WAW 依赖边
+  → 拓扑调度（保持所有依赖顺序）
+  → Pass 合并 / 空 Pass 删除 / 中间 Store 裁剪
+  → ValidateRenderFrame
+  → RenderFrame（调度后的 Pass 顺序）
+```
 
-代价是：没有 mip/layer/aspect 子资源视图，没有临时目标别名，没有 compute pass，也没有自动的跨队列调度。这些要等到确有需求、且能定义清楚验证方式时再加。
+具体规则：
+
+| 阶段 | 规则 |
+| --- | --- |
+| 写入 | 颜色/深度附件、`resolve` 目标、`generateMips` 目标 |
+| 读取 | `sampled`、`load == Load` 的附件、`generateMips` 的源 mip、`finalColor` |
+| 依赖 | 同一目标的 RAW/WAR/WAW 全部成边；同 Pass 读写同一目标仍由 `attachment_feedback` 拒绝 |
+| 调度 | 只在依赖允许时重排；优先把写同一组目标的独立 Pass 拉近，便于后续合并 |
+| 合并 | 同附件、前一个 Store、后一个 Load、无 resolve/sample/mips 的相邻 Pass |
+| Store 裁剪 | 目标在两次写之间无人读，且后一次写不 Load 时，前一次 Store 改为 Discard；最后一次 Store、`finalColor`、history 保留 |
+| 死代码 | 默认只删空 Pass；`preserveExternalTargets=false` 时才从 `finalColor`/history 反向裁剪不可达 Pass |
+| 生命周期 | 记录每个目标的首/末 Pass、是否被读、最大同时存活数；别名候选只做统计，尚未重写资源身份 |
+
+为什么仍然保留顺序列表作为输入和输出：
+
+- MMD 的帧结构接近线性：阴影 → 场景 → 后处理 → 屏幕捕获；图编译器主要消除
+  “独立 Pass 插在中间导致不能合并”以及“中间 Store 白写”这类确定性的浪费。
+- 依赖边来自已经写进 `RenderFrame` 的附件/采样声明，不需要把 DX12/Vulkan 的
+  barrier 语义泄漏到上层；原生 barrier 仍由各后端根据 Pass 的资源状态推导。
+- 调度只改变**无依赖 Pass** 的相对顺序；任何读后写、写后读、写后写顺序都不变。
+  因此输出可以用同一个 `ValidateRenderFrame` 与像素 A/B 验收。
+- `preserveExternalTargets` 默认开启，`ReadTarget` 仍可读取任意声明目标；关闭它
+  等于调用方承诺“帧结束后只读 finalColor/history”，才允许删除不可达写入。
+
+当前边界：单队列；没有 compute/跨队列调度；没有物理临时资源别名；没有把
+mip/layer/aspect 拆成子资源。裸 barrier 规划仍由后端完成，图编译器只保证调度
+后的 Pass 声明和资源生命周期一致。
 
 ---
 

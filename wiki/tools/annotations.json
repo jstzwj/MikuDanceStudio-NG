@@ -940,6 +940,21 @@
     },
     "graphics::GraphicsMemoryStats": {
       "summary": "后端内存只读统计：当前 allocatedBytes 与峰值 peakAllocatedBytes；Vulkan 为 backend-owned VkDeviceMemory，非 Vulkan 返回零。"
+    },
+    "rhi::FrameGraphOptions": {
+      "summary": "帧图编译选项：是否重排独立 Pass、合并相邻 Pass、删除空 Pass、裁剪中间 Store，以及是否保留所有外部可见目标。默认开启调度/合并/裁剪，同时保留所有 target，因此 `ReadTarget` 仍可读取任意声明目标。"
+    },
+    "rhi::FrameGraphEdge": {
+      "summary": "帧图依赖边：`producer` Pass 先于 `consumer` 访问 `target`，覆盖 RAW/WAR/WAW。索引对应输入 `RenderFrame::passes`。"
+    },
+    "rhi::FrameGraphLifetime": {
+      "summary": "目标生命周期：按输出 Pass 索引记录首次/末次使用、是否被读，用于诊断和临时资源别名规划。"
+    },
+    "rhi::FrameGraphStats": {
+      "summary": "一次帧图编译的统计：输入/输出 Pass 数、删除/合并/重排数、依赖边数、最大同时存活目标数、别名候选和 Store 裁剪数。"
+    },
+    "rhi::FrameGraphPlan": {
+      "summary": "编译后的帧图计划：调度后的 `RenderFrame`、每个输出 Pass 的输入索引、依赖边、目标生命周期和统计。失败时为空。"
     }
   },
   "functions": {
@@ -1422,6 +1437,15 @@
     },
     "graphics::operator|": {
       "summary": "合并 TextureAccess 访问位，生成 RenderTextureDesc::access 的位掩码。"
+    },
+    "rhi::CompileRenderGraph": {
+      "summary": "编译帧图：从附件/采样/mip/load 推导 RAW/WAR/WAW 依赖，按依赖拓扑调度，可选合并 Pass、裁剪无用 Store 和删除不可达 Pass，最后用 `ValidateRenderFrame` 校验输出。",
+      "examples": [
+        {
+          "title": "编译并检查 Pass 数",
+          "code": "using namespace mikudancestudio::rhi;\n\nFrameGraphPlan plan;\nFrameGraphOptions options;\noptions.reorder = true;\noptions.mergePasses = true;\nif (!CompileRenderGraph(frame, options, plan))\n    return plan.frame.passes.empty();\n// plan.stats.mergedPasses / plan.stats.edges 可用于诊断\nframe = std::move(plan.frame);"
+        }
+      ]
     }
   }
 }

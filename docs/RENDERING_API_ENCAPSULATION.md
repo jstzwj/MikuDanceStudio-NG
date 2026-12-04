@@ -722,7 +722,9 @@ CommandBuffer（线性）
 | 死代码消除 | 无外部副作用、非 finalColor | 误删 history/readback | 统计 + 像素 |
 | 屏障规划 | 依赖图完整 | 数据竞争/过度同步 | 硬件验证层 + 像素 |
 
-所有优化默认 `optimize=false`；M6 打开后也必须可一键关闭，用同一输入做 A/B。
+优化由 `FrameGraphOptions` 分项开关，可以逐项关闭做 A/B。当前命令编译路径默认启用
+重排、合并、空 Pass 删除和中间 Store 裁剪；`preserveExternalTargets` 默认开启，
+因此外部 `ReadTarget` 仍能看到所有声明目标。
 
 ### 8.4 不变量
 
@@ -4536,7 +4538,7 @@ M7 边界：
 
 - `CommandBuffer` 载荷内部仍是 native RenderFrame；
 - 模型 draw 尚未拆成公共命令；
-- 窗口 Present 与 render graph 优化未完成。
+- 窗口 Present 未完成；render graph 编译器已在后续批次落地（见 9.233）。
 
 ### 9.226 M7 stage 3 真正的命令编译（2026-12-04）
 
@@ -4575,7 +4577,7 @@ native RenderFrame
 剩余：
 
 - program 仍是“整 draw 不透明记录”，还不是 mesh/texture/material 独立资源命令；
-- 窗口 Present 与 render graph 优化未完成。
+- 窗口 Present 未完成；render graph 编译器已在后续批次落地（见 9.233）。
 
 ### 9.227 M7 stage 3b 资源表共享（2026-12-04）
 
@@ -4766,6 +4768,39 @@ M6ay 边界：
 - 窗口 Present 仍未验证。
 
 
+### 9.233 M6 帧图编译器（2026-12-05）
+
+已完成：
+
+- 新增公共 `rhi_render_graph.hpp` / `CompileRenderGraph`：
+  - 从附件、`sampled`、`load == Load`、`generateMips` 推导 RAW/WAR/WAW 依赖；
+  - 确定性拓扑调度，只重排无依赖 Pass，优先把同一目标组的写入拉近；
+  - 相邻 Pass 合并（颜色/深度、Store→Load、无 resolve/sample/mips）；
+  - 中间 Store 裁剪；最后一次 Store、`finalColor`、history 始终保留；
+  - 空 Pass 删除；可选 `preserveExternalTargets=false` 做不可达裁剪；
+  - 目标生命周期、最大同时存活数、别名候选统计；
+  - 输入和输出都经过 `ValidateRenderFrame`，失败保持原帧不变。
+- `OptimizeRenderFrame` 改为走图编译器；对尚未构造完整帧的单元测试保留轻量回退。
+- `rhi_render_graph_test` 覆盖依赖边、重排、合并、Store 裁剪、外部目标裁剪和失败回滚。
+- 真实动作验证：下载并接入 `恋_woman(S).vmd`（13,565 个骨骼键、2,964 帧）；
+  `graphics_api_motion_command_ab` 在 0/988/1976/2964 帧 A/B 逐字节一致，
+  model-only 帧 0 与末帧字节不同。
+- 同时修复真实 VMD 的兼容问题：15 字节定长字段可能截断 CP932 多字节名称，
+  `MotionName` 现在只丢弃末尾悬空 lead byte，中间非法序列仍拒绝。
+
+验证：
+
+- 54 个 graphics CTest：53 通过、1 个窗口测试 skip；
+- 41 个 rhi CTest：34 通过、7 个依赖调试层的测试 skip；
+- `graphics_api_motion_command_ab` 真实 VMD 512×512 输出 A/B max diff 0。
+
+M6 边界：
+
+- 图编译器只做单队列、同一 `RenderFrame` 内的调度；没有 compute/跨队列。
+- 生命周期和别名候选是诊断数据，尚未把两个目标身份重写成同一原生分配。
+- 原生 barrier 仍由后端根据 Pass 资源状态推导；图编译器保证调度后声明完整。
+- 窗口 Present 仍是独立环境问题。
+
 **迁移原则**：
 
 - 旧 `RenderFrame` 路径保留到 M7；新 API 先并行，不替换默认。
@@ -4782,7 +4817,7 @@ M6ay 边界：
 | 语义漂移 | Unity 的隐式活动目标/错误策略与本设计不同 | 文档明确差异；A/B 以本项目基线为准 |
 | 调度与 Present | `ExecuteCommandBuffer` 只调度；Submit/Present 由宿主固定 | 帧作用域 + Submit + Present；测试断言帧数 |
 | 资源生命周期 | 命令快照可多次调度，但 GPU 资源可能在途 | 命令快照与 GPU 资源分离；资源用 fence |
-| 图优化正确性 | 合并/别名可能改变像素 | 默认关闭；逐字节 A/B；保留 debug dump |
+| 图优化正确性 | 合并/Store 裁剪可能改变像素 | 分项开关；逐字节 A/B；输出重新校验 |
 | MME/DX9 | 可移植 MME 依赖现有 lowering；DX9 旧路径不在 RHI | MME 继续走旧路径；新 API 只接可移植子集 |
 | 性能开销 | 录制/编译/句柄查表增加 CPU | 池化、缓存编译结果、统计门槛 |
 | 权限迁移 | 大量现有代码 include RHI | 分阶段迁移；内部诊断目标；CI 扫描 |
@@ -4809,6 +4844,8 @@ M6ay 边界：
 | [`src/render/rhi/include/mikudancestudio/rhi_scene_renderer.hpp`](../src/render/rhi/include/mikudancestudio/rhi_scene_renderer.hpp) | 现有帧/资源生命周期 |
 | [`src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp`](../src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp) | 现有 Pass 图 IR |
 | [`src/render/rhi_frame_passes.cpp`](../src/render/rhi_frame_passes.cpp) | 帧图校验、MSAA 变换 |
+| [`src/render/rhi/include/mikudancestudio/rhi_render_graph.hpp`](../src/render/rhi/include/mikudancestudio/rhi_render_graph.hpp) | 帧图依赖、调度、优化 API |
+| [`src/render/rhi_render_graph.cpp`](../src/render/rhi_render_graph.cpp) | 帧图编译器实现 |
 | [`src/render/rhi/include/mikudancestudio/rhi_scene_preview.hpp`](../src/render/rhi/include/mikudancestudio/rhi_scene_preview.hpp) | 现有控制器（未来宿主内部化） |
 | [`src/render/frame_scene.cpp`](../src/render/frame_scene.cpp) | 现有帧选择与回退 |
 | [`src/render/scene_frame_producer.cpp`](../src/render/scene_frame_producer.cpp) | 现有编辑/导出帧生产 |
