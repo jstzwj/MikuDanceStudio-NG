@@ -3,9 +3,12 @@
 #define NOMINMAX
 #include "d3dx9.h"
 #include "mme_runtime_test_support.hpp"
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
+#include <utility>
 using namespace mme_test;
 template <class T> struct Com {
     T* p = nullptr;
@@ -21,6 +24,46 @@ template <class T> struct Com {
         p = nullptr;
     }
 };
+namespace {
+// D3DX uses an RCP approximation for the camera inverse. A one-ULP difference,
+// and the sign of zero, are not logical value differences. Ints and bools stay
+// exact; floats get a one-representable-step tolerance.
+bool FloatWordNear(std::uint32_t a, std::uint32_t b) {
+    if (a == b)
+        return true;
+    float x = 0, y = 0;
+    std::memcpy(&x, &a, sizeof x);
+    std::memcpy(&y, &b, sizeof y);
+    if (x == 0 && y == 0)
+        return true;
+    if (!std::isfinite(x) || !std::isfinite(y))
+        return false;
+    if (x > y)
+        std::swap(x, y);
+    return std::nextafter(x, std::numeric_limits<float>::infinity()) >= y;
+}
+bool WordsEqual(ParameterValue::Type type, const std::vector<std::uint32_t>& a,
+                const std::vector<std::uint32_t>& b) {
+    if (a.size() != b.size())
+        return false;
+    for (std::size_t i = 0; i < a.size(); ++i)
+        if (type == ParameterValue::Type::Float ? !FloatWordNear(a[i], b[i]) : a[i] != b[i])
+            return false;
+    return true;
+}
+void PrintWords(const char* label, ParameterValue::Type type,
+                const std::vector<std::uint32_t>& words) {
+    std::cerr << ' ' << label << ':';
+    for (auto word : words) {
+        std::cerr << " 0x" << std::hex << word << std::dec;
+        if (type == ParameterValue::Type::Float) {
+            float value = 0;
+            std::memcpy(&value, &word, sizeof value);
+            std::cerr << '(' << value << ')';
+        }
+    }
+}
+} // namespace
 void Compare(ID3DXBaseEffect* native, const EffectInstance& instance) {
     for (const auto& v : instance.Definition().metadata.variables) {
         // FX compilers may fold immutable shader constants out of the instance.
@@ -53,16 +96,14 @@ void Compare(ID3DXBaseEffect* native, const EffectInstance& instance) {
                 for (std::size_t n = 0; n < words.size(); ++n)
                     words[n] = bools[n] != 0;
             }
-            if (words != value.words) {
-                std::cerr << "mismatch " << v.name << " native:";
-                for (auto w : words)
-                    std::cerr << ' ' << w;
-                std::cerr << " actual:";
-                for (auto w : value.words)
-                    std::cerr << ' ' << w;
+            const bool equal = SUCCEEDED(hr) && WordsEqual(value.type, words, value.words);
+            if (!equal) {
+                std::cerr << "mismatch " << v.name;
+                PrintWords("native", value.type, words);
+                PrintWords("actual", value.type, value.words);
                 std::cerr << '\n';
             }
-            Check(SUCCEEDED(hr) && words == value.words, "native logical value " + v.name);
+            Check(equal, "native logical value " + v.name);
         }
     }
 }
