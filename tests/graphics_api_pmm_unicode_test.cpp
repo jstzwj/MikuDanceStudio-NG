@@ -145,6 +145,39 @@ int main() {
         std::printf("graphics_api_pmm_unicode saved render failed: %s\n", reason.c_str());
         return 1;
     }
+    if (accessoryPmm && std::filesystem::exists(accessoryPmm)) {
+        GraphicsSceneDesc accessoryDescription;
+        accessoryDescription.scenePath = accessoryPmm;
+        accessoryDescription.assetsDirectory = assets;
+        accessoryDescription.width = 96;
+        accessoryDescription.height = 96;
+        auto accessoryScene = GraphicsScene::Load(accessoryDescription, reason);
+        if (accessoryScene) {
+            if (!accessoryScene->Seek(0, reason)) return 1;
+            SceneFrame accessoryFrame;
+            if (!accessoryScene->Build(accessoryFrame, reason)) return 1;
+            GraphicsFence accessoryFence;
+            RenderTargetReadback accessoryReadback;
+            if (!host->SubmitFrame(accessoryFrame, &accessoryFence, reason)) return 1;
+            if (!accessoryFence.Wait(10000)) return 1;
+            if (!host->ReadTarget(accessoryFrame, accessoryReadback, reason)) return 1;
+        }
+        GraphicsSceneDesc reloadedDescription = unicodeSaved;
+        auto reloaded = GraphicsScene::Load(reloadedDescription, reason);
+        if (!reloaded) return 1;
+        if (!reloaded->Seek(0, reason)) return 1;
+        SceneFrame reloadedFrame;
+        if (!reloaded->Build(reloadedFrame, reason)) return 1;
+        GraphicsFence reloadedFence;
+        RenderTargetReadback reloadedReadback;
+        if (!host->SubmitFrame(reloadedFrame, &reloadedFence, reason)) return 1;
+        if (!reloadedFence.Wait(10000)) return 1;
+        if (!host->ReadTarget(reloadedFrame, reloadedReadback, reason)) return 1;
+        if (reloadedReadback.bytes != savedReadback.bytes) {
+            std::printf("graphics_api_pmm_unicode accessory-after-load differs\n");
+            return 1;
+        }
+    }
     std::printf("graphics_api_pmm_unicode passed (bytes=%zu)\n", readback.bytes.size());
     return 0;
 }

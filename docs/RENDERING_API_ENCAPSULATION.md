@@ -4595,6 +4595,24 @@ native RenderFrame
 
 验证：53 个 graphics CTest，52 通过、1 个窗口测试 skip。
 
+### 9.229 M7 stage 3d accessory-after-load 回归（2026-12-05）
+
+`graphics_api_pmm_unicode` 现在覆盖完整缺陷路径：
+
+1. 加载 Unicode PMM；
+2. 保存并重载保存场景，渲染首帧作为 baseline；
+3. 加载并渲染 accessory 场景；
+4. 再次加载保存场景，渲染首帧；
+5. 两次首帧必须字节一致。
+
+结果：通过。此前记录的“accessory 场景之后 Load 保存场景首帧不同”在当前命令编译路径下未复现。
+
+边界：
+
+- 该测试依赖 `MDS_TEST_PMM_UNICODE_ACCESSORY` fixture；
+- 只覆盖 Unicode PMM + accessory；
+- 不改变 PMM v1 `SaveScene` 的已知限制。
+
 ### 9.228 M7 stage 3c dead pass 消除（2026-12-04）
 
 新增：

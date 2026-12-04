@@ -811,6 +811,13 @@ M7 stage 3c 追加验证：
 - `graphics_api_scene_compiler` 的 dead pass 断言；
 - dead pass 在命令化前被删除。
 
+M7 stage 3d 追加验证：
+
+- `graphics_api_pmm_unicode` 覆盖 accessory-after-load：
+  - 保存场景 baseline；
+  - accessory 场景渲染；
+  - 再加载保存场景首帧字节一致。
+
 M6bx 追加覆盖：
 
 - `graphics_api_camera_keys` 对三轴 rotation 比较线性/曲线中点。
