@@ -1018,11 +1018,6 @@ bool GraphicsScene::SaveScene(const std::filesystem::path& path, std::string& re
         reason = "graphics_scene_pmm_required";
         return false;
     }
-    if (impl_->runtime.Session()->Document().envelope.header.version ==
-        format::PmmVersion::V1) {
-        reason = "graphics_scene_save_unsupported_v1";
-        return false;
-    }
     if (path.empty()) {
         reason = "graphics_scene_save_empty_path";
         return false;

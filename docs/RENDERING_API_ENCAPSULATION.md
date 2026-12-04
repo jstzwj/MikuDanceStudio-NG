@@ -4611,7 +4611,28 @@ native RenderFrame
 
 - 该测试依赖 `MDS_TEST_PMM_UNICODE_ACCESSORY` fixture；
 - 只覆盖 Unicode PMM + accessory；
-- 不改变 PMM v1 `SaveScene` 的已知限制。
+- v1 `SaveScene` 已在 9.231 修复。
+
+### 9.231 PMM v1 SaveScene 修复（2026-12-05）
+
+根因：
+
+- v1 相机 key 不存 `parentModel` / `parentBone`；
+- 运行时相机 key 带默认 `parentModel=1`；
+- 写回后重新解析为 0，`SameEdits` 因此判为 cameraKeys 不一致。
+
+修复：
+
+- `GraphicsScene::SaveScene` 不再直接拒绝 v1；
+- `WritePmmSceneDocument` 在 v1 的最终 `SameEdits` 校验前，把期望相机 key 的 parent 字段归零；
+- v1 磁盘格式本身仍不写 parent 字段。
+
+测试：
+
+- `graphics_api_pmm_v1` 现在要求 `SaveScene` 成功且输出非空；
+- v2 保存、Unicode 保存、命令 A/B 全部仍通过。
+
+验证：53 个 graphics CTest，52 通过、1 个窗口测试 skip。
 
 ### 9.230 M7 stage 3e 保守 pass 合并（2026-12-05）
 

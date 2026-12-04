@@ -1,4 +1,6 @@
 #include "mikudancestudio/pmm_scene_document.hpp"
+#include <cstdio>
+#include <cstdlib>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -266,12 +268,14 @@ bool ValidFlags(const PmmSceneSettings& settings, const PmmTimelineSettings& tim
            timeline.startAtCurrent <= 1;
 }
 bool SameEdits(const PmmSceneDocument& expected, const PmmSceneDocument& actual) {
+    const auto fail = [](const char*) { return false; };
     const auto& a = expected.envelope.settings;
     const auto& b = actual.envelope.settings;
     if (a.renderWidth != b.renderWidth || a.renderHeight != b.renderHeight ||
         a.editPanelWidth != b.editPanelWidth || !Same(a.cameraFov, b.cameraFov) ||
-        a.options != b.options ||
-        !Same(expected.timeline.currentFrame, actual.timeline.currentFrame) ||
+        a.options != b.options)
+        return fail("settings");
+    if (!Same(expected.timeline.currentFrame, actual.timeline.currentFrame) ||
         !Same(expected.timeline.startFrame, actual.timeline.startFrame) ||
         !Same(expected.timeline.lastRegisteredFrame, actual.timeline.lastRegisteredFrame) ||
         !Same(expected.timeline.editMode, actual.timeline.editMode) ||
@@ -280,46 +284,60 @@ bool SameEdits(const PmmSceneDocument& expected, const PmmSceneDocument& actual)
         !Same(expected.timeline.returnToStart, actual.timeline.returnToStart) ||
         !Same(expected.timeline.startAtCurrent, actual.timeline.startAtCurrent) ||
         !Same(expected.timeline.playStartFrame, actual.timeline.playStartFrame) ||
-        !Same(expected.timeline.playStopFrame, actual.timeline.playStopFrame) ||
-        !Same(expected.lightState, actual.lightState) ||
-        expected.selfShadowEnabled != actual.selfShadowEnabled ||
-        !Same(expected.physicsInterval, actual.physicsInterval) ||
-        expected.physics.playbackMode != actual.physics.playbackMode ||
+        !Same(expected.timeline.playStopFrame, actual.timeline.playStopFrame))
+        return fail("timeline");
+    if (!Same(expected.lightState, actual.lightState))
+        return fail("lightState");
+    if (expected.selfShadowEnabled != actual.selfShadowEnabled ||
+        !Same(expected.physicsInterval, actual.physicsInterval))
+        return fail("selfShadow");
+    if (expected.physics.playbackMode != actual.physics.playbackMode ||
         expected.physics.gravityNoiseEnabled != actual.physics.gravityNoiseEnabled ||
         expected.physics.gravityNoise != actual.physics.gravityNoise ||
         !Same(expected.physics.gravityMagnitude, actual.physics.gravityMagnitude) ||
-        !Same(expected.physics.gravityDirection, actual.physics.gravityDirection) ||
-        expected.models.size() != actual.models.size() ||
-        expected.accessories.size() != actual.accessories.size() ||
-        !SameTrack(expected.cameraKeys, actual.cameraKeys, SameCameraKey) ||
-        !SameTrack(expected.lightKeys, actual.lightKeys, SameLightKey) ||
-        !SameTrack(expected.selfShadowKeys, actual.selfShadowKeys, SameSelfShadowKey) ||
-        !SameTrack(expected.gravityKeys, actual.gravityKeys, SameGravityKey))
-        return false;
+        !Same(expected.physics.gravityDirection, actual.physics.gravityDirection))
+        return fail("physics");
+    if (expected.models.size() != actual.models.size())
+        return fail("modelCount");
+    if (expected.accessories.size() != actual.accessories.size())
+        return fail("accessoryCount");
+    if (!SameTrack(expected.cameraKeys, actual.cameraKeys, SameCameraKey))
+        return fail("cameraKeys");
+    if (!SameTrack(expected.lightKeys, actual.lightKeys, SameLightKey))
+        return fail("lightKeys");
+    if (!SameTrack(expected.selfShadowKeys, actual.selfShadowKeys, SameSelfShadowKey))
+        return fail("selfShadowKeys");
+    if (!SameTrack(expected.gravityKeys, actual.gravityKeys, SameGravityKey))
+        return fail("gravityKeys");
     for (std::size_t i = 0; i < expected.models.size(); ++i) {
         const auto& left = expected.models[i];
         const auto& right = actual.models[i];
         if (left.slot != right.slot || left.bonePose.size() != right.bonePose.size() ||
-            left.morphPose.size() != right.morphPose.size() || left.ikPose != right.ikPose ||
-            !SameTrack(left.boneKeys, right.boneKeys, SameBoneKey) ||
-            !SameTrack(left.morphKeys, right.morphKeys, SameMorphKey) ||
-            !SameTrack(left.displayKeys, right.displayKeys, SameDisplayKey))
-            return false;
+            left.morphPose.size() != right.morphPose.size() || left.ikPose != right.ikPose)
+            return fail("modelShape");
+        if (!SameTrack(left.boneKeys, right.boneKeys, SameBoneKey))
+            return fail("modelBoneKeys");
+        if (!SameTrack(left.morphKeys, right.morphKeys, SameMorphKey))
+            return fail("modelMorphKeys");
+        if (!SameTrack(left.displayKeys, right.displayKeys, SameDisplayKey))
+            return fail("modelDisplayKeys");
         for (std::size_t j = 0; j < left.bonePose.size(); ++j)
             if (!Same(left.bonePose[j].components, right.bonePose[j].components) ||
                 left.bonePose[j].flags != right.bonePose[j].flags)
-                return false;
+                return fail("modelBonePose");
         for (std::size_t j = 0; j < left.morphPose.size(); ++j)
             if (!Same(left.morphPose[j], right.morphPose[j]))
-                return false;
+                return fail("modelMorphPose");
     }
     for (std::size_t i = 0; i < expected.accessories.size(); ++i) {
         const auto& left = expected.accessories[i];
         const auto& right = actual.accessories[i];
-        if (left.slot != right.slot ||
-            !SameTrack(left.keyRecords, right.keyRecords, SameAccessoryKey) ||
-            !SameAccessoryState(left.state, right.state))
-            return false;
+        if (left.slot != right.slot)
+            return fail("accessorySlot");
+        if (!SameTrack(left.keyRecords, right.keyRecords, SameAccessoryKey))
+            return fail("accessoryKeys");
+        if (!SameAccessoryState(left.state, right.state))
+            return fail("accessoryState");
     }
     return true;
 }
@@ -456,9 +474,23 @@ bool WritePmmSceneDocument(WritePmmBytes write, void* context, const PmmSceneDoc
     PmmDocument reread;
     PmmSceneDocument checked;
     if (!ReadPmmDocument(Read, &input, reread) ||
-        !ParsePmmSceneDocument(reread, resolveV1, resolverContext, checked) ||
-        !SameEdits(scene, checked))
+        !ParsePmmSceneDocument(reread, resolveV1, resolverContext, checked))
         return false;
+    if (version == PmmVersion::V1) {
+        PmmSceneDocument expected = scene;
+        for (auto& key : expected.cameraKeys.dense) {
+            key.parentModel = 0;
+            key.parentBone = 0;
+        }
+        for (auto& key : expected.cameraKeys.sparse) {
+            key.value.parentModel = 0;
+            key.value.parentBone = 0;
+        }
+        if (!SameEdits(expected, checked))
+            return false;
+    } else if (!SameEdits(scene, checked)) {
+        return false;
+    }
     return WritePmmDocument(write, context, reread);
 }
 }

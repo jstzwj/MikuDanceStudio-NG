@@ -41,15 +41,15 @@ int main() {
     }
     frame.passes.push_back(pass);
 
-    rhi::FramePass second;
-    second.name = "second";
+    rhi::FramePass secondPass;
+    secondPass.name = "second";
     rhi::FrameAttachment secondAttachment = attachment;
     secondAttachment.load = rhi::AttachmentLoad::Load;
-    second.color = secondAttachment;
+    secondPass.color = secondAttachment;
     rhi::ModelReplayDraw secondDraw;
     secondDraw.vertices = {10, 1};
-    second.draws.push_back(secondDraw);
-    frame.passes.push_back(second);
+    secondPass.draws.push_back(secondDraw);
+    frame.passes.push_back(secondPass);
 
     rhi::FramePass dead;
     dead.name = "dead";
@@ -72,12 +72,12 @@ int main() {
         return 1;
     }
     const auto* first = registry.FindProgram(1);
-    const auto* second = registry.FindProgram(2);
-    if (!first || !second || !first->resources || !second->resources) {
+    const auto* secondProgram = registry.FindProgram(2);
+    if (!first || !secondProgram || !first->resources || !secondProgram->resources) {
         std::printf("graphics_api_scene_compiler: missing programs\n");
         return 2;
     }
-    if (first->resources.get() != second->resources.get()) {
+    if (first->resources.get() != secondProgram->resources.get()) {
         std::printf("graphics_api_scene_compiler: resources are not shared\n");
         return 3;
     }

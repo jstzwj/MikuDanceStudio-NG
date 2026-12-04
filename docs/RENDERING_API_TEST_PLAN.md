@@ -825,6 +825,12 @@ M7 stage 3e 追加验证：
   - 同 target/load/store 的连续 pass 合并；
   - draw 顺序保留。
 
+M7 stage 3f 追加验证：
+
+- `graphics_api_pmm_v1` 要求 v1 `SaveScene` 成功；
+- v1 相机 parent 字段在保存校验时归零；
+- v2/Unicode 保存回归继续通过。
+
 M6bx 追加覆盖：
 
 - `graphics_api_camera_keys` 对三轴 rotation 比较线性/曲线中点。

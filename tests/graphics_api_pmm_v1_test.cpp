@@ -159,8 +159,9 @@ int main() {
     CHECK(!enforcedScene->Seek(enforcedEnd + 1, reason));
     CHECK(reason == "graphics_scene_frame_out_of_range");
     const auto savedPath = std::filesystem::temp_directory_path() / "mds_v1_save.pmm";
-    CHECK(!scene->SaveScene(savedPath, reason));
-    CHECK(reason == "graphics_scene_save_unsupported_v1");
+    CHECK(scene->SaveScene(savedPath, reason));
+    CHECK(std::filesystem::file_size(savedPath) > 0);
+    std::filesystem::remove(savedPath);
     std::filesystem::remove(savedPath);
     std::printf("graphics_api_pmm_v1 passed (frame0 != frame10, bytes=%zu)\n",
                 readback.bytes.size());
