@@ -287,7 +287,7 @@ if(BUILD_TESTING)
         target_include_directories(graphics_api_window_test PRIVATE ${X11_INCLUDE_DIR})
         add_test(NAME graphics_api_window COMMAND graphics_api_window_test)
         set_tests_properties(graphics_api_window PROPERTIES LABELS "graphics;gpu;window"
-                             SKIP_RETURN_CODE 77)
+                             SKIP_RETURN_CODE 77 TIMEOUT 30)
     endif()
     add_executable(graphics_api_model_ab_test tests/graphics_api_model_ab_test.cpp)
     target_link_libraries(graphics_api_model_ab_test PRIVATE mikudancestudio_graphics
