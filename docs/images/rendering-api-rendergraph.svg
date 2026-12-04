@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1180" height="690" viewBox="0 0 1180 690">
+<defs>
+<marker id="a0" markerWidth="9" markerHeight="9" refX="7.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L8,3.5 L0,7 z" fill="#94a3b8"/></marker>
+<marker id="a1" markerWidth="9" markerHeight="9" refX="7.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L8,3.5 L0,7 z" fill="#1d4ed8"/></marker>
+<marker id="a2" markerWidth="9" markerHeight="9" refX="7.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L8,3.5 L0,7 z" fill="#0f766e"/></marker>
+<marker id="a3" markerWidth="9" markerHeight="9" refX="7.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L8,3.5 L0,7 z" fill="#b45309"/></marker>
+<marker id="a4" markerWidth="9" markerHeight="9" refX="7.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L8,3.5 L0,7 z" fill="#be123c"/></marker>
+<marker id="a5" markerWidth="9" markerHeight="9" refX="7.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L8,3.5 L0,7 z" fill="#475569"/></marker>
+<marker id="a6" markerWidth="9" markerHeight="9" refX="7.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L8,3.5 L0,7 z" fill="#c2410c"/></marker>
+</defs>
+<rect width="1180" height="690" fill="#ffffff"/>
+<text x="40" y="48" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="26" font-weight="700" fill="#0f172a" text-anchor="start">图 3 · RenderGraph 编译管线：线性命令 → 依赖图 → 优化 → 现有 RenderFrame</text>
+<text x="40" y="76" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="14.5" font-weight="400" fill="#475569" text-anchor="start">M2 只做恒等编译；M6 才打开合并 / 别名 / load-store 消除，并用逐字节 A/B 把关。</text>
+<rect x="40" y="128" width="168" height="104" rx="10" fill="#ffffff" stroke="#b4530988" stroke-width="1.3"/>
+<text x="54" y="152" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="13" font-weight="700" fill="#b45309" text-anchor="start">① 线性命令</text>
+<text x="54" y="168" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.5" font-weight="400" fill="#475569" text-anchor="start">SetTarget / Draw</text>
+<text x="54" y="184" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.5" font-weight="400" fill="#475569" text-anchor="start">Blit / Mips / TempRT</text>
+<rect x="40" y="128" width="168" height="3" rx="1.5" fill="#b45309" stroke="none" stroke-width="1"/>
+<line x1="210" y1="180" x2="221" y2="180" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#a0)" stroke-linecap="round"/>
+<rect x="224" y="128" width="168" height="104" rx="10" fill="#ffffff" stroke="#1d4ed888" stroke-width="1.3"/>
+<text x="238" y="152" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="13" font-weight="700" fill="#1d4ed8" text-anchor="start">② Validate</text>
+<text x="238" y="168" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.5" font-weight="400" fill="#475569" text-anchor="start">句柄 / 格式</text>
+<text x="238" y="184" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.5" font-weight="400" fill="#475569" text-anchor="start">采样 / 预算</text>
+<rect x="224" y="128" width="168" height="3" rx="1.5" fill="#1d4ed8" stroke="none" stroke-width="1"/>
+<line x1="394" y1="180" x2="405" y2="180" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#a0)" stroke-linecap="round"/>
+<rect x="408" y="128" width="168" height="104" rx="10" fill="#ffffff" stroke="#1d4ed888" stroke-width="1.3"/>
+<text x="422" y="152" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="13" font-weight="700" fill="#1d4ed8" text-anchor="start">③ Resolve + Usage</text>
+<text x="422" y="168" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.5" font-weight="400" fill="#475569" text-anchor="start">句柄 → 资源</text>
+<text x="422" y="184" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.5" font-weight="400" fill="#475569" text-anchor="start">读/写版本</text>
+<rect x="408" y="128" width="168" height="3" rx="1.5" fill="#1d4ed8" stroke="none" stroke-width="1"/>
+<line x1="578" y1="180" x2="589" y2="180" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#a0)" stroke-linecap="round"/>
+<rect x="592" y="128" width="168" height="104" rx="10" fill="#ffffff" stroke="#0f766e88" stroke-width="1.3"/>
+<text x="606" y="152" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="13" font-weight="700" fill="#0f766e" text-anchor="start">④ Pass 推断</text>
+<text x="606" y="168" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.5" font-weight="400" fill="#475569" text-anchor="start">目标切换</text>
+<text x="606" y="184" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.5" font-weight="400" fill="#475569" text-anchor="start">拷贝 / 计算边界</text>
+<rect x="592" y="128" width="168" height="3" rx="1.5" fill="#0f766e" stroke="none" stroke-width="1"/>
+<line x1="762" y1="180" x2="773" y2="180" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#a0)" stroke-linecap="round"/>
+<rect x="776" y="128" width="168" height="104" rx="10" fill="#ffffff" stroke="#0f766e88" stroke-width="1.3"/>
+<text x="790" y="152" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="13" font-weight="700" fill="#0f766e" text-anchor="start">⑤ 依赖图</text>
+<text x="790" y="168" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.5" font-weight="400" fill="#475569" text-anchor="start">RAW / WAR / WAW</text>
+<text x="790" y="184" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.5" font-weight="400" fill="#475569" text-anchor="start">feedback 拒绝</text>
+<rect x="776" y="128" width="168" height="3" rx="1.5" fill="#0f766e" stroke="none" stroke-width="1"/>
+<line x1="946" y1="180" x2="957" y2="180" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#a0)" stroke-linecap="round"/>
+<rect x="960" y="128" width="168" height="104" rx="10" fill="#ffffff" stroke="#47556988" stroke-width="1.3"/>
+<text x="974" y="152" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="13" font-weight="700" fill="#475569" text-anchor="start">⑥ Emit</text>
+<text x="974" y="168" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.5" font-weight="400" fill="#475569" text-anchor="start">RenderFrame</text>
+<text x="974" y="184" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.5" font-weight="400" fill="#475569" text-anchor="start">targets / passes / draws</text>
+<rect x="960" y="128" width="168" height="3" rx="1.5" fill="#475569" stroke="none" stroke-width="1"/>
+<rect x="40" y="270" width="1100" height="108" rx="12" fill="#f5f3ff" stroke="#c4b5fd" stroke-width="1.2"/>
+<text x="60" y="296" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="14" font-weight="700" fill="#6d28d9" text-anchor="start">M6 优化（默认关闭）</text>
+<rect x="60" y="312" width="158" height="38" rx="7" fill="#ffffff" stroke="#c4b5fd" stroke-width="1"/>
+<text x="139" y="335.025" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11.5" font-weight="600" fill="#6d28d9" text-anchor="middle">死代码消除</text>
+<rect x="230" y="312" width="158" height="38" rx="7" fill="#ffffff" stroke="#c4b5fd" stroke-width="1"/>
+<text x="309" y="335.025" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11.5" font-weight="600" fill="#6d28d9" text-anchor="middle">Pass 合并</text>
+<rect x="400" y="312" width="158" height="38" rx="7" fill="#ffffff" stroke="#c4b5fd" stroke-width="1"/>
+<text x="479" y="335.025" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11.5" font-weight="600" fill="#6d28d9" text-anchor="middle">load/store 消除</text>
+<rect x="570" y="312" width="158" height="38" rx="7" fill="#ffffff" stroke="#c4b5fd" stroke-width="1"/>
+<text x="649" y="335.025" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11.5" font-weight="600" fill="#6d28d9" text-anchor="middle">临时资源别名</text>
+<text x="742" y="338" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.5" font-weight="400" fill="#475569" text-anchor="start">在 Emit 前应用；默认 optimize=false</text>
+<text x="742" y="358" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.5" font-weight="400" fill="#475569" text-anchor="start">打开后必须与关闭时逐字节一致</text>
+<line x1="676" y1="234" x2="676" y2="266" stroke="#c4b5fd" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#a6)" stroke-linecap="round"/>
+<line x1="860" y1="234" x2="860" y2="266" stroke="#c4b5fd" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#a6)" stroke-linecap="round"/>
+<path d="M 1128 180 L 1156 180 L 1156 420 L 180 420 L 180 448" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#a5)" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="620" y="412" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.5" font-weight="400" fill="#64748b" text-anchor="middle">Emit 之后：复用现有 RenderFrame 校验与提交</text>
+<rect x="40" y="452" width="280" height="86" rx="10" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.3"/>
+<text x="54" y="476" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="13" font-weight="700" fill="#0f172a" text-anchor="start">ValidateRenderFrame</text>
+<text x="54" y="492" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.8" font-weight="400" fill="#475569" text-anchor="start">共享 Pass 校验</text>
+<text x="54" y="508" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.8" font-weight="400" fill="#475569" text-anchor="start">MSAA / MRT / history</text>
+<line x1="322" y1="495" x2="356" y2="495" stroke="#1d4ed8" stroke-width="1.7" marker-end="url(#a1)" stroke-linecap="round"/>
+<rect x="360" y="452" width="300" height="86" rx="10" fill="#f0fdfa" stroke="#99f6e4" stroke-width="1.3"/>
+<text x="374" y="476" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="13" font-weight="700" fill="#0f172a" text-anchor="start">SceneRenderer</text>
+<text x="374" y="492" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.8" font-weight="400" fill="#475569" text-anchor="start">Prepare → Submit</text>
+<text x="374" y="508" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.8" font-weight="400" fill="#475569" text-anchor="start">Collect / CompletionToken</text>
+<line x1="662" y1="495" x2="696" y2="495" stroke="#0f766e" stroke-width="1.7" marker-end="url(#a2)" stroke-linecap="round"/>
+<rect x="700" y="452" width="280" height="86" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.3"/>
+<text x="714" y="476" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="13" font-weight="700" fill="#0f172a" text-anchor="start">GPU / 后端</text>
+<text x="714" y="492" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.8" font-weight="400" fill="#475569" text-anchor="start">DX11 · DX12 · Vulkan · Metal</text>
+<text x="714" y="508" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.8" font-weight="400" fill="#475569" text-anchor="start">Null 仅校验</text>
+<rect x="40" y="570" width="1100" height="76" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+<text x="60" y="594" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="12.5" font-weight="700" fill="#0f172a" text-anchor="start">三条不变量</text>
+<text x="60" y="616" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.6" font-weight="400" fill="#475569" text-anchor="start">① 应用层不出现 Device / RenderFrame；② 优化前后必须逐字节一致；③ 任何优化都可一键关闭并回退到恒等编译。</text>
+<text x="60" y="634" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.6" font-weight="400" fill="#64748b" text-anchor="start">编译器只读 SystemInfo 快照与命令流，不直接查询设备。</text>
+</svg>

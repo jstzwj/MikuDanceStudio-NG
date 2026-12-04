@@ -1,0 +1,582 @@
+#include "frame_compiler.hpp"
+#include "mikudancestudio/rhi_post_process.hpp"
+#include "mikudancestudio/rhi_model_pipeline.hpp"
+#include <algorithm>
+#include <optional>
+
+namespace mikudancestudio::graphics::detail {
+namespace {
+
+rhi::AttachmentLoad MapLoad(LoadOp load) {
+    switch (load) {
+    case LoadOp::Load:
+        return rhi::AttachmentLoad::Load;
+    case LoadOp::Clear:
+        return rhi::AttachmentLoad::Clear;
+    case LoadOp::Discard:
+        return rhi::AttachmentLoad::Discard;
+    }
+    return rhi::AttachmentLoad::Clear;
+}
+
+rhi::AttachmentStore MapStore(StoreOp store) {
+    return store == StoreOp::Store ? rhi::AttachmentStore::Store
+                                   : rhi::AttachmentStore::Discard;
+}
+
+rhi::ClearColor MapClear(Color color) {
+    return {color.r, color.g, color.b, color.a};
+}
+
+rhi::VertexLayout MapVertexLayout(VertexLayout layout) {
+    switch (layout) {
+    case VertexLayout::PositionColor:
+        return rhi::VertexLayout::PositionColor;
+    case VertexLayout::PositionNormalUv:
+        return rhi::VertexLayout::PositionNormalUv;
+    case VertexLayout::PositionNormalUv1:
+        return rhi::VertexLayout::PositionNormalUv1;
+    case VertexLayout::PositionNormalUv2:
+        return rhi::VertexLayout::PositionNormalUv2;
+    case VertexLayout::PositionNormalUv3:
+        return rhi::VertexLayout::PositionNormalUv3;
+    case VertexLayout::PositionNormalUv4:
+        return rhi::VertexLayout::PositionNormalUv4;
+    }
+    return rhi::VertexLayout::PositionColor;
+}
+
+rhi::IndexFormat MapIndexFormat(IndexFormat format) {
+    return format == IndexFormat::UInt16 ? rhi::IndexFormat::UInt16
+                                         : rhi::IndexFormat::UInt32;
+}
+
+rhi::BatchCull MapCull(CullMode cull) {
+    switch (cull) {
+    case CullMode::None:
+        return rhi::BatchCull::None;
+    case CullMode::Clockwise:
+        return rhi::BatchCull::Clockwise;
+    case CullMode::CounterClockwise:
+        return rhi::BatchCull::CounterClockwise;
+    }
+    return rhi::BatchCull::None;
+}
+
+rhi::BlendFactor MapBlend(BlendFactor factor) {
+    return static_cast<rhi::BlendFactor>(factor);
+}
+
+rhi::DepthComparison MapCompare(CompareOp compare) {
+    return static_cast<rhi::DepthComparison>(compare);
+}
+
+rhi::BatchRasterState MapRaster(const RasterState& raster) {
+    rhi::BatchRasterState mapped;
+    mapped.depthTest = raster.depthTest;
+    mapped.depthWrite = raster.depthWrite;
+    mapped.alphaBlend = raster.alphaBlend;
+    mapped.depthCompare = MapCompare(raster.depthCompare);
+    mapped.sourceBlend = MapBlend(raster.sourceBlend);
+    mapped.destinationBlend = MapBlend(raster.destinationBlend);
+    mapped.cull = MapCull(raster.cull);
+    mapped.wireframe = raster.wireframe;
+    return mapped;
+}
+
+rhi::ModelViewport MapViewport(const Viewport& viewport) {
+    return {viewport.x, viewport.y, viewport.width, viewport.height, viewport.minDepth,
+            viewport.maxDepth};
+}
+
+bool EnsureTarget(rhi::RenderFrame& frame, std::uint64_t id,
+                  const rhi::RenderTextureDesc& description, const std::optional<Color>& history,
+                  std::string& reason) {
+    const auto found = std::find_if(frame.targets.begin(), frame.targets.end(),
+                                    [&](const rhi::FrameTarget& target) {
+                                        return target.id == id;
+                                    });
+    if (found != frame.targets.end()) {
+        if (!rhi::EqualRenderTextureDesc(found->description, description)) {
+            reason = "target_description_mismatch";
+            return false;
+        }
+        return true;
+    }
+    rhi::FrameTarget target;
+    target.id = id;
+    target.description = description;
+    if (history)
+        target.history = MapClear(*history);
+    frame.targets.push_back(std::move(target));
+    return true;
+}
+
+struct CompileState {
+    rhi::RenderFrame frame;
+    std::string reason;
+    std::optional<std::size_t> pass;
+    std::uint64_t colors[4]{};
+    std::uint32_t colorCount = 0;
+    std::uint64_t depth = 0;
+    TextureHandle texture0;
+    Viewport viewport;
+    bool hasViewport = false;
+
+    bool EnsureHandle(RenderTextureHandle handle, const ResourceRegistry& registry) {
+        const auto existing = std::find_if(frame.targets.begin(), frame.targets.end(),
+                                           [&](const rhi::FrameTarget& target) {
+                                               return target.id == handle.value;
+                                           });
+        if (existing != frame.targets.end())
+            return true;
+        const auto* record = registry.FindRenderTexture(handle);
+        if (!record) {
+            reason = "unknown_render_texture";
+            return false;
+        }
+        return EnsureTarget(frame, handle.value, record->description,
+                            record->publicDescription.history, reason);
+    }
+
+    bool EnsureTemporary(const RecordedCommand& command) {
+        return EnsureTarget(frame, command.temporaryHandle.value,
+                            MapRenderTextureDesc(command.temporary), command.temporary.history,
+                            reason);
+    }
+
+    bool StartPass(const rhi::FramePass& pass) {
+        frame.passes.push_back(pass);
+        this->pass = frame.passes.size() - 1;
+        return true;
+    }
+};
+
+bool ApplySetTargets(CompileState& state, const RecordedCommand& command,
+                     const ResourceRegistry& registry) {
+    if (!command.colorCount && !command.hasDepth) {
+        state.reason = "target_required";
+        return false;
+    }
+    if (command.colorCount > 4) {
+        state.reason = "too_many_color_attachments";
+        return false;
+    }
+    rhi::FramePass pass;
+    pass.name = "graphics_target";
+    for (std::uint32_t i = 0; i < command.colorCount; ++i) {
+        const auto& binding = command.colors[i];
+        if (!state.EnsureHandle(binding.texture, registry))
+            return false;
+        rhi::FrameAttachment attachment;
+        attachment.target = binding.texture.value;
+        attachment.load = MapLoad(binding.load);
+        attachment.store = MapStore(binding.store);
+        attachment.clear = MapClear(binding.clear);
+        attachment.clearDepth = binding.clearDepth;
+        attachment.clearStencil = binding.clearStencil;
+        pass.colors.push_back(attachment);
+        state.colors[i] = binding.texture.value;
+    }
+    for (std::uint32_t i = command.colorCount; i < 4; ++i)
+        state.colors[i] = 0;
+    state.colorCount = command.colorCount;
+    state.depth = 0;
+    if (command.hasDepth) {
+        if (!state.EnsureHandle(command.depth.texture, registry))
+            return false;
+        const auto& binding = command.depth;
+        rhi::FrameAttachment attachment;
+        attachment.target = binding.texture.value;
+        attachment.load = MapLoad(binding.load);
+        attachment.store = MapStore(binding.store);
+        attachment.clear = MapClear(binding.clear);
+        attachment.clearDepth = binding.clearDepth;
+        attachment.clearStencil = binding.clearStencil;
+        pass.depthStencil = attachment;
+        state.depth = binding.texture.value;
+    }
+    if (!pass.colors.empty())
+        state.frame.finalColor = pass.colors.back().target;
+    return state.StartPass(pass);
+}
+
+bool ApplyClear(CompileState& state, const RecordedCommand& command) {
+    if (!state.pass) {
+        state.reason = "clear_requires_target";
+        return false;
+    }
+    auto& pass = state.frame.passes[*state.pass];
+    if (!pass.draws.empty()) {
+        state.reason = "clear_after_draw";
+        return false;
+    }
+    const bool clearColor = (command.slot & 1u) != 0;
+    const bool clearDepth = (command.slot & 2u) != 0;
+    const bool clearStencil = (command.slot & 4u) != 0;
+    if (!clearColor && !clearDepth && !clearStencil) {
+        state.reason = "clear_nothing";
+        return false;
+    }
+    if (clearColor) {
+        if (pass.colors.empty()) {
+            state.reason = "clear_requires_color_target";
+            return false;
+        }
+        for (auto& attachment : pass.colors) {
+            attachment.load = rhi::AttachmentLoad::Clear;
+            attachment.clear = MapClear(command.colors[0].clear);
+        }
+    }
+    if (clearDepth || clearStencil) {
+        if (!pass.depthStencil) {
+            state.reason = "clear_requires_depth_target";
+            return false;
+        }
+        pass.depthStencil->load = rhi::AttachmentLoad::Clear;
+        pass.depthStencil->clearDepth = command.colors[0].clearDepth;
+        pass.depthStencil->clearStencil = command.colors[0].clearStencil;
+    }
+    return true;
+}
+
+bool ApplyBlit(CompileState& state, const RecordedCommand& command,
+               const ResourceRegistry& registry) {
+    if (command.material.value != 0) {
+        state.reason = "custom_blit_material_not_implemented";
+        return false;
+    }
+    if (command.sourceTexture.value != 0) {
+        state.reason = "blit_texture_source_not_implemented";
+        return false;
+    }
+    if (!state.EnsureHandle(command.sourceTarget, registry) ||
+        !state.EnsureHandle(command.destination, registry))
+        return false;
+    const auto targetDesc = [&](std::uint64_t id) -> const rhi::RenderTextureDesc* {
+        const auto found = std::find_if(state.frame.targets.begin(), state.frame.targets.end(),
+                                        [&](const rhi::FrameTarget& target) {
+                                            return target.id == id;
+                                        });
+        return found == state.frame.targets.end() ? nullptr : &found->description;
+    };
+    const auto* source = targetDesc(command.sourceTarget.value);
+    const auto* destination = targetDesc(command.destination.value);
+    if (!source || !destination)
+        return false;
+    if (source->width != destination->width || source->height != destination->height) {
+        state.reason = "blit_size_mismatch";
+        return false;
+    }
+    if (source->format != rhi::TextureFormat::Rgba8 ||
+        destination->format != rhi::TextureFormat::Rgba8) {
+        state.reason = "blit_requires_rgba8";
+        return false;
+    }
+    if (!rhi::AppendPostProcess(state.frame, command.sourceTarget.value,
+                                command.destination.value, source->width, source->height)) {
+        state.reason = "append_post_process_failed";
+        return false;
+    }
+    state.pass.reset();
+    state.colorCount = 1;
+    state.colors[0] = command.destination.value;
+    state.depth = 0;
+    return true;
+}
+
+constexpr std::uint64_t kIndexResourceBit = 1ull << 62;
+constexpr std::uint64_t kTextureResourceBit = 1ull << 61;
+
+bool AddResource(rhi::RenderFrame& frame, rhi::ModelReplayResource resource,
+                 std::string& reason) {
+    const auto existing =
+        std::find_if(frame.resources.begin(), frame.resources.end(),
+                     [&](const rhi::ModelReplayResource& current) {
+                         return current.key.id == resource.key.id;
+                     });
+    if (existing != frame.resources.end()) {
+        if (existing->kind != resource.kind || existing->vertexLayout != resource.vertexLayout ||
+            existing->indexFormat != resource.indexFormat ||
+            existing->bytes != resource.bytes) {
+            reason = "resource_key_conflict";
+            return false;
+        }
+        return true;
+    }
+    frame.resources.push_back(std::move(resource));
+    return true;
+}
+
+const rhi::FrameTarget* FindTarget(const rhi::RenderFrame& frame, std::uint64_t id) {
+    const auto found = std::find_if(frame.targets.begin(), frame.targets.end(),
+                                    [&](const rhi::FrameTarget& target) {
+                                        return target.id == id;
+                                    });
+    return found == frame.targets.end() ? nullptr : &*found;
+}
+
+bool ApplyDraw(CompileState& state, const RecordedCommand& command,
+               const ResourceRegistry& registry) {
+    if (!state.pass) {
+        state.reason = "draw_requires_target";
+        return false;
+    }
+    if (!state.colorCount) {
+        state.reason = "draw_requires_color_target";
+        return false;
+    }
+    if (state.colorCount != 1) {
+        state.reason = "mrt_draw_not_supported";
+        return false;
+    }
+    const auto* mesh = registry.FindMesh(command.mesh);
+    if (!mesh) {
+        state.reason = "unknown_mesh";
+        return false;
+    }
+    const auto* material = registry.FindMaterial(command.material);
+    if (!material) {
+        state.reason = "unknown_material";
+        return false;
+    }
+    if (material->description.kind == MaterialKind::Program ||
+        material->description.program != 0) {
+        state.reason = "program_material_not_implemented";
+        return false;
+    }
+    const auto* target = FindTarget(state.frame, state.colors[0]);
+    if (!target) {
+        state.reason = "unknown_color_target";
+        return false;
+    }
+    if ((material->description.raster.depthTest ||
+         material->description.raster.depthWrite) &&
+        !state.depth) {
+        state.reason = "draw_requires_depth_target";
+        return false;
+    }
+    const auto layout = MapVertexLayout(mesh->layout);
+    const auto stride = rhi::ModelVertexStride(layout);
+    if (!stride || mesh->vertices.size() % stride != 0) {
+        state.reason = "invalid_mesh_vertex_bytes";
+        return false;
+    }
+    const std::uint32_t vertexCount =
+        static_cast<std::uint32_t>(mesh->vertices.size() / stride);
+    const std::uint32_t indexWidth = mesh->indexFormat == IndexFormat::UInt16 ? 2u : 4u;
+    const std::uint32_t indexCount =
+        static_cast<std::uint32_t>(mesh->indices.size() / indexWidth);
+    if (mesh->indices.size() % indexWidth) {
+        state.reason = "invalid_mesh_index_bytes";
+        return false;
+    }
+
+    rhi::ModelReplayResource vertices;
+    vertices.key = {command.mesh.value, 1};
+    vertices.kind = rhi::ReplayResourceKind::Vertices;
+    vertices.vertexLayout = layout;
+    vertices.bytes = rhi::SnapshotBytes::CopySealed(mesh->vertices.data(),
+                                                    mesh->vertices.size());
+    if (!AddResource(state.frame, std::move(vertices), state.reason))
+        return false;
+
+    if (indexCount) {
+        rhi::ModelReplayResource indices;
+        indices.key = {command.mesh.value | kIndexResourceBit, 1};
+        indices.kind = rhi::ReplayResourceKind::Indices;
+        indices.vertexLayout = layout;
+        indices.indexFormat = MapIndexFormat(mesh->indexFormat);
+        indices.bytes = rhi::SnapshotBytes::CopySealed(mesh->indices.data(),
+                                                       mesh->indices.size());
+        if (!AddResource(state.frame, std::move(indices), state.reason))
+            return false;
+    }
+
+    rhi::ModelPipeline pipeline;
+    pipeline.vertexLayout = layout;
+    pipeline.raster = MapRaster(material->description.raster);
+    pipeline.viewport = state.hasViewport
+                            ? MapViewport(state.viewport)
+                            : rhi::ModelViewport{0, 0, target->description.width,
+                                                 target->description.height, 0, 1};
+    constexpr std::array<float, 16> identity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    const bool zeroWorld = std::all_of(std::begin(command.world.m), std::end(command.world.m),
+                                       [](float value) { return value == 0; });
+    if (zeroWorld)
+        pipeline.shader.world = identity;
+    else
+        std::copy_n(command.world.m, 16, pipeline.shader.world.begin());
+    pipeline.shader.view = identity;
+    pipeline.shader.projection = identity;
+    pipeline.shader.normalView = identity;
+    pipeline.shader.diffuse = {1, 1, 1, 1};
+    pipeline.shader.nativeDiffuse = {1, 1, 1, 1};
+    pipeline.shader.colorVertex = layout == rhi::VertexLayout::PositionColor;
+    pipeline.shader.lighting = false;
+    pipeline.topology = rhi::PrimitiveTopology::TriangleList;
+
+    rhi::ModelReplayDraw draw;
+    draw.pipeline = pipeline;
+    draw.vertices = {command.mesh.value, 1};
+    draw.indexed = indexCount != 0;
+    if (draw.indexed) {
+        draw.indices = {command.mesh.value | kIndexResourceBit, 1};
+        draw.indexCount = indexCount;
+        draw.vertexCount = vertexCount;
+    } else {
+        draw.firstVertex = 0;
+        draw.drawVertexCount = vertexCount;
+    }
+
+    if (state.texture0.value != 0) {
+        const auto* texture = registry.FindTexture(state.texture0);
+        if (!texture) {
+            state.reason = "unknown_texture";
+            return false;
+        }
+        rhi::ModelReplayResource textureResource;
+        textureResource.key = {state.texture0.value | kTextureResourceBit, 1};
+        textureResource.kind = rhi::ReplayResourceKind::Texture;
+        std::uint32_t levelWidth = texture->description.width;
+        std::uint32_t levelHeight = texture->description.height;
+        for (const auto& level : texture->levels) {
+            rhi::RgbaImage image;
+            image.width = levelWidth;
+            image.height = levelHeight;
+            image.pixels = rhi::SnapshotBytes::CopySealed(level.data(), level.size());
+            textureResource.texture.levels.push_back(std::move(image));
+            levelWidth = std::max(1u, levelWidth / 2);
+            levelHeight = std::max(1u, levelHeight / 2);
+        }
+        textureResource.texture.generateMips = false;
+        textureResource.texture.srgb = texture->srgb;
+        if (!AddResource(state.frame, std::move(textureResource), state.reason))
+            return false;
+        draw.textures[0] = {state.texture0.value | kTextureResourceBit, 1};
+        auto& stage = draw.pipeline.shader.layout.stages[0];
+        stage.role = rhi::MaterialTextureRole::Base;
+        stage.color = rhi::MaterialCombine::Modulate;
+        stage.colorArg2 = rhi::MaterialColorSource::LitDiffuse;
+        auto& sampler = draw.pipeline.shader.samplers[0];
+        sampler.min = sampler.mag = rhi::SamplerFilter::Point;
+        sampler.mip = texture->description.mips == TextureMipPolicy::GenerateLinear
+                          ? rhi::SamplerFilter::Linear
+                          : rhi::SamplerFilter::Point;
+        sampler.maxAnisotropy = 1;
+        sampler.u = sampler.v = rhi::SamplerAddress::Clamp;
+        draw.pipeline.shader.textureTransforms[0] = identity;
+        draw.pipeline.shader.srgbSample[0] = texture->srgb;
+    }
+
+    state.frame.passes[*state.pass].draws.push_back(std::move(draw));
+    state.frame.finalColor = state.colors[0];
+    return true;
+}
+
+bool ApplyGenerateMips(CompileState& state, const RecordedCommand& command,
+                       const ResourceRegistry& registry) {
+    if (!state.EnsureHandle(command.destination, registry))
+        return false;
+    rhi::FramePass pass;
+    pass.name = "generate_mips";
+    pass.generateMips = command.destination.value;
+    state.pass.reset();
+    return state.StartPass(pass);
+}
+
+} // namespace
+
+bool CompileFrame(const FrameCommandStream& stream, const ResourceRegistry& registry,
+                  CompiledFrame& compiled, std::string& reason) {
+    compiled = {};
+    reason.clear();
+    CompileState state;
+
+    // Temporary targets are declared before use; keep their descriptions even
+    // after ReleaseTemporaryRT because the frame may still sample them.
+    for (const auto& buffer : stream.buffers) {
+        for (const auto& command : buffer.commands) {
+            if (command.op == RecordedOp::Temporary && !state.EnsureTemporary(command)) {
+                reason = state.reason;
+                return false;
+            }
+        }
+    }
+
+    for (const auto& buffer : stream.buffers) {
+        for (const auto& command : buffer.commands) {
+            switch (command.op) {
+            case RecordedOp::SetTargets:
+                state.pass.reset();
+                if (!ApplySetTargets(state, command, registry)) {
+                    reason = state.reason;
+                    return false;
+                }
+                break;
+            case RecordedOp::Clear:
+                if (!ApplyClear(state, command)) {
+                    reason = state.reason;
+                    return false;
+                }
+                break;
+            case RecordedOp::Blit:
+                state.pass.reset();
+                if (!ApplyBlit(state, command, registry)) {
+                    reason = state.reason;
+                    return false;
+                }
+                break;
+            case RecordedOp::Mips:
+                if (!ApplyGenerateMips(state, command, registry)) {
+                    reason = state.reason;
+                    return false;
+                }
+                break;
+            case RecordedOp::Draw:
+                if (!ApplyDraw(state, command, registry)) {
+                    reason = state.reason;
+                    return false;
+                }
+                break;
+            case RecordedOp::Copy:
+                reason = "copy_texture_not_implemented";
+                return false;
+            case RecordedOp::Texture:
+                if (command.slot == 0)
+                    state.texture0 = command.texture;
+                break;
+            case RecordedOp::Viewport:
+                state.viewport = command.viewport;
+                state.hasViewport = true;
+                break;
+            case RecordedOp::Pipeline:
+            case RecordedOp::Constants:
+            case RecordedOp::GlobalTexture:
+            case RecordedOp::GlobalFloat:
+            case RecordedOp::GlobalVector:
+            case RecordedOp::BeginSample:
+            case RecordedOp::EndSample:
+            case RecordedOp::Fence:
+            case RecordedOp::WaitFence:
+            case RecordedOp::Temporary:
+            case RecordedOp::ReleaseTemporary:
+                break;
+            }
+        }
+    }
+
+    if (state.frame.passes.empty()) {
+        reason = "empty_frame";
+        return false;
+    }
+    const auto validation = rhi::ValidateRenderFrame(state.frame);
+    if (!validation) {
+        reason = "frame_validation_failed: " + validation.reason;
+        return false;
+    }
+    compiled.frame = std::move(state.frame);
+    return true;
+}
+
+} // namespace mikudancestudio::graphics::detail

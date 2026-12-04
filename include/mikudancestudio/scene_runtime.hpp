@@ -96,6 +96,7 @@ public:
     // Bullet collision-object order, without borrowing world/shape pointers.
     std::vector<PhysicsDebugBody> PhysicsDebugBodies() const;
     const format::SceneSession* Session() const;
+    format::SceneSession* Session();
     const CpuSimulationState& Simulation() const;
     const SceneCounters& Counters() const;
     // PMM bone indices address its name-bound order, which may differ from the

@@ -71,19 +71,51 @@ ModelInputMath ShadowMath() {
     return math;
 }
 bool Camera(const runtime::SceneRuntime& scene, ModelFrameInputs& f, std::string& reason,
-            std::optional<std::uint8_t> editorModel = std::nullopt) {
+            std::optional<std::uint8_t> editorModel,
+            const std::optional<format::PmmEvaluatedCamera>& cameraOverride) {
     f.world = f.lightRotation = Identity();
     f.scene.camera.distance = -45;
     f.scene.camera.fov = 45;
     f.scene.camera.parentModel = -1;
     f.scene.lightState = {.6f, .6f, .6f, -.5f, -1, -.5f};
+    if (cameraOverride) {
+        const auto& c = *cameraOverride;
+        if (!std::isfinite(c.distance) || !std::isfinite(c.fov) || c.fov < 1 || c.fov > 179 ||
+            c.perspective > 1)
+            return Fail(reason, "camera_override_invalid");
+        for (float v : c.position)
+            if (!std::isfinite(v))
+                return Fail(reason, "camera_override_invalid");
+        for (float v : c.rotation)
+            if (!std::isfinite(v))
+                return Fail(reason, "camera_override_invalid");
+        f.scene.camera = c;
+        Vec3 focus = c.position;
+        Matrix attachment = Identity();
+        if (c.parentModel >= 0) {
+            int index;
+            if (!scene.DocumentBoneIndex(c.parentModel, (std::max)(0, c.parentBone), index,
+                                         reason) ||
+                !scene.BoneAttachment(c.parentModel, index, attachment, reason))
+                return false;
+            std::copy_n(attachment.begin() + 12, 3, focus.begin());
+            attachment[12] = attachment[13] = attachment[14] = 0;
+        }
+        const auto rotation =
+            Multiply(Multiply(RotationY(c.rotation[1]), RotationX(c.rotation[0])),
+                     RotationZ(c.rotation[2]));
+        f.lightRotation = Multiply(attachment, rotation);
+        f.world = Multiply(Translation({-focus[0], -focus[1], -focus[2]}), f.lightRotation);
+        return true;
+    }
     if (const auto* session = scene.Session()) {
         const auto& doc = session->Document();
         f.scene.frame = session->Pose().frame;
         f.scene.camera = session->Pose().camera;
         f.scene.lightState = session->Pose().lightState;
         auto& c = f.scene.camera;
-        if (doc.envelope.header.version == format::PmmVersion::V1 && c.parentModel >= 0)
+        if (doc.envelope.header.version == format::PmmVersion::V1 && c.parentModel >= 0 &&
+            !doc.v1CameraParents.empty())
             return Fail(reason, "v1_camera_parent_requires_explicit_import");
         if (editorModel) {
             const bool cameraMode = *editorModel == 255;
@@ -233,7 +265,7 @@ bool SceneViewInputs(const runtime::SceneRuntime& scene, const SceneRenderSettin
     ModelFrameInputs result;
     result.view.aspect = float(settings.width) / settings.height;
     result.view.viewport = {0, 0, settings.width, settings.height, 0, 1};
-    if (!Camera(scene, result, reason, settings.editorModel))
+    if (!Camera(scene, result, reason, settings.editorModel, settings.camera))
         return false;
     frame = std::move(result);
     reason.clear();

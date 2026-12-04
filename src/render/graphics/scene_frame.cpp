@@ -1,0 +1,66 @@
+#include "scene_frame_internal.hpp"
+#include "graphics_runtime.hpp"
+
+namespace mikudancestudio::graphics {
+
+struct SceneFrame::Impl {
+    rhi::RenderFrame frame;
+    std::uint64_t scene = 1;
+    std::uint64_t renderScene = 1;
+};
+
+SceneFrame::SceneFrame() : impl_(std::make_unique<Impl>()) {}
+SceneFrame::~SceneFrame() {
+    if (!impl_ || impl_->renderScene == impl_->scene || impl_->renderScene == 0)
+        return;
+    if (auto* runtime = detail::ActiveRuntime()) {
+        std::string ignored;
+        runtime->context->UnloadScene(impl_->renderScene, ignored);
+        const auto found = runtime->sceneFrames.find(impl_->scene);
+        if (found != runtime->sceneFrames.end()) {
+            found->second.erase(impl_->renderScene);
+            if (found->second.empty())
+                runtime->sceneFrames.erase(found);
+        }
+        if (runtime->lastScene == impl_->renderScene)
+            runtime->lastScene = 0;
+    }
+}
+SceneFrame::SceneFrame(SceneFrame&&) noexcept = default;
+SceneFrame& SceneFrame::operator=(SceneFrame&&) noexcept = default;
+
+SceneFrame::SceneFrame(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
+
+bool SceneFrame::Empty() const {
+    return !impl_ || impl_->frame.passes.empty();
+}
+
+RenderTextureHandle SceneFrame::FinalTarget() const {
+    return impl_ ? RenderTextureHandle{impl_->frame.finalColor} : RenderTextureHandle{};
+}
+
+std::uint64_t SceneFrame::SceneId() const {
+    return impl_ ? impl_->scene : 0;
+}
+
+namespace detail {
+
+SceneFrame SceneFrameAccess::Make(rhi::RenderFrame frame, std::uint64_t scene,
+                                  std::uint64_t renderScene) {
+    auto impl = std::make_unique<SceneFrame::Impl>();
+    impl->frame = std::move(frame);
+    impl->scene = scene ? scene : 1;
+    impl->renderScene = renderScene ? renderScene : impl->scene;
+    return SceneFrame(std::move(impl));
+}
+
+std::uint64_t SceneFrameAccess::RenderScene(const SceneFrame& frame) {
+    return frame.impl_ ? frame.impl_->renderScene : 0;
+}
+
+const rhi::RenderFrame* SceneFrameAccess::Get(const SceneFrame& frame) {
+    return frame.impl_ ? &frame.impl_->frame : nullptr;
+}
+
+} // namespace detail
+} // namespace mikudancestudio::graphics

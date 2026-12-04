@@ -1,0 +1,355 @@
+#include "mikudancestudio/graphics_host.hpp"
+#include "mikudancestudio/rhi_vulkan.hpp"
+#include "graphics_runtime.hpp"
+#include "scene_frame_internal.hpp"
+#include "mikudancestudio/rhi_render_pass.hpp"
+#include "mikudancestudio/rhi_surface.hpp"
+#include "mikudancestudio/rhi_swapchain.hpp"
+
+namespace mikudancestudio::graphics {
+namespace {
+
+GraphicsFormat MapReadbackFormat(rhi::TextureFormat format) {
+    switch (format) {
+    case rhi::TextureFormat::Rgba8:
+        return GraphicsFormat::Rgba8Unorm;
+    case rhi::TextureFormat::R8Unorm:
+        return GraphicsFormat::R8Unorm;
+    case rhi::TextureFormat::R32Float:
+        return GraphicsFormat::R32Float;
+    case rhi::TextureFormat::Rgba16Float:
+        return GraphicsFormat::Rgba16Float;
+    case rhi::TextureFormat::Depth24Stencil8:
+        return GraphicsFormat::Depth24Stencil8;
+    case rhi::TextureFormat::DepthStencil:
+        return GraphicsFormat::Depth32FloatStencil8;
+    }
+    return GraphicsFormat::Rgba8Unorm;
+}
+
+} // namespace
+
+struct GraphicsHost::Impl {
+    GraphicsDeviceType deviceType = GraphicsDeviceType::Unknown;
+    bool windowMode = false;
+};
+
+rhi::Backend MapBackend(GraphicsDeviceType type) {
+    switch (type) {
+    case GraphicsDeviceType::Null:
+        return rhi::Backend::Null;
+    case GraphicsDeviceType::Direct3D9:
+        return rhi::Backend::D3D9;
+    case GraphicsDeviceType::Direct3D11:
+        return rhi::Backend::D3D11;
+    case GraphicsDeviceType::Direct3D12:
+        return rhi::Backend::D3D12;
+    case GraphicsDeviceType::Vulkan:
+        return rhi::Backend::Vulkan;
+    case GraphicsDeviceType::Metal:
+        return rhi::Backend::Metal;
+    case GraphicsDeviceType::Unknown:
+        break;
+    }
+    return rhi::DefaultBackend();
+}
+
+rhi::WindowSystem MapWindowSystem(GraphicsWindowSystem system) {
+    switch (system) {
+    case GraphicsWindowSystem::Win32:
+        return rhi::WindowSystem::Win32;
+    case GraphicsWindowSystem::Cocoa:
+        return rhi::WindowSystem::Cocoa;
+    case GraphicsWindowSystem::Xcb:
+        return rhi::WindowSystem::Xcb;
+    case GraphicsWindowSystem::Wayland:
+        return rhi::WindowSystem::Wayland;
+    case GraphicsWindowSystem::Android:
+        return rhi::WindowSystem::Android;
+    }
+    return rhi::WindowSystem::None;
+}
+
+std::unique_ptr<GraphicsHost> GraphicsHost::CreateForWindow(const GraphicsWindowDesc& window,
+                                                            GraphicsDeviceType deviceType,
+                                                            std::string& reason) {
+    if (detail::ActiveRuntime()) {
+        reason = "graphics_host_already_active";
+        return nullptr;
+    }
+    if (!window.handle ||
+        ((window.system == GraphicsWindowSystem::Xcb ||
+          window.system == GraphicsWindowSystem::Wayland) &&
+         !window.display)) {
+        reason = "window_surface_invalid";
+        return nullptr;
+    }
+    if (!window.width || !window.height) {
+        reason = "invalid_target_size";
+        return nullptr;
+    }
+    const auto native = rhi::NativeWindow{MapWindowSystem(window.system), window.handle};
+    auto lease = std::make_shared<int>(0);
+    auto surface = rhi::CreateWindowSurface(
+        native, window.display, lease, [] { return rhi::SurfaceHealth::Ready; }, reason);
+    if (!surface)
+        return nullptr;
+    rhi::SwapchainDesc description;
+    description.window = native;
+    description.width = window.width;
+    description.height = window.height;
+    description.present = rhi::PresentMode::VSync;
+    rhi::BackendOptions options;
+    options.backend = MapBackend(deviceType);
+    options.surface = surface;
+    if (!detail::CreateWindowRuntime(description, options, reason))
+        return nullptr;
+    auto impl = std::make_unique<Impl>();
+    impl->deviceType = deviceType;
+    impl->windowMode = true;
+    return std::unique_ptr<GraphicsHost>(new GraphicsHost(std::move(impl)));
+}
+
+std::unique_ptr<GraphicsHost> GraphicsHost::CreateOffscreen(std::uint32_t width,
+                                                            std::uint32_t height,
+                                                            GraphicsDeviceType deviceType,
+                                                            std::string& reason) {
+    if (!width || !height) {
+        reason = "invalid_target_size";
+        return nullptr;
+    }
+    if (detail::ActiveRuntime()) {
+        reason = "graphics_host_already_active";
+        return nullptr;
+    }
+    if (!detail::CreateActiveRuntime(deviceType, width, height, reason))
+        return nullptr;
+    auto impl = std::make_unique<Impl>();
+    impl->deviceType = deviceType;
+    return std::unique_ptr<GraphicsHost>(new GraphicsHost(std::move(impl)));
+}
+
+GraphicsHost::GraphicsHost(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
+
+bool GraphicsHost::SubmitFrame(const SceneFrame& frame, GraphicsFence* fence,
+                               std::string& reason) {
+    auto* runtime = detail::ActiveRuntime();
+    if (!runtime) {
+        reason = "graphics_not_initialized";
+        return false;
+    }
+    if (runtime->frameBegun) {
+        reason = "frame_in_progress";
+        return false;
+    }
+    const auto* native = detail::SceneFrameAccess::Get(frame);
+    if (!native || native->passes.empty()) {
+        reason = "empty_scene_frame";
+        return false;
+    }
+    const auto renderScene = detail::SceneFrameAccess::RenderScene(frame);
+    rhi::CompletionToken token;
+    if (!runtime->context->SubmitFrame(*native, renderScene, token, reason))
+        return false;
+    runtime->pendingToken = token;
+    runtime->lastSubmittedFence = token.value;
+    runtime->pendingFences[token.value] = token;
+    runtime->sceneFrames[frame.SceneId()].insert(renderScene);
+    runtime->lastScene = renderScene;
+    ++runtime->stats.executions;
+    ++runtime->stats.compiledFrames;
+    runtime->stats.compiledPasses += native->passes.size();
+    if (fence)
+        *fence = {token.value};
+    return true;
+}
+
+bool GraphicsHost::UnloadScene(std::uint64_t scene, std::string& reason) {
+    return detail::UnloadSceneGroup(scene, reason);
+}
+
+bool GraphicsHost::ReadTarget(const SceneFrame& frame, RenderTargetReadback& readback,
+                              std::string& reason) {
+    if (frame.Empty() || frame.SceneId() == 0) {
+        reason = "empty_scene_frame";
+        return false;
+    }
+    auto* runtime = detail::ActiveRuntime();
+    if (!runtime) {
+        reason = "graphics_not_initialized";
+        return false;
+    }
+    if (!detail::WaitForPending(5000, reason))
+        return false;
+    rhi::AttachmentReadback native;
+    if (!runtime->context->ReadTarget(detail::SceneFrameAccess::RenderScene(frame),
+                                      frame.FinalTarget(), native, reason))
+        return false;
+    readback.width = native.description.width;
+    readback.height = native.description.height;
+    readback.format = MapReadbackFormat(native.description.format);
+    readback.bytes = std::move(native.bytes);
+    return true;
+}
+
+bool GraphicsHost::ReleaseFrame(const SceneFrame& frame, std::string& reason) {
+    auto* runtime = detail::ActiveRuntime();
+    if (!runtime) {
+        reason = "graphics_not_initialized";
+        return false;
+    }
+    if (frame.Empty() || frame.SceneId() == 0) {
+        reason = "empty_scene_frame";
+        return false;
+    }
+    if (!detail::WaitForPending(5000, reason))
+        return false;
+    const auto renderScene = detail::SceneFrameAccess::RenderScene(frame);
+    if (!runtime->context->UnloadScene(renderScene, reason))
+        return false;
+    const auto found = runtime->sceneFrames.find(frame.SceneId());
+    if (found != runtime->sceneFrames.end()) {
+        found->second.erase(renderScene);
+        if (found->second.empty())
+            runtime->sceneFrames.erase(found);
+    }
+    if (runtime->lastScene == renderScene)
+        runtime->lastScene = 0;
+    return true;
+}
+
+std::size_t GraphicsHost::LiveFrameCount() const {
+    auto* runtime = detail::ActiveRuntime();
+    if (!runtime)
+        return 0;
+    std::size_t count = 0;
+    for (const auto& entry : runtime->sceneFrames)
+        count += entry.second.size();
+    return count;
+}
+
+std::size_t GraphicsHost::PendingFrameCount() const {
+    auto* runtime = detail::ActiveRuntime();
+    return runtime ? runtime->context->PendingCount() : 0;
+}
+
+GraphicsMemoryStats GraphicsHost::MemoryStats() const {
+#ifdef MIKUDANCESTUDIO_RHI_VULKAN
+    auto* runtime = detail::ActiveRuntime();
+    if (!runtime || impl_->deviceType != GraphicsDeviceType::Vulkan)
+        return {};
+    const auto stats = rhi::QueryVulkanStats(runtime->context->Device());
+    return {stats.allocatedBytes, stats.peakAllocatedBytes};
+#else
+    return {};
+#endif
+}
+
+bool GraphicsHost::ReadPresentation(RenderTargetReadback& readback, std::string& reason) {
+    auto* runtime = detail::ActiveRuntime();
+    if (!runtime || !impl_ || !impl_->windowMode) {
+        reason = "window_mode_required";
+        return false;
+    }
+    rhi::RgbaImage image;
+    if (!runtime->context->ReadPresentation(image, reason))
+        return false;
+    readback.width = image.width;
+    readback.height = image.height;
+    readback.format = GraphicsFormat::Rgba8Unorm;
+    readback.bytes.assign(image.pixels.begin(), image.pixels.end());
+    return true;
+}
+
+bool GraphicsHost::Resize(std::uint32_t width, std::uint32_t height, std::string& reason) {
+    auto* runtime = detail::ActiveRuntime();
+    if (!runtime || !impl_ || !impl_->windowMode) {
+        reason = "window_mode_required";
+        return false;
+    }
+    return runtime->context->Resize(width, height, reason);
+}
+
+bool GraphicsHost::Present(std::string& reason) {
+    auto* runtime = detail::ActiveRuntime();
+    if (!runtime || !impl_ || !impl_->windowMode) {
+        reason = "window_mode_required";
+        return false;
+    }
+    return runtime->context->Present(reason);
+}
+
+
+GraphicsHost::~GraphicsHost() {
+    detail::DestroyActiveRuntime();
+}
+
+bool GraphicsHost::BeginFrame(std::string& reason) {
+    auto* runtime = detail::ActiveRuntime();
+    if (!runtime) {
+        reason = "graphics_not_initialized";
+        return false;
+    }
+    if (runtime->frameBegun) {
+        reason = "frame_already_begun";
+        return false;
+    }
+    if (runtime->pendingToken) {
+        reason = "frame_already_pending";
+        return false;
+    }
+    runtime->stream = {};
+    runtime->frameBegun = true;
+    return true;
+}
+
+bool GraphicsHost::EndFrame(std::string& reason) {
+    auto* runtime = detail::ActiveRuntime();
+    if (!runtime) {
+        reason = "graphics_not_initialized";
+        return false;
+    }
+    if (!runtime->frameBegun) {
+        reason = "frame_not_begun";
+        return false;
+    }
+    if (!runtime->stream.buffers.empty()) {
+        const auto submitted = Graphics::Submit();
+        if (!submitted) {
+            reason = submitted.reason;
+            return false;
+        }
+    }
+    runtime->frameBegun = false;
+    runtime->stream = {};
+    return true;
+}
+
+bool GraphicsHost::ReadTarget(RenderTextureHandle target, RenderTargetReadback& readback,
+                              std::string& reason) {
+    auto* runtime = detail::ActiveRuntime();
+    if (!runtime) {
+        reason = "graphics_not_initialized";
+        return false;
+    }
+    if (!detail::WaitForPending(5000, reason))
+        return false;
+    rhi::AttachmentReadback native;
+    if (!runtime->context->ReadTarget(runtime->lastScene, target, native, reason))
+        return false;
+    readback.width = native.description.width;
+    readback.height = native.description.height;
+    readback.format = MapReadbackFormat(native.description.format);
+    readback.bytes = std::move(native.bytes);
+    return true;
+}
+
+GraphicsDeviceType GraphicsHost::DeviceType() const {
+    return impl_ ? impl_->deviceType : GraphicsDeviceType::Unknown;
+}
+
+SystemInfoSnapshot GraphicsHost::Info() const {
+    return SystemInfo::Current();
+}
+
+} // namespace mikudancestudio::graphics

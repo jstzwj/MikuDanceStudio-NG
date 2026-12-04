@@ -769,6 +769,177 @@
     },
     "render::ScreenCaptureKind": {
       "summary": "PMM/MMD 原始屏幕捕获模式：`Disabled`、`FullFrame`、`CropFourByThree`、`BackgroundRefresh`。"
+    },
+    "graphics::GraphicsDeviceType": {
+      "summary": "应用层可见的后端类别，用于诊断与能力查询；不携带原生设备或句柄。"
+    },
+    "graphics::GraphicsFormat": {
+      "summary": "公共纹理/渲染目标格式；由 Graphics 层映射到 RHI 内部格式，sRGB 与线性 UNORM 分开表达。"
+    },
+    "graphics::FormatUsage": {
+      "summary": "格式能力查询的用途维度：渲染、采样、混合或回读。"
+    },
+    "graphics::LoadOp": {
+      "summary": "Pass 附件的加载策略：保留、清空或丢弃旧内容。"
+    },
+    "graphics::StoreOp": {
+      "summary": "Pass 附件的存储策略：写回或丢弃本次结果。"
+    },
+    "graphics::VertexLayout": {
+      "summary": "公共顶点布局；与便携 RHI 的顶点布局一一映射，支持 PMX 的 0–4 组附加 UV。"
+    },
+    "graphics::IndexFormat": {
+      "summary": "索引宽度：16 位或 32 位。"
+    },
+    "graphics::BufferUsage": {
+      "summary": "GraphicsBuffer 的用途：顶点、索引、常量或结构化缓冲。"
+    },
+    "graphics::CompareOp": {
+      "summary": "深度/模板比较函数；不包含设备相关行为。"
+    },
+    "graphics::BlendFactor": {
+      "summary": "混合因子；与 RHI 的 BatchRasterState 对应。"
+    },
+    "graphics::CullMode": {
+      "summary": "三角形剔除模式：不剔除、顺时针或逆时针。"
+    },
+    "graphics::MaterialKind": {
+      "summary": "材质种类：内置模型材质或未来注册的通用着色器程序。"
+    },
+    "graphics::ComputeQueueType": {
+      "summary": "异步计算队列偏好；M4 前 API 保留但返回 not_implemented。"
+    },
+    "graphics::GraphicsFenceType": {
+      "summary": "GraphicsFence 的同步类型：图形队列或异步队列。"
+    },
+    "graphics::SynchronisationStage": {
+      "summary": "Fence 插入阶段：顶点处理或像素处理之后。"
+    },
+    "graphics::TextureAccess": {
+      "summary": "RenderTexture 的访问位：颜色/深度附件、可采样、可拷贝回读；创建后不可更改。"
+    },
+    "graphics::ByteView": {
+      "summary": "只读字节视图；命令与资源创建会复制所需字节，不持有调用方内存。"
+    },
+    "graphics::Color": {
+      "summary": "线性 RGBA 颜色值，用于清屏与历史初始化。"
+    },
+    "graphics::Viewport": {
+      "summary": "目标像素空间的视口；左上原点、整数覆盖、深度区间 [minDepth,maxDepth]。"
+    },
+    "graphics::Matrix4x4": {
+      "summary": "行主序、行向量约定的 4x4 矩阵；投影深度区间为 D3D 的 [0,1]。"
+    },
+    "graphics::TextureMipPolicy": {
+      "summary": "采样纹理的 mip 策略：单层或生成线性 mip 链。"
+    },
+    "graphics::TextureDesc": {
+      "summary": "采样纹理描述：尺寸、格式与 mip 策略；创建时复制像素。"
+    },
+    "graphics::RenderTextureDesc": {
+      "summary": "渲染目标描述：尺寸、格式、访问位、mip/层/采样数与可选跨帧历史。"
+    },
+    "graphics::MeshDesc": {
+      "summary": "网格描述：顶点布局、索引格式与顶点/索引字节；由 Graphics 复制为不可变资源版本。"
+    },
+    "graphics::MaterialDesc": {
+      "summary": "材质描述：内置模型材质或程序化材质，加显式光栅状态。"
+    },
+    "graphics::BufferDesc": {
+      "summary": "通用缓冲描述：用途、字节数与是否动态更新。"
+    },
+    "graphics::RenderTargetBinding": {
+      "summary": "单个颜色或深度附件：纹理句柄、load/store、清屏值。"
+    },
+    "graphics::FormatSupport": {
+      "summary": "某格式在查询用途下的能力；known=false 表示未知，不等于支持。"
+    },
+    "graphics::DeviceLimits": {
+      "summary": "设备维度/数量上限与常量缓冲约束；0 表示未知或未实现，不保证显存充足。"
+    },
+    "graphics::GraphicsFeatures": {
+      "summary": "已实现的图形特性开关；只报告实现行为，不报告 API 理论能力。"
+    },
+    "graphics::GraphicsResult": {
+      "summary": "执行/创建结果：success 加可读 reason；失败不产生半帧。"
+    },
+    "graphics::GraphicsStats": {
+      "summary": "应用层执行统计：执行次数、编译帧数、校验失败、命令/Pass 数与池字节。"
+    },
+    "graphics::PoolStats": {
+      "summary": "CommandBufferPool 统计：获取、释放、复用、分配次数与池字节。"
+    },
+    "graphics::GraphicsFence": {
+      "summary": "公共不透明完成令牌：Submit 成功后返回；IsComplete 轮询、Wait 等待并收集当前帧，ReadTarget 也会等待。业务层不应在渲染线程长期阻塞等待。"
+    },
+    "graphics::MeshHandle": {
+      "summary": "不透明网格句柄；由 Graphics::CreateMesh 返回，跨 context 使用会被拒绝。"
+    },
+    "graphics::TextureHandle": {
+      "summary": "不透明采样纹理句柄；由 Graphics::CreateTexture 返回。"
+    },
+    "graphics::RenderTextureHandle": {
+      "summary": "不透明渲染目标句柄；由 Graphics::CreateRenderTexture 或 CommandBuffer::GetTemporaryRT 返回。"
+    },
+    "graphics::MaterialHandle": {
+      "summary": "不透明材质句柄；由 Graphics::CreateMaterial 返回。"
+    },
+    "graphics::GraphicsBufferHandle": {
+      "summary": "不透明通用缓冲句柄；由 Graphics::CreateBuffer 返回。"
+    },
+    "graphics::TemporaryTextureId": {
+      "summary": "临时渲染目标的句柄别名；在 ReleaseTemporaryRT 前有效。"
+    },
+    "graphics::CommandBuffer": {
+      "summary": "有序 CPU 命令流：录制目标、视口、管线、绘制、Blit、临时 RT 与 Fence；不直接触碰 GPU。"
+    },
+    "graphics::CommandBufferPool": {
+      "summary": "命令缓冲区容器池：Get 返回已清空缓冲区；调度复制命令后即可 Release。"
+    },
+    "graphics::Graphics": {
+      "summary": "应用层执行入口：帧作用域内调度 CommandBuffer，Submit 编译并执行；创建 RenderTexture/Mesh/Texture/Material。已支持 clear/copy/基础 DrawMesh，模型场景与编辑器接入仍在推进。"
+    },
+    "graphics::SystemInfoSnapshot": {
+      "summary": "当前 Graphics 上下文的能力快照：设备、上限、特性、格式支持与坐标约定；设备替换后 epoch 递增。"
+    },
+    "graphics::SystemInfo": {
+      "summary": "能力快照入口：Current 返回当前上下文快照，Refresh 在设备重建后重新查询；未知能力保持保守值。"
+    },
+    "graphics::RasterState": {
+      "summary": "公共光栅状态：深度测试/写入、比较函数、混合因子、剔除与线框；与 RHI 的 BatchRasterState 对应。"
+    },
+    "graphics::GraphicsHost": {
+      "summary": "宿主生命周期边界：离屏或窗口上下文、帧提交/回读/释放、LiveFrameCount/PendingFrameCount/MemoryStats；普通应用不接触 Device/Swapchain。"
+    },
+    "graphics::RenderTargetReadback": {
+      "summary": "公共渲染目标回读结果：尺寸、公共格式与紧密排列的 RGBA8/深度字节；仅用于验证、导出和 A/B，不作为每帧业务读回路径。"
+    },
+    "graphics::GraphicsWindowSystem": {
+      "summary": "宿主窗口系统枚举：Win32/Cocoa/XCB/Wayland/Android；只出现在 graphics_host.hpp，普通应用不接触原生窗口类型。"
+    },
+    "graphics::GraphicsWindowDesc": {
+      "summary": "窗口宿主创建参数：系统、原生窗口句柄、XCB/Wayland display 指针和初始客户区尺寸；句柄生命周期由宿主保证。"
+    },
+    "graphics::SceneFrame": {
+      "summary": "不透明场景帧：由场景层生产、宿主内部导入 Graphics；携带 scene id，支持同一宿主隔离多个 GraphicsScene 的资源版本。"
+    },
+    "graphics::GraphicsSceneDesc": {
+      "summary": "场景加载描述：scenePath/modelPath/modelPaths/modelSlots、cameraMotionPath/modelMotionPath、assetsDirectory、尺寸与 enforcePlaybackRange（加载时恢复 PMM 裁剪为强制约束）。"
+    },
+    "graphics::GraphicsScene": {
+      "summary": "场景层便捷入口：加载 PMX 或 PMM + 资产 + 可选 VMD，按帧 Seek/Advance/AdvanceTime 生成不可变 SceneFrame；提供相机覆盖/清除/keys 清除、播放范围/循环/时钟/帧数上限、物理/FPS 设置与 PMM SaveScene，析构时自动 UnloadScene。"
+    },
+    "graphics::GraphicsModelSlot": {
+      "summary": "PMM 显式模型槽：slot 为 PMM 槽号，path 为该槽模型文件；优先于按位置排列的 modelPaths。"
+    },
+    "graphics::GraphicsModelMotion": {
+      "summary": "按模型槽的 VMD 动作描述：slot 为槽号，path 为动作文件；独立模型走 MotionClip，PMM 场景通过 session 轨道替换。"
+    },
+    "graphics::GraphicsCamera": {
+      "summary": "手动相机参数：position/rotation/distance/fov/perspective、逐通道 Bezier interpolation，以及可选的 parentModel/parentBone（通过模型骨骼 attachment 组合相机世界变换）。"
+    },
+    "graphics::GraphicsMemoryStats": {
+      "summary": "后端内存只读统计：当前 allocatedBytes 与峰值 peakAllocatedBytes；Vulkan 为 backend-owned VkDeviceMemory，非 Vulkan 返回零。"
     }
   },
   "functions": {
@@ -1248,6 +1419,9 @@
     },
     "rhi::ValidateSpirvProgram": {
       "summary": "不创建设备、不调用原生 API，校验已编译 SPIR-V 程序的常量布局与 VS/PS 链接。"
+    },
+    "graphics::operator|": {
+      "summary": "合并 TextureAccess 访问位，生成 RenderTextureDesc::access 的位掩码。"
     }
   }
 }

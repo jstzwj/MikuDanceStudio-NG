@@ -12,6 +12,7 @@
 [窗口表面与交换链](surface)
 [资产、图像与字节](assets)
 [平台后端](backend)
+[应用层图形接口](graphics)
 [诊断与回放](diagnostics)
 
 ---

@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1180" height="690" viewBox="0 0 1180 690">
+<defs>
+<marker id="a0" markerWidth="9" markerHeight="9" refX="7.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L8,3.5 L0,7 z" fill="#94a3b8"/></marker>
+<marker id="a1" markerWidth="9" markerHeight="9" refX="7.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L8,3.5 L0,7 z" fill="#1d4ed8"/></marker>
+<marker id="a2" markerWidth="9" markerHeight="9" refX="7.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L8,3.5 L0,7 z" fill="#0f766e"/></marker>
+<marker id="a3" markerWidth="9" markerHeight="9" refX="7.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L8,3.5 L0,7 z" fill="#b45309"/></marker>
+<marker id="a4" markerWidth="9" markerHeight="9" refX="7.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L8,3.5 L0,7 z" fill="#be123c"/></marker>
+<marker id="a5" markerWidth="9" markerHeight="9" refX="7.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L8,3.5 L0,7 z" fill="#475569"/></marker>
+<marker id="a6" markerWidth="9" markerHeight="9" refX="7.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L8,3.5 L0,7 z" fill="#c2410c"/></marker>
+</defs>
+<rect width="1180" height="690" fill="#ffffff"/>
+<text x="40" y="48" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="26" font-weight="700" fill="#0f172a" text-anchor="start">图 2 · CommandBuffer 生命周期：录制 → 调度 → 提交 → fence</text>
+<text x="40" y="76" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="14.5" font-weight="400" fill="#475569" text-anchor="start">调度只复制命令快照；Submit 对整帧校验/编译；GPU 资源仍由 fence 保护。对齐 URP 的 context.ExecuteCommandBuffer + Submit。</text>
+<rect x="40" y="132" width="230" height="104" rx="10" fill="#ffffff" stroke="#1d4ed888" stroke-width="1.3"/>
+<text x="54" y="156" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="13" font-weight="700" fill="#1d4ed8" text-anchor="start">① Get / Idle</text>
+<text x="54" y="172" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.8" font-weight="400" fill="#475569" text-anchor="start">池取空闲缓冲区</text>
+<text x="54" y="188" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.8" font-weight="400" fill="#475569" text-anchor="start">已 Clear</text>
+<rect x="40" y="132" width="230" height="3" rx="1.5" fill="#1d4ed8" stroke="none" stroke-width="1"/>
+<line x1="272" y1="184" x2="286" y2="184" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#a0)" stroke-linecap="round"/>
+<rect x="290" y="132" width="230" height="104" rx="10" fill="#ffffff" stroke="#1d4ed888" stroke-width="1.3"/>
+<text x="304" y="156" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="13" font-weight="700" fill="#1d4ed8" text-anchor="start">② Record</text>
+<text x="304" y="172" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.8" font-weight="400" fill="#475569" text-anchor="start">SetRenderTarget</text>
+<text x="304" y="188" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.8" font-weight="400" fill="#475569" text-anchor="start">Draw / Blit / Mips</text>
+<text x="304" y="204" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.8" font-weight="400" fill="#475569" text-anchor="start">只写 CPU 命令</text>
+<rect x="290" y="132" width="230" height="3" rx="1.5" fill="#1d4ed8" stroke="none" stroke-width="1"/>
+<line x1="522" y1="184" x2="536" y2="184" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#a0)" stroke-linecap="round"/>
+<rect x="540" y="132" width="230" height="104" rx="10" fill="#ffffff" stroke="#0f766e88" stroke-width="1.3"/>
+<text x="554" y="156" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="13" font-weight="700" fill="#0f766e" text-anchor="start">③ Schedule</text>
+<text x="554" y="172" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.8" font-weight="400" fill="#475569" text-anchor="start">Graphics.ExecuteCommandBuffer</text>
+<text x="554" y="188" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.8" font-weight="400" fill="#475569" text-anchor="start">复制命令到当前帧</text>
+<text x="554" y="204" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.8" font-weight="400" fill="#475569" text-anchor="start">不产生 GPU 提交</text>
+<rect x="540" y="132" width="230" height="3" rx="1.5" fill="#0f766e" stroke="none" stroke-width="1"/>
+<line x1="772" y1="184" x2="786" y2="184" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#a0)" stroke-linecap="round"/>
+<rect x="790" y="132" width="230" height="104" rx="10" fill="#ffffff" stroke="#6d28d988" stroke-width="1.3"/>
+<text x="804" y="156" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="13" font-weight="700" fill="#6d28d9" text-anchor="start">④ Submit</text>
+<text x="804" y="172" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.8" font-weight="400" fill="#475569" text-anchor="start">整帧校验 → 编译</text>
+<text x="804" y="188" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.8" font-weight="400" fill="#475569" text-anchor="start">SceneRenderer Prepare/Submit</text>
+<rect x="790" y="132" width="230" height="3" rx="1.5" fill="#6d28d9" stroke="none" stroke-width="1"/>
+<path d="M 610 238 L 610 274" fill="none" stroke="#0f766e" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#a2)" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="520" y="280" width="250" height="72" rx="10" fill="#f0fdfa" stroke="#99f6e4" stroke-width="1.2"/>
+<text x="536" y="304" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="12.5" font-weight="700" fill="#0f766e" text-anchor="start">Release → Pool</text>
+<text x="536" y="324" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="9.8" font-weight="400" fill="#475569" text-anchor="start">调度后即可；命令已复制</text>
+<text x="536" y="340" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="9.8" font-weight="400" fill="#475569" text-anchor="start">Clear / 回池不影响已调度帧</text>
+<line x1="905" y1="238" x2="905" y2="274" stroke="#6d28d9" stroke-width="1.6" marker-end="url(#a6)" stroke-linecap="round"/>
+<rect x="790" y="280" width="250" height="72" rx="10" fill="#f5f3ff" stroke="#c4b5fd" stroke-width="1.2"/>
+<text x="806" y="304" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="12.5" font-weight="700" fill="#6d28d9" text-anchor="start">GraphicsFence</text>
+<text x="806" y="324" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="9.8" font-weight="400" fill="#475569" text-anchor="start">GPU 完成后再回收资源</text>
+<text x="806" y="340" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="9.8" font-weight="400" fill="#475569" text-anchor="start">测试/导出可显式 Wait</text>
+<rect x="40" y="380" width="1100" height="58" rx="10" fill="#fff1f2" stroke="#fda4af" stroke-width="1.2"/>
+<text x="58" y="404" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="12" font-weight="700" fill="#be123c" text-anchor="start">Submit 失败：不提交、不 Present；旧帧与旧资源不变，返回 reason。</text>
+<text x="58" y="424" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.2" font-weight="400" fill="#475569" text-anchor="start">已调度的命令流默认丢弃（debug dump 可保留一份用于定位）；修正后重新 BeginFrame。</text>
+<rect x="40" y="462" width="1100" height="158" rx="14" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+<text x="60" y="488" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="14" font-weight="700" fill="#0f172a" text-anchor="start">四条规则</text>
+<rect x="60" y="504" width="3" height="70" rx="1.5" fill="#1d4ed8" stroke="none" stroke-width="1"/>
+<text x="74" y="524" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="12" font-weight="700" fill="#0f172a" text-anchor="start">录制不碰 GPU</text>
+<text x="74" y="546" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.4" font-weight="400" fill="#475569" text-anchor="start">命令只是 CPU 数组；</text>
+<text x="74" y="562" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.4" font-weight="400" fill="#475569" text-anchor="start">可跨线程录制但单写者</text>
+<rect x="330" y="504" width="3" height="70" rx="1.5" fill="#0f766e" stroke="none" stroke-width="1"/>
+<text x="344" y="524" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="12" font-weight="700" fill="#0f172a" text-anchor="start">调度即快照</text>
+<text x="344" y="546" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.4" font-weight="400" fill="#475569" text-anchor="start">Execute 复制命令；</text>
+<text x="344" y="562" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.4" font-weight="400" fill="#475569" text-anchor="start">之后 Clear/回池都安全</text>
+<rect x="600" y="504" width="3" height="70" rx="1.5" fill="#6d28d9" stroke="none" stroke-width="1"/>
+<text x="614" y="524" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="12" font-weight="700" fill="#0f172a" text-anchor="start">提交前整帧校验</text>
+<text x="614" y="546" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.4" font-weight="400" fill="#475569" text-anchor="start">句柄 / 格式 / 预算 / 依赖</text>
+<text x="614" y="562" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.4" font-weight="400" fill="#475569" text-anchor="start">全部通过才开始提交</text>
+<rect x="870" y="504" width="3" height="70" rx="1.5" fill="#475569" stroke="none" stroke-width="1"/>
+<text x="884" y="524" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="12" font-weight="700" fill="#0f172a" text-anchor="start">GPU 资源等 fence</text>
+<text x="884" y="546" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.4" font-weight="400" fill="#475569" text-anchor="start">命令容器与 GPU 资源</text>
+<text x="884" y="562" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.4" font-weight="400" fill="#475569" text-anchor="start">是两套生命周期</text>
+<text x="40" y="650" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.5" font-weight="400" fill="#64748b" text-anchor="start">与 Unity 的差异：Unity 的 Graphics.ExecuteCommandBuffer 立即执行；本项目采用 URP 的调度语义，立即版是 ExecuteCommandBufferImmediate（工具/诊断）。</text>
+</svg>

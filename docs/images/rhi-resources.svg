@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1180" height="690" viewBox="0 0 1180 690">
+<defs>
+<marker id="a0" markerWidth="9" markerHeight="9" refX="7.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L8,3.5 L0,7 z" fill="#94a3b8"/></marker>
+<marker id="a1" markerWidth="9" markerHeight="9" refX="7.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L8,3.5 L0,7 z" fill="#1d4ed8"/></marker>
+<marker id="a2" markerWidth="9" markerHeight="9" refX="7.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L8,3.5 L0,7 z" fill="#0f766e"/></marker>
+<marker id="a3" markerWidth="9" markerHeight="9" refX="7.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L8,3.5 L0,7 z" fill="#b45309"/></marker>
+<marker id="a4" markerWidth="9" markerHeight="9" refX="7.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L8,3.5 L0,7 z" fill="#be123c"/></marker>
+<marker id="a5" markerWidth="9" markerHeight="9" refX="7.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L8,3.5 L0,7 z" fill="#475569"/></marker>
+<marker id="a6" markerWidth="9" markerHeight="9" refX="7.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L8,3.5 L0,7 z" fill="#c2410c"/></marker>
+</defs>
+<rect width="1180" height="690" fill="#ffffff"/>
+<text x="40" y="48" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="26" font-weight="700" fill="#0f172a" text-anchor="start">图 3 · 资源模型：CPU 是不可变版本，GPU 只是缓存</text>
+<text x="40" y="76" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="14.5" font-weight="400" fill="#475569" text-anchor="start">场景身份、资源版本、句柄 generation、完成令牌共同回答三个问题：这是谁的数据？还能不能用？什么时候能释放？</text>
+<rect x="40" y="106" width="170" height="92" rx="10" fill="#fffbeb" stroke="#fcd34d" stroke-width="1.3"/>
+<text x="54" y="130" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="15" font-weight="700" fill="#0f172a" text-anchor="start">CPU 生产者</text>
+<text x="54" y="150" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="12" font-weight="400" fill="#475569" text-anchor="start">morph / 蒙皮 / 材质</text>
+<text x="54" y="170" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="12" font-weight="400" fill="#475569" text-anchor="start">每帧产出只读字节</text>
+<rect x="250" y="106" width="300" height="92" rx="10" fill="#f0fdfa" stroke="#99f6e4" stroke-width="1.3"/>
+<text x="264" y="130" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="14.5" font-weight="700" fill="#0f172a" text-anchor="start">ModelReplayResource</text>
+<text x="264" y="149" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="12" font-weight="400" fill="#475569" text-anchor="start">key = { id, version }</text>
+<text x="264" y="168" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="12" font-weight="400" fill="#475569" text-anchor="start">kind：顶点 / 索引 / 纹理</text>
+<text x="264" y="187" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="12" font-weight="400" fill="#475569" text-anchor="start">SnapshotBytes（Seal 后只读）</text>
+<rect x="600" y="106" width="250" height="92" rx="10" fill="#f0fdfa" stroke="#99f6e4" stroke-width="1.3"/>
+<text x="614" y="130" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="14" font-weight="700" fill="#0f172a" text-anchor="start">SceneRenderer::Entry</text>
+<text x="614" y="149" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="12" font-weight="400" fill="#475569" text-anchor="start">cpu：比较与重传</text>
+<text x="614" y="168" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="12" font-weight="400" fill="#475569" text-anchor="start">handle：当前分配</text>
+<text x="614" y="187" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="12" font-weight="400" fill="#475569" text-anchor="start">lastUse：最近一次 token</text>
+<rect x="900" y="106" width="240" height="92" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.3"/>
+<text x="914" y="130" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="14" font-weight="700" fill="#0f172a" text-anchor="start">GPU 原生资源</text>
+<text x="914" y="149" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11.5" font-weight="400" fill="#475569" text-anchor="start">D3D12 Resource / VkBuffer</text>
+<text x="914" y="168" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11.5" font-weight="400" fill="#475569" text-anchor="start">MTLBuffer / ID3D11Buffer</text>
+<text x="914" y="187" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11.5" font-weight="400" fill="#475569" text-anchor="start">纹理 + view / sampler</text>
+<line x1="212" y1="152" x2="246" y2="152" stroke="#b45309" stroke-width="2" marker-end="url(#a3)" stroke-linecap="round"/>
+<line x1="552" y1="152" x2="596" y2="152" stroke="#0f766e" stroke-width="2" marker-end="url(#a2)" stroke-linecap="round"/>
+<line x1="852" y1="152" x2="896" y2="152" stroke="#475569" stroke-width="2" marker-end="url(#a5)" stroke-linecap="round"/>
+<text x="40" y="224" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11.5" font-weight="400" fill="#475569" text-anchor="start">id 稳定、version 递增；同一 version 的字节不可变。GPU 句柄不是原生指针：Handle = { index, generation, device }。</text>
+<text x="40" y="268" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="14.5" font-weight="700" fill="#0f172a" text-anchor="start">物理分配的生命周期（SceneRenderer 的 retired / spare）</text>
+<rect x="40" y="282" width="172" height="70" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.3"/>
+<text x="126" y="306" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="13.5" font-weight="700" fill="#0f172a" text-anchor="middle">新建 / 上传</text>
+<text x="126" y="322" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11" font-weight="400" fill="#475569" text-anchor="middle">CreateBuffer / CreateTexture</text>
+<line x1="214" y1="317" x2="232" y2="317" stroke="#94a3b8" stroke-width="1.8" marker-end="url(#a0)" stroke-linecap="round"/>
+<rect x="236" y="282" width="172" height="70" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.3"/>
+<text x="322" y="306" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="13.5" font-weight="700" fill="#0f172a" text-anchor="middle">使用中</text>
+<text x="322" y="322" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11" font-weight="400" fill="#475569" text-anchor="middle">lastUse = 本次 token</text>
+<line x1="410" y1="317" x2="428" y2="317" stroke="#94a3b8" stroke-width="1.8" marker-end="url(#a0)" stroke-linecap="round"/>
+<rect x="432" y="282" width="172" height="70" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.3"/>
+<text x="518" y="306" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="13.5" font-weight="700" fill="#0f172a" text-anchor="middle">退休 Retired</text>
+<text x="518" y="322" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11" font-weight="400" fill="#475569" text-anchor="middle">等待该 token</text>
+<line x1="606" y1="317" x2="624" y2="317" stroke="#94a3b8" stroke-width="1.8" marker-end="url(#a0)" stroke-linecap="round"/>
+<rect x="628" y="282" width="172" height="70" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.3"/>
+<text x="714" y="306" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="13.5" font-weight="700" fill="#0f172a" text-anchor="middle">完成</text>
+<text x="714" y="322" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11" font-weight="400" fill="#475569" text-anchor="middle">PollCompletion = Complete</text>
+<line x1="802" y1="317" x2="820" y2="317" stroke="#94a3b8" stroke-width="1.8" marker-end="url(#a0)" stroke-linecap="round"/>
+<rect x="824" y="282" width="172" height="70" rx="10" fill="#f5f3ff" stroke="#c4b5fd" stroke-width="1.3"/>
+<text x="910" y="306" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="13.5" font-weight="700" fill="#0f172a" text-anchor="middle">复用或销毁</text>
+<text x="910" y="322" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11" font-weight="400" fill="#475569" text-anchor="middle">仅匹配的 spare 槽</text>
+<text x="40" y="372" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="start">“使用中”不等于“当前版本”：旧版本仍可能被已提交的 GPU 工作引用，因此必须先等 token；无复用价值则 Destroy，句柄立即失效。</text>
+<rect x="40" y="396" width="540" height="212" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+<text x="60" y="422" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="14.5" font-weight="700" fill="#0f172a" text-anchor="start">为什么句柄要带 generation</text>
+<rect x="60" y="438" width="150" height="30" rx="7" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="135" y="457.025" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11.5" font-weight="600" fill="#0f172a" text-anchor="middle">{ index 3, gen 7, dev 42 }</text>
+<line x1="214" y1="453" x2="250" y2="453" stroke="#be123c" stroke-width="1.8" marker-end="url(#a4)" stroke-linecap="round"/>
+<text x="232" y="444" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10" font-weight="400" fill="#be123c" text-anchor="middle">Destroy</text>
+<rect x="254" y="438" width="128" height="30" rx="7" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="318" y="457.025" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11.5" font-weight="600" fill="#0f172a" text-anchor="middle">index 3, gen 8</text>
+<text x="60" y="492" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11.5" font-weight="400" fill="#475569" text-anchor="start">旧句柄 {3, 7, 42} 再传入：device 相同、generation 不匹配 → 拒绝。</text>
+<text x="60" y="516" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11.5" font-weight="400" fill="#475569" text-anchor="start">槽位被复用后，旧句柄不会指向新资源——这是延迟销毁与缓冲池的前提。</text>
+<rect x="60" y="532" width="500" height="56" rx="8" fill="#ffffff" stroke="#fda4af" stroke-width="1"/>
+<text x="74" y="552" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11" font-weight="400" fill="#be123c" text-anchor="start">设备替换：identity 变化，所有旧 Handle.device 失效；</text>
+<text x="74" y="572" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11" font-weight="400" fill="#be123c" text-anchor="start">CPU 版本仍在，SceneRenderer::Rebind 重新上传。</text>
+<rect x="600" y="396" width="540" height="212" rx="12" fill="#f0fdfa" stroke="#99f6e4" stroke-width="1.2"/>
+<text x="620" y="422" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="14.5" font-weight="700" fill="#0f172a" text-anchor="start">不可变性与作用域规则</text>
+<text x="620" y="448" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="13" font-weight="700" fill="#0f766e" text-anchor="start">·</text>
+<text x="634" y="448" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11.8" font-weight="400" fill="#475569" text-anchor="start">同一 id 的 version 只增；低于当前版本的发布被拒绝</text>
+<text x="620" y="472" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="13" font-weight="700" fill="#0f766e" text-anchor="start">·</text>
+<text x="634" y="472" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11.8" font-weight="400" fill="#475569" text-anchor="start">同 version 的内容与 kind 必须一致，否则整帧失败</text>
+<text x="620" y="496" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="13" font-weight="700" fill="#0f766e" text-anchor="start">·</text>
+<text x="634" y="496" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11.8" font-weight="400" fill="#475569" text-anchor="start">纹理只缓存，不进入动态缓冲复用池</text>
+<text x="620" y="520" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="13" font-weight="700" fill="#0f766e" text-anchor="start">·</text>
+<text x="634" y="520" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11.8" font-weight="400" fill="#475569" text-anchor="start">Target 是独立命名空间：它标识“可变渲染产物”</text>
+<text x="620" y="544" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="13" font-weight="700" fill="#0f766e" text-anchor="start">·</text>
+<text x="634" y="544" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11.8" font-weight="400" fill="#475569" text-anchor="start">history 只有 FrameTarget 显式声明时才跨帧存在</text>
+<text x="620" y="568" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="13" font-weight="700" fill="#0f766e" text-anchor="start">·</text>
+<text x="634" y="568" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11.8" font-weight="400" fill="#475569" text-anchor="start">单 id 最多 BufferSlots = 4 个槽；池满才等最早 token</text>
+<text x="40" y="650" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="start">场景（scene）是命名空间：不同场景可复用资源 id，但句柄和设备绑定仍逐次校验。卸载场景会清空该场景的池。</text>
+</svg>

@@ -24,6 +24,9 @@ struct SceneRenderSettings {
     // Host-selected frame at this scene time; top-left, opaque SDR RGBA8.
     // No decoder, wall clock or native device leaks into scene production.
     std::shared_ptr<const rhi::RgbaImage> video;
+    // Optional camera override for standalone model scenes without a PMM
+    // session (for example a VMD camera track applied by a host).
+    std::optional<format::PmmEvaluatedCamera> camera;
 };
 bool SceneViewInputs(const runtime::SceneRuntime&, const SceneRenderSettings&, ModelFrameInputs&,
                      std::string&);

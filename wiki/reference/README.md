@@ -14,6 +14,7 @@
 | [窗口表面与交换链](surface.md) | 宿主窗口租约、交换链描述、表面健康状态和重建结果。平台窗口类型只在本组出现，不进入场景层。 |
 | [资产、图像与字节](assets.md) | 内置资产、PNG/BMP/TGA 解码、mip 准备、RGBA 图像、共享快照字节和 half-float 转换。 |
 | [平台后端](backend.md) | D3D9 / D3D11 / D3D12 / Vulkan / Metal 的工厂、统计、诊断读取和后端专属辅助类型。 |
+| [应用层图形接口](graphics.md) | CommandBuffer / Graphics / SystemInfo / CommandBufferPool：应用层录制、调度、能力查询与命令缓冲区复用；RHI 类型不进入这一层。 |
 | [诊断与回放](diagnostics.md) | 仅在 MIKUDANCESTUDIO_DIAG 或 CPU 渲染移植路径中启用的历史审计、DX9 快照和真实批次捕获。普通渲染不得依赖本组。 |
 
 交互式站点：`wiki/index.html`（可直接打开，或在仓库根目录运行 `python3 -m http.server 8080` 后访问 `/wiki/`）。

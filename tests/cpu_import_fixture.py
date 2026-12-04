@@ -60,11 +60,11 @@ def pmd(texture='checker.bmp', alpha=1, bones=None, bone_types=None, bone_parent
     return b
 
 
-def pmx(material_flags=0x11, tint_morphs=False, display_groups=False, extra_uv=0, subtexture=False, base=True, tail_offset=False, copies=1, outline=False, tile_copies=False, morph_panels=(4, 4, 4), vertex_morph_name='F', mouth_morphs=False):
+def pmx(material_flags=0x11, tint_morphs=False, display_groups=False, extra_uv=0, subtexture=False, base=True, tail_offset=False, copies=1, outline=False, tile_copies=False, morph_panels=(4, 4, 4), vertex_morph_name='F', mouth_morphs=False, name='CPU triangle', texture='checker.bmp'):
     assert 1 <= copies <= 21845
     b = Bytes(b'PMX '); b.f(2); b.u8(8)
     b.extend(bytes((0, extra_uv, 2, 1, 1, 1, 1, 1)))
-    for name in ('CPU triangle', '', '', ''): b.text(name)
+    for header_name in (name, '', '', ''): b.text(header_name)
     b.u32(3 * copies)
     for n in range(3 * copies):
         index = n % 3
@@ -93,7 +93,7 @@ def pmx(material_flags=0x11, tint_morphs=False, display_groups=False, extra_uv=0
     for index in range(3 * copies): b.u16(index)
     if outline:
         for index in reversed(range(3 * copies)): b.u16(index)
-    b.u32(1); b.text('checker.bmp')
+    b.u32(1); b.text(texture)
     b.u32(1); b.text('M'); b.text('')
     b.f(.8, .6, .4, 1, .1, .1, .1, 4, .3, .3, .3)
     b.u8(material_flags); b.f(0, 0, 0, 1, 1)  # explicit PMX material flags
@@ -197,7 +197,7 @@ def articulated_pmx(collision_mask=0):
     return b
 
 
-def scene(version=2, model='triangle.pmd', articulated=False, model_count=1, bindings=False, passes=False, reverse_display=False, capture_mode=0):
+def scene(version=2, model='triangle.pmd', articulated=False, model_count=1, bindings=False, passes=False, reverse_display=False, capture_mode=0, accessory='bound.x'):
     b = Bytes(); b.fixed('Polygon Movie maker ' + ('0002' if version == 2 else '0001'), 30)
     b.u32(640); b.u32(480); b.u32(200); b.f(45)
     b.zero(7 if version == 2 else 6); b.u8(1); b.u8(model_count)
@@ -216,7 +216,7 @@ def scene(version=2, model='triangle.pmd', articulated=False, model_count=1, bin
     if bindings:
         for i in range(2): b.fixed('bound accessory ' + str(i), 100)
         for i in range(2):
-            b.u8(i); b.fixed('bound accessory', 100); b.fixed('bound.x', 256); b.u8(i)
+            b.u8(i); b.fixed('bound accessory', 100); b.fixed(accessory, 256); b.u8(i)
             def accessory_key(frame, previous, following, flag, x):
                 b.u32(frame); b.u32(previous); b.u32(following); b.u8(flag)
                 b.u32(1); b.u32(1); b.f(x, 0, 0, .1, .2, -.1, .12); b.u8(0); b.u8(1)
@@ -256,7 +256,10 @@ def _scene_model(b, version, model, articulated, order, display_order):
     if version == 1: b.fixed('CPU triangle', 20)
     else:
         b.extend(b'\x01M\x01M')
-    b.fixed(model, 256)
+    if isinstance(model, bytes):
+        b.extend(model.ljust(256, b'\0'))
+    else:
+        b.fixed(model, 256)
     if version == 2:
         b.u8(1); b.u32(len(names))
         for name in names: b.u8(1); b.extend(name.encode('ascii'))
@@ -371,6 +374,10 @@ def write(directory):
     (root / 'bound-v2.pmm').write_bytes(scene(2, 'articulated.pmd', True, bindings=True))
     (root / 'passes-v2.pmm').write_bytes(scene(2, 'articulated.pmd', True, bindings=True, passes=True))
     (root / 'bound-v1.pmm').write_bytes(scene(1, 'articulated.pmd', True, bindings=True))
+    (root / 'モデル.pmx').write_bytes(pmx(name='モデル', texture='テクスチャ.bmp'))
+    (root / 'unicode-v2.pmm').write_bytes(scene(2, 'モデル.pmx'.encode('cp932')))
+    (root / 'unicode-accessory-v2.pmm').write_bytes(
+        scene(2, 'articulated.pmd', True, bindings=True, accessory='アクセサリ.x'))
     (root / 'bound.x').write_text('''xof 0303txt 0032
 Mesh {
 4;

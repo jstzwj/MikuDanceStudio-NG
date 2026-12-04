@@ -155,6 +155,54 @@ public:
         if (width >= 250 && width <= 1000000)
             scene_.envelope.settings.editPanelWidth = width;
     }
+    // V1 stores camera parents in a side table. Convert them onto camera keys
+    // so later runtime/editor paths use one representation.
+    bool ConvertV1CameraParents() {
+        if (!loaded_ || scene_.envelope.header.version != PmmVersion::V1)
+            return false;
+        const auto convert = [&](PmmCameraKey& key, int index) {
+            key.parentModel = key.parentBone = -1;
+            for (const auto& parent : scene_.v1CameraParents)
+                if (parent.keyIndex == index) {
+                    key.parentModel = parent.model;
+                    key.parentBone = parent.bone;
+                }
+        };
+        for (std::size_t i = 0; i < scene_.cameraKeys.dense.size(); ++i)
+            convert(scene_.cameraKeys.dense[i], int(i));
+        for (auto& key : scene_.cameraKeys.sparse)
+            convert(key.value, key.index);
+        scene_.v1CameraParents.clear();
+        return true;
+    }
+
+    bool SetPlaybackRange(std::uint32_t start, std::uint32_t end, std::string& reason) {
+        if (!loaded_) {
+            reason = "scene_not_loaded";
+            return false;
+        }
+        if (start > end) {
+            reason = "playback_range_invalid";
+            return false;
+        }
+        scene_.timeline.playStartFrame = static_cast<std::int32_t>(start);
+        scene_.timeline.playStopFrame = static_cast<std::int32_t>(end);
+        reason.clear();
+        return true;
+    }
+
+    void SetPlaybackLoop(bool enabled) {
+        if (loaded_)
+            scene_.timeline.playbackLoop = enabled ? 1 : 0;
+    }
+
+    void ClearPlaybackRange() {
+        if (!loaded_)
+            return;
+        scene_.timeline.playStartFrame = -1;
+        scene_.timeline.playStopFrame = -1;
+    }
+
     bool SetFrameLimit(unsigned limit) {
         if (!loaded_ || (limit != 30 && limit != 60 && limit != 1000))
             return false;

@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1180" height="700" viewBox="0 0 1180 700">
+<defs>
+<marker id="a0" markerWidth="9" markerHeight="9" refX="7.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L8,3.5 L0,7 z" fill="#94a3b8"/></marker>
+<marker id="a1" markerWidth="9" markerHeight="9" refX="7.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L8,3.5 L0,7 z" fill="#1d4ed8"/></marker>
+<marker id="a2" markerWidth="9" markerHeight="9" refX="7.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L8,3.5 L0,7 z" fill="#0f766e"/></marker>
+<marker id="a3" markerWidth="9" markerHeight="9" refX="7.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L8,3.5 L0,7 z" fill="#b45309"/></marker>
+<marker id="a4" markerWidth="9" markerHeight="9" refX="7.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L8,3.5 L0,7 z" fill="#be123c"/></marker>
+<marker id="a5" markerWidth="9" markerHeight="9" refX="7.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L8,3.5 L0,7 z" fill="#475569"/></marker>
+<marker id="a6" markerWidth="9" markerHeight="9" refX="7.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L8,3.5 L0,7 z" fill="#c2410c"/></marker>
+</defs>
+<rect width="1180" height="700" fill="#ffffff"/>
+<text x="40" y="48" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="26" font-weight="700" fill="#0f172a" text-anchor="start">图 6 · 设备生命周期与失败路径：能重试，但不静默降级</text>
+<text x="40" y="76" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="14.5" font-weight="400" fill="#475569" text-anchor="start">identity / epoch 判断“旧句柄还能不能用”；能力查询与全帧校验决定“这一帧能不能画”。</text>
+<rect x="40" y="104" width="540" height="456" rx="14" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+<text x="60" y="134" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="15" font-weight="700" fill="#0f172a" text-anchor="start">设备：identity + epoch</text>
+<text x="60" y="166" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11.5" font-weight="700" fill="#475569" text-anchor="start">重置协议（同一后端）</text>
+<rect x="60" y="180" width="150" height="54" rx="10" fill="#ffffff" stroke="#93c5fd" stroke-width="1.3"/>
+<text x="135" y="204" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11.8" font-weight="700" fill="#0f172a" text-anchor="middle">Ready（epoch n）</text>
+
+<rect x="240" y="180" width="150" height="54" rx="10" fill="#ffffff" stroke="#fcd34d" stroke-width="1.3"/>
+<text x="315" y="204" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11.8" font-weight="700" fill="#0f172a" text-anchor="middle">ResetPending</text>
+
+<rect x="430" y="180" width="130" height="54" rx="10" fill="#ffffff" stroke="#93c5fd" stroke-width="1.3"/>
+<text x="495" y="204" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11.8" font-weight="700" fill="#0f172a" text-anchor="middle">Ready（epoch n+1）</text>
+
+<line x1="212" y1="207" x2="236" y2="207" stroke="#1d4ed8" stroke-width="1.6" marker-end="url(#a1)" stroke-linecap="round"/>
+<line x1="392" y1="207" x2="426" y2="207" stroke="#1d4ed8" stroke-width="1.6" marker-end="url(#a1)" stroke-linecap="round"/>
+<text x="170" y="252" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="9.8" font-weight="400" fill="#475569" text-anchor="start">PrepareForReset → ResetPending → 原生 Reset → RestoreAfterReset（成功后才 epoch+1）</text>
+<text x="60" y="310" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11.5" font-weight="700" fill="#475569" text-anchor="start">设备替换（新 identity）</text>
+<rect x="60" y="324" width="150" height="54" rx="10" fill="#ffffff" stroke="#93c5fd" stroke-width="1.3"/>
+<text x="135" y="348" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11.8" font-weight="700" fill="#0f172a" text-anchor="middle">Ready</text>
+
+<rect x="240" y="324" width="150" height="54" rx="10" fill="#ffffff" stroke="#fda4af" stroke-width="1.3"/>
+<text x="315" y="348" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11.8" font-weight="700" fill="#0f172a" text-anchor="middle">Removed / 丢失</text>
+
+<rect x="430" y="324" width="130" height="54" rx="10" fill="#ffffff" stroke="#93c5fd" stroke-width="1.3"/>
+<text x="495" y="348" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11.8" font-weight="700" fill="#0f172a" text-anchor="middle">Ready（新 identity）</text>
+
+<line x1="212" y1="351" x2="236" y2="351" stroke="#be123c" stroke-width="1.6" marker-end="url(#a4)" stroke-linecap="round"/>
+<line x1="392" y1="351" x2="426" y2="351" stroke="#1d4ed8" stroke-width="1.6" marker-end="url(#a1)" stroke-linecap="round"/>
+<text x="60" y="396" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="9.8" font-weight="400" fill="#475569" text-anchor="start">移除 → Removed → Replace / Rebind → 新 identity（CPU 资产保留）</text>
+<text x="60" y="428" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="12" font-weight="700" fill="#475569" text-anchor="start">·</text>
+<text x="74" y="428" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11.2" font-weight="400" fill="#475569" text-anchor="start">Handle = { index, generation, device }</text>
+<text x="60" y="396" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="9.8" font-weight="400" fill="#475569" text-anchor="start">移除 → Removed → Replace / Rebind → 新 identity（CPU 资产保留）</text>
+<text x="60" y="452" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="12" font-weight="700" fill="#475569" text-anchor="start">·</text>
+<text x="74" y="452" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11.2" font-weight="400" fill="#475569" text-anchor="start">SubmissionIdentity = { device, epoch }</text>
+<text x="60" y="396" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="9.8" font-weight="400" fill="#475569" text-anchor="start">移除 → Removed → Replace / Rebind → 新 identity（CPU 资产保留）</text>
+<text x="60" y="476" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="12" font-weight="700" fill="#475569" text-anchor="start">·</text>
+<text x="74" y="476" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11.2" font-weight="400" fill="#475569" text-anchor="start">PreparedFrame 同时校验 generation 与 epoch</text>
+<text x="60" y="396" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="9.8" font-weight="400" fill="#475569" text-anchor="start">移除 → Removed → Replace / Rebind → 新 identity（CPU 资产保留）</text>
+<text x="60" y="500" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="12" font-weight="700" fill="#475569" text-anchor="start">·</text>
+<text x="74" y="500" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11.2" font-weight="400" fill="#475569" text-anchor="start">Detach：等旧 GPU 工作完成，再释放句柄</text>
+<text x="60" y="396" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="9.8" font-weight="400" fill="#475569" text-anchor="start">移除 → Removed → Replace / Rebind → 新 identity（CPU 资产保留）</text>
+<text x="60" y="524" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="12" font-weight="700" fill="#475569" text-anchor="start">·</text>
+<text x="74" y="524" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11.2" font-weight="400" fill="#475569" text-anchor="start">Rebind：新设备重传；CPU 版本保留</text>
+<text x="60" y="548" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.3" font-weight="400" fill="#64748b" text-anchor="start">Status 描述适配器重置协议，不是 GPU 健康探针。</text>
+<rect x="600" y="104" width="540" height="456" rx="14" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.2"/>
+<text x="620" y="134" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="15" font-weight="700" fill="#0f172a" text-anchor="start">一次绘制请求的决策链</text>
+<rect x="620" y="156" width="230" height="44" rx="10" fill="#ffffff" stroke="#93c5fd" stroke-width="1.3"/>
+<text x="735" y="180" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.6" font-weight="700" fill="#0f172a" text-anchor="middle">选择后端（菜单 / renderer.ini）</text>
+
+<line x1="735" y1="202" x2="735" y2="208" stroke="#1d4ed8" stroke-width="1.5" marker-end="url(#a1)" stroke-linecap="round"/>
+<rect x="620" y="210" width="230" height="44" rx="10" fill="#ffffff" stroke="#93c5fd" stroke-width="1.3"/>
+<text x="735" y="234" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.6" font-weight="700" fill="#0f172a" text-anchor="middle">BackendAvailable（编译期）</text>
+
+<line x1="735" y1="256" x2="735" y2="262" stroke="#1d4ed8" stroke-width="1.5" marker-end="url(#a1)" stroke-linecap="round"/>
+<rect x="620" y="264" width="230" height="44" rx="10" fill="#ffffff" stroke="#93c5fd" stroke-width="1.3"/>
+<text x="735" y="288" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.6" font-weight="700" fill="#0f172a" text-anchor="middle">CreateBackendDevice（运行时）</text>
+
+<line x1="735" y1="310" x2="735" y2="316" stroke="#1d4ed8" stroke-width="1.5" marker-end="url(#a1)" stroke-linecap="round"/>
+<rect x="620" y="318" width="230" height="44" rx="10" fill="#ffffff" stroke="#93c5fd" stroke-width="1.3"/>
+<text x="735" y="342" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.6" font-weight="700" fill="#0f172a" text-anchor="middle">Features / ModelFeatures / FormatFeatures</text>
+
+<line x1="735" y1="364" x2="735" y2="370" stroke="#1d4ed8" stroke-width="1.5" marker-end="url(#a1)" stroke-linecap="round"/>
+<rect x="620" y="372" width="230" height="44" rx="10" fill="#ffffff" stroke="#93c5fd" stroke-width="1.3"/>
+<text x="735" y="396" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.6" font-weight="700" fill="#0f172a" text-anchor="middle">Prepare 全帧校验 + 预算</text>
+
+<line x1="735" y1="418" x2="735" y2="424" stroke="#1d4ed8" stroke-width="1.5" marker-end="url(#a1)" stroke-linecap="round"/>
+<rect x="620" y="426" width="230" height="44" rx="10" fill="#ffffff" stroke="#99f6e4" stroke-width="1.3"/>
+<text x="735" y="450" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.6" font-weight="700" fill="#0f172a" text-anchor="middle">Submit → Present</text>
+
+<rect x="880" y="156" width="240" height="286" rx="12" fill="#fff1f2" stroke="#fda4af" stroke-width="1.2"/>
+<text x="896" y="180" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="12.5" font-weight="700" fill="#be123c" text-anchor="start">任一步返回 reason</text>
+<text x="896" y="206" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.5" font-weight="700" fill="#be123c" text-anchor="start">×</text>
+<text x="908" y="206" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="9.9" font-weight="400" fill="#475569" text-anchor="start">创建失败 / 驱动不可用</text>
+<text x="896" y="228" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.5" font-weight="700" fill="#be123c" text-anchor="start">×</text>
+<text x="908" y="228" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="9.9" font-weight="400" fill="#475569" text-anchor="start">能力不支持、格式不支持</text>
+<text x="896" y="250" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.5" font-weight="700" fill="#be123c" text-anchor="start">×</text>
+<text x="908" y="250" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="9.9" font-weight="400" fill="#475569" text-anchor="start">draw / 常量预算超限</text>
+<text x="896" y="272" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.5" font-weight="700" fill="#be123c" text-anchor="start">×</text>
+<text x="908" y="272" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="9.9" font-weight="400" fill="#475569" text-anchor="start">着色器编译或反射失败</text>
+<text x="896" y="294" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.5" font-weight="700" fill="#be123c" text-anchor="start">×</text>
+<text x="908" y="294" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="9.9" font-weight="400" fill="#475569" text-anchor="start">提交、EndFrame、Present 失败</text>
+<text x="896" y="316" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.5" font-weight="700" fill="#be123c" text-anchor="start">×</text>
+<text x="908" y="316" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="9.9" font-weight="400" fill="#475569" text-anchor="start">设备移除、表面暂时丢失</text>
+<text x="896" y="352" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10" font-weight="400" fill="#be123c" text-anchor="start">→ 隐藏 RHI 子窗口</text>
+<text x="896" y="370" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10" font-weight="400" fill="#be123c" text-anchor="start">→ 本帧同一份 CPU 几何走 DX9</text>
+<text x="896" y="388" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10" font-weight="400" fill="#be123c" text-anchor="start">→ 保留用户选择，下一帧重试</text>
+<text x="896" y="414" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10" font-weight="400" fill="#be123c" text-anchor="start">→ 不重跑动画 / 物理 / 蒙皮</text>
+<text x="620" y="486" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10" font-weight="400" fill="#475569" text-anchor="start">手动恢复：</text>
+<rect x="620" y="494" width="230" height="30" rx="7" fill="#ffffff" stroke="#93c5fd" stroke-width="1"/>
+<text x="735" y="512.64" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.4" font-weight="600" fill="#1d4ed8" text-anchor="middle">Recreate device（手动重建）</text>
+<text x="620" y="542" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.3" font-weight="400" fill="#64748b" text-anchor="start">能力 = 已实现行为；不是 API 的理论能力。</text>
+<rect x="40" y="580" width="1100" height="72" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+<text x="60" y="606" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="12.5" font-weight="700" fill="#0f172a" text-anchor="start">不静默换后端</text>
+<text x="60" y="628" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.6" font-weight="400" fill="#475569" text-anchor="start">创建失败就报告 reason；不偷偷换成另一个 API</text>
+<text x="420" y="606" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="12.5" font-weight="700" fill="#0f172a" text-anchor="start">不半帧混用</text>
+<text x="420" y="628" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.6" font-weight="400" fill="#475569" text-anchor="start">一帧要么全部由 RHI 画，要么整帧回退；不拼接</text>
+<text x="780" y="606" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="12.5" font-weight="700" fill="#0f172a" text-anchor="start">不丢用户选择</text>
+<text x="780" y="628" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.6" font-weight="400" fill="#475569" text-anchor="start">回退不清除后端设置；条件恢复后自动回到 RHI</text>
+<text x="40" y="682" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.5" font-weight="400" fill="#64748b" text-anchor="start">回退是应用层策略（frame_scene.cpp），不是 Device 的隐藏行为；Device 只负责如实返回失败。</text>
+</svg>

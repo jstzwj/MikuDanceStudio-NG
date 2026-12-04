@@ -20,6 +20,10 @@
 | [Qt 发布包](DISTRIBUTION.md) | `out/build` 构建、`out/dist` 运行目录及三平台运行库 |
 | [可移植内核](M1_PORTABLE_CORE.md) | 格式文档、场景会话和 Windows 适配边界 |
 | [RHI 架构](RHI_ARCHITECTURE.md) | 资源生命周期、CPU 场景输入及 DX9／DX11／DX12 预览 |
+| [RHI 设计总览](RHI_DESIGN_OVERVIEW.md) | 图文梳理分层、帧模型、资源与 Pass 契约、后端差异及设计取舍 |
+| [Unity 渲染上层 API 参考](UNITY_RENDERING_API_REFERENCE.md) | CommandBuffer / Graphics / SystemInfo / CommandBufferPool 的 URP 语义与陷阱 |
+| [渲染封装层设计](RENDERING_API_ENCAPSULATION.md) | 应用只经四个对象、RHI 内部化、RenderGraph 路线与迁移里程碑 |
+| [渲染封装层测试与 A/B](RENDERING_API_TEST_PLAN.md) | 契约测试、GPU 集成、A/B 矩阵、CI 与验收标准 |
 | [RHI 功能支持](RHI_FEATURE_SUPPORT.md) | 多通道附件与资源依赖契约、后端支持及离屏验收 |
 | [Linux Vulkan 黑屏排查](LINUX_VULKAN_BLACK_VIEWPORT.md) | Xvfb／沙箱下的设备可见性、DRI3 呈现、硬件与软件截图模式 |
 | [移植与验证状态](PORTING_STATUS.md) | 最近验证结果和仍未覆盖的行为 |

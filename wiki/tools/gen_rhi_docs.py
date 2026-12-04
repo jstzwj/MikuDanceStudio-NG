@@ -109,6 +109,12 @@ GROUPS = [
         "description": "D3D9 / D3D11 / D3D12 / Vulkan / Metal 的工厂、统计、诊断读取和后端专属辅助类型。",
     },
     {
+        "id": "graphics",
+        "title": "应用层图形接口",
+        "english": "Graphics API",
+        "description": "CommandBuffer / Graphics / SystemInfo / CommandBufferPool：应用层录制、调度、能力查询与命令缓冲区复用；RHI 类型不进入这一层。",
+    },
+    {
         "id": "diagnostics",
         "title": "诊断与回放",
         "english": "Diagnostics & replay",
@@ -117,6 +123,14 @@ GROUPS = [
 ]
 
 HEADER_GROUP = {
+    "graphics.hpp": "graphics",
+    "graphics/types.hpp": "graphics",
+    "graphics/command_buffer.hpp": "graphics",
+    "graphics/command_buffer_pool.hpp": "graphics",
+    "graphics/graphics.hpp": "graphics",
+    "graphics/system_info.hpp": "graphics",
+    "graphics_host.hpp": "graphics",
+    "graphics_scene.hpp": "graphics",
     "rhi_backend.hpp": "device",
     "rhi_swapchain.hpp": "surface",
     "rhi_surface.hpp": "surface",
@@ -266,6 +280,14 @@ HEADER_ORDER = [
     "rhi_d3d9_replay_conversion.hpp",
     "rhi_d3d9_mip_capture.hpp",
     "rhi_real_batch_capture.hpp",
+    "graphics.hpp",
+    "graphics/types.hpp",
+    "graphics/command_buffer.hpp",
+    "graphics/command_buffer_pool.hpp",
+    "graphics/graphics.hpp",
+    "graphics/system_info.hpp",
+    "graphics_host.hpp",
+    "graphics_scene.hpp",
 ]
 
 KIND_LABELS = {

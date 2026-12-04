@@ -1232,6 +1232,9 @@ std::vector<PhysicsDebugBody> SceneRuntime::PhysicsDebugBodies() const {
 const format::SceneSession* SceneRuntime::Session() const {
     return impl_ && impl_->session ? &*impl_->session : nullptr;
 }
+format::SceneSession* SceneRuntime::Session() {
+    return impl_ && impl_->session ? &*impl_->session : nullptr;
+}
 const CpuSimulationState& SceneRuntime::Simulation() const {
     static const CpuSimulationState empty;
     return impl_ ? impl_->simulation : empty;

@@ -128,6 +128,31 @@ target_sources(mikudancestudio_rhi PRIVATE src/render/scene_passes.cpp src/rende
 target_include_directories(mikudancestudio_rhi PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_compile_features(mikudancestudio_rhi PUBLIC cxx_std_17)
 target_sources(mikudancestudio_rhi PRIVATE src/render/rhi_shader.cpp src/render/shader_compiler.cpp src/render/rhi_shader_reflection.cpp)
+add_library(mikudancestudio_graphics STATIC
+    src/render/graphics/command_buffer.cpp
+    src/render/graphics/command_buffer_pool.cpp
+    src/render/graphics/graphics.cpp
+    src/render/graphics/system_info.cpp
+    src/render/graphics/resource_registry.cpp
+    src/render/graphics/frame_compiler.cpp
+    src/render/graphics/graphics_context.cpp
+    src/render/graphics/graphics_runtime.cpp
+    src/render/graphics/graphics_host.cpp
+    src/render/graphics/scene_frame.cpp)
+target_link_libraries(mikudancestudio_graphics PRIVATE mikudancestudio_rhi)
+target_include_directories(mikudancestudio_graphics PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+get_target_property(mikudancestudio_graphics_public_includes
+                    mikudancestudio_graphics INTERFACE_INCLUDE_DIRECTORIES)
+foreach(path IN LISTS mikudancestudio_graphics_public_includes)
+    if(path MATCHES "/src/")
+        message(FATAL_ERROR
+            "mikudancestudio_graphics leaks a source include directory: ${path}")
+    endif()
+endforeach()
+target_compile_features(mikudancestudio_graphics PUBLIC cxx_std_17)
+if(MIKUDANCESTUDIO_RHI_VULKAN)
+    target_compile_definitions(mikudancestudio_graphics PRIVATE MIKUDANCESTUDIO_RHI_VULKAN=1)
+endif()
 add_library(mikudancestudio_mme_render STATIC
     src/render/mme/shader_program.cpp src/render/mme/shader_state.cpp src/render/mme/preshader.cpp
     src/render/mme/render_frame.cpp)
@@ -200,6 +225,371 @@ if(BUILD_TESTING)
     target_link_libraries(rhi_surface_test PRIVATE mikudancestudio_rhi)
     add_test(NAME rhi_surface COMMAND rhi_surface_test)
     set_tests_properties(rhi_surface PROPERTIES LABELS "headless;portable;p3")
+    add_executable(graphics_api_contract_test tests/graphics_api_contract_test.cpp)
+    target_link_libraries(graphics_api_contract_test PRIVATE mikudancestudio_graphics)
+    add_test(NAME graphics_api_contract COMMAND graphics_api_contract_test)
+    set_tests_properties(graphics_api_contract PROPERTIES LABELS "headless;portable;graphics")
+    add_executable(graphics_api_internal_test tests/graphics_api_internal_test.cpp)
+    target_link_libraries(graphics_api_internal_test PRIVATE mikudancestudio_graphics
+                                                           mikudancestudio_rhi)
+    target_include_directories(graphics_api_internal_test PRIVATE src/render/graphics)
+    add_test(NAME graphics_api_internal COMMAND graphics_api_internal_test)
+    set_tests_properties(graphics_api_internal PROPERTIES LABELS "headless;portable;graphics")
+    add_test(NAME graphics_api_permission
+             COMMAND ${CMAKE_COMMAND}
+                     -DINCLUDE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/include
+                     -DCOMPILER=${CMAKE_CXX_COMPILER}
+                     -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/graphics_api_permission_test.cmake)
+    set_tests_properties(graphics_api_permission PROPERTIES LABELS
+                         "headless;portable;graphics;permission")
+    add_executable(graphics_api_frame_test tests/graphics_api_frame_test.cpp)
+    target_link_libraries(graphics_api_frame_test PRIVATE mikudancestudio_graphics
+                                                         mikudancestudio_rhi)
+    target_include_directories(graphics_api_frame_test PRIVATE src/render/graphics)
+    add_test(NAME graphics_api_frame COMMAND graphics_api_frame_test)
+    set_tests_properties(graphics_api_frame PROPERTIES LABELS "portable;graphics")
+    add_executable(graphics_api_gpu_test tests/graphics_api_gpu_test.cpp)
+    target_link_libraries(graphics_api_gpu_test PRIVATE mikudancestudio_graphics
+                                                       mikudancestudio_rhi)
+    target_include_directories(graphics_api_gpu_test PRIVATE src/render/graphics)
+    add_test(NAME graphics_api_gpu COMMAND graphics_api_gpu_test)
+    set_tests_properties(graphics_api_gpu PROPERTIES LABELS "graphics;gpu"
+                         SKIP_RETURN_CODE 77)
+    add_executable(graphics_api_host_test tests/graphics_api_host_test.cpp)
+    target_link_libraries(graphics_api_host_test PRIVATE mikudancestudio_graphics
+                                                         mikudancestudio_rhi)
+    add_test(NAME graphics_api_host COMMAND graphics_api_host_test)
+    set_tests_properties(graphics_api_host PROPERTIES LABELS "graphics;gpu"
+                         SKIP_RETURN_CODE 77)
+    add_executable(graphics_api_ab_test tests/graphics_api_ab_test.cpp)
+    target_link_libraries(graphics_api_ab_test PRIVATE mikudancestudio_graphics
+                                                         mikudancestudio_rhi)
+    add_test(NAME graphics_api_ab COMMAND graphics_api_ab_test)
+    set_tests_properties(graphics_api_ab PROPERTIES LABELS "graphics;gpu"
+                         SKIP_RETURN_CODE 77)
+    add_executable(graphics_api_draw_test tests/graphics_api_draw_test.cpp)
+    target_link_libraries(graphics_api_draw_test PRIVATE mikudancestudio_graphics
+                                                          mikudancestudio_rhi)
+    add_test(NAME graphics_api_draw COMMAND graphics_api_draw_test)
+    set_tests_properties(graphics_api_draw PROPERTIES LABELS "graphics;gpu"
+                         SKIP_RETURN_CODE 77)
+    find_package(X11 QUIET)
+    if(X11_FOUND)
+        add_executable(graphics_api_window_test tests/graphics_api_window_test.cpp)
+        target_link_libraries(graphics_api_window_test PRIVATE mikudancestudio_graphics
+                                                               mikudancestudio_rhi
+                                                               ${X11_LIBRARIES})
+        target_include_directories(graphics_api_window_test PRIVATE ${X11_INCLUDE_DIR})
+        add_test(NAME graphics_api_window COMMAND graphics_api_window_test)
+        set_tests_properties(graphics_api_window PROPERTIES LABELS "graphics;gpu;window"
+                             SKIP_RETURN_CODE 77)
+    endif()
+    add_executable(graphics_api_model_ab_test tests/graphics_api_model_ab_test.cpp)
+    target_link_libraries(graphics_api_model_ab_test PRIVATE mikudancestudio_graphics
+                                                             mikudancestudio_scene_render
+                                                             mikudancestudio_rhi)
+    target_include_directories(graphics_api_model_ab_test PRIVATE src/render/graphics)
+    add_test(NAME graphics_api_model_ab COMMAND graphics_api_model_ab_test)
+    set_tests_properties(graphics_api_model_ab PROPERTIES LABELS "graphics;gpu;model"
+                         SKIP_RETURN_CODE 77
+                         ENVIRONMENT "MDS_TEST_ASSETS=${CMAKE_CURRENT_SOURCE_DIR}/res/assets")
+    add_executable(graphics_api_mip_ab_test tests/graphics_api_mip_ab_test.cpp)
+    target_link_libraries(graphics_api_mip_ab_test PRIVATE mikudancestudio_graphics
+                                                             mikudancestudio_rhi)
+    add_test(NAME graphics_api_mip_ab COMMAND graphics_api_mip_ab_test)
+    set_tests_properties(graphics_api_mip_ab PROPERTIES LABELS "graphics;gpu"
+                         SKIP_RETURN_CODE 77)
+    add_executable(graphics_api_srgb_ab_test tests/graphics_api_srgb_ab_test.cpp)
+    target_link_libraries(graphics_api_srgb_ab_test PRIVATE mikudancestudio_graphics
+                                                              mikudancestudio_rhi)
+    add_test(NAME graphics_api_srgb_ab COMMAND graphics_api_srgb_ab_test)
+    set_tests_properties(graphics_api_srgb_ab PROPERTIES LABELS "graphics;gpu"
+                         SKIP_RETURN_CODE 77)
+    add_executable(graphics_api_mrt_ab_test tests/graphics_api_mrt_ab_test.cpp)
+    target_link_libraries(graphics_api_mrt_ab_test PRIVATE mikudancestudio_graphics
+                                                             mikudancestudio_rhi)
+    add_test(NAME graphics_api_mrt_ab COMMAND graphics_api_mrt_ab_test)
+    set_tests_properties(graphics_api_mrt_ab PROPERTIES LABELS "graphics;gpu"
+                         SKIP_RETURN_CODE 77)
+    add_executable(graphics_api_multipass_ab_test tests/graphics_api_multipass_ab_test.cpp)
+    target_link_libraries(graphics_api_multipass_ab_test PRIVATE mikudancestudio_graphics
+                                                                  mikudancestudio_rhi)
+    add_test(NAME graphics_api_multipass_ab COMMAND graphics_api_multipass_ab_test)
+    set_tests_properties(graphics_api_multipass_ab PROPERTIES LABELS "graphics;gpu"
+                         SKIP_RETURN_CODE 77)
+    add_executable(graphics_api_advanced_ab_test tests/graphics_api_advanced_ab_test.cpp)
+    target_link_libraries(graphics_api_advanced_ab_test PRIVATE mikudancestudio_graphics
+                                                                mikudancestudio_rhi)
+    add_test(NAME graphics_api_advanced_ab COMMAND graphics_api_advanced_ab_test)
+    set_tests_properties(graphics_api_advanced_ab PROPERTIES LABELS "graphics;gpu"
+                         SKIP_RETURN_CODE 77)
+    add_executable(graphics_api_draw_ab_test tests/graphics_api_draw_ab_test.cpp)
+    target_link_libraries(graphics_api_draw_ab_test PRIVATE mikudancestudio_graphics
+                                                             mikudancestudio_rhi)
+    add_test(NAME graphics_api_draw_ab COMMAND graphics_api_draw_ab_test)
+    set_tests_properties(graphics_api_draw_ab PROPERTIES LABELS "graphics;gpu"
+                         SKIP_RETURN_CODE 77)
+    add_executable(graphics_api_camera_math_test tests/graphics_api_camera_math_test.cpp)
+    target_link_libraries(graphics_api_camera_math_test PRIVATE mikudancestudio_graphics_scene
+                                                                mikudancestudio_formats
+                                                                mikudancestudio_rhi)
+    target_include_directories(graphics_api_camera_math_test PRIVATE src/render/graphics)
+    add_test(NAME graphics_api_camera_math COMMAND graphics_api_camera_math_test)
+    set_tests_properties(graphics_api_camera_math PROPERTIES LABELS "graphics"
+                         SKIP_RETURN_CODE 77)
+    add_executable(graphics_api_command_snapshot_test
+                   tests/graphics_api_command_snapshot_test.cpp)
+    target_link_libraries(graphics_api_command_snapshot_test PRIVATE mikudancestudio_graphics
+                                                                   mikudancestudio_rhi)
+    add_test(NAME graphics_api_command_snapshot COMMAND graphics_api_command_snapshot_test)
+    set_tests_properties(graphics_api_command_snapshot PROPERTIES LABELS "graphics;gpu"
+                         SKIP_RETURN_CODE 77)
+    add_executable(graphics_api_errors_test tests/graphics_api_errors_test.cpp)
+    target_link_libraries(graphics_api_errors_test PRIVATE mikudancestudio_graphics_scene
+                                                           mikudancestudio_rhi)
+    add_test(NAME graphics_api_errors COMMAND graphics_api_errors_test)
+    set_tests_properties(graphics_api_errors PROPERTIES LABELS "graphics;gpu"
+                         SKIP_RETURN_CODE 77
+                         ENVIRONMENT "MDS_TEST_MODEL=$ENV{HOME}/Public/mmd_resource/sour-miku/miku/miku.pmx;MDS_TEST_ASSETS=${CMAKE_CURRENT_SOURCE_DIR}/res/assets")
+    add_executable(graphics_api_scene_lifetime_test tests/graphics_api_scene_lifetime_test.cpp)
+    target_link_libraries(graphics_api_scene_lifetime_test PRIVATE mikudancestudio_graphics_scene
+                                                                    mikudancestudio_rhi)
+    add_test(NAME graphics_api_scene_lifetime COMMAND graphics_api_scene_lifetime_test)
+    set_tests_properties(graphics_api_scene_lifetime PROPERTIES LABELS "graphics;gpu;model"
+                         SKIP_RETURN_CODE 77
+                         ENVIRONMENT "MDS_TEST_ASSETS=${CMAKE_CURRENT_SOURCE_DIR}/res/assets")
+    add_executable(graphics_api_pmm_test tests/graphics_api_pmm_test.cpp)
+    target_link_libraries(graphics_api_pmm_test PRIVATE mikudancestudio_graphics_scene
+                                                         mikudancestudio_rhi)
+    target_include_directories(graphics_api_pmm_test PRIVATE src/render/graphics)
+    add_test(NAME graphics_api_pmm
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_graphics_pmm.py
+                     --binary $<TARGET_FILE:graphics_api_pmm_test>
+                     --assets ${CMAKE_CURRENT_SOURCE_DIR}/res/assets)
+    set_tests_properties(graphics_api_pmm PROPERTIES LABELS "graphics;gpu;model"
+                         SKIP_RETURN_CODE 77
+                         ENVIRONMENT
+                         "MDS_TEST_CAMERA=$ENV{HOME}/Public/mmd_resource/mmd-vmd/一騎當千Camera.vmd")
+    add_executable(graphics_api_load_order_test tests/graphics_api_load_order_test.cpp)
+    target_link_libraries(graphics_api_load_order_test PRIVATE mikudancestudio_graphics_scene
+                                                                 mikudancestudio_rhi)
+    add_test(NAME graphics_api_load_order COMMAND graphics_api_load_order_test)
+    set_tests_properties(graphics_api_load_order PROPERTIES LABELS "graphics;gpu;model"
+                         SKIP_RETURN_CODE 77
+                         ENVIRONMENT "MDS_TEST_ASSETS=${CMAKE_CURRENT_SOURCE_DIR}/res/assets")
+    add_executable(graphics_api_scene_order_test tests/graphics_api_scene_order_test.cpp)
+    target_link_libraries(graphics_api_scene_order_test PRIVATE mikudancestudio_graphics_scene
+                                                                  mikudancestudio_rhi)
+    add_test(NAME graphics_api_scene_order COMMAND graphics_api_scene_order_test)
+    set_tests_properties(graphics_api_scene_order PROPERTIES LABELS "graphics;gpu;model"
+                         SKIP_RETURN_CODE 77
+                         ENVIRONMENT "MDS_TEST_ASSETS=${CMAKE_CURRENT_SOURCE_DIR}/res/assets")
+    add_executable(graphics_api_multiscene_stress_test
+                   tests/graphics_api_multiscene_stress_test.cpp)
+    target_link_libraries(graphics_api_multiscene_stress_test
+                          PRIVATE mikudancestudio_graphics_scene mikudancestudio_rhi)
+    target_include_directories(graphics_api_multiscene_stress_test
+                               PRIVATE src/render/graphics)
+    add_test(NAME graphics_api_multiscene_stress COMMAND graphics_api_multiscene_stress_test)
+    set_tests_properties(graphics_api_multiscene_stress
+                         PROPERTIES LABELS "graphics;gpu;model"
+                         SKIP_RETURN_CODE 77
+                         ENVIRONMENT "MDS_TEST_ASSETS=${CMAKE_CURRENT_SOURCE_DIR}/res/assets")
+    add_executable(graphics_api_camera_key_single_test
+                   tests/graphics_api_camera_key_single_test.cpp)
+    target_link_libraries(graphics_api_camera_key_single_test
+                          PRIVATE mikudancestudio_graphics_scene mikudancestudio_rhi)
+    target_include_directories(graphics_api_camera_key_single_test PRIVATE src/render/graphics)
+    add_test(NAME graphics_api_camera_key_single COMMAND graphics_api_camera_key_single_test)
+    set_tests_properties(graphics_api_camera_key_single PROPERTIES LABELS "graphics;gpu;model"
+                         SKIP_RETURN_CODE 77
+                         ENVIRONMENT "MDS_TEST_ASSETS=${CMAKE_CURRENT_SOURCE_DIR}/res/assets")
+    add_executable(graphics_api_camera_keys_test tests/graphics_api_camera_keys_test.cpp)
+    target_link_libraries(graphics_api_camera_keys_test PRIVATE mikudancestudio_graphics_scene
+                                                                mikudancestudio_rhi)
+    add_test(NAME graphics_api_camera_keys COMMAND graphics_api_camera_keys_test)
+    set_tests_properties(graphics_api_camera_keys PROPERTIES LABELS "graphics;gpu;model"
+                         SKIP_RETURN_CODE 77
+                         ENVIRONMENT "MDS_TEST_ASSETS=${CMAKE_CURRENT_SOURCE_DIR}/res/assets")
+    add_executable(graphics_api_camera_parent_test tests/graphics_api_camera_parent_test.cpp)
+    target_link_libraries(graphics_api_camera_parent_test PRIVATE mikudancestudio_graphics_scene
+                                                                  mikudancestudio_formats
+                                                                  mikudancestudio_rhi)
+    add_test(NAME graphics_api_camera_parent COMMAND graphics_api_camera_parent_test)
+    set_tests_properties(graphics_api_camera_parent PROPERTIES LABELS "graphics;gpu;model"
+                         SKIP_RETURN_CODE 77
+                         ENVIRONMENT "MDS_TEST_ASSETS=${CMAKE_CURRENT_SOURCE_DIR}/res/assets")
+    add_executable(graphics_api_camera_manual_test tests/graphics_api_camera_manual_test.cpp)
+    target_link_libraries(graphics_api_camera_manual_test PRIVATE mikudancestudio_graphics_scene
+                                                                  mikudancestudio_rhi)
+    add_test(NAME graphics_api_camera_manual COMMAND graphics_api_camera_manual_test)
+    set_tests_properties(graphics_api_camera_manual PROPERTIES LABELS "graphics;gpu;model"
+                         SKIP_RETURN_CODE 77
+                         ENVIRONMENT "MDS_TEST_ASSETS=${CMAKE_CURRENT_SOURCE_DIR}/res/assets")
+    add_executable(graphics_api_teardown_test tests/graphics_api_teardown_test.cpp)
+    target_link_libraries(graphics_api_teardown_test PRIVATE mikudancestudio_graphics_scene
+                                                              mikudancestudio_rhi)
+    add_test(NAME graphics_api_teardown COMMAND graphics_api_teardown_test)
+    set_tests_properties(graphics_api_teardown PROPERTIES LABELS "graphics;gpu;model"
+                         SKIP_RETURN_CODE 77
+                         ENVIRONMENT "MDS_TEST_ASSETS=${CMAKE_CURRENT_SOURCE_DIR}/res/assets")
+    add_executable(graphics_api_stress_test tests/graphics_api_stress_test.cpp)
+    target_link_libraries(graphics_api_stress_test PRIVATE mikudancestudio_graphics_scene
+                                                           mikudancestudio_rhi)
+    target_include_directories(graphics_api_stress_test PRIVATE src/render/graphics)
+    add_test(NAME graphics_api_stress COMMAND graphics_api_stress_test)
+    set_tests_properties(graphics_api_stress PROPERTIES LABELS "graphics;gpu;model"
+                         SKIP_RETURN_CODE 77
+                         ENVIRONMENT
+                         "MDS_TEST_ASSETS=${CMAKE_CURRENT_SOURCE_DIR}/res/assets;MDS_TEST_CAMERA=$ENV{HOME}/Public/mmd_resource/mmd-vmd/一騎當千Camera.vmd")
+    add_executable(graphics_api_frame_lifetime_test tests/graphics_api_frame_lifetime_test.cpp)
+    target_link_libraries(graphics_api_frame_lifetime_test PRIVATE mikudancestudio_graphics_scene
+                                                                   mikudancestudio_rhi)
+    add_test(NAME graphics_api_frame_lifetime COMMAND graphics_api_frame_lifetime_test)
+    set_tests_properties(graphics_api_frame_lifetime PROPERTIES LABELS "graphics;gpu;model"
+                         SKIP_RETURN_CODE 77
+                         ENVIRONMENT "MDS_TEST_ASSETS=${CMAKE_CURRENT_SOURCE_DIR}/res/assets")
+    add_executable(graphics_api_inflight_test tests/graphics_api_inflight_test.cpp)
+    target_link_libraries(graphics_api_inflight_test PRIVATE mikudancestudio_graphics_scene
+                                                              mikudancestudio_rhi)
+    add_test(NAME graphics_api_inflight COMMAND graphics_api_inflight_test)
+    set_tests_properties(graphics_api_inflight PROPERTIES LABELS "graphics;gpu;model"
+                         SKIP_RETURN_CODE 77
+                         ENVIRONMENT
+                         "MDS_TEST_ASSETS=${CMAKE_CURRENT_SOURCE_DIR}/res/assets;MDS_TEST_CAMERA=$ENV{HOME}/Public/mmd_resource/mmd-vmd/一騎當千Camera.vmd")
+    add_executable(graphics_api_ik_multi_test tests/graphics_api_ik_multi_test.cpp)
+    target_link_libraries(graphics_api_ik_multi_test PRIVATE mikudancestudio_graphics_scene
+                                                             mikudancestudio_formats
+                                                             mikudancestudio_rhi)
+    add_test(NAME graphics_api_ik_multi COMMAND graphics_api_ik_multi_test)
+    set_tests_properties(graphics_api_ik_multi PROPERTIES LABELS "graphics;gpu;model"
+                         SKIP_RETURN_CODE 77
+                         ENVIRONMENT "MDS_TEST_ASSETS=${CMAKE_CURRENT_SOURCE_DIR}/res/assets")
+    add_executable(graphics_api_ik_toggle_test tests/graphics_api_ik_toggle_test.cpp)
+    target_link_libraries(graphics_api_ik_toggle_test PRIVATE mikudancestudio_graphics_scene
+                                                              mikudancestudio_formats
+                                                              mikudancestudio_rhi)
+    add_test(NAME graphics_api_ik_toggle
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_graphics_ik_toggle.py
+                     --binary $<TARGET_FILE:graphics_api_ik_toggle_test>
+                     --assets ${CMAKE_CURRENT_SOURCE_DIR}/res/assets)
+    set_tests_properties(graphics_api_ik_toggle PROPERTIES LABELS "graphics;gpu;model"
+                         SKIP_RETURN_CODE 77)
+    add_executable(graphics_api_material_test tests/graphics_api_material_test.cpp)
+    target_link_libraries(graphics_api_material_test PRIVATE mikudancestudio_graphics_scene
+                                                              mikudancestudio_formats
+                                                              mikudancestudio_rhi)
+    add_test(NAME graphics_api_material COMMAND graphics_api_material_test)
+    set_tests_properties(graphics_api_material PROPERTIES LABELS "graphics;gpu;model"
+                         SKIP_RETURN_CODE 77
+                         ENVIRONMENT "MDS_TEST_ASSETS=${CMAKE_CURRENT_SOURCE_DIR}/res/assets")
+    add_executable(graphics_api_physics_test tests/graphics_api_physics_test.cpp)
+    target_link_libraries(graphics_api_physics_test PRIVATE mikudancestudio_graphics_scene
+                                                             mikudancestudio_rhi)
+    target_include_directories(graphics_api_physics_test PRIVATE src/render/graphics)
+    add_test(NAME graphics_api_physics
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_graphics_physics.py
+                     --binary $<TARGET_FILE:graphics_api_physics_test>
+                     --assets ${CMAKE_CURRENT_SOURCE_DIR}/res/assets)
+    set_tests_properties(graphics_api_physics PROPERTIES LABELS "graphics;gpu;model"
+                         SKIP_RETURN_CODE 77)
+    add_executable(graphics_api_ik_test tests/graphics_api_ik_test.cpp)
+    target_link_libraries(graphics_api_ik_test PRIVATE mikudancestudio_graphics_scene
+                                                        mikudancestudio_formats
+                                                        mikudancestudio_rhi)
+    add_test(NAME graphics_api_ik COMMAND graphics_api_ik_test)
+    set_tests_properties(graphics_api_ik PROPERTIES LABELS "graphics;gpu;model"
+                         SKIP_RETURN_CODE 77
+                         ENVIRONMENT "MDS_TEST_ASSETS=${CMAKE_CURRENT_SOURCE_DIR}/res/assets")
+    add_executable(graphics_api_pmm_v1_test tests/graphics_api_pmm_v1_test.cpp)
+    target_link_libraries(graphics_api_pmm_v1_test PRIVATE mikudancestudio_graphics_scene
+                                                             mikudancestudio_rhi)
+    target_include_directories(graphics_api_pmm_v1_test PRIVATE src/render/graphics)
+    add_test(NAME graphics_api_pmm_v1
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_graphics_pmm_v1.py
+                     --binary $<TARGET_FILE:graphics_api_pmm_v1_test>
+                     --assets ${CMAKE_CURRENT_SOURCE_DIR}/res/assets)
+    set_tests_properties(graphics_api_pmm_v1 PROPERTIES LABELS "graphics;gpu;model"
+                         SKIP_RETURN_CODE 77)
+    add_executable(graphics_api_pmm_unicode_test tests/graphics_api_pmm_unicode_test.cpp)
+    target_link_libraries(graphics_api_pmm_unicode_test PRIVATE mikudancestudio_graphics_scene
+                                                                  mikudancestudio_rhi)
+    target_include_directories(graphics_api_pmm_unicode_test PRIVATE src/render/graphics)
+    add_test(NAME graphics_api_pmm_unicode
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_graphics_pmm_unicode.py
+                     --binary $<TARGET_FILE:graphics_api_pmm_unicode_test>
+                     --assets ${CMAKE_CURRENT_SOURCE_DIR}/res/assets)
+    set_tests_properties(graphics_api_pmm_unicode PROPERTIES LABELS "graphics;gpu;model"
+                         SKIP_RETURN_CODE 77)
+    add_executable(graphics_api_pmm_accessory_test tests/graphics_api_pmm_accessory_test.cpp)
+    target_link_libraries(graphics_api_pmm_accessory_test PRIVATE mikudancestudio_graphics_scene
+                                                                    mikudancestudio_rhi)
+    add_test(NAME graphics_api_pmm_accessory
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_graphics_pmm_accessory.py
+                     --binary $<TARGET_FILE:graphics_api_pmm_accessory_test>
+                     --assets ${CMAKE_CURRENT_SOURCE_DIR}/res/assets)
+    set_tests_properties(graphics_api_pmm_accessory PROPERTIES LABELS "graphics;gpu;model"
+                         SKIP_RETURN_CODE 77)
+    add_executable(graphics_api_pmm_multi_test tests/graphics_api_pmm_multi_test.cpp)
+    target_link_libraries(graphics_api_pmm_multi_test PRIVATE mikudancestudio_graphics_scene
+                                                               mikudancestudio_rhi)
+    add_test(NAME graphics_api_pmm_multi
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_graphics_pmm_multi.py
+                     --binary $<TARGET_FILE:graphics_api_pmm_multi_test>
+                     --assets ${CMAKE_CURRENT_SOURCE_DIR}/res/assets)
+    set_tests_properties(graphics_api_pmm_multi PROPERTIES LABELS "graphics;gpu;model"
+                         SKIP_RETURN_CODE 77)
+    add_executable(graphics_api_multiscene_test tests/graphics_api_multiscene_test.cpp)
+    target_link_libraries(graphics_api_multiscene_test PRIVATE mikudancestudio_graphics_scene
+                                                               mikudancestudio_rhi)
+    add_test(NAME graphics_api_multiscene COMMAND graphics_api_multiscene_test)
+    set_tests_properties(graphics_api_multiscene PROPERTIES LABELS "graphics;gpu;model"
+                         SKIP_RETURN_CODE 77
+                         ENVIRONMENT "MDS_TEST_ASSETS=${CMAKE_CURRENT_SOURCE_DIR}/res/assets")
+    add_executable(graphics_api_motion_extra_test tests/graphics_api_motion_extra_test.cpp)
+    target_link_libraries(graphics_api_motion_extra_test PRIVATE mikudancestudio_graphics_scene
+                                                                 mikudancestudio_formats
+                                                                 mikudancestudio_rhi)
+    add_test(NAME graphics_api_motion_extra COMMAND graphics_api_motion_extra_test)
+    set_tests_properties(graphics_api_motion_extra PROPERTIES LABELS "graphics;gpu;model"
+                         SKIP_RETURN_CODE 77
+                         ENVIRONMENT "MDS_TEST_ASSETS=${CMAKE_CURRENT_SOURCE_DIR}/res/assets")
+    add_executable(graphics_api_motion_test tests/graphics_api_motion_test.cpp)
+    target_link_libraries(graphics_api_motion_test PRIVATE mikudancestudio_graphics_scene
+                                                           mikudancestudio_formats
+                                                           mikudancestudio_rhi)
+    add_test(NAME graphics_api_motion COMMAND graphics_api_motion_test)
+    set_tests_properties(graphics_api_motion PROPERTIES LABELS "graphics;gpu;model"
+                         SKIP_RETURN_CODE 77
+                         ENVIRONMENT "MDS_TEST_ASSETS=${CMAKE_CURRENT_SOURCE_DIR}/res/assets")
+    add_executable(graphics_api_camera_test tests/graphics_api_camera_test.cpp)
+    target_link_libraries(graphics_api_camera_test PRIVATE mikudancestudio_graphics_scene
+                                                           mikudancestudio_rhi)
+    add_test(NAME graphics_api_camera COMMAND graphics_api_camera_test)
+    set_tests_properties(graphics_api_camera PROPERTIES LABELS "graphics;gpu;model"
+                         SKIP_RETURN_CODE 77
+                         ENVIRONMENT "MDS_TEST_ASSETS=${CMAKE_CURRENT_SOURCE_DIR}/res/assets")
+    add_executable(graphics_api_scene_test tests/graphics_api_scene_test.cpp)
+    target_link_libraries(graphics_api_scene_test PRIVATE mikudancestudio_graphics_scene
+                                                          mikudancestudio_rhi)
+    add_test(NAME graphics_api_scene COMMAND graphics_api_scene_test)
+    set_tests_properties(graphics_api_scene PROPERTIES LABELS "graphics;gpu;model"
+                         SKIP_RETURN_CODE 77
+                         ENVIRONMENT "MDS_TEST_ASSETS=${CMAKE_CURRENT_SOURCE_DIR}/res/assets")
+    add_executable(graphics_api_model_test tests/graphics_api_model_test.cpp)
+    target_link_libraries(graphics_api_model_test PRIVATE mikudancestudio_graphics
+                                                          mikudancestudio_scene_render
+                                                          mikudancestudio_rhi)
+    add_test(NAME graphics_api_model COMMAND graphics_api_model_test)
+    set_tests_properties(graphics_api_model PROPERTIES LABELS "graphics;gpu;model"
+                         SKIP_RETURN_CODE 77
+                         ENVIRONMENT "MDS_TEST_ASSETS=${CMAKE_CURRENT_SOURCE_DIR}/res/assets")
     add_executable(text_encoding_test tests/text_encoding_test.cpp)
     target_link_libraries(text_encoding_test PRIVATE mikudancestudio_formats)
     add_test(NAME text_encoding COMMAND text_encoding_test)
@@ -730,6 +1120,25 @@ if(BUILD_TESTING)
     set_tests_properties(pmm_scene_session_external PROPERTIES
         SKIP_RETURN_CODE 77)
 endif()
+
+# Scene-layer convenience above Graphics. The lower graphics target deliberately
+# does not depend on the scene producer; applications that only need commands
+# and resources do not pay for PMX/PMM scene state.
+add_library(mikudancestudio_graphics_scene STATIC src/render/graphics/graphics_scene.cpp)
+target_link_libraries(mikudancestudio_graphics_scene PUBLIC mikudancestudio_graphics)
+target_link_libraries(mikudancestudio_graphics_scene PRIVATE mikudancestudio_scene_render)
+target_include_directories(mikudancestudio_graphics_scene PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_include_directories(mikudancestudio_graphics_scene PRIVATE src/render/graphics)
+get_target_property(mikudancestudio_graphics_scene_public_includes
+                    mikudancestudio_graphics_scene INTERFACE_INCLUDE_DIRECTORIES)
+foreach(path IN LISTS mikudancestudio_graphics_scene_public_includes)
+    if(path MATCHES "/src/")
+        message(FATAL_ERROR
+            "mikudancestudio_graphics_scene leaks a source include directory: ${path}")
+    endif()
+endforeach()
+target_compile_features(mikudancestudio_graphics_scene PUBLIC cxx_std_17)
+
 if(MIKUDANCESTUDIO_FORMATS_ONLY)
     return()
 endif()
@@ -764,6 +1173,7 @@ if(BUILD_TESTING)
     target_link_libraries(cpu_scene_simulation_test PRIVATE mikudancestudio_physics)
     add_test(NAME cpu_scene_simulation COMMAND cpu_scene_simulation_test)
 endif()
+
 
 if(NOT WIN32)
     return()

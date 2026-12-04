@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1180" height="828" viewBox="0 0 1180 828">
+<defs>
+<marker id="a0" markerWidth="9" markerHeight="9" refX="7.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L8,3.5 L0,7 z" fill="#94a3b8"/></marker>
+<marker id="a1" markerWidth="9" markerHeight="9" refX="7.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L8,3.5 L0,7 z" fill="#1d4ed8"/></marker>
+<marker id="a2" markerWidth="9" markerHeight="9" refX="7.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L8,3.5 L0,7 z" fill="#0f766e"/></marker>
+<marker id="a3" markerWidth="9" markerHeight="9" refX="7.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L8,3.5 L0,7 z" fill="#b45309"/></marker>
+<marker id="a4" markerWidth="9" markerHeight="9" refX="7.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L8,3.5 L0,7 z" fill="#be123c"/></marker>
+<marker id="a5" markerWidth="9" markerHeight="9" refX="7.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L8,3.5 L0,7 z" fill="#475569"/></marker>
+<marker id="a6" markerWidth="9" markerHeight="9" refX="7.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L8,3.5 L0,7 z" fill="#c2410c"/></marker>
+</defs>
+<rect width="1180" height="828" fill="#ffffff"/>
+<text x="40" y="48" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="26" font-weight="700" fill="#0f172a" text-anchor="start">图 1 · 渲染封装层：应用只看见四个对象，RHI 退到编译器之后</text>
+<text x="40" y="76" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="14.5" font-weight="400" fill="#475569" text-anchor="start">公共头不包含 Device / Swapchain / Handle；所有渲染经 CommandBuffer 录制、Graphics 调度 + Submit。</text>
+<rect x="40" y="96" width="750" height="72" rx="10" fill="#fffbeb" stroke="#fcd34d" stroke-width="1.3"/>
+<text x="54" y="120" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="16" font-weight="700" fill="#0f172a" text-anchor="start">应用 / 编辑器绘制代码</text>
+<text x="54" y="138" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="12" font-weight="400" fill="#475569" text-anchor="start">只 include mikudancestudio/graphics.hpp</text>
+<text x="54" y="156" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="12" font-weight="400" fill="#475569" text-anchor="start">看不见设备、交换链、原生句柄</text>
+<rect x="820" y="96" width="320" height="72" rx="10" fill="#f5f3ff" stroke="#c4b5fd" stroke-width="1.3"/>
+<text x="834" y="120" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="14" font-weight="700" fill="#0f172a" text-anchor="start">宿主（Win32 / Qt / 独立）</text>
+<text x="834" y="136" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11" font-weight="400" fill="#475569" text-anchor="start">graphics_host.hpp：初始化 / 缩放 / Present</text>
+<text x="834" y="152" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11" font-weight="400" fill="#475569" text-anchor="start">只允许宿主调用</text>
+<line x1="415" y1="170" x2="415" y2="190" stroke="#b45309" stroke-width="1.8" marker-end="url(#a3)" stroke-linecap="round"/>
+<line x1="980" y1="170" x2="980" y2="190" stroke="#6d28d9" stroke-width="1.8" marker-end="url(#a6)" stroke-linecap="round"/>
+<rect x="40" y="192" width="1100" height="154" rx="14" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.2"/>
+<rect x="40" y="192" width="128" height="154" rx="14" fill="#1d4ed8" stroke="none" stroke-width="1"/>
+<rect x="152" y="192" width="16" height="154" rx="0" fill="#1d4ed8" stroke="none" stroke-width="1"/>
+<text x="104" y="262" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="16" font-weight="700" fill="#fff" text-anchor="middle">公共层</text>
+<text x="104" y="284" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11" font-weight="400" fill="#dbeafe" text-anchor="middle">仅标准库</text>
+<rect x="190" y="218" width="210" height="104" rx="10" fill="#ffffff" stroke="#93c5fd" stroke-width="1.3"/>
+<text x="204" y="242" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="13.5" font-weight="700" fill="#0f172a" text-anchor="start">CommandBuffer</text>
+<text x="204" y="259" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11" font-weight="400" fill="#475569" text-anchor="start">录制：目标 / Draw / Blit</text>
+<text x="204" y="276" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11" font-weight="400" fill="#475569" text-anchor="start">临时 RT / fence</text>
+<text x="204" y="293" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11" font-weight="400" fill="#475569" text-anchor="start">name / sizeInBytes</text>
+<rect x="420" y="218" width="210" height="104" rx="10" fill="#ffffff" stroke="#93c5fd" stroke-width="1.3"/>
+<text x="434" y="242" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="13.5" font-weight="700" fill="#0f172a" text-anchor="start">Graphics</text>
+<text x="434" y="259" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11" font-weight="400" fill="#475569" text-anchor="start">调度：ExecuteCommandBuffer</text>
+<text x="434" y="276" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11" font-weight="400" fill="#475569" text-anchor="start">Submit / 资源 / 立即版</text>
+<text x="434" y="293" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11" font-weight="400" fill="#475569" text-anchor="start">Info / Stats</text>
+<rect x="650" y="218" width="210" height="104" rx="10" fill="#ffffff" stroke="#93c5fd" stroke-width="1.3"/>
+<text x="664" y="242" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="13.5" font-weight="700" fill="#0f172a" text-anchor="start">SystemInfo</text>
+<text x="664" y="259" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11" font-weight="400" fill="#475569" text-anchor="start">能力快照：格式 / 上限</text>
+<text x="664" y="276" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11" font-weight="400" fill="#475569" text-anchor="start">特性 / 约定</text>
+<text x="664" y="293" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11" font-weight="400" fill="#475569" text-anchor="start">epoch / 刷新</text>
+<rect x="880" y="218" width="210" height="104" rx="10" fill="#ffffff" stroke="#93c5fd" stroke-width="1.3"/>
+<text x="894" y="242" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="13.5" font-weight="700" fill="#0f172a" text-anchor="start">CommandBufferPool</text>
+<text x="894" y="259" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11" font-weight="400" fill="#475569" text-anchor="start">复用命令缓冲区</text>
+<text x="894" y="276" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11" font-weight="400" fill="#475569" text-anchor="start">调度后即可回收</text>
+<text x="894" y="293" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11" font-weight="400" fill="#475569" text-anchor="start">上限 / 统计</text>
+<text x="40" y="370" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.5" font-weight="400" fill="#be123c" text-anchor="start">权限墙：应用不能直接 include 编译器 / RHI 头</text>
+<line x1="40" y1="378" x2="495" y2="378" stroke="#be123c" stroke-width="2" stroke-dasharray="7 5"/>
+<line x1="555" y1="378" x2="1140" y2="378" stroke="#be123c" stroke-width="2" stroke-dasharray="7 5"/>
+<line x1="505" y1="326" x2="505" y2="404" stroke="#0f766e" stroke-width="1.8" marker-end="url(#a2)" stroke-linecap="round"/>
+<rect x="40" y="390" width="1100" height="100" rx="14" fill="#f0fdfa" stroke="#99f6e4" stroke-width="1.2"/>
+<rect x="40" y="390" width="128" height="100" rx="14" fill="#0f766e" stroke="none" stroke-width="1"/>
+<rect x="152" y="390" width="16" height="100" rx="0" fill="#0f766e" stroke="none" stroke-width="1"/>
+<text x="104" y="432" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="16" font-weight="700" fill="#fff" text-anchor="middle">编译器</text>
+<text x="104" y="454" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.5" font-weight="400" fill="#ccfbf1" text-anchor="middle">应用不可见</text>
+<text x="190" y="424" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="16" font-weight="700" fill="#0f766e" text-anchor="start">FrameCompiler / RenderGraph</text>
+<text x="190" y="448" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11.5" font-weight="400" fill="#475569" text-anchor="start">校验 → 目标/资源解析 → Pass 推断 → 依赖图 → （M6）合并 / 别名 / load-store 消除 → RenderFrame</text>
+<text x="190" y="470" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="start">M2 恒等编译：先保证语义与像素一致；M6 才打开自动优化。</text>
+<rect x="40" y="512" width="1100" height="112" rx="14" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+<rect x="40" y="512" width="128" height="112" rx="14" fill="#475569" stroke="none" stroke-width="1"/>
+<rect x="152" y="512" width="16" height="112" rx="0" fill="#475569" stroke="none" stroke-width="1"/>
+<text x="104" y="560" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="16" font-weight="700" fill="#fff" text-anchor="middle">内部 RHI</text>
+<text x="104" y="582" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.5" font-weight="400" fill="#e2e8f0" text-anchor="middle">应用不可见</text>
+<rect x="190" y="530" width="290" height="78" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.3"/>
+<text x="204" y="554" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="14" font-weight="700" fill="#0f172a" text-anchor="start">SceneRenderer</text>
+<text x="204" y="571" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11" font-weight="400" fill="#475569" text-anchor="start">版本缓存</text>
+<text x="204" y="588" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11" font-weight="400" fill="#475569" text-anchor="start">Prepare / Submit / Collect</text>
+<rect x="510" y="530" width="290" height="78" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.3"/>
+<text x="524" y="554" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="14" font-weight="700" fill="#0f172a" text-anchor="start">Device</text>
+<text x="524" y="571" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11" font-weight="400" fill="#475569" text-anchor="start">Handle / Pass / Feature</text>
+<text x="524" y="588" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11" font-weight="400" fill="#475569" text-anchor="start">CompletionToken</text>
+<rect x="830" y="530" width="290" height="78" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.3"/>
+<text x="844" y="554" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="14" font-weight="700" fill="#0f172a" text-anchor="start">Swapchain</text>
+<text x="844" y="571" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11" font-weight="400" fill="#475569" text-anchor="start">尺寸 / 健康 / 重建</text>
+<text x="844" y="588" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11" font-weight="400" fill="#475569" text-anchor="start">Present</text>
+<text x="40" y="662" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="14" font-weight="700" fill="#0f172a" text-anchor="start">后端</text>
+<rect x="190" y="642" width="160" height="38" rx="7" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="270" y="665.375" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="12.5" font-weight="600" fill="#0f172a" text-anchor="middle">Null</text>
+<rect x="370" y="642" width="160" height="38" rx="7" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="450" y="665.375" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="12.5" font-weight="600" fill="#0f172a" text-anchor="middle">DX11</text>
+<rect x="550" y="642" width="160" height="38" rx="7" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="630" y="665.375" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="12.5" font-weight="600" fill="#0f172a" text-anchor="middle">DX12</text>
+<rect x="730" y="642" width="160" height="38" rx="7" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="810" y="665.375" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="12.5" font-weight="600" fill="#0f172a" text-anchor="middle">Vulkan</text>
+<rect x="910" y="642" width="160" height="38" rx="7" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="990" y="665.375" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="12.5" font-weight="600" fill="#0f172a" text-anchor="middle">Metal</text>
+<text x="40" y="726" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="12" font-weight="700" fill="#0f172a" text-anchor="start">三条硬边界：</text>
+<text x="40" y="748" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="11" font-weight="400" fill="#475569" text-anchor="start">① 公共头只包含标准库；② 资源只以不透明句柄暴露；③ 应用目标只链接 mikudancestudio_graphics，不链接 RHI / 后端。</text>
+<text x="40" y="790" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="10.5" font-weight="400" fill="#64748b" text-anchor="start">唯一逃生舱：mikudancestudio_graphics_diagnostics（测试/诊断内部目标），产品应用不链接。</text>
+</svg>
