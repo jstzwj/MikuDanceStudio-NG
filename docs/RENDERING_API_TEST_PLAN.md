@@ -784,7 +784,7 @@ M7 权限迁移验证：
 
 - `graphics_api_permission`：公共 `graphics.hpp` 可编译，内部 `graphics_runtime.hpp` 不可达。
 - RHI 头已移入 `src/render/rhi/include/`，公共 include 不再包含 RHI。
-- 全量 50 项 graphics 测试：49 通过、1 个窗口测试 skip。
+- 全量 51 项 graphics 测试：50 通过、1 个窗口测试 skip。
 
 M6bx 追加覆盖：
 

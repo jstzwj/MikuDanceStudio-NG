@@ -4480,9 +4480,15 @@ A/B 扩展：
   - `bound-v2.pmm` + accessory；
   - 旧路径 vs `BuildCommandBuffer → SubmitCommandBuffer`；
   - frame 0..10 全帧字节一致。
-- 现已覆盖直出模型与 PMM/accessory 两类场景。
+- 新增 `graphics_api_pmm_v1_command_ab`：
+  - `bound-v1.pmm` 相机父表；
+  - frame 0..10 全帧字节一致。
+- 新增 `graphics_api_pmm_unicode_command_ab`：
+  - Unicode 自包含模型；
+  - frame 0..10 全帧字节一致。
+- 现已覆盖直出模型、PMM v1/v2、accessory、Unicode。
 
-验证：49 个 graphics CTest，48 通过、1 个窗口测试 skip。
+验证：51 个 graphics CTest，50 通过、1 个窗口测试 skip。
 
 ### 9.224 M7 物理权限迁移（2026-12-04）
 
@@ -4497,7 +4503,7 @@ A/B 扩展：
   - 内部 `graphics_runtime.hpp` 等不可达。
 - `gen_rhi_docs.py` 改为从私有路径提取 RHI 文档，生成/严格检查通过。
 
-验证：50 个 graphics CTest，49 通过、1 个窗口测试 skip。
+验证：51 个 graphics CTest，50 通过、1 个窗口测试 skip。
 
 M7 边界：
 
