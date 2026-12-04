@@ -317,7 +317,7 @@ int main(int argc, char** argv) try {
             TextureAccess::ColorAttachment | TextureAccess::Sampled | TextureAccess::CopySource;
         frame.targets = {{1, {width, height, TextureFormat::Rgba8, access}},
                          {2,
-                          {width, height, TextureFormat::Depth24Stencil8,
+                          {width, height, TextureFormat::DepthStencil,
                            unsigned(TextureAccess::DepthStencilAttachment)}}};
         frame.finalColor = 1;
         ModelReplayResource geometry;
@@ -342,6 +342,41 @@ int main(int argc, char** argv) try {
         const auto base = frame;
         if (!AppendPortableMmePost(frame, scene.portable, reason))
             throw std::runtime_error(reason);
+        {
+            // Split writes HalfA and HalfB. Only HalfA receives the preceding explicit clear.
+            auto mixed = scene.portable;
+            const auto clear =
+                std::find_if(mixed.steps.begin(), mixed.steps.end(), [](const auto& step) {
+                    return step.clearColor &&
+                           step.colors == std::vector<std::string>{"HalfA", "HalfB"};
+                });
+            CHECK(clear != mixed.steps.end());
+            clear->colors.pop_back();
+            CHECK(std::next(clear) != mixed.steps.end());
+            const auto split = std::next(clear)->pass;
+            auto trial = base;
+            CHECK(!AppendPortableMmePost(trial, mixed, reason) &&
+                  reason == "MME_scene_write_requires_clear");
+            CHECK(trial.targets.size() == base.targets.size() && trial.passes.size() == 1 &&
+                  trial.resources.size() == base.resources.size() &&
+                  trial.finalColor == base.finalColor);
+            mixed.passes.at(split).initializeUnwrittenColors = true;
+            CHECK(AppendPortableMmePost(trial, mixed, reason));
+            const auto draw =
+                std::find_if(trial.passes.begin(), trial.passes.end(), [&](const auto& pass) {
+                    return !pass.draws.empty() && pass.colors.size() == 2 &&
+                           pass.colors[0].target == scene.Id("HalfA");
+                });
+            CHECK(draw != trial.passes.end());
+            CHECK(draw->colors[0].load == AttachmentLoad::Load &&
+                  draw->colors[1].load == AttachmentLoad::Clear &&
+                  draw->colors[1].store == AttachmentStore::Store);
+            CHECK(std::any_of(std::next(draw), trial.passes.end(), [&](const auto& pass) {
+                return std::find(pass.sampled.begin(), pass.sampled.end(), scene.Id("HalfB")) !=
+                       pass.sampled.end();
+            }));
+            CheckNull(trial);
+        }
         {
             // Relative allocations keep the discovery viewport even inside a
             // smaller child turn; only VIEWPORTPIXELSIZE changes to that turn.

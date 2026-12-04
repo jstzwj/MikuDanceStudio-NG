@@ -101,6 +101,15 @@ int main() try {
     bad = Fixture();
     bad.script.erase(bad.script.begin() + 7);
     rejects(bad, "MME_scene_write_requires_clear");
+    auto implicit = Fixture();
+    implicit.targets[1].identity = 42; // Ping is a writable scratch target.
+    implicit.passes[0].initializeUnwrittenColors = true;
+    implicit.script.erase(implicit.script.begin() + 7);
+    CHECK(MmePortableSceneLayout(implicit, reason));
+    CHECK(implicit.steps.back().kind == MmePortableStep::Kind::Draw &&
+          implicit.passes[implicit.steps.back().pass].sampled == std::vector<std::string>{"Ping"});
+    implicit.targets[1].offscreen = true;
+    CHECK(!MmePortableSceneLayout(implicit, reason) && reason == "MME_scene_write_requires_clear");
     bad = Fixture();
     bad.parameters[1].shared = true;
     rejects(bad, "MME_scene_loop_index_parameter");

@@ -166,14 +166,30 @@ int main(int argc, char** argv) try {
     Check(DescribeSchedule({10, 2, "depth.fx", depthInstance}, depthDescription, reason), reason);
     input.effects = {depthDescription};
     compiled = CompileEffects(input, compiler);
-    Check(targets.Reconcile(input.effects, 64, 48, 2, reason), reason);
-    Check(ScheduledFrame::Prepare(input, targets, pool, clock, 2, 1, 0, true, scheduled, reason),
-          reason);
-    Check(AssembleRenderFrame(*scheduled, compiled, targets, Geometry(), frame, reason), reason);
-    Check(std::any_of(
-              frame.targets.begin(), frame.targets.end(),
-              [](const auto& t) { return t.description.format == TextureFormat::Depth24Stencil8; }),
-          "live depth retains its exact declared format");
+    for (auto format : {TextureFormat::DepthStencil, TextureFormat::Depth24Stencil8}) {
+        if (format == TextureFormat::DepthStencil) {
+            Check(targets.Reconcile(input.effects, 64, 48, 2, reason), reason);
+        } else {
+            input.hostDepthFormat = format;
+            Check(targets.Reconcile(input.effects, 64, 48, 2, reason, format), reason);
+        }
+        Check(
+            ScheduledFrame::Prepare(input, targets, pool, clock, 2, 1, 0, true, scheduled, reason),
+            reason);
+        Check(AssembleRenderFrame(*scheduled, compiled, targets, Geometry(), frame, reason),
+              reason);
+        Check(std::any_of(frame.passes.begin(), frame.passes.end(),
+                          [&](const auto& pass) {
+                              return pass.depthStencil && !pass.draws.empty() &&
+                                     std::any_of(frame.targets.begin(), frame.targets.end(),
+                                                 [&](const auto& target) {
+                                                     return target.id ==
+                                                                pass.depthStencil->target &&
+                                                            target.description.format == format;
+                                                 });
+                          }),
+              "live depth consumer retains the requested attachment format");
+    }
     Check(device->Destroy(target) && device->Destroy(image) && device->Destroy(vertices), "unload");
     std::cout
         << "P5.4 layout, SPIR-V reflection, 16 slots, Null assembly, failure cache and atomicity passed\n";

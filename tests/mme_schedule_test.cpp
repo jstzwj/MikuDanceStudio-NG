@@ -9,6 +9,9 @@ void NullReplay(const RenderFrame& graph) {
     auto device = CreateNullDevice();
     std::map<std::uint64_t, Handle> handles;
     for (const auto& target : graph.targets) {
+        if (IsDepthStencil(target.description.format))
+            Check(target.description.format == TextureFormat::DepthStencil,
+                  "default host and effect depths use negotiated storage");
         auto h = device->CreateRenderTexture(target.description);
         Check(bool(h), "Null target allocation");
         handles[target.id] = h;

@@ -2,6 +2,7 @@
 #include "rhi_test_platform.hpp"
 #include "mikudancestudio/rhi_scene_renderer.hpp"
 #include "mikudancestudio/rhi_float.hpp"
+#include <algorithm>
 #include <cmath>
 using namespace mme_test;
 namespace {

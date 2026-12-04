@@ -538,7 +538,7 @@ bool EditorSceneProducer::Build(MMDApp& app, unsigned width, unsigned height, Re
         TextureAccess::ColorAttachment | TextureAccess::Sampled | TextureAccess::CopySource;
     result.targets = {{1, {width, height, TextureFormat::Rgba8, access}},
                       {2,
-                       {width, height, TextureFormat::Depth24Stencil8,
+                       {width, height, TextureFormat::DepthStencil,
                         std::uint32_t(TextureAccess::DepthStencilAttachment)}}};
     result.finalColor = 1;
     if (!RegisterPortableMmeTargets(result, assigned, reason))
@@ -553,7 +553,7 @@ bool EditorSceneProducer::Build(MMDApp& app, unsigned width, unsigned height, Re
     if (mode) {
         result.targets.push_back({3, {1024, 1024, TextureFormat::R32Float, access}});
         result.targets.push_back({4,
-                                  {1024, 1024, TextureFormat::Depth24Stencil8,
+                                  {1024, 1024, TextureFormat::DepthStencil,
                                    std::uint32_t(TextureAccess::DepthStencilAttachment)}});
         generate.color = FrameAttachment{3};
         generate.color->clear = {1, 1, 1, 1};

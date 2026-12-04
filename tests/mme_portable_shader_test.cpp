@@ -617,7 +617,7 @@ PixelOutput WrappedPixel(in PixelInput input) {
         TextureAccess::ColorAttachment | TextureAccess::Sampled | TextureAccess::CopySource;
     frame.targets = {{1, {Width, Height, TextureFormat::Rgba8, access}},
                      {2,
-                      {Width, Height, TextureFormat::Depth24Stencil8,
+                      {Width, Height, TextureFormat::DepthStencil,
                        unsigned(TextureAccess::DepthStencilAttachment)}}};
     frame.finalColor = 1;
     ModelReplayResource geometry;

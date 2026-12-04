@@ -11,16 +11,16 @@ int main() {
     const Case cases[] = {
         {Backend::Vulkan, TextureFormat::DepthStencil, "Vulkan"},
         {Backend::Metal, TextureFormat::DepthStencil, "Metal"},
-        {Backend::D3D11, TextureFormat::Depth24Stencil8, "D3D11"},
-        {Backend::D3D12, TextureFormat::Depth24Stencil8, "D3D12"},
-        {Backend::D3D9, TextureFormat::Depth24Stencil8, "D3D9"},
-        {Backend::Null, TextureFormat::Depth24Stencil8, "Null"},
+        {Backend::D3D11, TextureFormat::DepthStencil, "D3D11"},
+        {Backend::D3D12, TextureFormat::DepthStencil, "D3D12"},
+        {Backend::D3D9, TextureFormat::DepthStencil, "D3D9"},
+        {Backend::Null, TextureFormat::DepthStencil, "Null"},
     };
     for (const auto& item : cases) {
         const auto actual = render::FxDepthFormat(item.backend);
         if (actual != item.expected) {
-            std::cerr << item.name << ": expected " << int(item.expected) << ", got "
-                      << int(actual) << '\n';
+            std::cerr << item.name << ": expected " << int(item.expected) << ", got " << int(actual)
+                      << '\n';
             return 1;
         }
         if (!IsDepthStencil(actual)) {
@@ -28,6 +28,6 @@ int main() {
             return 1;
         }
     }
-    std::cout << "Vulkan/Metal negotiate attachment depth; D3D keeps exact D24S8\n";
+    std::cout << "FX uses negotiated attachment depth on every backend\n";
     return 0;
 }

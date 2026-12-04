@@ -702,7 +702,7 @@ bool RegisterPortableMmeTargets(RenderFrame& frame, const std::vector<MmePortabl
         for (const auto& target : effect.targets) {
             if (!target.identity)
                 continue;
-            const auto format = target.depth ? TextureFormat::Depth24Stencil8
+            const auto format = target.depth ? TextureFormat::DepthStencil
                                 : target.format == MmePortableFormat::Rgba16Float
                                     ? TextureFormat::Rgba16Float
                                     : TextureFormat::Rgba8;
@@ -988,7 +988,7 @@ bool AppendPortableScene(RenderFrame& frame, const MmePortableEffect& effect, st
         if (t.id < (std::uint64_t(1) << 62))
             id = std::max(id, t.id + 1);
     for (const auto& t : descriptions) {
-        const auto format = t.depth ? TextureFormat::Depth24Stencil8
+        const auto format = t.depth ? TextureFormat::DepthStencil
                             : t.format == MmePortableFormat::Rgba16Float
                                 ? TextureFormat::Rgba16Float
                                 : TextureFormat::Rgba8;
@@ -1074,7 +1074,10 @@ bool AppendPortableScene(RenderFrame& frame, const MmePortableEffect& effect, st
                 const auto preserve = [&](FrameAttachment& a) {
                     if (initialized.count(a.target))
                         a.load = AttachmentLoad::Load;
-                    initialized.insert(a.target);
+                    if (a.store == AttachmentStore::Store)
+                        initialized.insert(a.target);
+                    else
+                        initialized.erase(a.target);
                 };
                 if (pass.color)
                     preserve(*pass.color);
@@ -1090,17 +1093,26 @@ bool AppendPortableScene(RenderFrame& frame, const MmePortableEffect& effect, st
         output.name = "MME/script";
         const auto attachment = [&](const std::string& name, bool clear) {
             FrameAttachment a{ids.at(name)};
-            a.load = clear                         ? AttachmentLoad::Clear
-                     : initialized.count(a.target) ? AttachmentLoad::Load
-                                                   : AttachmentLoad::Discard;
+            a.load = clear ? AttachmentLoad::Clear : AttachmentLoad::Load;
             a.clear = {step.color[0], step.color[1], step.color[2], step.color[3]};
             a.clearDepth = step.depthValue;
             initialized.insert(a.target);
             return a;
         };
-        if (step.kind == MmePortableStep::Kind::Draw || step.clearColor)
-            for (const auto& name : step.colors)
-                output.colors.push_back(attachment(name, step.clearColor));
+        if (step.kind == MmePortableStep::Kind::Draw || step.clearColor) {
+            for (const auto& name : step.colors) {
+                const bool first = !initialized.count(ids.at(name));
+                if (first && !step.clearColor) {
+                    if (!effect.passes.at(step.pass).initializeUnwrittenColors)
+                        return fail("MME_scene_write_requires_clear");
+                    auto color = attachment(name, true);
+                    color.clear = {}; // Match the scheduler's defined first-write background.
+                    output.colors.push_back(color);
+                } else {
+                    output.colors.push_back(attachment(name, step.clearColor));
+                }
+            }
+        }
         if (!step.depth.empty() &&
             ((step.kind == MmePortableStep::Kind::Draw && initialized.count(ids.at(step.depth))) ||
              step.clearDepth))
@@ -1356,7 +1368,7 @@ bool PrependPortableMmeTurns(RenderFrame& frame, const std::vector<MmePortableTu
             if (t.id < (std::uint64_t(1) << 62))
                 depth = std::max(depth, t.id + 1);
         next.targets.push_back({depth,
-                                {width, height, TextureFormat::Depth24Stencil8,
+                                {width, height, TextureFormat::DepthStencil,
                                  unsigned(TextureAccess::DepthStencilAttachment)}});
         FramePass pass;
         pass.name = "MME/offscreen/" + turn.target.name;

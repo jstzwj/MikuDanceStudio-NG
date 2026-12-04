@@ -9,10 +9,8 @@
 #include <sstream>
 #include <stdexcept>
 namespace mikudancestudio::render {
-rhi::TextureFormat FxDepthFormat(rhi::Backend backend) {
-    return backend == rhi::Backend::Metal || backend == rhi::Backend::Vulkan
-               ? rhi::TextureFormat::DepthStencil
-               : rhi::TextureFormat::Depth24Stencil8;
+rhi::TextureFormat FxDepthFormat(rhi::Backend) {
+    return rhi::TextureFormat::DepthStencil;
 }
 
 using namespace mme;
@@ -391,11 +389,9 @@ bool SceneEffects::Build(const editor::EffectDocument& document, std::uint64_t r
         return c;
     };
     s.input.hostSceneDraws = true;
-    s.input.hostDepthFormat = TextureFormat::DepthStencil;
     s.input.clearColor = main->color ? main->color->clear : ClearColor{};
-    const auto fxDepth = FxDepthFormat(options.backend);
     if (!s.targets.Reconcile(s.input.effects, settings.width, settings.height, s.deviceRevision,
-                             reason, fxDepth))
+                             reason))
         Fail(reason);
     const auto tick = std::uint32_t(std::chrono::duration_cast<std::chrono::milliseconds>(
                                         std::chrono::steady_clock::now().time_since_epoch())

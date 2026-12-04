@@ -321,7 +321,7 @@ bool RuntimeCpuSceneProducer::BuildFrame(RuntimeCpuScene& scene, ModelFrameInput
                         rhi::TextureAccess::CopySource;
     result.targets = {{1, {target.width, target.height, rhi::TextureFormat::Rgba8, access}},
                       {2,
-                       {target.width, target.height, rhi::TextureFormat::Depth24Stencil8,
+                       {target.width, target.height, rhi::TextureFormat::DepthStencil,
                         std::uint32_t(rhi::TextureAccess::DepthStencilAttachment)}}};
     rhi::FramePass main;
     main.name = "main_scene";
@@ -335,7 +335,7 @@ bool RuntimeCpuSceneProducer::BuildFrame(RuntimeCpuScene& scene, ModelFrameInput
             {3, {settings.mapSize, settings.mapSize, rhi::TextureFormat::R32Float, access}});
         result.targets.push_back(
             {4,
-             {settings.mapSize, settings.mapSize, rhi::TextureFormat::Depth24Stencil8,
+             {settings.mapSize, settings.mapSize, rhi::TextureFormat::DepthStencil,
               std::uint32_t(rhi::TextureAccess::DepthStencilAttachment)}});
         generate.color = rhi::FrameAttachment{3};
         generate.color->clear = {1, 1, 1, 1};

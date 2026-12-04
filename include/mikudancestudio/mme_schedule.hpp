@@ -53,9 +53,11 @@ public:
     TargetRegistry();
     // Reconcile a complete live inventory atomically. Viewport/device changes
     // rebuild identities. Reader-only shared declarations require a publisher.
+    // Attachment-only depth is negotiated by the device. Pass an exact format
+    // explicitly when the consumer requires a particular storage layout.
     bool Reconcile(const std::vector<ScheduleDescription>&, unsigned width, unsigned height,
                    std::uint64_t deviceRevision, std::string&,
-                   rhi::TextureFormat depthStorage = rhi::TextureFormat::Depth24Stencil8);
+                   rhi::TextureFormat depthStorage = rhi::TextureFormat::DepthStencil);
     bool Resolve(std::uint64_t effect, const std::string&, TargetLease&, rhi::FrameTarget&,
                  std::string&, MmePortableFormat* logicalFormat = nullptr) const;
     bool Validate(TargetLease, std::string&) const;
@@ -156,7 +158,7 @@ struct ScheduleInput {
     bool hostSceneDraws = false;
     rhi::ClearColor clearColor{};
     // Host default depth surface. Explicit FX formats retain their own format.
-    rhi::TextureFormat hostDepthFormat = rhi::TextureFormat::Depth24Stencil8;
+    rhi::TextureFormat hostDepthFormat = rhi::TextureFormat::DepthStencil;
 };
 // Resolve the main-scene edge (3) or projected-shadow (2) technique for a host draw.
 bool ResolveHostAuxiliary(const ScheduleInput&, std::uint64_t object, int subset, int mode,
