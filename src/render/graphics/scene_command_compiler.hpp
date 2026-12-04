@@ -12,4 +12,8 @@ namespace mikudancestudio::graphics::detail {
 bool CompileSceneCommands(const rhi::RenderFrame& frame, FrameCommandStream& commands,
                           ResourceRegistry& registry, std::string& reason);
 
+// Render-graph cleanup: a pass with no attachments, draws, samples or mip
+// generation cannot affect the frame and is dropped.
+void OptimizeRenderFrame(rhi::RenderFrame& frame);
+
 } // namespace mikudancestudio::graphics::detail

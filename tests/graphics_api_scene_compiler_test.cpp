@@ -41,6 +41,15 @@ int main() {
     }
     frame.passes.push_back(pass);
 
+    rhi::FramePass dead;
+    dead.name = "dead";
+    frame.passes.push_back(dead);
+    OptimizeRenderFrame(frame);
+    if (frame.passes.size() != 1) {
+        std::printf("graphics_api_scene_compiler: dead pass not removed\n");
+        return 6;
+    }
+
     FrameCommandStream commands;
     ResourceRegistry registry;
     std::string reason;

@@ -806,6 +806,11 @@ M7 stage 3b 追加验证：
 - 命令流声明 target；
 - 全量 53 项 graphics 测试：52 通过、1 个窗口测试 skip。
 
+M7 stage 3c 追加验证：
+
+- `graphics_api_scene_compiler` 的 dead pass 断言；
+- dead pass 在命令化前被删除。
+
 M6bx 追加覆盖：
 
 - `graphics_api_camera_keys` 对三轴 rotation 比较线性/曲线中点。

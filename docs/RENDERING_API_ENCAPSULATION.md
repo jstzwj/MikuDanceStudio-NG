@@ -4595,6 +4595,20 @@ native RenderFrame
 
 验证：53 个 graphics CTest，52 通过、1 个窗口测试 skip。
 
+### 9.228 M7 stage 3c dead pass 消除（2026-12-04）
+
+新增：
+
+- `OptimizeRenderFrame`：
+  - 删除无 color/depth attachment；
+  - 无 draw；
+  - 无 sampled；
+  - 无 `generateMips` 的 pass。
+- `BuildCommandBuffer`、`SceneFrameAccess::Make` 在命令化前执行该优化；
+- `graphics_api_scene_compiler` 追加合成 dead pass 断言。
+
+验证：53 个 graphics CTest，52 通过、1 个窗口测试 skip。
+
 ### 9.86 M6cc 相机 perspective 模式（2026-12-04）
 
 已完成：

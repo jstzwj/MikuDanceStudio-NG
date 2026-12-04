@@ -1,5 +1,6 @@
 #include "scene_command_compiler.hpp"
 #include "mikudancestudio/graphics/command_buffer.hpp"
+#include <algorithm>
 
 namespace mikudancestudio::graphics::detail {
 namespace {
@@ -49,6 +50,17 @@ RenderTextureDesc MapTarget(const rhi::RenderTextureDesc& source) {
 }
 
 } // namespace
+
+void OptimizeRenderFrame(rhi::RenderFrame& frame) {
+    frame.passes.erase(
+        std::remove_if(frame.passes.begin(), frame.passes.end(),
+                       [](const rhi::FramePass& pass) {
+                           return pass.draws.empty() && pass.sampled.empty() &&
+                                  pass.generateMips == 0 && !pass.color && pass.colors.empty() &&
+                                  !pass.depthStencil;
+                       }),
+        frame.passes.end());
+}
 
 bool CompileSceneCommands(const rhi::RenderFrame& frame, FrameCommandStream& commands,
                           ResourceRegistry& registry, std::string& reason) {

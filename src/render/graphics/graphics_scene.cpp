@@ -790,6 +790,7 @@ bool GraphicsScene::BuildCommandBuffer(CommandBuffer& commands, RenderTextureHan
         return false;
     }
     target = RenderTextureHandle{native.finalColor};
+    detail::OptimizeRenderFrame(native);
     detail::FrameCommandStream stream;
     detail::ResourceRegistry registry;
     if (!detail::CompileSceneCommands(native, stream, registry, reason))

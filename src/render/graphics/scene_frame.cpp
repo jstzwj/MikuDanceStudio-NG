@@ -57,6 +57,7 @@ SceneFrame SceneFrameAccess::Make(rhi::RenderFrame frame, std::uint64_t scene,
     impl->passCount = static_cast<std::uint32_t>(frame.passes.size());
     impl->scene = scene ? scene : 1;
     impl->renderScene = renderScene ? renderScene : impl->scene;
+    detail::OptimizeRenderFrame(frame);
     detail::FrameCommandStream stream;
     detail::ResourceRegistry registry;
     std::string reason;
