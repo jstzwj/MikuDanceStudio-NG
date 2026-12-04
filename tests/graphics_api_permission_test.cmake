@@ -51,7 +51,10 @@ foreach(internal_header
         graphics_context.hpp
         frame_compiler.hpp
         scene_frame_internal.hpp
-        resource_registry.hpp)
+        resource_registry.hpp
+        rhi.hpp
+        rhi_scene_renderer.hpp
+        rhi_frame_passes.hpp)
     set(internal_probe "${CMAKE_CURRENT_BINARY_DIR}/probe_${internal_header}.cpp")
     file(WRITE "${internal_probe}"
          "#include \"${internal_header}\"\nint main() { return 0; }\n")

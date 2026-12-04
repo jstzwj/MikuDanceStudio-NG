@@ -4486,9 +4486,12 @@ A/B 扩展：
 - 新增 `graphics_api_pmm_unicode_command_ab`：
   - Unicode 自包含模型；
   - frame 0..10 全帧字节一致。
-- 现已覆盖直出模型、PMM v1/v2、accessory、Unicode。
+- 新增 `graphics_api_multiscene_command_ab`：
+  - 两个场景不同相机；
+  - 每场景 frame 0/10/20/30 新旧路径字节一致。
+- 现已覆盖直出模型、PMM v1/v2、accessory、Unicode、多场景。
 
-验证：51 个 graphics CTest，50 通过、1 个窗口测试 skip。
+验证：52 个 graphics CTest，51 通过、1 个窗口测试 skip。
 
 ### 9.224 M7 物理权限迁移（2026-12-04）
 
@@ -4500,10 +4503,11 @@ A/B 扩展：
 - 公共 Graphics 目标的 `INTERFACE_INCLUDE_DIRECTORIES` 仍只有 `include/`；
 - `graphics_api_permission` 的编译探针通过：
   - 公共 `graphics.hpp` 仅用 `include/` 可编译；
-  - 内部 `graphics_runtime.hpp` 等不可达。
+  - 内部 `graphics_runtime.hpp` 等不可达；
+  - `rhi.hpp` / `rhi_scene_renderer.hpp` / `rhi_frame_passes.hpp` 不可达。
 - `gen_rhi_docs.py` 改为从私有路径提取 RHI 文档，生成/严格检查通过。
 
-验证：51 个 graphics CTest，50 通过、1 个窗口测试 skip。
+验证：52 个 graphics CTest，51 通过、1 个窗口测试 skip。
 
 M7 边界：
 

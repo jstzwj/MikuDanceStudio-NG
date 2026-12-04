@@ -423,6 +423,16 @@ if(BUILD_TESTING)
                          PROPERTIES LABELS "graphics;gpu;model"
                          SKIP_RETURN_CODE 77
                          ENVIRONMENT "MDS_TEST_ASSETS=${CMAKE_CURRENT_SOURCE_DIR}/res/assets;MDS_TEST_CAMERA=$ENV{HOME}/Public/mmd_resource/mmd-vmd/一騎當千Camera.vmd")
+    add_executable(graphics_api_multiscene_command_ab_test
+                   tests/graphics_api_multiscene_command_ab_test.cpp)
+    target_link_libraries(graphics_api_multiscene_command_ab_test
+                          PRIVATE mikudancestudio_graphics_scene mikudancestudio_rhi)
+    add_test(NAME graphics_api_multiscene_command_ab
+             COMMAND graphics_api_multiscene_command_ab_test)
+    set_tests_properties(graphics_api_multiscene_command_ab
+                         PROPERTIES LABELS "graphics;gpu;model"
+                         SKIP_RETURN_CODE 77
+                         ENVIRONMENT "MDS_TEST_ASSETS=${CMAKE_CURRENT_SOURCE_DIR}/res/assets")
     add_executable(graphics_api_scene_order_test tests/graphics_api_scene_order_test.cpp)
     target_link_libraries(graphics_api_scene_order_test PRIVATE mikudancestudio_graphics_scene
                                                                   mikudancestudio_rhi)
