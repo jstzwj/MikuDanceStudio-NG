@@ -1,6 +1,7 @@
 #pragma once
 #include "mikudancestudio/graphics/types.hpp"
 #include "mikudancestudio/rhi_render_pass.hpp"
+#include "mikudancestudio/rhi_model_replay.hpp"
 #include <unordered_map>
 #include <vector>
 
@@ -33,6 +34,11 @@ struct MaterialRecord {
     MaterialDesc description;
 };
 
+struct ProgramRecord {
+    rhi::ModelReplayDraw draw;
+    std::vector<rhi::ModelReplayResource> resources;
+};
+
 class ResourceRegistry {
 public:
     bool AddRenderTexture(RenderTextureHandle handle, const RenderTextureDesc& description,
@@ -53,11 +59,16 @@ public:
     const MaterialRecord* FindMaterial(MaterialHandle handle) const;
     bool RemoveMaterial(MaterialHandle handle);
 
+    bool AddProgram(std::uint32_t id, rhi::ModelReplayDraw draw,
+                    std::vector<rhi::ModelReplayResource> resources);
+    const ProgramRecord* FindProgram(std::uint32_t id) const;
+
 private:
     std::unordered_map<std::uint64_t, RenderTextureRecord> renderTextures_;
     std::unordered_map<std::uint64_t, MeshRecord> meshes_;
     std::unordered_map<std::uint64_t, TextureRecord> textures_;
     std::unordered_map<std::uint64_t, MaterialRecord> materials_;
+    std::unordered_map<std::uint32_t, ProgramRecord> programs_;
 };
 
 } // namespace mikudancestudio::graphics::detail

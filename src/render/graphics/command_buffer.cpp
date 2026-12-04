@@ -88,7 +88,8 @@ struct CommandBuffer::Impl {
     std::uint64_t nextFence = 1;
     std::vector<GraphicsFence> fences;
     std::uint32_t sampleDepth = 0;
-    std::optional<rhi::RenderFrame> compiledScene;
+    std::optional<detail::FrameCommandStream> compiledCommands;
+    std::optional<detail::ResourceRegistry> compiledRegistry;
     std::uint64_t compiledLogicalScene = 0;
     std::uint64_t compiledRenderScene = 0;
     RenderTextureHandle compiledTarget{};
@@ -96,7 +97,8 @@ struct CommandBuffer::Impl {
     std::size_t constantBytes = 0;
 
     void ResetState() {
-        compiledScene.reset();
+        compiledCommands.reset();
+        compiledRegistry.reset();
         compiledLogicalScene = 0;
         compiledRenderScene = 0;
         compiledTarget = {};
@@ -313,7 +315,7 @@ void CommandBuffer::Clear() {
 }
 
 bool CommandBuffer::Empty() const {
-    return impl_->commands.empty() && !impl_->compiledScene;
+    return impl_->commands.empty() && !impl_->compiledCommands;
 }
 
 std::size_t CommandBuffer::SizeInBytes() const {
@@ -331,7 +333,7 @@ const std::string& CommandBuffer::Name() const {
 
 bool CommandBuffer::Validate(std::string& reason) const {
     reason.clear();
-    if (impl_->compiledScene)
+    if (impl_->compiledCommands)
         return true;
     bool hasTarget = false;
     RenderTextureHandle colors[4]{};
@@ -530,21 +532,29 @@ bool CommandBuffer::Validate(std::string& reason) const {
 
 namespace detail {
 
-void CommandBufferAccess::AttachCompiledScene(CommandBuffer& buffer, rhi::RenderFrame frame,
-                                              std::uint64_t logicalScene,
-                                              std::uint64_t renderScene,
-                                              RenderTextureHandle target) {
+void CommandBufferAccess::AttachCompiledCommands(CommandBuffer& buffer,
+                                                 FrameCommandStream commands,
+                                                 ResourceRegistry registry,
+                                                 std::uint64_t logicalScene,
+                                                 std::uint64_t renderScene,
+                                                 RenderTextureHandle target) {
     buffer.impl_->commands.clear();
     buffer.impl_->ResetState();
-    buffer.impl_->compiledScene = std::move(frame);
+    buffer.impl_->compiledCommands = std::move(commands);
+    buffer.impl_->compiledRegistry = std::move(registry);
     buffer.impl_->compiledLogicalScene = logicalScene;
     buffer.impl_->compiledRenderScene = renderScene;
     buffer.impl_->compiledTarget = target;
 }
 
-const rhi::RenderFrame* CommandBufferAccess::CompiledSceneFrame(const CommandBuffer& buffer) {
-    return buffer.impl_->compiledScene ? &*buffer.impl_->compiledScene : nullptr;
+const FrameCommandStream* CommandBufferAccess::CompiledCommands(const CommandBuffer& buffer) {
+    return buffer.impl_->compiledCommands ? &*buffer.impl_->compiledCommands : nullptr;
 }
+
+const ResourceRegistry* CommandBufferAccess::CompiledRegistry(const CommandBuffer& buffer) {
+    return buffer.impl_->compiledRegistry ? &*buffer.impl_->compiledRegistry : nullptr;
+}
+
 
 std::uint64_t CommandBufferAccess::CompiledLogicalScene(const CommandBuffer& buffer) {
     return buffer.impl_->compiledLogicalScene;

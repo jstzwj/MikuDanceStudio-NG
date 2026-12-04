@@ -4538,6 +4538,45 @@ M7 边界：
 - 模型 draw 尚未拆成公共命令；
 - 窗口 Present 与 render graph 优化未完成。
 
+### 9.226 M7 stage 3 真正的命令编译（2026-12-04）
+
+`BuildCommandBuffer` 不再把 native RenderFrame 挂到 CommandBuffer；现在执行：
+
+```text
+native RenderFrame
+  → CompileSceneCommands
+  → FrameCommandStream + 本地 ResourceRegistry
+  → CommandBuffer
+  → FrameCompiler
+  → native RenderFrame
+```
+
+具体：
+
+- 每个 scene target 以 native id 注册到本地 registry；
+- 每个模型 draw 生成 program 记录：
+  - 保存完整 `rhi::ModelReplayDraw`；
+  - 保存该帧资源快照；
+- 生成 `MaterialKind::Program` 材质；
+- 记录 `SetRenderTargets` / `SetPipeline` / `DrawMesh` / `GenerateMips`；
+- `FrameCompiler::ApplyDraw` 支持 program：
+  - 从 registry 取回 draw；
+  - 重新注入资源；
+  - 把 `targetTextures` 自动声明到 `pass.sampled`；
+- `CompileFrame` 支持 `declaredTargets`，用于 shadow/history 等未附着但被引用的 target；
+- `SceneFrameAccess::Make` 也走同一路径；
+- 删除 `CommandBufferAccess::AttachCompiledScene` / `CompiledSceneFrame` 的 native 输入桥。
+
+验证：
+
+- `graphics_api_scene_command_ab`、PMM v1/v2、Unicode、multiscene、model_ab 全部通过；
+- 52 个 graphics CTest，51 通过、1 个窗口测试 skip。
+
+剩余：
+
+- program 仍是“整 draw 不透明记录”，还不是 mesh/texture/material 独立资源命令；
+- 窗口 Present 与 render graph 优化未完成。
+
 ### 9.86 M6cc 相机 perspective 模式（2026-12-04）
 
 已完成：

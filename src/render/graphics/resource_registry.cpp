@@ -266,4 +266,17 @@ bool ResourceRegistry::RemoveMaterial(MaterialHandle handle) {
     return materials_.erase(handle.value) != 0;
 }
 
+bool ResourceRegistry::AddProgram(std::uint32_t id, rhi::ModelReplayDraw draw,
+                                  std::vector<rhi::ModelReplayResource> resources) {
+    if (id == 0 || programs_.count(id))
+        return false;
+    programs_.emplace(id, ProgramRecord{std::move(draw), std::move(resources)});
+    return true;
+}
+
+const ProgramRecord* ResourceRegistry::FindProgram(std::uint32_t id) const {
+    const auto found = programs_.find(id);
+    return found == programs_.end() ? nullptr : &found->second;
+}
+
 } // namespace mikudancestudio::graphics::detail

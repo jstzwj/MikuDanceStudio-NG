@@ -34,7 +34,10 @@ bool RenderOld(GraphicsHost& host, const SceneFrame& frame, RenderTargetReadback
 bool RenderNew(GraphicsHost& host, CommandBuffer& commands, RenderTextureHandle target,
                RenderTargetReadback& readback, std::string& reason) {
     GraphicsFence fence;
-    CHECK(host.SubmitCommandBuffer(commands, &fence, reason));
+    if (!host.SubmitCommandBuffer(commands, &fence, reason)) {
+        std::printf("graphics_api_scene_command_ab submit: %s\n", reason.c_str());
+        return false;
+    }
     CHECK(fence.Wait(10000));
     return host.ReadTarget(target, readback, reason);
 }

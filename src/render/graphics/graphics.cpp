@@ -26,11 +26,18 @@ GraphicsResult Graphics::ExecuteCommandBuffer(CommandBuffer& buffer) {
         return {false, "graphics_not_initialized"};
     if (!runtime->frameBegun)
         return {false, "frame_not_begun"};
-    if (const auto* compiled = detail::CommandBufferAccess::CompiledSceneFrame(buffer)) {
+    if (const auto* compiledCommands =
+            detail::CommandBufferAccess::CompiledCommands(buffer)) {
         if (!runtime->stream.buffers.empty() || !runtime->stream.compiledScenes.empty())
             return {false, "compiled_scene_batch_not_supported"};
+        const auto* registry = detail::CommandBufferAccess::CompiledRegistry(buffer);
+        if (!registry)
+            return {false, "compiled_scene_registry_missing"};
         detail::CompiledSceneCommand command;
-        command.frame = *compiled;
+        detail::CompiledFrame compiledFrame;
+        if (!detail::CompileFrame(*compiledCommands, *registry, compiledFrame, reason))
+            return {false, reason};
+        command.frame = std::move(compiledFrame.frame);
         command.logicalScene = detail::CommandBufferAccess::CompiledLogicalScene(buffer);
         command.renderScene = detail::CommandBufferAccess::CompiledRenderScene(buffer);
         command.target = detail::CommandBufferAccess::CompiledTarget(buffer);

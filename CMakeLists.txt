@@ -138,6 +138,7 @@ add_library(mikudancestudio_graphics STATIC
     src/render/graphics/graphics.cpp
     src/render/graphics/system_info.cpp
     src/render/graphics/resource_registry.cpp
+    src/render/graphics/scene_command_compiler.cpp
     src/render/graphics/frame_compiler.cpp
     src/render/graphics/graphics_context.cpp
     src/render/graphics/graphics_runtime.cpp

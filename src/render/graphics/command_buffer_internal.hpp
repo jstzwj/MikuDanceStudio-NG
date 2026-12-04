@@ -1,6 +1,7 @@
 #pragma once
 #include "mikudancestudio/graphics/command_buffer.hpp"
 #include "mikudancestudio/rhi_frame_passes.hpp"
+#include "resource_registry.hpp"
 #include <string>
 #include <vector>
 
@@ -71,15 +72,19 @@ struct CompiledSceneCommand {
 struct FrameCommandStream {
     std::vector<CommandBufferSnapshot> buffers;
     std::vector<CompiledSceneCommand> compiledScenes;
+    // Targets referenced by replay programs but not attached in any pass
+    // (shadow/history products) must still be declared for validation.
+    std::vector<rhi::FrameTarget> declaredTargets;
 };
 
 class CommandBufferAccess {
 public:
     static CommandBufferSnapshot Capture(const CommandBuffer& buffer);
-    static void AttachCompiledScene(CommandBuffer& buffer, rhi::RenderFrame frame,
-                                    std::uint64_t logicalScene, std::uint64_t renderScene,
-                                    RenderTextureHandle target);
-    static const rhi::RenderFrame* CompiledSceneFrame(const CommandBuffer& buffer);
+    static void AttachCompiledCommands(CommandBuffer& buffer, FrameCommandStream commands,
+                                       ResourceRegistry registry, std::uint64_t logicalScene,
+                                       std::uint64_t renderScene, RenderTextureHandle target);
+    static const FrameCommandStream* CompiledCommands(const CommandBuffer& buffer);
+    static const ResourceRegistry* CompiledRegistry(const CommandBuffer& buffer);
     static std::uint64_t CompiledLogicalScene(const CommandBuffer& buffer);
     static std::uint64_t CompiledRenderScene(const CommandBuffer& buffer);
     static RenderTextureHandle CompiledTarget(const CommandBuffer& buffer);

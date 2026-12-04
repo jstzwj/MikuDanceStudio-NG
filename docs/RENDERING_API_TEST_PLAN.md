@@ -793,6 +793,13 @@ M7 stage 2 追加验证：
 - `SceneFrameAccess::Get` 删除；
 - `graphics_api_model_ab`、`graphics_api_scene_command_ab` 仍通过。
 
+M7 stage 3 追加验证：
+
+- `BuildCommandBuffer` 与 `SceneFrameAccess::Make` 都编译为 `FrameCommandStream + ResourceRegistry`；
+- 删除 `AttachCompiledScene` / `CompiledSceneFrame` native 输入桥；
+- 全部 scene/PMM/Unicode/multiscene 命令 A/B 通过；
+- `model_ab` 仍以直接 RHI 为旧路径基准通过。
+
 M6bx 追加覆盖：
 
 - `graphics_api_camera_keys` 对三轴 rotation 比较线性/曲线中点。

@@ -330,19 +330,38 @@ bool ApplyDraw(CompileState& state, const RecordedCommand& command,
         state.reason = "mrt_draw_not_supported";
         return false;
     }
-    const auto* mesh = registry.FindMesh(command.mesh);
-    if (!mesh) {
-        state.reason = "unknown_mesh";
-        return false;
-    }
     const auto* material = registry.FindMaterial(command.material);
     if (!material) {
         state.reason = "unknown_material";
         return false;
     }
-    if (material->description.kind == MaterialKind::Program ||
-        material->description.program != 0) {
-        state.reason = "program_material_not_implemented";
+    if (material->description.program != 0) {
+        const auto* program = registry.FindProgram(material->description.program);
+        if (!program) {
+            state.reason = "unknown_program";
+            return false;
+        }
+        if (!FindTarget(state.frame, state.colors[0])) {
+            state.reason = "unknown_color_target";
+            return false;
+        }
+        for (const auto& resource : program->resources)
+            if (!AddResource(state.frame, resource, state.reason))
+                return false;
+        auto& pass = state.frame.passes[*state.pass];
+        for (const auto& reference : program->draw.targetTextures) {
+            if (reference.target &&
+                std::find(pass.sampled.begin(), pass.sampled.end(), reference.target) ==
+                    pass.sampled.end())
+                pass.sampled.push_back(reference.target);
+        }
+        pass.draws.push_back(program->draw);
+        state.frame.finalColor = state.colors[0];
+        return true;
+    }
+    const auto* mesh = registry.FindMesh(command.mesh);
+    if (!mesh) {
+        state.reason = "unknown_mesh";
         return false;
     }
     const auto* target = FindTarget(state.frame, state.colors[0]);
@@ -569,6 +588,14 @@ bool CompileFrame(const FrameCommandStream& stream, const ResourceRegistry& regi
     if (state.frame.passes.empty()) {
         reason = "empty_frame";
         return false;
+    }
+    for (const auto& target : stream.declaredTargets) {
+        const auto found = std::find_if(state.frame.targets.begin(), state.frame.targets.end(),
+                                        [&](const rhi::FrameTarget& current) {
+                                            return current.id == target.id;
+                                        });
+        if (found == state.frame.targets.end())
+            state.frame.targets.push_back(target);
     }
     const auto validation = rhi::ValidateRenderFrame(state.frame);
     if (!validation) {

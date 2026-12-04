@@ -1,6 +1,7 @@
 #include "scene_frame_internal.hpp"
 #include "mikudancestudio/graphics/command_buffer.hpp"
 #include "command_buffer_internal.hpp"
+#include "scene_command_compiler.hpp"
 #include "graphics_runtime.hpp"
 
 namespace mikudancestudio::graphics {
@@ -56,10 +57,16 @@ SceneFrame SceneFrameAccess::Make(rhi::RenderFrame frame, std::uint64_t scene,
     impl->passCount = static_cast<std::uint32_t>(frame.passes.size());
     impl->scene = scene ? scene : 1;
     impl->renderScene = renderScene ? renderScene : impl->scene;
+    detail::FrameCommandStream stream;
+    detail::ResourceRegistry registry;
+    std::string reason;
+    if (!detail::CompileSceneCommands(frame, stream, registry, reason))
+        return SceneFrame();
     impl->commands = std::make_shared<CommandBuffer>();
-    CommandBufferAccess::AttachCompiledScene(*impl->commands, std::move(frame), impl->scene,
-                                             impl->renderScene,
-                                             RenderTextureHandle{impl->finalTarget});
+    CommandBufferAccess::AttachCompiledCommands(*impl->commands, std::move(stream),
+                                                std::move(registry), impl->scene,
+                                                impl->renderScene,
+                                                RenderTextureHandle{impl->finalTarget});
     return SceneFrame(std::move(impl));
 }
 

@@ -1,5 +1,6 @@
 #include "mikudancestudio/graphics_scene.hpp"
 #include "mikudancestudio/graphics/command_buffer.hpp"
+#include "scene_command_compiler.hpp"
 #include "graphics_scene_internal.hpp"
 #include "scene_frame_internal.hpp"
 #include "graphics_runtime.hpp"
@@ -789,8 +790,13 @@ bool GraphicsScene::BuildCommandBuffer(CommandBuffer& commands, RenderTextureHan
         return false;
     }
     target = RenderTextureHandle{native.finalColor};
-    detail::CommandBufferAccess::AttachCompiledScene(commands, std::move(native), impl_->scene,
-                                                     NextRenderSceneId(), target);
+    detail::FrameCommandStream stream;
+    detail::ResourceRegistry registry;
+    if (!detail::CompileSceneCommands(native, stream, registry, reason))
+        return false;
+    detail::CommandBufferAccess::AttachCompiledCommands(commands, std::move(stream),
+                                                        std::move(registry), impl_->scene,
+                                                        NextRenderSceneId(), target);
     reason.clear();
     return true;
 }
