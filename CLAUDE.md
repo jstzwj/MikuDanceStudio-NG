@@ -19,3 +19,13 @@ MikuMikuDance v9.32 的行为级移植（C++ / Win32 / DirectX 9），准备开�
 - 生成的 `wiki/data/`、`wiki/reference/`、`wiki/github-wiki/` 与
   `wiki/tools/annotations.json` 必须一起提交；GitHub Wiki 用
   `wiki/tools/publish_github_wiki.sh` 重新发布。
+
+## 本机视觉回归（必读）
+
+- 在本机运行、截图或评审编辑器视觉结果（视口、相机、模型加载、合成、窗口呈现）
+  之前，先读 [`docs/LOCAL_VISUAL_REGRESSION.md`](docs/LOCAL_VISUAL_REGRESSION.md)。
+- 该文档固定的流程与坑：Xwayland `:0` + DRI3 + RADV 的硬件截图；用
+  `EditorSession` 生成可打开的 PMM；相机键 `parentModel=-1`、负 `distance`；
+  “Operation failed” 未映射对话框、全白视口和 `xwd -root` 失败的判读。
+- `graphics_api_window` 的 WSI 挂起（如有）是独立测试问题，不能据此宣称编辑器
+  窗口无法验证；视觉证据放 `out/evidence/ui-launch/`，不要覆盖仓库根目录的用户截图。

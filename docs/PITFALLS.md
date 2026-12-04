@@ -2,6 +2,9 @@
 
 本文件只收录**可复用、可复现**的踩坑结论；一次性失败、完整验收数据和逐像素证据仍留在对应阶段记录和 `docs/evidence/`。每条按“现象 → 根因 → 判断 → 处理 → 证据 → 适用范围”组织。
 
+> 本机视觉回归（Xwayland/RADV 截图、PMM 与相机键、判读标准）见
+> [本机视觉回归必读](LOCAL_VISUAL_REGRESSION.md)。
+
 ## 1. Linux Qt 视口全黑：先查设备和 DRI3，不要先改渲染代码
 
 **现象**
@@ -167,7 +170,80 @@ MME_runtime/mSSAOScale/default_reference_or_function
 
 以上结论来自已测的 Ray 配置和公开 fixture，不代表任意 FX9、任意 Ray 场景或所有平台都已通过。Metal 实机、完整角色资产和严格 DX9 全帧 A/B 仍需单独验收；Qt 编辑器在 Windows 仍有同帧 DX9 回退，macOS/Linux 没有等价回退。
 
-## 5. 其他已有记录
+## 5. 视口全白但状态栏无错误：先区分相机绑定模型的相机键表示
+
+**现象**
+
+编辑器主界面和时间轴正常，3D 视口纯白（或只剩中心一个像素/一条细线），没有
+地面网格也没有模型；`software`（lavapipe）和 `hardware`（RADV）结果相同，
+`app.log` 为空，状态栏没有任何后端错误。相机面板的“距离”显示 `0.00` 或空白，
+“跟随骨骼”一栏显示已绑定。
+
+**根因**
+
+PMM 相机键的 `parentModel >= 0` 表示相机绑定到模型骨骼。绑定态下 MMD（以及本
+项目按原机码移植的 `SetupFrameWorldTransform`）把相机键的 `position` 当作视图
+偏移：`ViewOffsetX/Y = position.x/y`、`CameraDistance = position.z`；键里的
+`distance` 字段在绑定态**不参与视图**。如果场景生成器按未绑定写法只设置
+`eye`（环绕中心）和 `distance`，再把 `parentModel` 设成 0，`position.z` 通常还是
+0，绑定态的有效距离就是 0：相机落在骨骼/模型内部，画面全白。这是 CPU 侧相机
+数据，两个后端会得到同样的空白，所以**不是 software/hardware 或 RHI 问题**。
+
+编辑器相机面板在绑定态把 Z 显示为 `-position.z`、把距离固定显示为 0，正好对应
+这个表示。
+
+代码路径：`src/render/debug_geometry.cpp` 的 `SetupFrameWorldTransform`（原机码
+移植，绑定态覆盖 `ViewOffsetX/Y`、`CameraDistance`）；Qt 侧对应
+`src/render/scene_frame_producer.cpp` 的 `Camera()`；面板显示镜像在
+`src/frontend_qt/editor_window.cpp`，编辑镜像在 `src/frontend_qt/editor_input.cpp`。
+
+**判断**
+
+- 相机面板：绑定态“距离”是 0/空白、Z 是 0；
+- 用 `PmmSceneDocument` 读 `cameraKeys.dense[0]`，确认
+  `parentModel >= 0 && eye[2] == 0`；
+- 把同一 PMM 的 `parentModel`/`parentBone` 改回 `-1` 再打开，若网格和模型立刻
+  恢复，就是本条；若仍然全白，再按第 1 条查设备；
+- 对照场景：`parentModel=0`、`parentBone=0`、`eye={0,10,-45}`、`distance=0`，
+  在 software/hardware 下都应正常出图。
+
+**处理**
+
+- 截图/测试场景优先用未绑定相机：`parentModel=parentBone=-1`、
+  `eye={0,10,0}`、`distance=-45`（负值），并 `SelectModel(255)`；
+- 确实要绑定相机时按绑定态写 `eye[2]`（相机面板 Z 的相反数，例如
+  `eye={0,10,-45}`），把 `distance` 置 0；不要把未绑定态的 `distance` 直接留给
+  绑定态；
+- 不要让生成工具里“默认 0”的 `parentModel` 混进可打开的场景；生成 PMM 后至少
+  核对一次首帧相机面板/视口；
+- 目前相机面板的父级下拉框只改 `parentModel`/`parentBone`，不会把当前
+  `distance` 搬进 `eye[2]`。从普通的未绑定相机（`eye[2]=0`、`distance=-45`）
+  直接绑定模型后，绑定态相机位置变成骨骼 + `(0,10,0)`，视口会白屏。绑定后请在
+  绑定态 Z 栏输入距离（会写入 `eye[2]`），或先把 `distance` 加到 `eye[2]` 再
+  绑定；解绑本身通常不会白屏，因为绑定态的位置已经带有 Z 偏移。
+
+**证据**
+
+`out/evidence/ui-launch/camera-attach-2026-12-05/`（同一个 `miku.pmx`，同一未绑定
+相机，只改 `parentModel` 和 `eye[2]`）：
+
+- `unparented-software-1024x768.png`：`parent=-1`，正常显示模型与网格；
+- `attached-mirrored-software-1024x768.png`、
+  `attached-mirrored-hardware-1049x793.png`：`parent=0, eye.z=-45, distance=0`，
+  两个后端都正常出图；
+- `attached-zero-distance-software-1024x768.png`、
+  `attached-zero-distance-hardware-1049x793.png`：`parent=0, eye.z=0,
+  distance=-45`，两个后端都只剩空白/细线；
+- `hardware-on-xvfb-no-dri3-1600x980.png` 是另一类黑屏（状态栏
+  `graphics/present queue required`），不要和本条混淆。
+
+**边界**
+
+本机 Xvfb 没有 DRI3，hardware 在 Xvfb 上本来就无法 present；Xvfb 的 software 能
+出图只说明交互视口链路可用，不能作为硬件像素基线。绑定相机的像素是否与
+MikuMikuDance 原生完全等价，仍需独立的实机 A/B。
+
+## 6. 其他已有记录
 
 这些主题已经有专门文档，复用前先看最新章节，不要直接套用旧结论：
 

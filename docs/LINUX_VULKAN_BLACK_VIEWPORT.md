@@ -11,6 +11,9 @@ vulkan_1_3_features_unavailable: [lvmpipe (LLVM 21.1.8, 256 bits)
 这不是 PMM／模型加载失败，也不是 Linux 没有 Vulkan，而是**当前进程没有拿到
 可用于该窗口呈现的 Vulkan 设备**。修复点是启动环境，不是渲染代码。
 
+> 常规的本机视觉回归流程（空场景/模型场景截图、PMM 与相机键、判读标准）见
+> [本机视觉回归必读](LOCAL_VISUAL_REGRESSION.md)。
+
 ## 1. 结论
 
 黑屏的完整链条是：
@@ -44,7 +47,7 @@ RHI，与这个环境变量无关。
 ## 2. 代码路径
 
 - 设备类别只有 `Hardware` / `Software` 两档：
-  [rhi_backend.hpp](../include/mikudancestudio/rhi_backend.hpp)。
+  [rhi_backend.hpp](../src/render/rhi/include/mikudancestudio/rhi_backend.hpp)。
 - 后端到设备的映射：
   [rhi_backend.cpp](../src/render/rhi_backend.cpp)。
 - Vulkan hardware 模式拒绝 CPU 设备：
@@ -219,7 +222,7 @@ mutter 的重父窗口；因此不会抓取重父窗口。
 
 ## 8. 相关文件
 
-- 设备类别与选项：[rhi_backend.hpp](../include/mikudancestudio/rhi_backend.hpp)
+- 设备类别与选项：[rhi_backend.hpp](../src/render/rhi/include/mikudancestudio/rhi_backend.hpp)
 - 后端选择与 software 映射：[rhi_backend.cpp](../src/render/rhi_backend.cpp)
 - Vulkan 设备选择与呈现检查：[rhi_vulkan.cpp](../src/render/rhi_vulkan.cpp)
 - Vulkan surface（xcb／wayland）：[vulkan_surface.cpp](../src/platform/vulkan_surface.cpp)

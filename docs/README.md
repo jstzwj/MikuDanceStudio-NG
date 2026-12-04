@@ -8,6 +8,7 @@
 
 | 文档 | 内容 |
 |---|---|
+| [本机视觉回归必读](LOCAL_VISUAL_REGRESSION.md) | 本机 Xwayland/RADV 截图、模型场景、相机键与判读（改视口/相机前必读） |
 | [跨平台计划](../cross_platform_plan.md) | NG 独立维护路线、P0–P3 验收和后续阶段 |
 | [P3 验收](CROSS_PLATFORM_P3.md) | 三平台渲染／呈现、恢复、性能预算及硬件测量边界 |
 | [P4 验收](P4_ACCEPTANCE_STATUS.md) | 基础编辑器阶段验收范围和延后补验的真实混合 DPI |
