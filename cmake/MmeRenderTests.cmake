@@ -5,8 +5,23 @@ set_tests_properties(mme_preshader PROPERTIES LABELS "mme-execution;headless;por
 add_executable(mme_shader_layout_test tests/mme_shader_layout_test.cpp)
 target_link_libraries(mme_shader_layout_test PRIVATE mikudancestudio_mme_render)
 target_compile_definitions(mme_shader_layout_test PRIVATE MDS_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
-add_test(NAME mme_shader_layout COMMAND mme_shader_layout_test "${MDS_DXC}")
-set_tests_properties(mme_shader_layout PROPERTIES LABELS "mme-execution;headless;portable" TIMEOUT 180)
+# Portable baseline deliberately has no shader compiler. Do not register a
+# test whose command would contain an empty DXC argument. The editor jobs
+# configure MDS_DXC and run this test through the p5 label.
+if(MDS_DXC)
+    get_filename_component(MDS_DXC_ABSOLUTE "${MDS_DXC}" ABSOLUTE)
+    if(EXISTS "${MDS_DXC_ABSOLUTE}" AND NOT IS_DIRECTORY "${MDS_DXC_ABSOLUTE}")
+        add_test(NAME mme_shader_layout COMMAND mme_shader_layout_test "${MDS_DXC_ABSOLUTE}")
+        set_tests_properties(mme_shader_layout PROPERTIES
+            LABELS "p5;mme-execution;headless;portable"
+            SKIP_RETURN_CODE 77
+            TIMEOUT 180)
+    else()
+        message(STATUS "mme_shader_layout disabled: MDS_DXC is not a file: ${MDS_DXC}")
+    endif()
+else()
+    message(STATUS "mme_shader_layout disabled: MDS_DXC is not configured")
+endif()
 add_executable(mme_render_gpu_test tests/mme_render_gpu_test.cpp)
 target_link_libraries(mme_render_gpu_test PRIVATE mikudancestudio_mme_render)
 target_compile_definitions(mme_render_gpu_test PRIVATE MDS_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")

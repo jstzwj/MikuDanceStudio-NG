@@ -2,15 +2,23 @@
 #include "mikudancestudio/rhi_material_sampling.hpp"
 #include "mikudancestudio/rhi_scene_renderer.hpp"
 #include <algorithm>
+#include <iostream>
 using namespace mme_test;
 int main(int argc, char** argv) try {
-    Check(argc == 2, "usage: mme_shader_layout_test dxc");
+    if (argc != 2) {
+        std::cerr << "usage: mme_shader_layout_test dxc\n";
+        return 2;
+    }
     EffectPool pool;
     FrameClock clock;
     TargetRegistry targets;
     std::string reason;
     auto compilerTool = CreateDxcSpirvCompiler({argv[1]});
-    Check(compilerTool->Available(), compilerTool->Identity());
+    if (!compilerTool->Available()) {
+        std::cerr << "mme_shader_layout: DXC unavailable at '" << argv[1]
+                  << "': " << compilerTool->Identity() << '\n';
+        return 77;
+    }
     EffectCompiler compiler({compilerTool, "null"});
     auto effect = RenderEffect(pool, 10, "execution/LayoutMaterial.fx", argv[1]);
     ScheduleInput input;
