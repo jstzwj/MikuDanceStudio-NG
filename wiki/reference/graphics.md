@@ -4122,7 +4122,7 @@ struct RenderGraphSampledTextureBinding
 class RenderGraphSequence
 ```
 
-来源：[`include/mikudancestudio/graphics/render_graph.hpp:415`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/graphics/render_graph.hpp#L415)
+来源：[`include/mikudancestudio/graphics/render_graph.hpp:407`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/graphics/render_graph.hpp#L407)
 
 **方法**
 
@@ -4798,23 +4798,6 @@ Full-scene bridge: replay a compiled SceneFrame as a class pass. This is the mig
 
 ```cpp
 auto result = sceneRenderGraph.BeginSceneFrame(frame, reason);
-```
-
-</details>
-
-<details><summary><code>bool BeginSceneFrameSplit(const SceneFrame& frame, RenderTextureHandle shadowTarget, RenderTextureHandle shadowDepth, std::string& reason)</code></summary>
-
-Split the compiled frame at its self-shadow target boundary: the self-shadow pass writes shadowTarget/shadowDepth, every later pass reads shadowTarget and writes the frame final color.
-
-| 参数 | 类型 | 默认值 |
-| --- | --- | --- |
-| `frame` | `const SceneFrame&` | - |
-| `shadowTarget` | `RenderTextureHandle` | - |
-| `shadowDepth` | `RenderTextureHandle` | - |
-| `reason` | `std::string&` | - |
-
-```cpp
-auto result = sceneRenderGraph.BeginSceneFrameSplit(frame, shadowTarget, shadowDepth, reason);
 ```
 
 </details>

@@ -145,9 +145,7 @@ add_library(mikudancestudio_graphics STATIC
     src/render/graphics/graphics_runtime.cpp
     src/render/graphics/graphics_host.cpp
     src/render/graphics/render_graph.cpp
-    src/render/graphics/scene_frame.cpp
-    src/render/graphics/pass/shadow_graph_pass.cpp
-    src/render/graphics/pass/main_graph_pass.cpp)
+    src/render/graphics/scene_frame.cpp)
 target_link_libraries(mikudancestudio_graphics PRIVATE mikudancestudio_rhi)
 target_include_directories(mikudancestudio_graphics PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 get_target_property(mikudancestudio_graphics_public_includes

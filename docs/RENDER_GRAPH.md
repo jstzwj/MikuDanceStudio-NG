@@ -272,14 +272,31 @@ optimizer. The full-scene bridge therefore validates and submits the embedded
 self-shadow graph (4 passes) instead of failing with
 `undeclared_shadow_target`.
 
-Callers that want explicit shadow/main ownership use
-`SceneRenderGraph::BeginSceneFrameSplit(frame, shadowTarget, shadowDepth, reason)`.
-It imports the frame's shadow color/depth targets and emits one
-`ShadowGraphPass` plus one `MainGraphPass` per remaining scene-pass group.
-`ShadowGraphPass` owns the shadow attachments; each `MainGraphPass` declares
-`ReadTexture(shadowTarget)` and writes the frame final color. They live in
-`src/render/graphics/pass/shadow_graph_pass.{hpp,cpp}` and
-`src/render/graphics/pass/main_graph_pass.{hpp,cpp}`. The original
+`SceneRenderGraph` remains a convenience wrapper for the full-scene replay.
+For an explicit shadow/main split, compose a plain `RenderGraph` with
+user-level passes instead of adding a fixed branch to the system layer:
+
+```cpp
+RenderGraph graph;
+graph.Begin(reason);
+const auto finalTarget = graph.ImportSceneFrame(frame, reason);
+const auto shadow = graph.ImportTexture(RenderTextureHandle{3});
+const auto depth = graph.ImportTexture(RenderTextureHandle{4});
+
+graph.AddPass<ShadowGraphPass>("ShadowGraphPass", frame, shadow, depth);
+// The application owns the scene-pass layout; self-shadow is pass 0 and the
+// remaining scene/overlay groups are main passes.
+for (std::size_t i = 1; i < scenePassCount; ++i)
+    graph.AddPass<MainGraphPass>("MainGraphPass", frame, i, finalTarget, shadow);
+
+graph.SetFinalOutput(finalTarget);
+graph.End(reason);
+```
+
+`ShadowGraphPass` and `MainGraphPass` are user-layer implementations under
+`src/render/scene_passes/`, not part of `mikudancestudio_graphics`. They inherit
+`RenderGraphPass`; `AddPass<...>` calls live in the application/tool. The system
+`render_graph.cpp` contains no knowledge of either pass. The original
 `BeginSceneFrame` full-scene path remains the fallback for frames without an
 embedded self-shadow pass.
 

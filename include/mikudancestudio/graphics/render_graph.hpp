@@ -390,11 +390,6 @@ public:
     // Full-scene bridge: replay a compiled SceneFrame as a class pass. This is
     // the migration seam until MMD exposes a native scene render list.
     bool BeginSceneFrame(const SceneFrame& frame, std::string& reason);
-    // Split the compiled frame at its self-shadow target boundary: the
-    // self-shadow pass writes shadowTarget/shadowDepth, every later pass reads
-    // shadowTarget and writes the frame final color.
-    bool BeginSceneFrameSplit(const SceneFrame& frame, RenderTextureHandle shadowTarget,
-                              RenderTextureHandle shadowDepth, std::string& reason);
     void SetDrawList(const SceneDrawList* draws) { draws_ = draws; }
     void CollectPasses(Color clear = {0, 0, 0, 1});
     const SceneRenderTargets& Targets() const { return targets_; }
@@ -403,9 +398,6 @@ private:
     SceneRenderTargets targets_;
     const SceneDrawList* draws_ = nullptr;
     const SceneFrame* sceneFrame_ = nullptr;
-    bool splitSceneFrame_ = false;
-    RenderGraphTextureHandle shadowTarget_;
-    RenderGraphTextureHandle shadowDepth_;
 };
 
 // Minimal multi-graph scheduler. Graphs are compiled and submitted in Add
