@@ -13,6 +13,7 @@ enum class RecordedOp {
     Viewport,
     Pipeline,
     Texture,
+    SampleTarget,
     Constants,
     Draw,
     Blit,
@@ -95,6 +96,9 @@ public:
     // Append already-recorded commands (used to replay a SceneFrame inside a
     // class-based RenderGraph pass).
     static void Append(CommandBuffer& target, const CommandBuffer& source);
+    // Declare a render target consumed by a draw (for example the built-in
+    // self-shadow map) without binding it to a texture slot.
+    static void DeclareSampledTarget(CommandBuffer& buffer, RenderTextureHandle target);
     static const std::vector<ComputeFence>& ComputeFences(const CommandBuffer& buffer);
 };
 

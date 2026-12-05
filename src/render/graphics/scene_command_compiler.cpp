@@ -145,10 +145,14 @@ bool CompileSceneCommands(const rhi::RenderFrame& frame, FrameCommandStream& com
         }
         if (colorCount || depthPtr)
             buffer.SetRenderTargets(colors, colorCount, depthPtr);
-        if (!embedsSelfShadow)
-            for (const auto sampled : pass.sampled)
-                if (sampled)
-                    buffer.SetTexture(0, RenderTextureHandle{sampled});
+        for (const auto sampled : pass.sampled) {
+            if (!sampled)
+                continue;
+            if (embedsSelfShadow)
+                CommandBufferAccess::DeclareSampledTarget(buffer, RenderTextureHandle{sampled});
+            else
+                buffer.SetTexture(0, RenderTextureHandle{sampled});
+        }
 
         for (const auto& source : pass.draws) {
             const std::uint32_t program = nextProgram++;

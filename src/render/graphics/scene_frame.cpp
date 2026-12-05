@@ -1,4 +1,5 @@
 #include "scene_frame_internal.hpp"
+#include <algorithm>
 #include "mikudancestudio/graphics/command_buffer.hpp"
 #include "command_buffer_internal.hpp"
 #include "scene_command_compiler.hpp"
@@ -80,13 +81,21 @@ SceneFrame SceneFrameAccess::Make(rhi::RenderFrame frame, std::uint64_t scene,
     impl->passCount = static_cast<std::uint32_t>(frame.passes.size());
     impl->scene = scene ? scene : 1;
     impl->renderScene = renderScene ? renderScene : impl->scene;
+    const auto declaredTargets = frame.targets;
     detail::OptimizeRenderFrame(frame);
+    // Commands may still sample frame-entry targets (external ShadowGraph
+    // outputs) that the optimizer does not need to keep as writes. Restore any
+    // such target so the replay frame can validate and resolve it.
+    for (const auto& target : declaredTargets)
+        if (std::none_of(frame.targets.begin(), frame.targets.end(),
+                         [&](const rhi::FrameTarget& current) { return current.id == target.id; }))
+            frame.targets.push_back(target);
     std::string reason;
     detail::FrameCommandStream stream;
     detail::ResourceRegistry registry;
     if (!detail::CompileSceneCommands(frame, stream, registry, reason))
         return SceneFrame();
-    impl->targets = frame.targets;
+    impl->targets = declaredTargets;
     impl->commands = std::make_shared<CommandBuffer>();
     CommandBufferAccess::AttachCompiledCommands(*impl->commands, std::move(stream),
                                                 std::move(registry), impl->scene, impl->renderScene,

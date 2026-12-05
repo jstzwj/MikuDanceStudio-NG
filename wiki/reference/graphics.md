@@ -994,7 +994,7 @@ struct ComputeTextureHandle
 class ConfigureSceneRTPass : public RenderGraphPass
 ```
 
-来源：[`include/mikudancestudio/graphics/render_graph.hpp:354`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/graphics/render_graph.hpp#L354)
+来源：[`include/mikudancestudio/graphics/render_graph.hpp:358`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/graphics/render_graph.hpp#L358)
 
 继承/实现：`public`, `RenderGraphPass`
 
@@ -1092,7 +1092,7 @@ struct DeviceLimits
 class DrawSceneObjectPass : public RenderGraphPass
 ```
 
-来源：[`include/mikudancestudio/graphics/render_graph.hpp:366`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/graphics/render_graph.hpp#L366)
+来源：[`include/mikudancestudio/graphics/render_graph.hpp:370`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/graphics/render_graph.hpp#L370)
 
 继承/实现：`public`, `RenderGraphPass`
 
@@ -3102,7 +3102,7 @@ struct RasterState
 class RenderGraph
 ```
 
-来源：[`include/mikudancestudio/graphics/render_graph.hpp:219`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/graphics/render_graph.hpp#L219)
+来源：[`include/mikudancestudio/graphics/render_graph.hpp:223`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/graphics/render_graph.hpp#L223)
 
 **编译并提交一个类式 Pass 图**
 
@@ -3627,7 +3627,7 @@ struct RenderGraphComputeTextureBinding
 class RenderGraphContext
 ```
 
-来源：[`include/mikudancestudio/graphics/render_graph.hpp:104`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/graphics/render_graph.hpp#L104)
+来源：[`include/mikudancestudio/graphics/render_graph.hpp:108`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/graphics/render_graph.hpp#L108)
 
 **方法**
 
@@ -3719,7 +3719,7 @@ struct RenderGraphOptions
 class RenderGraphPass
 ```
 
-来源：[`include/mikudancestudio/graphics/render_graph.hpp:133`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/graphics/render_graph.hpp#L133)
+来源：[`include/mikudancestudio/graphics/render_graph.hpp:137`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/graphics/render_graph.hpp#L137)
 
 **用类式 Pass 清空目标**
 
@@ -3815,7 +3815,7 @@ renderGraphPass.Execute(context);
 class RenderGraphPassBuilder
 ```
 
-来源：[`include/mikudancestudio/graphics/render_graph.hpp:142`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/graphics/render_graph.hpp#L142)
+来源：[`include/mikudancestudio/graphics/render_graph.hpp:146`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/graphics/render_graph.hpp#L146)
 
 **方法**
 
@@ -4122,7 +4122,7 @@ struct RenderGraphSampledTextureBinding
 class RenderGraphSequence
 ```
 
-来源：[`include/mikudancestudio/graphics/render_graph.hpp:403`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/graphics/render_graph.hpp#L403)
+来源：[`include/mikudancestudio/graphics/render_graph.hpp:415`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/graphics/render_graph.hpp#L415)
 
 **方法**
 
@@ -4233,7 +4233,7 @@ struct RenderGraphStats
 | `colorAttachments` | `std::uint32_t` | `0` | - |
 | `drawCalls` | `std::uint32_t` | `0` | - |
 | `computePasses` | `std::uint32_t` | `0` | - |
-| `nativePassBatches` | `std::uint32_t` | `0` | - |
+| `nativePassBatches` | `std::uint32_t` | `0` | Backend render-pass boundaries in the compiled frame: the passes the renderer opens as one native render pass (Vulkan vkCmdBeginRendering / D3D11 OMSetRenderTargets). Copy and mip-generation passes run outside a render pass and are excluded, so this can be lower than compiledPasses. |
 | `barriers` | `std::uint32_t` | `0` | - |
 | `asyncComputePasses` | `std::uint32_t` | `0` | - |
 | `importedBuffers` | `std::uint32_t` | `0` | - |
@@ -4379,7 +4379,7 @@ struct RenderTextureHandle
 struct SceneDrawItem
 ```
 
-来源：[`include/mikudancestudio/graphics/render_graph.hpp:311`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/graphics/render_graph.hpp#L311)
+来源：[`include/mikudancestudio/graphics/render_graph.hpp:315`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/graphics/render_graph.hpp#L315)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -4400,7 +4400,7 @@ SceneRenderGraph 的绘制列表；由 DrawSceneObjectPass 按 opaque/transparen
 class SceneDrawList
 ```
 
-来源：[`include/mikudancestudio/graphics/render_graph.hpp:318`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/graphics/render_graph.hpp#L318)
+来源：[`include/mikudancestudio/graphics/render_graph.hpp:322`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/graphics/render_graph.hpp#L322)
 
 **填充场景绘制列表**
 
@@ -4589,7 +4589,7 @@ sceneFrame.AttachShadowFrame(shadowFrame);
 class SceneFrameCommandPass : public RenderGraphPass
 ```
 
-来源：[`include/mikudancestudio/graphics/render_graph.hpp:340`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/graphics/render_graph.hpp#L340)
+来源：[`include/mikudancestudio/graphics/render_graph.hpp:344`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/graphics/render_graph.hpp#L344)
 
 继承/实现：`public`, `RenderGraphPass`
 
@@ -4653,7 +4653,7 @@ sceneFrameCommandPass.Execute(renderGraphContext);
 class SceneFramePass : public RenderGraphPass
 ```
 
-来源：[`include/mikudancestudio/graphics/render_graph.hpp:328`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/graphics/render_graph.hpp#L328)
+来源：[`include/mikudancestudio/graphics/render_graph.hpp:332`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/graphics/render_graph.hpp#L332)
 
 继承/实现：`public`, `RenderGraphPass`
 
@@ -4723,7 +4723,7 @@ Scene 级类式 RenderGraph：BeginScene 创建 color/depth 并收集 Configure/
 class SceneRenderGraph : public RenderGraph
 ```
 
-来源：[`include/mikudancestudio/graphics/render_graph.hpp:381`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/graphics/render_graph.hpp#L381)
+来源：[`include/mikudancestudio/graphics/render_graph.hpp:385`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/graphics/render_graph.hpp#L385)
 
 继承/实现：`public`, `RenderGraph`
 
@@ -4802,6 +4802,23 @@ auto result = sceneRenderGraph.BeginSceneFrame(frame, reason);
 
 </details>
 
+<details><summary><code>bool BeginSceneFrameSplit(const SceneFrame& frame, RenderTextureHandle shadowTarget, RenderTextureHandle shadowDepth, std::string& reason)</code></summary>
+
+Split the compiled frame at its self-shadow target boundary: the self-shadow pass writes shadowTarget/shadowDepth, every later pass reads shadowTarget and writes the frame final color.
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `frame` | `const SceneFrame&` | - |
+| `shadowTarget` | `RenderTextureHandle` | - |
+| `shadowDepth` | `RenderTextureHandle` | - |
+| `reason` | `std::string&` | - |
+
+```cpp
+auto result = sceneRenderGraph.BeginSceneFrameSplit(frame, shadowTarget, shadowDepth, reason);
+```
+
+</details>
+
 <details><summary><code>void SetDrawList(const SceneDrawList* draws)</code></summary>
 
 | 参数 | 类型 | 默认值 |
@@ -4848,7 +4865,7 @@ SceneRenderGraph 的 color/depth 图内目标句柄。
 struct SceneRenderTargets
 ```
 
-来源：[`include/mikudancestudio/graphics/render_graph.hpp:306`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/graphics/render_graph.hpp#L306)
+来源：[`include/mikudancestudio/graphics/render_graph.hpp:310`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/graphics/render_graph.hpp#L310)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -5326,7 +5343,7 @@ struct Viewport
 using RenderGraphRenderFunc = std::function<void(RenderGraphContext&)>;
 ```
 
-来源：[`include/mikudancestudio/graphics/render_graph.hpp:128`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/graphics/render_graph.hpp#L128)
+来源：[`include/mikudancestudio/graphics/render_graph.hpp:132`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/graphics/render_graph.hpp#L132)
 
 ---
 

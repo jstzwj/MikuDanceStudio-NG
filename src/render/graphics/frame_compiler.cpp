@@ -818,6 +818,14 @@ bool CompileFrame(const FrameCommandStream& stream, const ResourceRegistry& regi
                     return false;
                 }
                 break;
+            case RecordedOp::SampleTarget:
+                if (state.pass && command.textureTarget.value) {
+                    auto& pass = state.frame.passes[*state.pass];
+                    if (std::find(pass.sampled.begin(), pass.sampled.end(),
+                                  command.textureTarget.value) == pass.sampled.end())
+                        pass.sampled.push_back(command.textureTarget.value);
+                }
+                break;
             case RecordedOp::Texture: {
                 BoundTexture binding;
                 binding.isTarget = command.textureIsTarget;

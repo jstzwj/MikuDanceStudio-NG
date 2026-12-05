@@ -91,10 +91,15 @@ if (!host.SubmitCommandBuffer(commands, &fence, reason))
 | 选项 | 默认 | 行为 |
 | --- | --- | --- |
 | `allowPassCulling` | true | 从 final output / imported 写 / `AllowPassCulling(false)` 反向裁剪 |
-| `mergeAdjacentPasses` | false | 可选 IR 合并；render function 不透明，默认不合并 |
+| `mergeAdjacentPasses` | false | 显式打开 IR 合并；单独打开时默认仍受 `nativePassBatching` 的同一条件约束 |
+| `nativePassBatching` | true | 合并相邻兼容 Pass 以减少 Vulkan `VkRendering` 的 native pass 边界（不是平台 subpass） |
 | `trimIntermediateStores` | true | 中间 Store 改 Discard |
 | `samples` | 1 | 2/4/8 时在 lowering 前做 `ApplyFrameMultisampling` |
-| `aliasTransientTextures` | false | 生命周期不重叠且同描述的 transient 复用同一临时目标 |
+| `aliasTransientTextures` | false | 生命周期不重叠、同描述且 `samples == 1` 的 transient 复用同一临时目标 |
+
+实际合并条件是 `mergePasses = (mergeAdjacentPasses || nativePassBatching) && allMergeable`，
+因此默认配置下合并是**打开**的（逐 Pass 仍受 `allowMerge` 约束，见第 6 节），
+`mergeAdjacentPasses` 只是把这条开关显式写出来，并不代表默认关闭。
 
 Pass 的执行顺序就是声明顺序；公共图不复用内部 IR 的 `reorder`，避免打乱用户声明的副作用。
 
@@ -146,7 +151,7 @@ ctx.Commands().DrawMesh(fullscreenTriangle, graphics::Matrix4x4{}, materialHandl
 
 - **MRT**：`UseColorBuffer` 支持 0..3 连续槽位；自定义 program 的 `colorOutputs` 数量与附件数量一致时，lowering 生成多颜色附件 draw。`VertexLayout` 仍按 mesh 决定。
 - **MSAA**：`RenderGraphOptions.samples` 在 lowering 前调用 `rhi::ApplyFrameMultisampling`；resolve 目标通过公共 `RenderTargetBinding.resolve` 保留到最终 frame，`finalColor` 自动选 resolve 后的单采样目标。
-- **别名**：`aliasTransientTextures=true` 时，同描述、生命周期不重叠、首次使用为 `Clear` 的 transient 目标复用同一临时句柄；`Stats().transientTextures` 是实际临时分配数，`aliasedTextures` 是复用数。
+- **别名**：`aliasTransientTextures=true` 且 `samples == 1` 时，同描述、生命周期不重叠、首次使用为 `Clear` 的 transient 目标复用同一临时句柄（MSAA 帧不做别名）；`Stats().transientTextures` 是实际临时分配数，`aliasedTextures` 是复用数。
 - 跨帧 GPU 资源池化没有放进公共图；`SceneRenderer` 的 pending 帧与 `CompletionToken` 仍决定资源回收时机。
 
 ## 5.1 Compute Pass（v1）
@@ -256,6 +261,27 @@ for a public `SceneDrawList`, or one `SceneFrameCommandPass` per target-boundary
 group of a compiled `SceneFrame` for the MMD bridge. The full-scene bridge keeps
 Setup/Execute in the class-pass path; its A/B mean diff against direct
 `SceneFrame` submission is 0.055.
+
+When the compiled frame embeds MMD's self-shadow pass, the bridge declares each
+pass-sampled target (for example the self-shadow map) through an internal
+`SampleTarget` command. `CompileSceneCommands` no longer skips sampled targets
+for `embedsSelfShadow` frames: it records them on the owning pass without
+binding texture slot 0, and `FrameCompiler` adds them to the pass `sampled`
+list. `SceneFrameAccess::Make` also restores frame-entry targets removed by the
+optimizer. The full-scene bridge therefore validates and submits the embedded
+self-shadow graph (4 passes) instead of failing with
+`undeclared_shadow_target`.
+
+Callers that want explicit shadow/main ownership use
+`SceneRenderGraph::BeginSceneFrameSplit(frame, shadowTarget, shadowDepth, reason)`.
+It imports the frame's shadow color/depth targets and emits one
+`ShadowGraphPass` plus one `MainGraphPass` per remaining scene-pass group.
+`ShadowGraphPass` owns the shadow attachments; each `MainGraphPass` declares
+`ReadTexture(shadowTarget)` and writes the frame final color. They live in
+`src/render/graphics/pass/shadow_graph_pass.{hpp,cpp}` and
+`src/render/graphics/pass/main_graph_pass.{hpp,cpp}`. The original
+`BeginSceneFrame` full-scene path remains the fallback for frames without an
+embedded self-shadow pass.
 
 `ConfigureSceneRTPass` owns the color/depth attachment declarations;
 `DrawSceneObjectPass` only records mesh/material draws in `Execute`.
@@ -431,7 +457,8 @@ host.SubmitCommandBuffer(commands, &graphicsFence, &computeFence, reason);
 - `Compile` 内先经过 `detail::CompileFrame`，再经过 `rhi::CompileRenderGraph`，最后 `detail::CompileSceneCommands`；失败时输出 `CommandBuffer` 不变。
 - 公共图的 `RenderGraphStats` 提供 `declaredPasses`、`compiledPasses`、`culledPasses`、`transientTextures`、`aliasedTextures`，以及内部帧图编译器的 `dependencyEdges`、`mergedPasses`、`trimmedStores`、`maxLiveTargets` 诊断。
 - 任何被 culling 的 Pass 的 render function 都不会执行；需要副作用的 Pass 必须 `AllowPassCulling(false)`。
-- `graph.AddBarrier("name", texture)` / `AddDepthBarrier` / `PassBuilder::MarkBarrier()` 插入显式执行边界：Load+Store 附件、禁止跨边界合并；后端 layout barrier 仍按资源使用推导。Vulkan 上 color/depth barrier 均经过提交与像素验证（depth 使用 `Depth32FloatStencil8`）。
+- `graph.AddBarrier("name", texture)` / `AddDepthBarrier` / `PassBuilder::MarkBarrier()` 插入显式执行边界：Load+Store 附件；后端 layout barrier 仍按资源使用推导。Vulkan 上 color/depth barrier 均经过提交与像素验证（depth 使用 `Depth32FloatStencil8`）。
+- 合并是全局开关而不是逐边界开关：任一 Pass 的 `allowMerge == false`（包含任何带 render func 的 Pass、任何 barrier Pass）都会让整帧的 `mergePasses` 为 false，而不是只禁止跨过该 Pass 合并；`Stats().barriers` 与 `allMergeable` 统计的是所有声明过的 Pass，包含之后被 culling 掉的 Pass。
 - 含 `SetRenderFunc` 的 Pass 默认 `AllowMerge(false)`；确认无副作用后可显式 `AllowMerge(true)`，`nativePassBatching` 才会跨过它合并。
 
 ## 7. 测试

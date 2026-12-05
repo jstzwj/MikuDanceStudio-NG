@@ -6,6 +6,8 @@
 #include "resource_registry.hpp"
 #include "scene_command_compiler.hpp"
 #include "scene_frame_internal.hpp"
+#include "pass/main_graph_pass.hpp"
+#include "pass/shadow_graph_pass.hpp"
 #include "mikudancestudio/graphics/graphics.hpp"
 #include "mikudancestudio/graphics_host.hpp"
 #include "mikudancestudio/rhi_render_graph.hpp"
@@ -1301,7 +1303,14 @@ bool RenderGraph::Compile(CommandBuffer& commands, RenderTextureHandle& finalTar
     }
     compiled.frame = std::move(plan.frame);
     impl_->stats.compiledPasses = static_cast<std::uint32_t>(compiled.frame.passes.size());
-    impl_->stats.nativePassBatches = impl_->stats.compiledPasses;
+    // Native-pass batches are the passes the renderer opens as one backend
+    // render pass (Vulkan vkCmdBeginRendering / D3D11 OMSetRenderTargets).
+    // Copy and mip-generation passes run outside a render pass, so they are
+    // not batches. This is the real count, not compiledPasses.
+    impl_->stats.nativePassBatches = 0;
+    for (const auto& pass : compiled.frame.passes)
+        if (!pass.copy && !pass.generateMips)
+            ++impl_->stats.nativePassBatches;
     impl_->stats.dependencyEdges = static_cast<std::uint32_t>(plan.edges.size());
     impl_->stats.mergedPasses = plan.stats.mergedPasses;
     impl_->stats.trimmedStores = plan.stats.trimmedStores;
@@ -1566,11 +1575,30 @@ bool SceneRenderGraph::BeginSceneFrame(const SceneFrame& frame, std::string& rea
     if (!Begin(reason))
         return false;
     sceneFrame_ = &frame;
+    splitSceneFrame_ = false;
+    shadowTarget_ = {};
+    shadowDepth_ = {};
     targets_.color = ImportSceneFrame(frame, reason);
     if (!targets_.color) {
         reason = "scene_frame_import_failed";
         return false;
     }
+    reason.clear();
+    return true;
+}
+
+bool SceneRenderGraph::BeginSceneFrameSplit(const SceneFrame& frame,
+                                            RenderTextureHandle shadowTarget,
+                                            RenderTextureHandle shadowDepth, std::string& reason) {
+    if (!BeginSceneFrame(frame, reason))
+        return false;
+    shadowTarget_ = ImportTexture(shadowTarget);
+    shadowDepth_ = shadowDepth ? ImportTexture(shadowDepth) : RenderGraphTextureHandle{};
+    if (!shadowTarget_) {
+        reason = "scene_frame_shadow_import_failed";
+        return false;
+    }
+    splitSceneFrame_ = true;
     reason.clear();
     return true;
 }
@@ -1592,6 +1620,18 @@ bool SceneRenderGraph::BeginScene(const RenderTextureDesc& color, const RenderTe
 void SceneRenderGraph::CollectPasses(Color clear) {
     if (sceneFrame_) {
         const auto passCount = detail::SceneFrameAccess::ScenePassCount(*sceneFrame_);
+        if (splitSceneFrame_ && passCount > 1) {
+            AddPass<ShadowGraphPass>("ShadowGraphPass", *sceneFrame_, shadowTarget_,
+                                     shadowDepth_);
+            for (std::size_t i = 1; i < passCount; ++i) {
+                auto name = detail::SceneFrameAccess::ScenePassName(*sceneFrame_, i);
+                if (name.empty())
+                    name = "scene_pass_" + std::to_string(i);
+                AddPass<MainGraphPass>(name, *sceneFrame_, i, targets_.color, shadowTarget_);
+            }
+            SetFinalOutput(targets_.color);
+            return;
+        }
         for (std::size_t i = 0; i < passCount; ++i) {
             auto name = detail::SceneFrameAccess::ScenePassName(*sceneFrame_, i);
             if (name.empty())

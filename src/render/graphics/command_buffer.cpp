@@ -35,6 +35,7 @@ struct CommandBuffer::Impl {
         Viewport,
         Pipeline,
         Texture,
+        SampleTarget,
         Constants,
         Draw,
         Blit,
@@ -210,6 +211,12 @@ void CommandBuffer::SetTexture(std::uint32_t slot, RenderTextureHandle texture) 
     command.slot = slot;
     command.textureTarget = texture;
     command.textureIsTarget = true;
+}
+
+void detail::CommandBufferAccess::DeclareSampledTarget(CommandBuffer& buffer,
+                                                      RenderTextureHandle target) {
+    auto& command = buffer.impl_->Push(CommandBuffer::Impl::Type::SampleTarget);
+    command.textureTarget = target;
 }
 
 void CommandBuffer::SetConstantBuffer(std::uint32_t slot, ByteView bytes) {
@@ -615,6 +622,8 @@ CommandBufferSnapshot CommandBufferAccess::Capture(const CommandBuffer& buffer) 
             return RecordedOp::Pipeline;
         case CommandBuffer::Impl::Type::Texture:
             return RecordedOp::Texture;
+        case CommandBuffer::Impl::Type::SampleTarget:
+            return RecordedOp::SampleTarget;
         case CommandBuffer::Impl::Type::Constants:
             return RecordedOp::Constants;
         case CommandBuffer::Impl::Type::Draw:

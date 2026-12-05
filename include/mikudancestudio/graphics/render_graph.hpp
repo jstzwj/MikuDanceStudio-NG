@@ -82,6 +82,10 @@ struct RenderGraphStats {
     std::uint32_t declaredPasses = 0, compiledPasses = 0, culledPasses = 0;
     std::uint32_t transientTextures = 0, aliasCandidates = 0, aliasedTextures = 0;
     std::uint32_t colorAttachments = 0, drawCalls = 0, computePasses = 0;
+    // Backend render-pass boundaries in the compiled frame: the passes the
+    // renderer opens as one native render pass (Vulkan vkCmdBeginRendering /
+    // D3D11 OMSetRenderTargets). Copy and mip-generation passes run outside a
+    // render pass and are excluded, so this can be lower than compiledPasses.
     std::uint32_t nativePassBatches = 0, barriers = 0, asyncComputePasses = 0;
     std::uint32_t importedBuffers = 0, transientBuffers = 0, reusedBuffers = 0;
     std::uint32_t importedComputeTextures = 0, importedSampledTextures = 0;
@@ -386,6 +390,11 @@ public:
     // Full-scene bridge: replay a compiled SceneFrame as a class pass. This is
     // the migration seam until MMD exposes a native scene render list.
     bool BeginSceneFrame(const SceneFrame& frame, std::string& reason);
+    // Split the compiled frame at its self-shadow target boundary: the
+    // self-shadow pass writes shadowTarget/shadowDepth, every later pass reads
+    // shadowTarget and writes the frame final color.
+    bool BeginSceneFrameSplit(const SceneFrame& frame, RenderTextureHandle shadowTarget,
+                              RenderTextureHandle shadowDepth, std::string& reason);
     void SetDrawList(const SceneDrawList* draws) { draws_ = draws; }
     void CollectPasses(Color clear = {0, 0, 0, 1});
     const SceneRenderTargets& Targets() const { return targets_; }
@@ -394,6 +403,9 @@ private:
     SceneRenderTargets targets_;
     const SceneDrawList* draws_ = nullptr;
     const SceneFrame* sceneFrame_ = nullptr;
+    bool splitSceneFrame_ = false;
+    RenderGraphTextureHandle shadowTarget_;
+    RenderGraphTextureHandle shadowDepth_;
 };
 
 // Minimal multi-graph scheduler. Graphs are compiled and submitted in Add
