@@ -20,6 +20,24 @@ MikuMikuDance v9.32 的行为级移植（C++ / Win32 / DirectX 9），准备开�
   `wiki/tools/annotations.json` 必须一起提交；GitHub Wiki 用
   `wiki/tools/publish_github_wiki.sh` 重新发布。
 
+## RenderGraph 分层约束（强制）
+
+- **系统层**是 `graphics::RenderGraph` / `SceneRenderGraph` 及其资源导入、barrier、pass 调度；
+  不得硬编码应用/场景专用的 pass 类型或顺序。
+- `AddPass<ShadowGraphPass>` / `AddPass<MainGraphPass>` 等调用属于用户层，
+  只能出现在应用、工具或 `src/render/scene_passes/` 的调用方；`render_graph.cpp`
+  不得 include 用户 pass，也不得新增 `BeginSceneFrameSplit` 一类固定管线入口。
+- **用户层**通过继承公开的 `RenderGraphPass` 实现 pass，只依赖
+  `include/mikudancestudio/graphics/render_graph.hpp` 等公开头文件；由用户层负责
+  scene pass 布局、target id、`ImportSceneFrame` / `ImportTexture`、`AddPass` 顺序、
+  `ReadTexture` 依赖和 `SetFinalOutput`。
+- `src/render/scene_passes/` 是用户层实现，不加入 `mikudancestudio_graphics`
+  的 `CMakeLists.txt` 源列表；应用/工具自行编译并链接。
+- `SceneRenderGraph::BeginSceneFrame` 是保留的 full-scene 兼容桥接，仅用于
+  没有原生 scene render list 的帧；新的场景专用 pass 组合不得再向系统层加固定分支。
+- 调整分层后必须验证像素结果稳定（existing sequence 的 SHA-256 / A-B 对照），
+  并保证系统层单独构建不依赖用户 pass。
+
 ## 本机视觉回归（必读）
 
 - 在本机运行、截图或评审编辑器视觉结果（视口、相机、模型加载、合成、窗口呈现）

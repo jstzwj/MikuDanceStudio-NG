@@ -300,6 +300,29 @@ graph.End(reason);
 `BeginSceneFrame` full-scene path remains the fallback for frames without an
 embedded self-shadow pass.
 
+### Layer boundary: system graph vs user passes
+
+`RenderGraph` / `SceneRenderGraph` are the **system layer**. They provide pass
+scheduling, transient/persistent resources, imports, barriers and compilation;
+they do not know application pass names, scene-pass order, shadow attachment
+ids or a fixed shadow/main pipeline.
+
+`ShadowGraphPass` and `MainGraphPass` are **user-layer** implementations. They
+inherit `RenderGraphPass`, live under `src/render/scene_passes/`, and are
+compiled by the application/tool, not by `mikudancestudio_graphics`. The user
+layer owns:
+
+- scene-pass layout and ordinal pass selection;
+- target ids and `ImportSceneFrame` / `ImportTexture` calls;
+- `AddPass<...>` order and pass names;
+- explicit `ReadTexture(shadow)` dependencies and `SetFinalOutput`.
+
+The system `render_graph.cpp` must not include user passes or hardcode
+`AddPass<ShadowGraphPass>` / `AddPass<MainGraphPass>`. `SceneRenderGraph::
+BeginSceneFrame` remains the full-scene compatibility bridge for frames without
+a native scene render list; new scene-specific compositions are built by the
+caller from a plain `RenderGraph`.
+
 `ConfigureSceneRTPass` owns the color/depth attachment declarations;
 `DrawSceneObjectPass` only records mesh/material draws in `Execute`.
 
