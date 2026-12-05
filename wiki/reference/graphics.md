@@ -2277,7 +2277,7 @@ host->SubmitFrame(mainFrame, &fence, reason);
 
 - BuildWithShadowGraph 默认 depthOnly=true；显式传 false 可生成旧 R32Float shadow map。
 - 主/阴影帧共享 SceneRenderer namespace，AttachShadowFrame 后 SubmitFrame 会自动先提交 producer。
-- Vulkan depth-only 已验证；D3D11 已加入 typeless depth/SRV + shadow_depth_ps 路径，但本机 Linux 无法执行 D3D11 验证；D3D12/Metal 尚未实现 depth-only，能力检测会回退 R32。
+- Vulkan/Null 本机验证通过；D3D11 depth-only 已在 Windows x64/arm64 CI 构建并通过 RHI/GPU 测试；D3D12/Metal 尚未实现 depth-only，能力检测会回退 R32。
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |

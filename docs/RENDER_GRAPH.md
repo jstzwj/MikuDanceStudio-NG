@@ -280,7 +280,8 @@ D24 DSV and samples it through an `R24_UNORM_X8_TYPELESS` SRV; its depth-only
 pixel shader writes `SV_Depth`. `GraphicsScene::Build` defaults to the
 depth-only external target when the effective self-shadow mode is enabled and
 the active backend reports depth sampling; otherwise it falls back to R32.
-`BuildLegacy` retains the old R32Float A-side.
+`BuildLegacy` retains the old R32Float A-side. The D3D11 depth path builds
+and passes the portable RHI/GPU suites on Windows x64 and arm64 CI.
 
 ### ShadowGraph → MainGraph 共享目标
 
