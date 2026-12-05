@@ -95,7 +95,7 @@ public:
     // shadow target. Both frames share a SceneRenderer namespace and must be
     // submitted in shadow -> main order.
     bool BuildWithShadowGraph(SceneFrame& mainFrame, SceneFrame& shadowFrame, std::string& reason,
-                              bool forceShadow = false) const;
+                              bool forceShadow = false, bool depthOnly = true) const;
     // Compile the current scene frame into the public command-buffer transport.
     // Stage 1 carries an already compiled scene payload; submission goes through
     // Graphics::ExecuteCommandBuffer/Submit rather than GraphicsHost::SubmitFrame.

@@ -83,12 +83,16 @@ int main(int argc, char** argv) {
     depthDescription.access = unsigned(TextureAccess::DepthStencilAttachment);
     const auto depth = d.CreateRenderTexture(depthDescription);
     CHECK(depth);
-    CHECK(d.FormatFeatures(TextureFormat::DepthStencil).render &&
-          !d.FormatFeatures(TextureFormat::DepthStencil).readback &&
-          !d.FormatFeatures(TextureFormat::DepthStencil).sampled);
+    CHECK(d.FormatFeatures(TextureFormat::DepthStencil).render);
+    if (d.FormatFeatures(TextureFormat::DepthStencil).sampled) {
+        auto sampledDepth = depthDescription;
+        sampledDepth.access |= unsigned(TextureAccess::Sampled);
+        CHECK(d.CreateRenderTexture(sampledDepth));
+    }
     auto unavailable = depthDescription;
     unavailable.access |= unsigned(TextureAccess::CopySource);
-    CHECK(!d.CreateRenderTexture(unavailable));
+    if (d.FormatFeatures(TextureFormat::DepthStencil).readback)
+        CHECK(d.CreateRenderTexture(unavailable));
     unavailable = depthDescription;
     unavailable.format = TextureFormat::Depth24Stencil8;
     const auto exact = d.CreateRenderTexture(unavailable);

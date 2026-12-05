@@ -499,7 +499,7 @@ bool ApplyDraw(CompileState& state, const RecordedCommand& command,
         state.reason = "draw_requires_target";
         return false;
     }
-    if (!state.colorCount) {
+    if (!state.colorCount && !state.frame.shadowOnly) {
         state.reason = "draw_requires_color_target";
         return false;
     }
@@ -522,7 +522,7 @@ bool ApplyDraw(CompileState& state, const RecordedCommand& command,
             state.reason = "unknown_program";
             return false;
         }
-        if (!FindTarget(state.frame, state.colors[0])) {
+        if (!state.frame.shadowOnly && !FindTarget(state.frame, state.colors[0])) {
             state.reason = "unknown_color_target";
             return false;
         }

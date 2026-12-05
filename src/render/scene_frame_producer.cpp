@@ -839,23 +839,39 @@ bool SceneFrameProducer::Build(const runtime::SceneRuntime& scene,
             return Fail(reason, "external_shadow_extent_missing");
         rhi::FrameTarget shadowTarget;
         shadowTarget.id = settings.externalShadowTarget;
-        shadowTarget.description = {settings.externalShadowWidth, settings.externalShadowHeight,
-                                    TextureFormat::R32Float, access};
+        shadowTarget.description = {
+            settings.externalShadowWidth, settings.externalShadowHeight,
+            settings.depthOnlySelfShadow ? TextureFormat::DepthStencil : TextureFormat::R32Float,
+            settings.depthOnlySelfShadow
+                ? unsigned(TextureAccess::DepthStencilAttachment | TextureAccess::Sampled |
+                           TextureAccess::CopySource)
+                : access};
         shadowTarget.initialized = true;
         result.targets.push_back(shadowTarget);
         main.sampled.push_back(settings.externalShadowTarget);
     } else if (mode) {
-        result.targets.push_back(
-            {3,
-             {settings.shadow.mapSize, settings.shadow.mapSize, TextureFormat::R32Float, access}});
-        result.targets.push_back(
-            {4,
-             {settings.shadow.mapSize, settings.shadow.mapSize, TextureFormat::DepthStencil,
-              unsigned(TextureAccess::DepthStencilAttachment)}});
-        cast.color = FrameAttachment{3};
-        cast.color->clear = {1, 1, 1, 1};
-        cast.depthStencil = FrameAttachment{4};
-        main.sampled.push_back(3);
+        if (settings.depthOnlySelfShadow) {
+            result.targets.push_back(
+                {3,
+                 {settings.shadow.mapSize, settings.shadow.mapSize, TextureFormat::DepthStencil,
+                  unsigned(TextureAccess::DepthStencilAttachment | TextureAccess::Sampled |
+                           TextureAccess::CopySource)}});
+            cast.depthStencil = FrameAttachment{3};
+            cast.depthStencil->clearDepth = 1;
+            main.sampled.push_back(3);
+        } else {
+            result.targets.push_back({3,
+                                      {settings.shadow.mapSize, settings.shadow.mapSize,
+                                       TextureFormat::R32Float, access}});
+            result.targets.push_back(
+                {4,
+                 {settings.shadow.mapSize, settings.shadow.mapSize, TextureFormat::DepthStencil,
+                  unsigned(TextureAccess::DepthStencilAttachment)}});
+            cast.color = FrameAttachment{3};
+            cast.color->clear = {1, 1, 1, 1};
+            cast.depthStencil = FrameAttachment{4};
+            main.sampled.push_back(3);
+        }
     }
     HistoryDesc history;
     history.width = settings.width;
@@ -1116,6 +1132,8 @@ bool SceneFrameProducer::Build(const runtime::SceneRuntime& scene,
                 auto draw = main.draws[n];
                 draw.shadowTarget = 0;
                 draw.pipeline.shadow.mode = BuiltinShadowMode::Depth;
+                draw.pipeline.raster.depthTest = true;
+                draw.pipeline.raster.depthWrite = true;
                 draw.pipeline.raster.wireframe = false;
                 draw.pipeline.raster.cull =
                     (material.flags & 1) && !pmd ? BatchCull::None : BatchCull::CounterClockwise;
@@ -1332,6 +1350,8 @@ bool SceneFrameProducer::Build(const runtime::SceneRuntime& scene,
                     auto draw = main.draws[start + n];
                     draw.shadowTarget = 0;
                     draw.pipeline.shadow.mode = BuiltinShadowMode::Depth;
+                    draw.pipeline.raster.depthTest = true;
+                    draw.pipeline.raster.depthWrite = true;
                     draw.pipeline.raster.wireframe = false;
                     draw.pipeline.raster.alphaBlend = false;
                     draw.pipeline.stencil = false;
@@ -1449,8 +1469,9 @@ bool SceneFrameProducer::Build(const runtime::SceneRuntime& scene,
 }
 bool SceneFrameProducer::BuildShadow(const runtime::SceneRuntime& scene,
                                      const SceneRenderSettings& settings, RenderFrame& output,
-                                     std::string& reason, bool forceShadow) try {
+                                     std::string& reason, bool forceShadow, bool depthOnly) try {
     SceneRenderSettings shadowSettings = settings;
+    shadowSettings.depthOnlySelfShadow = depthOnly;
     if (forceShadow) {
         shadowSettings.shadow.mode = 1;
         shadowSettings.editorModel.reset();
@@ -1465,12 +1486,12 @@ bool SceneFrameProducer::BuildShadow(const runtime::SceneRuntime& scene,
     output.shadowOnly = true;
     output.finalColor = 0;
     for (const auto& target : full.targets)
-        if (target.id == 3 || target.id == 4)
+        if (target.id == 3 || (!depthOnly && target.id == 4))
             output.targets.push_back(target);
     for (const auto& pass : full.passes)
         if (pass.name == "self_shadow")
             output.passes.push_back(pass);
-    if (output.targets.size() != 2 || output.passes.empty()) {
+    if (output.targets.size() != (depthOnly ? 1u : 2u) || output.passes.empty()) {
         reason = "shadow_pass_missing";
         return false;
     }

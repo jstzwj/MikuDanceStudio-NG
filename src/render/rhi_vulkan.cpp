@@ -310,12 +310,14 @@ public:
                                                      VK_IMAGE_TILING_OPTIMAL, usage, 0,
                                                      &image) == VK_SUCCESS)
             samples = unsigned(image.sampleCounts) & 15u;
+        const bool sampled =
+            bool(flags & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) &&
+            (!depth || bool(flags & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT));
         return {bool(flags & (depth ? VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT
                                     : VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT)),
-                !depth && bool(flags & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) &&
-                    bool(flags & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT),
+                sampled,
                 !depth && bool(flags & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT),
-                !depth && bool(flags & VK_FORMAT_FEATURE_TRANSFER_SRC_BIT),
+                bool(flags & VK_FORMAT_FEATURE_TRANSFER_SRC_BIT),
                 f == TextureFormat::Rgba8 &&
                     (flags & (VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT |
                               VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)) ==
@@ -397,7 +399,8 @@ public:
     VkShaderModule modelUvVs = VK_NULL_HANDLE, modelVs = VK_NULL_HANDLE, colorVs = VK_NULL_HANDLE,
                    modelPs = VK_NULL_HANDLE;
     VkShaderModule shadowUvVs = VK_NULL_HANDLE, shadowVs = VK_NULL_HANDLE,
-                   outlineVs = VK_NULL_HANDLE, shadowPs = VK_NULL_HANDLE;
+                   outlineVs = VK_NULL_HANDLE, shadowPs = VK_NULL_HANDLE,
+                   shadowDepthPs = VK_NULL_HANDLE;
     VkShaderModule postVs = VK_NULL_HANDLE, postPs = VK_NULL_HANDLE;
     std::string reason;
 #ifdef _WIN32
@@ -552,7 +555,7 @@ public:
             for (auto s : samplers)
                 vkDestroySampler(native, s.second, nullptr);
             for (auto module : {modelVs, modelUvVs, colorVs, modelPs, shadowVs, shadowUvVs,
-                                outlineVs, shadowPs, postVs, postPs})
+                                outlineVs, shadowPs, shadowDepthPs, postVs, postPs})
                 if (module)
                     vkDestroyShaderModule(native, module, nullptr);
             if (pipelineLayout)
@@ -924,6 +927,10 @@ public:
                        resources[h.index].generation == h.generation
                    ? &resources[h.index]
                    : nullptr;
+    }
+    static VkImageLayout SampledLayout(const Resource& r) {
+        return IsDepthStencil(r.texture.format) ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+                                                : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     }
     Handle CreateBuffer(BufferDesc d, const void* initial) override {
         if (!Live() || inFrame || !d.size || d.size > UINT32_MAX ||
@@ -1364,9 +1371,13 @@ public:
         if (rendering)
             vkCmdEndRendering(cmd);
         rendering = false;
-        for (auto h : pass.sampled)
-            Barrier(cmd, *Find(h), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                    VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        for (auto h : pass.sampled) {
+            auto* sampled = Find(h);
+            if (!sampled)
+                return false;
+            Barrier(cmd, *sampled, SampledLayout(*sampled), VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                    VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        }
         BeginNative(ActiveColor(), ActiveDepth(), pass.color ? &*pass.color : nullptr,
                     pass.depthStencil ? &*pass.depthStencil : nullptr, RenderWidth(),
                     RenderHeight());
@@ -1481,7 +1492,9 @@ public:
         Barrier(transfer, r, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_PIPELINE_STAGE_2_COPY_BIT,
                 VK_ACCESS_2_TRANSFER_READ_BIT);
         VkBufferImageCopy region{};
-        region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        region.imageSubresource = {IsDepthStencil(r.texture.format) ? VK_IMAGE_ASPECT_DEPTH_BIT
+                                                                    : VK_IMAGE_ASPECT_COLOR_BIT,
+                                   0, 0, 1};
         region.imageExtent = {r.texture.width, r.texture.height, 1};
         vkCmdCopyImageToBuffer(transfer, r.image, r.layout, staging.native, 1, &region);
         VkBufferMemoryBarrier2 b{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
@@ -1563,7 +1576,7 @@ public:
     bool ReadRenderTexture(Handle h, AttachmentReadback& out) override {
         auto* r = Find(h);
         const auto* d = passes.Description(h);
-        if (!Live() || inFrame || !r || !d || IsDepthStencil(d->format) || !passes.CanRead(h))
+        if (!Live() || inFrame || !r || !d || !passes.CanRead(h))
             return false;
         AttachmentReadback next;
         next.description = *d;
@@ -1625,7 +1638,8 @@ public:
         const auto* d = passes.Description(h);
         if (!Live() || !inFrame || !modelReady ||
             pipeline.shadow.mode != BuiltinShadowMode::Material || !Find(h) || !d ||
-            d->format != TextureFormat::R32Float || !passes.CanSample(h))
+            (d->format != TextureFormat::R32Float && !IsDepthStencil(d->format)) ||
+            !passes.CanSample(h))
             return false;
         shadow = h;
         return true;
@@ -2453,7 +2467,8 @@ bool VulkanDevice::Initialize(unsigned w, unsigned h, VulkanDriver driver, Vulka
         !module(spirv::shadow_uv_vertex, shadowUvVs) || !module(spirv::model_vertex, modelVs) ||
         !module(spirv::color_vertex, colorVs) || !module(spirv::model_pixel, modelPs) ||
         !module(spirv::shadow_vertex, shadowVs) || !module(spirv::outline_vertex, outlineVs) ||
-        !module(spirv::shadow_pixel, shadowPs) || !module(spirv::post_vertex, postVs) ||
+        !module(spirv::shadow_pixel, shadowPs) ||
+        !module(spirv::shadow_depth_pixel, shadowDepthPs) || !module(spirv::post_vertex, postVs) ||
         !module(spirv::post_pixel, postPs))
         return false;
     reason = "fallback_texture_failed";
@@ -2545,8 +2560,9 @@ bool VulkanDevice::MakePipeline(const ModelPipeline& p, VkPipeline& out,
                                  : extraUv ? "shadow_uv_vs"
                                            : "shadow_vs")
                               : "main";
-    stages[1].module = builtin ? shadowPs : modelPs;
-    stages[1].pName = builtin ? "shadow_ps" : "main";
+    const bool depthOnly = p.shadow.mode == BuiltinShadowMode::Depth && !color;
+    stages[1].module = builtin ? (depthOnly ? shadowDepthPs : shadowPs) : modelPs;
+    stages[1].pName = builtin ? (depthOnly ? "shadow_depth_ps" : "shadow_ps") : "main";
     if (p.postProcess.mode != PostProcessMode::None) {
         stages[0].module = postVs;
         stages[0].pName = "post_vs";
@@ -3583,9 +3599,12 @@ bool VulkanDevice::SetModelPipeline(const ModelPipeline& p) {
         unsigned(p.stencilDepthFail) > 8 || unsigned(p.stencilPass) < 1 ||
         unsigned(p.stencilPass) > 8 || ((p.raster.depthTest || p.stencil) && !ActiveDepth()))
         return false;
-    if (p.shadow.mode == BuiltinShadowMode::Depth &&
-        (!ActiveColor() || ActiveColor()->format != VK_FORMAT_R32_SFLOAT))
-        return false;
+    if (p.shadow.mode == BuiltinShadowMode::Depth) {
+        if (!ActiveDepth())
+            return false;
+        if (ActiveColor() && ActiveColor()->format != VK_FORMAT_R32_SFLOAT)
+            return false;
+    }
     const auto alphaFactor = [](BlendFactor b) {
         return b != BlendFactor::SourceColor && b != BlendFactor::InvSourceColor &&
                b != BlendFactor::DestinationColor && b != BlendFactor::InvDestinationColor &&
@@ -3691,15 +3710,14 @@ bool VulkanDevice::BindDraw() {
         if (active) {
             const auto h = i == 3 ? shadow : textures[i];
             r = Find(h);
-            if (!r || !r->image || !r->uploaded ||
-                r->layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL ||
+            if (!r || !r->image || !r->uploaded || r->layout != SampledLayout(*r) ||
                 (passes.Description(h) && !passes.CanSample(h)) ||
                 (i < 3 && (r->format == VK_FORMAT_R8G8B8A8_SRGB) != pipeline.shader.srgbSample[i]))
                 return false;
         }
         images[i].imageView = r->view;
         r->lastUse = issued + 1;
-        images[i].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        images[i].imageLayout = SampledLayout(*r);
         SamplerDesc a;
         a.min = a.mag = SamplerFilter::Linear;
         a.mip = SamplerFilter::Point;

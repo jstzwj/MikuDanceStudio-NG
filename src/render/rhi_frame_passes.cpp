@@ -280,7 +280,9 @@ ModelReplayResult ValidateRenderFrame(const RenderFrame& f) {
                 }
                 continue;
             }
-            if (ColorAttachments(p).size() != 1)
+            if (ColorAttachments(p).size() != 1 &&
+                !(d.pipeline.shadow.mode == BuiltinShadowMode::Depth &&
+                  ColorAttachments(p).empty() && p.depthStencil))
                 return fail("legacy_draw_requires_single_color");
             for (const auto& ref : d.targetTextures)
                 if (ref.target) {
@@ -295,13 +297,25 @@ ModelReplayResult ValidateRenderFrame(const RenderFrame& f) {
                 return fail("postprocess_requires_rgba8");
             if ((d.pipeline.raster.depthTest || d.pipeline.stencil) && !p.depthStencil)
                 return fail("draw_requires_depth_attachment");
-            if (d.pipeline.shadow.mode == BuiltinShadowMode::Depth &&
-                Target(f, PrimaryAttachment(p)->target)->description.format !=
-                    TextureFormat::R32Float)
-                return fail("shadow_depth_requires_r32_target");
+            if (d.pipeline.shadow.mode == BuiltinShadowMode::Depth) {
+                const auto colors = ColorAttachments(p);
+                const auto* colorTarget =
+                    colors.empty() ? nullptr : Target(f, colors.front().target);
+                const auto* depthTarget =
+                    p.depthStencil ? Target(f, p.depthStencil->target) : nullptr;
+                if (colorTarget) {
+                    if (colorTarget->description.format != TextureFormat::R32Float)
+                        return fail("shadow_depth_requires_r32_target");
+                } else if (!depthTarget || !IsDepthStencil(depthTarget->description.format) ||
+                           !(depthTarget->description.access & unsigned(TextureAccess::Sampled))) {
+                    return fail("shadow_depth_requires_depth_target");
+                }
+            }
             if (d.pipeline.shadow.mode == BuiltinShadowMode::Material) {
                 const auto* t = Target(f, d.shadowTarget);
-                if (!t || t->description.format != TextureFormat::R32Float ||
+                if (!t ||
+                    (!IsDepthStencil(t->description.format) &&
+                     t->description.format != TextureFormat::R32Float) ||
                     !state.CanSample(handles.at(t->id)))
                     return fail("undeclared_shadow_target");
             } else if (d.shadowTarget)

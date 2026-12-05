@@ -260,6 +260,25 @@ Setup/Execute in the class-pass path; its A/B mean diff against direct
 `ConfigureSceneRTPass` owns the color/depth attachment declarations;
 `DrawSceneObjectPass` only records mesh/material draws in `Execute`.
 
+### Depth-only MMD shadow
+
+`SceneRenderSettings::depthOnlySelfShadow` switches the MMD self-shadow producer
+from the legacy R32Float color map to a depth-only target:
+
+```text
+self_shadow:
+  depth = DepthStencil target with Sampled
+  color = none
+
+main:
+  ReadTexture(shadowDepth)
+```
+
+Vulkan uses `VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL` for the sampled
+depth target. `GraphicsScene::Build` defaults to the depth-only external target
+when the effective self-shadow mode is enabled; `BuildLegacy` retains the old
+R32Float A-side.
+
 ### ShadowGraph → MainGraph 共享目标
 
 ```cpp

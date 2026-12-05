@@ -29,7 +29,7 @@ unsigned TexturePixelBytes(TextureFormat f) {
     case TextureFormat::Depth24Stencil8:
         return 4;
     case TextureFormat::DepthStencil:
-        return 0; // Native storage is negotiated, and cannot be transferred.
+        return 4; // Depth aspect readback: D32 float
     }
     return 0;
 }
@@ -52,8 +52,7 @@ bool ValidRenderTextureDesc(const RenderTextureDesc& d) {
         return false;
     if (depth)
         return Has(d, TextureAccess::DepthStencilAttachment) &&
-               !Has(d, TextureAccess::ColorAttachment) && !Has(d, TextureAccess::Sampled) &&
-               (d.format != TextureFormat::DepthStencil || !Has(d, TextureAccess::CopySource));
+               !Has(d, TextureAccess::ColorAttachment);
     return Has(d, TextureAccess::ColorAttachment) && !Has(d, TextureAccess::DepthStencilAttachment);
 }
 bool EqualRenderTextureDesc(const RenderTextureDesc& a, const RenderTextureDesc& b) {

@@ -812,12 +812,14 @@ bool GraphicsScene::BuildLegacy(SceneFrame& frame, std::string& reason) const {
 }
 
 bool GraphicsScene::BuildWithShadowGraph(SceneFrame& mainFrame, SceneFrame& shadowFrame,
-                                         std::string& reason, bool forceShadow) const {
+                                         std::string& reason, bool forceShadow,
+                                         bool depthOnly) const {
     if (!impl_) {
         reason = "graphics_scene_not_loaded";
         return false;
     }
     auto settings = impl_->settings;
+    settings.depthOnlySelfShadow = depthOnly;
     if (forceShadow) {
         settings.editorModel.reset();
         settings.shadow.mode = 1;
@@ -825,7 +827,8 @@ bool GraphicsScene::BuildWithShadowGraph(SceneFrame& mainFrame, SceneFrame& shad
     }
     const auto scene = NextRenderSceneId();
     rhi::RenderFrame shadowNative;
-    if (!impl_->producer.BuildShadow(impl_->runtime, settings, shadowNative, reason, forceShadow)) {
+    if (!impl_->producer.BuildShadow(impl_->runtime, settings, shadowNative, reason, forceShadow,
+                                     depthOnly)) {
         if (!forceShadow && reason == "shadow_pass_missing")
             return BuildLegacy(mainFrame, reason);
         return false;

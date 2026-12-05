@@ -25,11 +25,24 @@ int Fail(int line, const char* what) {
 void SavePpm(const std::filesystem::path& path, const RenderTargetReadback& image) {
     std::ofstream out(path, std::ios::binary);
     out << "P6\n" << image.width << ' ' << image.height << "\n255\n";
-    for (std::size_t i = 0; i + 3 < image.bytes.size(); i += 4) {
+    const std::size_t stride = 4;
+    for (std::size_t i = 0; i + 3 < image.bytes.size(); i += stride) {
         if (image.format == GraphicsFormat::R32Float) {
             float depth = 0;
             std::memcpy(&depth, image.bytes.data() + i, 4);
             const auto byte = static_cast<char>(std::clamp(depth, 0.f, 1.f) * 255.f);
+            out.put(byte);
+            out.put(byte);
+            out.put(byte);
+        } else if (image.format == GraphicsFormat::Depth32FloatStencil8) {
+            float depth = 0;
+            std::memcpy(&depth, image.bytes.data() + i, 4);
+            const auto byte = static_cast<char>(std::clamp(depth, 0.f, 1.f) * 255.f);
+            out.put(byte);
+            out.put(byte);
+            out.put(byte);
+        } else if (image.format == GraphicsFormat::Depth24Stencil8) {
+            const auto byte = static_cast<char>(image.bytes[i]);
             out.put(byte);
             out.put(byte);
             out.put(byte);
@@ -348,6 +361,74 @@ int main() {
     if (graphMean > 0.1) {
         std::printf("graphics_shadow_graph SceneRenderGraph mean diff too large: %.3f\n",
                     graphMean);
+        return 1;
+    }
+
+    SceneFrame r32MainFrame;
+    SceneFrame r32ShadowFrame;
+    if (!scene->BuildWithShadowGraph(r32MainFrame, r32ShadowFrame, reason, true, false)) {
+        std::printf("graphics_shadow_graph r32 external build failed: %s\n", reason.c_str());
+        return 1;
+    }
+    r32MainFrame.AttachShadowFrame(std::move(r32ShadowFrame));
+    GraphicsFence r32Fence;
+    if (!host->SubmitFrame(r32MainFrame, &r32Fence, reason)) {
+        std::printf("graphics_shadow_graph r32 external submit failed: %s\n", reason.c_str());
+        return 1;
+    }
+    CHECK(r32Fence.Wait(10000));
+    RenderTargetReadback r32Readback;
+    if (!host->ReadTarget(r32MainFrame, r32Readback, reason)) {
+        std::printf("graphics_shadow_graph r32 external read failed: %s\n", reason.c_str());
+        return 1;
+    }
+    if (output)
+        SavePpm(std::filesystem::path(output) / "r32-external-main.ppm", r32Readback);
+
+    SceneFrame depthMainFrame;
+    SceneFrame depthShadowFrame;
+    if (!scene->BuildWithShadowGraph(depthMainFrame, depthShadowFrame, reason, true, true)) {
+        std::printf("graphics_shadow_graph depth build failed: %s\n", reason.c_str());
+        return 1;
+    }
+    depthMainFrame.AttachShadowFrame(std::move(depthShadowFrame));
+    GraphicsFence depthFence;
+    if (!host->SubmitFrame(depthMainFrame, &depthFence, reason)) {
+        std::printf("graphics_shadow_graph depth submit failed: %s\n", reason.c_str());
+        return 1;
+    }
+    CHECK(depthFence.Wait(10000));
+    RenderTargetReadback depthReadback;
+    if (!host->ReadTarget(depthMainFrame, depthReadback, reason)) {
+        std::printf("graphics_shadow_graph depth main read failed: %s\n", reason.c_str());
+        return 1;
+    }
+    if (output)
+        SavePpm(std::filesystem::path(output) / "depth-only-main.ppm", depthReadback);
+    RenderTargetReadback depthShadowReadback;
+    if (!host->ReadTarget(RenderTextureHandle{3}, depthShadowReadback, reason)) {
+        std::printf("graphics_shadow_graph depth shadow read failed: %s\n", reason.c_str());
+        return 1;
+    }
+    if (depthShadowReadback.bytes.empty()) {
+        std::printf("graphics_shadow_graph empty depth shadow readback\n");
+        return 1;
+    }
+    std::printf("graphics_shadow_graph depth shadow bytes=%zu format=%d\n",
+                depthShadowReadback.bytes.size(), int(depthShadowReadback.format));
+    if (output)
+        SavePpm(std::filesystem::path(output) / "depth-shadow.ppm", depthShadowReadback);
+    if (depthReadback.bytes.size() != r32Readback.bytes.size()) {
+        std::printf("graphics_shadow_graph depth-only size mismatch\n");
+        return 1;
+    }
+    long long depthDifference = 0;
+    for (std::size_t i = 0; i < depthReadback.bytes.size(); ++i)
+        depthDifference += std::abs(int(depthReadback.bytes[i]) - int(r32Readback.bytes[i]));
+    const double depthMean = double(depthDifference) / double(depthReadback.bytes.size());
+    std::printf("graphics_shadow_graph depth-only mean_diff=%.3f\n", depthMean);
+    if (depthMean > 4.0) {
+        std::printf("graphics_shadow_graph depth-only A/B mismatch\n");
         return 1;
     }
 

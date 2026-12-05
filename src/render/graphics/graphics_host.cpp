@@ -208,10 +208,11 @@ bool GraphicsHost::SubmitFrame(const SceneFrame& frame, GraphicsFence* fence, st
         return false;
     }
     GraphicsFence submitted;
-    if (!Graphics::Submit(&submitted)) {
+    const auto result = Graphics::Submit(&submitted);
+    if (!result) {
         runtime->frameBegun = false;
         runtime->stream = {};
-        reason = "scene_command_submit_failed";
+        reason = "scene_command_submit_failed: " + result.reason;
         return false;
     }
     runtime->frameBegun = false;

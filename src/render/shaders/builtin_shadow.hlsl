@@ -69,6 +69,11 @@ ShadowPixel shadow_outline_vs(float3 position : POSITION) {
     o.position = mul(float4(position,1),shadowCamera);
     return o;
 }
+void shadow_depth_ps(ShadowPixel p, out float depth : SV_Depth) {
+    // Depth-only caster pass: no color attachment, only SV_Depth.
+    depth = shadowOptions.x == 1 ? p.light.z / p.light.w : 1.0;
+}
+
 float4 shadow_ps(ShadowPixel p) : SV_TARGET {
     if (shadowOptions.x == 1) return shadow_output(float4(p.light.z/p.light.w,0,0,1));
     if (shadowOptions.x == 3) return shadow_output(shadowColor);
