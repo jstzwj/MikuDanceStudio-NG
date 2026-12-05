@@ -30,6 +30,10 @@ render::SceneRenderSources EditorRenderSources(const editor::EditorAssets& asset
     return out;
 }
 unsigned SceneAntialiasSamples(const rhi::Device& device) {
+    // The Null backend validates render contracts but cannot present pixels;
+    // advertising MSAA there leaves the antialias menu command enabled.
+    if (device.BackendType() == rhi::Backend::Null)
+        return 1;
     const auto mask = device.FormatFeatures(rhi::TextureFormat::Rgba8).sampleCounts &
                       device.FormatFeatures(rhi::TextureFormat::DepthStencil).sampleCounts;
     for (unsigned samples : {8u, 4u, 2u})
