@@ -3,6 +3,9 @@ project(MikuDanceStudioPortableBaseline LANGUAGES CXX)
 include(CTest)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 get_filename_component(MDS_SOURCE "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
+# M7 private RHI includes for the production CPU targets built below.
+include_directories("${MDS_SOURCE}/src/render/rhi/include")
+include_directories("${MDS_SOURCE}/src/render/rhi/include/mikudancestudio")
 
 # The two existing entry points now consume production source definitions.
 add_subdirectory("${MDS_SOURCE}/cmake/rhi-resource-tests" "resources")
