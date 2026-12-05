@@ -1,5 +1,7 @@
 #include "graphics_context.hpp"
 #include <algorithm>
+#include <cstdlib>
+#include <string>
 #include "system_info_internal.hpp"
 #include <utility>
 
@@ -12,6 +14,8 @@ std::unique_ptr<GraphicsContext> GraphicsContext::CreateOffscreen(rhi::Backend b
     reason.clear();
     rhi::BackendOptions options;
     options.backend = backend;
+    if (const char* driver = std::getenv("MDS_GPU_DRIVER"); driver && std::string(driver) == "software")
+        options.driver = rhi::BackendDriver::Software;
     auto native = rhi::CreateOffscreenBackendDevice(width, height, options);
     if (!native) {
         reason = native.reason.empty() ? "offscreen_device_unavailable" : native.reason;
