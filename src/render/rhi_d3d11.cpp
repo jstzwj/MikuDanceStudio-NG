@@ -71,7 +71,7 @@ public:
     }
     TextureFormatCapabilities FormatFeatures(TextureFormat f) const override {
         const bool depth = IsDepthStencil(f);
-        const auto format = depth ? detail::DxgiDepthTypeless(f) : detail::DxgiFormat(f);
+        const auto format = detail::DxgiFormat(f);
         const auto sampleFormat = depth ? detail::DxgiDepthSample(f) : format;
         UINT flags = 0, sampleFlags = 0;
         if (!native || FAILED(native->CheckFormatSupport(format, &flags)))
