@@ -942,7 +942,7 @@
       "notes": [
         "BuildWithShadowGraph 默认 depthOnly=true；显式传 false 可生成旧 R32Float shadow map。",
         "主/阴影帧共享 SceneRenderer namespace，AttachShadowFrame 后 SubmitFrame 会自动先提交 producer。",
-        "depth-only Vulkan 路径已验证；D3D11/D3D12/Metal 的 depth-only shader 尚未迁移。"
+        "Vulkan depth-only 已验证；D3D11 已加入 typeless depth/SRV + shadow_depth_ps 路径，但本机 Linux 无法执行 D3D11 验证；D3D12/Metal 尚未实现 depth-only，能力检测会回退 R32。"
       ],
       "seeAlso": [
         "graphics::GraphicsSceneDesc",
