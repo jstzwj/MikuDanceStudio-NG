@@ -74,9 +74,11 @@ public:
         const auto format = depth ? detail::DxgiDepthTypeless(f) : detail::DxgiFormat(f);
         const auto sampleFormat = depth ? detail::DxgiDepthSample(f) : format;
         UINT flags = 0, sampleFlags = 0;
-        if (!native || FAILED(native->CheckFormatSupport(format, &flags)) ||
-            FAILED(native->CheckFormatSupport(sampleFormat, &sampleFlags)))
+        if (!native || FAILED(native->CheckFormatSupport(format, &flags)))
             return {};
+        sampleFlags = flags;
+        if (FAILED(native->CheckFormatSupport(sampleFormat, &sampleFlags)))
+            sampleFlags = flags;
         unsigned samples = 1;
         for (unsigned count : {2u, 4u, 8u}) {
             UINT quality = 0;
