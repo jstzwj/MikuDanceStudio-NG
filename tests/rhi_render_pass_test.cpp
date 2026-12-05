@@ -23,19 +23,21 @@ int main() {
     CHECK(a && b && z);
     auto portableDepth = depth;
     portableDepth.format = TextureFormat::DepthStencil;
-    CHECK(!d->CreateRenderTexture(portableDepth)); // No defined transfer representation.
+    CHECK(d->CreateRenderTexture(portableDepth)); // D32 depth-aspect readback.
     portableDepth.access = unsigned(TextureAccess::DepthStencilAttachment);
     const auto portableZ = d->CreateRenderTexture(portableDepth);
     CHECK(portableZ && d->FormatFeatures(portableDepth.format).render &&
-          !d->FormatFeatures(portableDepth.format).readback);
+          d->FormatFeatures(portableDepth.format).readback);
     portableDepth.access |= unsigned(TextureAccess::Sampled);
-    CHECK(!d->CreateRenderTexture(portableDepth) && d->Destroy(portableZ));
+    const auto sampledPortableZ = d->CreateRenderTexture(portableDepth);
+    CHECK(sampledPortableZ && d->Destroy(portableZ) && d->Destroy(sampledPortableZ));
     auto invalid = color;
     invalid.samples = 4;
     CHECK(!d->CreateRenderTexture(invalid));
-    invalid = depth;
-    invalid.access |= std::uint32_t(TextureAccess::Sampled);
-    CHECK(!d->CreateRenderTexture(invalid));
+    auto sampledDepth = depth;
+    sampledDepth.access |= std::uint32_t(TextureAccess::Sampled);
+    const auto sampledZ = d->CreateRenderTexture(sampledDepth);
+    CHECK(sampledZ && d->Destroy(sampledZ));
     RenderPassDesc write;
     write.color = PassAttachment{a};
     write.depthStencil = PassAttachment{z};
