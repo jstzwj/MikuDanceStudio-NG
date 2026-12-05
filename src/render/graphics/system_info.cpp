@@ -130,6 +130,7 @@ SystemInfoSnapshot BuildSystemInfoSnapshot(const rhi::Device& device,
         history.colorCapture != rhi::HistoryAccess::Unsupported ||
         history.depthCapture != rhi::HistoryAccess::Unsupported ||
         history.stencilCapture != rhi::HistoryAccess::Unsupported;
+    snapshot.features.copyTexture = features.copyTexture;
     snapshot.features.graphicsFence = false;
     snapshot.usesLoadStoreActions = true;
     snapshot.usesReversedZBuffer = false;

@@ -609,7 +609,7 @@ public:
         return false;
     }
     Backend BackendType() const override { return Backend::D3D11; }
-    Capabilities Features() const override { return {true, false, true, true}; }
+    Capabilities Features() const override { return {true, false, true, true, true}; }
     RenderTargetLimits TargetLimits() const override {
         return {D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION, D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION};
     }
@@ -708,6 +708,28 @@ public:
                                    static_cast<UINT>(pixels.rowPitch), 0);
         r->uploaded = true;
         return native->GetDeviceRemovedReason() == S_OK;
+    }
+    bool CopyTexture(Handle source, Handle destination) override {
+        auto* s = Find(source);
+        auto* d = Find(destination);
+        const auto* target = passes.Description(destination);
+        if (!Live() || !inFrame || passes.Active() || !s || !d || !s->texture || !d->texture ||
+            !s->uploaded || !target || passes.Description(source) || s == d)
+            return false;
+        D3D11_TEXTURE2D_DESC sd{}, dd{};
+        s->texture->GetDesc(&sd);
+        d->texture->GetDesc(&dd);
+        if (sd.Width != dd.Width || sd.Height != dd.Height || sd.Format != dd.Format ||
+            sd.SampleDesc.Count != 1 || dd.SampleDesc.Count != 1)
+            return false;
+        ID3D11ShaderResourceView* empty[GraphicsTextureSlots]{};
+        context->PSSetShaderResources(0, GraphicsTextureSlots, empty);
+        context->OMSetRenderTargets(0, nullptr, nullptr);
+        context->CopySubresourceRegion(d->texture.Get(), 0, 0, 0, 0, s->texture.Get(), 0,
+                                       nullptr);
+        if (native->GetDeviceRemovedReason() != S_OK)
+            return false;
+        return passes.MarkInitialized(destination);
     }
     bool BindTexture(std::uint32_t slot, Handle h) override {
         if (genericReady)

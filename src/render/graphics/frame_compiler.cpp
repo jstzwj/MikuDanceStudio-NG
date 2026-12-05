@@ -497,6 +497,60 @@ bool ApplyDraw(CompileState& state, const RecordedCommand& command,
     return true;
 }
 
+bool ApplyCopy(CompileState& state, const RecordedCommand& command,
+               const ResourceRegistry& registry) {
+    const auto* texture = registry.FindTexture(command.sourceTexture);
+    if (!texture) {
+        state.reason = "unknown_texture";
+        return false;
+    }
+    if (!state.EnsureHandle(command.destination, registry))
+        return false;
+    const auto* target = FindTarget(state.frame, command.destination.value);
+    if (!target) {
+        state.reason = "unknown_copy_destination";
+        return false;
+    }
+    if (texture->description.format != GraphicsFormat::Rgba8Unorm ||
+        target->description.format != rhi::TextureFormat::Rgba8 ||
+        target->description.mips != 1 || target->description.samples != 1 ||
+        (target->description.access & std::uint32_t(rhi::TextureAccess::ColorAttachment)) == 0) {
+        state.reason = "invalid_copy_texture_format";
+        return false;
+    }
+    if (target->description.width != texture->description.width ||
+        target->description.height != texture->description.height) {
+        state.reason = "copy_texture_size_mismatch";
+        return false;
+    }
+    rhi::ModelReplayResource resource;
+    resource.key = {command.sourceTexture.value | kTextureResourceBit, 1};
+    resource.kind = rhi::ReplayResourceKind::Texture;
+    std::uint32_t width = texture->description.width;
+    std::uint32_t height = texture->description.height;
+    for (const auto& level : texture->levels) {
+        rhi::RgbaImage image;
+        image.width = width;
+        image.height = height;
+        image.pixels = rhi::SnapshotBytes::CopySealed(level.data(), level.size());
+        resource.texture.levels.push_back(std::move(image));
+        width = std::max(1u, width / 2);
+        height = std::max(1u, height / 2);
+    }
+    resource.texture.generateMips = false;
+    resource.texture.srgb = false;
+    if (!AddResource(state.frame, std::move(resource), state.reason))
+        return false;
+    rhi::FramePass pass;
+    pass.name = "copy_texture";
+    pass.copy = rhi::FrameCopy{{command.sourceTexture.value | kTextureResourceBit, 1},
+                               command.destination.value};
+    state.frame.passes.push_back(std::move(pass));
+    state.pass.reset();
+    state.frame.finalColor = command.destination.value;
+    return true;
+}
+
 bool ApplyGenerateMips(CompileState& state, const RecordedCommand& command,
                        const ResourceRegistry& registry) {
     if (!state.EnsureHandle(command.destination, registry))
@@ -563,8 +617,11 @@ bool CompileFrame(const FrameCommandStream& stream, const ResourceRegistry& regi
                 }
                 break;
             case RecordedOp::Copy:
-                reason = "copy_texture_not_implemented";
-                return false;
+                if (!ApplyCopy(state, command, registry)) {
+                    reason = state.reason;
+                    return false;
+                }
+                break;
             case RecordedOp::Texture:
                 if (command.slot == 0)
                     state.texture0 = command.texture;

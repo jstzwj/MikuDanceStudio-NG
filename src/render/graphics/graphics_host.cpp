@@ -357,10 +357,11 @@ bool GraphicsHost::SubmitCommandBuffer(CommandBuffer& commands, GraphicsFence* f
         return false;
     }
     GraphicsFence local;
-    if (!Graphics::Submit(&local)) {
+    const auto submitted = Graphics::Submit(&local);
+    if (!submitted) {
         runtime->frameBegun = false;
         runtime->stream = {};
-        reason = "command_buffer_submit_failed";
+        reason = submitted.reason.empty() ? "command_buffer_submit_failed" : submitted.reason;
         return false;
     }
     runtime->frameBegun = false;

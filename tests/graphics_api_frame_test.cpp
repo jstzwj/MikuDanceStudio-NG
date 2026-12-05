@@ -110,6 +110,32 @@ int TestTemporaryTarget() {
     return 0;
 }
 
+int TestCopyTexture() {
+    ResourceRegistry registry;
+    CHECK(AddTextures(registry));
+    std::string reason;
+    TextureDesc textureDescription;
+    textureDescription.width = 64;
+    textureDescription.height = 64;
+    textureDescription.format = GraphicsFormat::Rgba8Unorm;
+    textureDescription.mips = TextureMipPolicy::SingleLevel;
+    std::vector<std::uint8_t> pixels(64 * 64 * 4, 0x3c);
+    CHECK(registry.AddTexture(TextureHandle{2}, textureDescription,
+                              {pixels.data(), pixels.size()}, reason));
+
+    CommandBuffer buffer;
+    buffer.CopyTexture(TextureHandle{2}, RenderTextureHandle{1});
+    CHECK(buffer.Validate(reason));
+    CompiledFrame compiled;
+    CHECK(CompileFrame(Stream(buffer), registry, compiled, reason));
+    CHECK(compiled.frame.passes.size() == 1);
+    CHECK(compiled.frame.passes[0].copy.has_value());
+    CHECK(compiled.frame.finalColor == 1);
+    const auto validation = mikudancestudio::rhi::ValidateRenderFrame(compiled.frame);
+    CHECK(validation.success);
+    return 0;
+}
+
 int TestDrawMesh() {
     ResourceRegistry registry;
     CHECK(AddTextures(registry));
@@ -168,10 +194,9 @@ int TestUnsupportedCommands() {
     CHECK(reason == "unknown_render_texture");
 
     CommandBuffer copy;
-    copy.SetRenderTarget(RenderTextureHandle{1});
-    copy.CopyTexture(TextureHandle{2}, RenderTextureHandle{2});
+    copy.CopyTexture(TextureHandle{99}, RenderTextureHandle{2});
     CHECK(!CompileFrame(Stream(copy), registry, compiled, reason));
-    CHECK(reason == "copy_texture_not_implemented");
+    CHECK(reason == "unknown_texture");
     return 0;
 }
 
@@ -183,6 +208,8 @@ int main() {
     if (const int code = TestCopyPass())
         return code;
     if (const int code = TestTemporaryTarget())
+        return code;
+    if (const int code = TestCopyTexture())
         return code;
     if (const int code = TestDrawMesh())
         return code;

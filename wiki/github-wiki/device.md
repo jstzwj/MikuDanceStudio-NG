@@ -12,10 +12,10 @@
 | [`BackendDevice`](#backenddevice) | 结构体 | 窗口后端的创建产物：成功时同时给出 `device` 与 `swapchain`；`operator bool` 检查两者是否都非空 |
 | [`BackendDriver`](#backenddriver) | 枚举 | 后端驱动偏好：`Hardware` 使用硬件适配器，`Software` 使用 WARP（D3D11/D3D12）或软件 Vulkan 等实现 |
 | [`BackendOptions`](#backendoptions) | 结构体 | 创建后端设备的输入：后端、驱动、模型兼容选项、调试层、材质采样策略、Vulkan 库路径、宿主表面和性能分析开关 |
-| [`Capabilities`](#capabilities) | 结构体 | 设备级能力集合，只在已实现的操作上为 `true`；不等同于原生 API 的全部能力 |
+| [`Capabilities`](#capabilities) | 结构体 | 设备级能力集合，只在已实现的操作上为 `true`；`copyTexture` 表示精确 RGBA8 纹理到 RenderTarget 的拷贝已实现，不等同于原生 API 的全部能力 |
 | [`CompletionState`](#completionstate) | 枚举 | `PollCompletion` 的返回状态：`Invalid`、`Pending`、`Complete` 或 `DeviceLost` |
 | [`CompletionToken`](#completiontoken) | 结构体 | 一次提交的完成令牌，由 `SignalCompletion` 产生 |
-| [`Device`](#device) | 类 | 所有后端的抽象设备契约：资源创建、固定/模型/通用管线绘制、显式 Pass、历史捕获、完成令牌和 reset 协议 |
+| [`Device`](#device) | 类 | 所有后端的抽象设备契约：资源创建、固定/模型/通用管线绘制、显式 Pass、纹理拷贝、历史捕获、完成令牌和 reset 协议 |
 | [`DeviceState`](#devicestate) | 枚举 | 设备适配器状态：`Unknown`、`Ready`、`ResetPending` 或 `Removed` |
 | [`DeviceStatus`](#devicestatus) | 结构体 | 设备身份与 epoch 快照，用于判断句柄、纹理和提交是否仍属于当前设备 |
 | [`OffscreenBackendDevice`](#offscreenbackenddevice) | 结构体 | 离屏后端创建产物：只有 `device`，没有 `swapchain`；失败时用 `reason`、`adapter`、`nativeError` 诊断 |
@@ -141,7 +141,7 @@ auto& device = *native.device;
 
 *结构体*
 
-设备级能力集合，只在已实现的操作上为 `true`；不等同于原生 API 的全部能力。
+设备级能力集合，只在已实现的操作上为 `true`；`copyTexture` 表示精确 RGBA8 纹理到 RenderTarget 的拷贝已实现，不等同于原生 API 的全部能力。
 
 ```cpp
 struct Capabilities
@@ -155,6 +155,7 @@ struct Capabilities
 | `compute` | `bool` | `false` | - |
 | `textureRenderTargets` | `bool` | `false` | - |
 | `deviceLoss` | `bool` | `false` | - |
+| `copyTexture` | `bool` | `false` | - |
 
 ---
 
@@ -168,7 +169,7 @@ struct Capabilities
 enum class CompletionState
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:470`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L470)
+来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:471`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L471)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -191,7 +192,7 @@ enum class CompletionState
 struct CompletionToken
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:466`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L466)
+来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:467`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L467)
 
 **等待 GPU 完成**
 
@@ -223,13 +224,13 @@ return device.PollCompletion(token) == CompletionState::Complete;
 
 *类*
 
-所有后端的抽象设备契约：资源创建、固定/模型/通用管线绘制、显式 Pass、历史捕获、完成令牌和 reset 协议。应用层优先使用 `SceneRenderer`/`ScenePreviewController`；直接调用 `Device` 的通常是后端、测试和诊断工具。
+所有后端的抽象设备契约：资源创建、固定/模型/通用管线绘制、显式 Pass、纹理拷贝、历史捕获、完成令牌和 reset 协议。应用层优先使用 `SceneRenderer`/`ScenePreviewController`；直接调用 `Device` 的通常是后端、测试和诊断工具。
 
 ```cpp
 class Device
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:489`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L489)
+来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:490`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L490)
 
 **方法**
 
@@ -421,6 +422,21 @@ auto result = device.CreateTexture(description);
 
 ```cpp
 auto result = device.UploadTexture(texture, pixels);
+```
+
+</details>
+
+<details><summary><code>virtual bool CopyTexture(Handle source, Handle destination)</code></summary>
+
+Exact RGBA8 level-zero copy from an immutable sampled texture to a single-sample RGBA8 render target. Unsupported by default.
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `source` | `Handle` | - |
+| `destination` | `Handle` | - |
+
+```cpp
+auto result = device.CopyTexture(source, destination);
 ```
 
 </details>
@@ -794,7 +810,7 @@ auto result = device.RestoreAfterReset();
 enum class DeviceState
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:317`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L317)
+来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:318`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L318)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -815,7 +831,7 @@ enum class DeviceState
 struct DeviceStatus
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:323`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L323)
+来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:324`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L324)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -880,7 +896,7 @@ struct RasterCapabilities
 struct RenderTargetLimits
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:298`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L298)
+来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:299`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L299)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -899,7 +915,7 @@ struct RenderTargetLimits
 struct ResourceLifecycleCapabilities
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:327`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L327)
+来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:328`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L328)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -921,7 +937,7 @@ struct ResourceLifecycleCapabilities
 struct ShaderCapabilities
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:303`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L303)
+来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:304`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L304)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -1000,7 +1016,7 @@ std::unique_ptr<Device> CreateNullDevice()
 auto result = CreateNullDevice();
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:580`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L580)
+来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:584`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L584)
 
 ---
 
@@ -1065,7 +1081,7 @@ inline bool IsCurrentSubmission(DeviceStatus status, SubmissionIdentity submissi
 auto result = IsCurrentSubmission(status, submission);
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:339`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L339)
+来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:340`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L340)
 
 ---
 

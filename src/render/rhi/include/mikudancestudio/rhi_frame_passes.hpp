@@ -19,6 +19,13 @@ struct FrameAttachment {
     std::uint8_t clearStencil = 0;
     std::uint64_t resolve = 0;
 };
+// Exact level-zero copy from an immutable RGBA8 texture upload to a
+// single-sample RGBA8 render target. The source must be a resource in the
+// same RenderFrame and must not be a render target.
+struct FrameCopy {
+    ReplayResourceKey source;
+    std::uint64_t destination = 0;
+};
 struct FramePass {
     std::string name;
     std::optional<FrameAttachment> color, depthStencil;
@@ -27,6 +34,9 @@ struct FramePass {
     std::vector<FrameAttachment> colors;
     // A separate operation with no attachments, samples or draws.
     std::uint64_t generateMips = 0;
+    // A separate copy operation with no attachments, samples or draws.
+    // `destination` is marked initialized after the copy.
+    std::optional<FrameCopy> copy;
 };
 // One CPU snapshot per immutable resource ID. Target IDs are a separate scene
 // namespace and name mutable render products, never immutable upload versions.

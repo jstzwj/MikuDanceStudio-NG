@@ -21,7 +21,7 @@ struct Resource {
 class NullDevice final : public Device {
 public:
     Backend BackendType() const override { return Backend::Null; }
-    Capabilities Features() const override { return {}; }
+    Capabilities Features() const override { return {false, false, false, false, true}; }
     ShaderCapabilities ShaderFeatures() const override {
         auto c = GraphicsShaderProfile(true, true);
         c.maxColorAttachments = 4;
@@ -222,6 +222,25 @@ public:
                         rowBytes);
         resource->uploaded = true;
         return true;
+    }
+    bool CopyTexture(Handle source, Handle destination) override {
+        auto* s = Find(source);
+        auto* d = Find(destination);
+        const auto* target = passes_.Description(destination);
+        if (!inFrame_ || resetPending_ || passes_.Active() || !s || !d || !s->texture ||
+            !d->texture || !s->uploaded || !target || passes_.Description(source) || s == d ||
+            s->textureDescription.width != target->width ||
+            s->textureDescription.height != target->height ||
+            s->textureDescription.format != TextureFormat::Rgba8 ||
+            target->format != TextureFormat::Rgba8 || target->mips != 1 ||
+            target->samples != 1)
+            return false;
+        const auto bytes = std::size_t(target->width) * target->height * 4;
+        if (s->bytes.size() < bytes || d->bytes.size() < bytes)
+            return false;
+        std::memcpy(d->bytes.data(), s->bytes.data(), bytes);
+        d->uploaded = true;
+        return passes_.MarkInitialized(destination);
     }
     bool BindTexture(std::uint32_t slot, Handle handle) override {
         auto* resource = Find(handle);

@@ -172,6 +172,18 @@ bool RenderPassState::End() {
     current_ = {};
     return true;
 }
+bool RenderPassState::MarkInitialized(Handle h) {
+    if (active_)
+        return false;
+    const auto i = entries_.find(key(h));
+    if (i == entries_.end())
+        return false;
+    i->second.initialized = true;
+    i->second.mipsReady = false;
+    reason_.clear();
+    return true;
+}
+
 std::vector<TextureFormat> RenderPassState::ColorFormats() const {
     std::vector<TextureFormat> result;
     for (const auto& a : ColorAttachments(current_))

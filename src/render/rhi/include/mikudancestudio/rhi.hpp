@@ -294,6 +294,7 @@ struct Capabilities {
     bool compute = false;
     bool textureRenderTargets = false;
     bool deviceLoss = false;
+    bool copyTexture = false;
 };
 struct RenderTargetLimits {
     // Zero means unknown/unsupported. Limits do not promise available memory.
@@ -520,6 +521,9 @@ public:
     virtual Handle CreateBuffer(BufferDesc description, const void* initialData = nullptr) = 0;
     virtual Handle CreateTexture(TextureDesc description) = 0;
     virtual bool UploadTexture(Handle texture, TexturePixels pixels) = 0;
+    // Exact RGBA8 level-zero copy from an immutable sampled texture to a
+    // single-sample RGBA8 render target. Unsupported by default.
+    virtual bool CopyTexture(Handle source, Handle destination) { return false; }
     virtual bool BindTexture(std::uint32_t slot, Handle texture) = 0;
     virtual bool Upload(Handle buffer, std::size_t offset, const void* data, std::size_t size) = 0;
     virtual bool Destroy(Handle resource) = 0;

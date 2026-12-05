@@ -281,7 +281,7 @@ struct RenderFrame {
 
 - `targets`：可变渲染产物，声明格式、访问位（颜色/深度/可采样/可回读）、mip、采样数。
 - `resources`：不可变上传版本。
-- `passes`：有序执行；每个 Pass 声明颜色/深度附件、`load/store/clear`、`sampled` 依赖，或一个独立的 `generateMips` 操作。
+- `passes`：有序执行；每个 Pass 声明颜色/深度附件、`load/store/clear`、`sampled` 依赖，或一个独立的 `generateMips` / `copy` 操作。
 - `finalColor`：可选的最终 RGBA8 产物；提交后 GPU 拷贝到输出，不做 CPU 往返。
 
 除 `RenderFrame` 外，旧的单目标 `ModelReplayStream` 仍是受支持的兼容路径；`SceneRenderer::Prepare` 会拒绝在其中执行 shadow draw，要求改用显式 Pass。
@@ -297,6 +297,7 @@ struct RenderFrame {
 | Load 尚未初始化/已被丢弃的内容 | 内容未定义 |
 | Discard load 却 Store | 不能承诺全附件都已写入 |
 | `sampled` 未声明或句柄过期 | 依赖必须显式 |
+| copy 源不是不可变 RGBA8 纹理，或目标不是同尺寸单采样 RGBA8 颜色目标 | 只能做精确拷贝 |
 | `finalColor` 未初始化或不可 `CopySource` | 输出契约 |
 | 非法 MSAA resolve、重复附件、嵌套 Pass | 图结构不合法 |
 
@@ -322,8 +323,8 @@ RenderFrame（有序 Pass）
 
 | 阶段 | 规则 |
 | --- | --- |
-| 写入 | 颜色/深度附件、`resolve` 目标、`generateMips` 目标 |
-| 读取 | `sampled`、`load == Load` 的附件、`generateMips` 的源 mip、`finalColor` |
+| 写入 | 颜色/深度附件、`resolve` 目标、`generateMips` 目标、copy 目标 |
+| 读取 | `sampled`、`load == Load` 的附件、`generateMips` 的源 mip、copy 源纹理、`finalColor` |
 | 依赖 | 同一目标的 RAW/WAR/WAW 全部成边；同 Pass 读写同一目标仍由 `attachment_feedback` 拒绝 |
 | 调度 | 只在依赖允许时重排；优先把写同一组目标的独立 Pass 拉近，便于后续合并 |
 | 合并 | 同附件、前一个 Store、后一个 Load、无 resolve/sample/mips 的相邻 Pass |

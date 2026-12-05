@@ -352,7 +352,7 @@ public:
         return !pending && !retired && native && native->GetDeviceRemovedReason() == S_OK;
     }
     Backend BackendType() const override { return Backend::D3D12; }
-    Capabilities Features() const override { return {true, false, true, true}; }
+    Capabilities Features() const override { return {true, false, true, true, true}; }
     RenderTargetLimits TargetLimits() const override {
         return {D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION, D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION};
     }
@@ -1176,6 +1176,44 @@ public:
         return SUCCEEDED(lastError);
     }
     bool SetFixedPipeline(FixedPipelineState) override;
+    bool CopyTexture(Handle source, Handle destination) override {
+        auto* s = Find(source);
+        auto* d = Find(destination);
+        const auto* target = passes.Description(destination);
+        if (!Live() || !inFrame || passes.Active() || !s || !d || !s->texture || !d->texture ||
+            !s->uploaded || !s->native || !d->native || !target ||
+            passes.Description(source) || s == d)
+            return false;
+        const auto sd = s->native->GetDesc();
+        const auto dd = d->native->GetDesc();
+        if (sd.Width != dd.Width || sd.Height != dd.Height || sd.Format != dd.Format ||
+            sd.SampleDesc.Count != 1 || dd.SampleDesc.Count != 1 || sd.DepthOrArraySize != 1 ||
+            dd.DepthOrArraySize != 1)
+            return false;
+        auto* cmd = frames[frameIndex].commands.Get();
+        if (!cmd)
+            return false;
+        const auto sourceState = s->state;
+        const auto destinationState = d->state;
+        Barrier(cmd, s->native.Get(), sourceState, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        Barrier(cmd, d->native.Get(), destinationState, D3D12_RESOURCE_STATE_COPY_DEST);
+        D3D12_TEXTURE_COPY_LOCATION src{};
+        src.pResource = s->native.Get();
+        src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        src.SubresourceIndex = 0;
+        D3D12_TEXTURE_COPY_LOCATION dst{};
+        dst.pResource = d->native.Get();
+        dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        dst.SubresourceIndex = 0;
+        const D3D12_BOX box{0, 0, 0, sd.Width, sd.Height, 1};
+        cmd->CopyTextureRegion(&dst, 0, 0, 0, &src, &box);
+        Barrier(cmd, d->native.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+                D3D12_RESOURCE_STATE_RENDER_TARGET);
+        Barrier(cmd, s->native.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, sourceState);
+        s->state = sourceState;
+        d->state = D3D12_RESOURCE_STATE_RENDER_TARGET;
+        return passes.MarkInitialized(destination);
+    }
     bool BindTexture(std::uint32_t slot, Handle h) override {
         if (genericReady)
             return false;

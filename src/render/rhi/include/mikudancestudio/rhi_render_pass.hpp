@@ -85,6 +85,9 @@ public:
     bool Erase(Handle);
     bool Begin(const RenderPassDesc&);
     bool End();
+    // Mark a registered target initialized without a render pass. Used by
+    // operations that fully overwrite a target, such as texture copies.
+    bool MarkInitialized(Handle);
     bool CanGenerateMips(Handle) const;
     bool GenerateMips(Handle);
     bool Active() const { return active_; }

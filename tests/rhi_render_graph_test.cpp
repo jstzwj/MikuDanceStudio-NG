@@ -148,6 +148,34 @@ int main() {
     CHECK(mipPlan.stats.trimmedStores == 0);
     CHECK(mipPlan.frame.passes[0].color->store == AttachmentStore::Store);
 
+    // A texture copy is a standalone pass: it writes its destination and has
+    // no draws/attachments of its own.
+    RenderFrame copyFrame;
+    copyFrame.targets = {Color(1)};
+    copyFrame.finalColor = 1;
+    ModelReplayResource copySource;
+    copySource.key = {10, 1};
+    copySource.kind = ReplayResourceKind::Texture;
+    RgbaImage copyLevel;
+    copyLevel.width = 8;
+    copyLevel.height = 8;
+    const std::vector<std::uint8_t> copyPixels(8 * 8 * 4, 0x7f);
+    copyLevel.pixels = SnapshotBytes::CopySealed(copyPixels.data(), copyPixels.size());
+    copySource.texture.levels = {std::move(copyLevel)};
+    copyFrame.resources = {std::move(copySource)};
+    FramePass copyPass;
+    copyPass.name = "copy";
+    copyPass.copy = FrameCopy{{10, 1}, 1};
+    copyFrame.passes = {std::move(copyPass)};
+    const auto copyValid = ValidateRenderFrame(copyFrame);
+    if (!copyValid)
+        return Fail(__LINE__, copyValid.reason.c_str());
+    FrameGraphPlan copyPlan;
+    options = {};
+    CHECK(CompileRenderGraph(copyFrame, options, copyPlan));
+    CHECK(copyPlan.frame.passes.size() == 1 && copyPlan.frame.passes[0].copy.has_value());
+    CHECK(copyPlan.stats.outputPasses == 1);
+
     // External targets stay by default; opting out culls the unreferenced
     // writer and any uploads that only it consumed.
     RenderFrame external;

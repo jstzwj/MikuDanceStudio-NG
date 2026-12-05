@@ -25,7 +25,7 @@ CommandBuffer / Graphics / SystemInfo / CommandBufferPool：应用层录制、�
 | [`GraphicsBufferHandle`](#graphicsbufferhandle) | 结构体 | 不透明通用缓冲句柄；由 Graphics::CreateBuffer 返回 |
 | [`GraphicsCamera`](#graphicscamera) | 结构体 | 手动相机参数：position/rotation/distance/fov/perspective、逐通道 Bezier interpolation，以及可选的 parentModel/parentBone（通过模型骨骼 attachment 组合相机世界变换） |
 | [`GraphicsDeviceType`](#graphicsdevicetype) | 枚举 | 应用层可见的后端类别，用于诊断与能力查询；不携带原生设备或句柄 |
-| [`GraphicsFeatures`](#graphicsfeatures) | 结构体 | 已实现的图形特性开关；只报告实现行为，不报告 API 理论能力 |
+| [`GraphicsFeatures`](#graphicsfeatures) | 结构体 | 已实现的图形特性开关；`copyTexture` 只在后端实现精确纹理拷贝时为 true，不报告 API 理论能力 |
 | [`GraphicsFence`](#graphicsfence) | 结构体 | 公共不透明完成令牌：Submit 成功后返回；IsComplete 轮询、Wait 等待并收集当前帧，ReadTarget 也会等待 |
 | [`GraphicsFenceType`](#graphicsfencetype) | 枚举 | GraphicsFence 的同步类型：图形队列或异步队列 |
 | [`GraphicsFormat`](#graphicsformat) | 枚举 | 公共纹理/渲染目标格式；由 Graphics 层映射到 RHI 内部格式，sRGB 与线性 UNORM 分开表达 |
@@ -1060,7 +1060,7 @@ enum class GraphicsDeviceType
 
 *结构体*
 
-已实现的图形特性开关；只报告实现行为，不报告 API 理论能力。
+已实现的图形特性开关；`copyTexture` 只在后端实现精确纹理拷贝时为 true，不报告 API 理论能力。
 
 ```cpp
 struct GraphicsFeatures

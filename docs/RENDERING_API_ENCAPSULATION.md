@@ -345,7 +345,7 @@ public:
 
     // 拷贝/后处理
     void Blit(TextureHandle source, RenderTextureHandle destination, MaterialHandle = {});
-    void CopyTexture(TextureHandle source, RenderTextureHandle destination); // M3+
+    void CopyTexture(TextureHandle source, RenderTextureHandle destination); // RGBA8 exact copy
     void GenerateMips(RenderTextureHandle);
 
     // 临时资源（Unity 风格）；返回的句柄在 Release 前有效
@@ -490,7 +490,7 @@ public:
 | `usesReversedZBuffer` | 当前约定 | false（D3D [0,1]） |
 | `usesLoadStoreActions` | 显式 Pass | true |
 | `graphicsUvStartsAtTop` | 当前约定 | true（D3D 顶部原点；M1 固化） |
-| `features.copyTexture` | `CopyTexture` 实现状态 | M3 前 false |
+| `features.copyTexture` | `Capabilities.copyTexture` | 支持精确 RGBA8 纹理→RenderTarget 拷贝的后端为 true |
 | `features.graphicsFence` | `CompletionToken` 可用性 | M4 前 false |
 
 **未知值约定**：
@@ -660,7 +660,7 @@ public:
 | `SetPipeline` / `Material` | `ModelPipeline` 或 `ReplayShader` | 内置材质 vs 通用程序 |
 | `DrawMesh` | `ModelReplayDraw` | 顶点/索引 key、first/count、pipeline |
 | `Blit` | 全屏 `ModelReplayDraw` + `PostProcessState` | 复用 `AppendPostProcess` 的等价路径 |
-| `CopyTexture` | 新增内部 copy pass（M3） | 现有 `RenderFrame` 没有通用 copy；先只支持 RGBA8 同格式 |
+| `CopyTexture` | `FramePass.copy` / `FrameCopy` | 精确 RGBA8 第 0 层、同尺寸、单采样；目标为颜色 RenderTarget |
 | `GenerateMips` | `FramePass.generateMips` | 独立操作 |
 | `GetTemporaryRT` / `ReleaseTemporaryRT` | `FrameTarget` + 生命周期 | 编译器决定分配/别名 |
 | `SetGlobal*` | 常量/纹理绑定 | M3 前烘焙进 draw |
@@ -806,7 +806,7 @@ M2 入口（已由 M3 接上公共路径）：`FrameCommandStream`/快照、恒�
 已完成（内部链路，尚未接入编辑器）：
 
 - `CommandBufferAccess::Capture`：按调度快照复制命令、常量字节与 sample 名；回池后不影响已调度帧。
-- `FrameCommandStream` + `FrameCompiler`：目标/清屏/临时 RT/RGBA8 全屏 Blit/Mips 编译为现有 `rhi::RenderFrame`；DrawMesh、CopyTexture、自定义 Blit 材质明确返回 `not_implemented`，不产生半帧。
+- `FrameCommandStream` + `FrameCompiler`：目标/清屏/临时 RT/RGBA8 全屏 Blit/Mips/精确 RGBA8 `CopyTexture` 编译为现有 `rhi::RenderFrame`；DrawMesh、自定义 Blit 材质仍明确返回 `not_implemented`，不产生半帧。
 - `ResourceRegistry`：公共 `RenderTextureDesc` → RHI 描述，重复句柄/非法描述在创建时拒绝。
 - `GraphicsContext`（内部）：Vulkan 离屏设备 + `SceneRenderer`，`Submit` 走 `Prepare → Submit → WaitCompletion → Collect`。
 - GPU 验证：Vulkan 64×64 清屏红色与 A→B 全屏 Copy，回读像素通过。
@@ -4801,6 +4801,32 @@ M6 边界：
 - 原生 barrier 仍由后端根据 Pass 资源状态推导；图编译器保证调度后声明完整。
 - 窗口 Present 仍是独立环境问题。
 
+### 9.234 M6 纹理拷贝（2026-12-05）
+
+已完成：
+
+- `rhi::FrameCopy` 与 `FramePass.copy`：独立于 attachment/draw 的精确拷贝 Pass；
+- `Device::CopyTexture` 与 `Capabilities.copyTexture`：
+  - D3D11：`CopySubresourceRegion`；
+  - D3D12：`CopyTextureRegion` + copy source/dest barrier；
+  - Vulkan：`vkCmdCopyImage` + transfer/color-attachment barrier；
+  - Metal：`MTLBlitCommandEncoder`；
+  - Null：字节级契约实现；
+  - D3D9 不实现，能力为 false。
+- `SceneRenderer` 在 `Prepare` 预检 copy 能力，`Submit` 在 render pass 之间执行拷贝；
+- 公共 `CommandBuffer::CopyTexture` 已从 `copy_texture_not_implemented` 接通；
+- `FrameGraph` 把 copy 目标视为写，保留 copy 源资源，不把 copy 与 draw Pass 合并；
+- 拷贝后通过 `RenderPassState::MarkInitialized` 标记目标，后续 `Load`/采样/`finalColor` 可正常使用；
+- `graphics_api_copy_texture`（Vulkan 真实回读）与 `rhi_copy_texture`（Null）覆盖字节一致；
+- `graphics_api_frame` 覆盖 CommandBuffer → FrameCompiler → RenderFrame 的 copy 编译。
+
+约定：
+
+- 源：不可变 RGBA8、非 sRGB、第 0 层；
+- 目标：RGBA8、单采样、1 个 mip、颜色附件，尺寸与源第 0 层一致；
+- 不做格式转换、缩放、MSAA resolve 或 mip 链拷贝；
+- copy 源纹理必须是 `RenderFrame.resources` 中的不可变纹理，不能是 RenderTarget。
+
 **迁移原则**：
 
 - 旧 `RenderFrame` 路径保留到 M7；新 API 先并行，不替换默认。
@@ -4828,6 +4854,7 @@ M6 边界：
 
 1. 默认目标：`BeginFrame` 的 `defaultTarget` 是否足够？还是每条命令都必须显式目标？本文倾向"显式优先，帧作用域兜底"。
 2. `RenderFrame` 是否扩展为通用 `CopyPass`，还是用全屏 shader 模拟 `CopyTexture`？
+   - 已定：使用独立 `FramePass.copy` / `FrameCopy`，只支持 RGBA8 精确拷贝；格式转换仍不在 RHI 内做。
 3. 全局常量/纹理是编译期烘焙进 draw，还是新增 frame-global 绑定？
 4. `GraphicsFence` 是否暴露 `Wait`（会阻塞渲染线程）？本文倾向只给测试/导出用，业务层不暴露。
 5. Submit 失败时，已调度的帧命令流是丢弃还是保留供诊断？本文倾向"默认丢弃 + debug dump 保留一份"。

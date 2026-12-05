@@ -72,7 +72,7 @@
       ]
     },
     "rhi::Capabilities": {
-      "summary": "设备级能力集合，只在已实现的操作上为 `true`；不等同于原生 API 的全部能力。"
+      "summary": "设备级能力集合，只在已实现的操作上为 `true`；`copyTexture` 表示精确 RGBA8 纹理到 RenderTarget 的拷贝已实现，不等同于原生 API 的全部能力。"
     },
     "rhi::CompletionState": {
       "summary": "`PollCompletion` 的返回状态：`Invalid`、`Pending`、`Complete` 或 `DeviceLost`。"
@@ -87,7 +87,7 @@
       ]
     },
     "rhi::Device": {
-      "summary": "所有后端的抽象设备契约：资源创建、固定/模型/通用管线绘制、显式 Pass、历史捕获、完成令牌和 reset 协议。应用层优先使用 `SceneRenderer`/`ScenePreviewController`；直接调用 `Device` 的通常是后端、测试和诊断工具。"
+      "summary": "所有后端的抽象设备契约：资源创建、固定/模型/通用管线绘制、显式 Pass、纹理拷贝、历史捕获、完成令牌和 reset 协议。应用层优先使用 `SceneRenderer`/`ScenePreviewController`；直接调用 `Device` 的通常是后端、测试和诊断工具。"
     },
     "rhi::DeviceState": {
       "summary": "设备适配器状态：`Unknown`、`Ready`、`ResetPending` 或 `Removed`。`Ready` 描述适配器 reset 协议，不是原生 GPU 健康检查。"
@@ -255,7 +255,7 @@
       "summary": "帧图中的附件引用：目标 id、load/store、清屏值和 resolve 目标。"
     },
     "rhi::FramePass": {
-      "summary": "一个有序渲染通道：颜色/深度附件、采样目标、绘制列表、MRT 颜色附件和显式 mip 生成操作。"
+      "summary": "一个有序渲染通道：颜色/深度附件、采样目标、绘制列表、MRT 颜色附件、显式 mip 生成或纹理拷贝操作。"
     },
     "rhi::FrameTarget": {
       "summary": "帧图中的渲染目标：id、`RenderTextureDesc` 和可选跨帧历史清屏色。"
@@ -282,7 +282,7 @@
       ]
     },
     "rhi::RenderPassState": {
-      "summary": "后端共享的 Pass 状态跟踪器：注册渲染纹理、校验 Pass、mip 生成、采样/读取权限和初始化状态。"
+      "summary": "后端共享的 Pass 状态跟踪器：注册渲染纹理、校验 Pass、mip 生成、采样/读取权限、初始化状态和拷贝后的目标初始化标记。"
     },
     "rhi::RenderTextureDesc": {
       "summary": "离屏渲染纹理描述：尺寸、格式、访问位、mip/层/样本数。多采样附件只有一级 mip，且不能直接采样或 CPU 传输。",
@@ -858,7 +858,7 @@
       "summary": "设备维度/数量上限与常量缓冲约束；0 表示未知或未实现，不保证显存充足。"
     },
     "graphics::GraphicsFeatures": {
-      "summary": "已实现的图形特性开关；只报告实现行为，不报告 API 理论能力。"
+      "summary": "已实现的图形特性开关；`copyTexture` 只在后端实现精确纹理拷贝时为 true，不报告 API 理论能力。"
     },
     "graphics::GraphicsResult": {
       "summary": "执行/创建结果：success 加可读 reason；失败不产生半帧。"
@@ -955,6 +955,9 @@
     },
     "rhi::FrameGraphPlan": {
       "summary": "编译后的帧图计划：调度后的 `RenderFrame`、每个输出 Pass 的输入索引、依赖边、目标生命周期和统计。失败时为空。"
+    },
+    "rhi::FrameCopy": {
+      "summary": "一帧内的精确纹理拷贝：从不可变 RGBA8 纹理资源复制第 0 层到同尺寸、单采样、RGBA8 的颜色 RenderTarget；目标在拷贝后视为已初始化。"
     }
   },
   "functions": {

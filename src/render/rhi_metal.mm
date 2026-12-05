@@ -194,7 +194,7 @@ public:
     }
     bool Live() const { return status.state == DeviceState::Ready; }
     Backend BackendType() const override { return Backend::Metal; }
-    Capabilities Features() const override { return {true, false, true, true}; }
+    Capabilities Features() const override { return {true, false, true, true, true}; }
     RenderTargetLimits TargetLimits() const override { return {16384, 16384}; }
     RasterCapabilities RasterFeatures() const override { return {true}; }
     ShaderCapabilities ShaderFeatures() const override {
@@ -1056,6 +1056,33 @@ public:
         bindings = b;
         genericBound = true;
         return true;
+    }
+    bool CopyTexture(Handle source, Handle destination) override {
+        auto* s = Find(source);
+        auto* d = Find(destination);
+        const auto* target = passes.Description(destination);
+        if (!Live() || !inFrame || !commands || passes.Active() || !s || !d || !s->texture ||
+            !d->texture || !s->uploaded || !target || passes.Description(source) || s == d)
+            return false;
+        if (s->texture.width != d->texture.width || s->texture.height != d->texture.height ||
+            s->texture.pixelFormat != d->texture.pixelFormat || s->texture.sampleCount != 1 ||
+            d->texture.sampleCount != 1 || d->texture.mipmapLevelCount != 1)
+            return false;
+        id<MTLBlitCommandEncoder> blit = [commands blitCommandEncoder];
+        if (!blit)
+            return false;
+        [blit copyFromTexture:s->texture
+                  sourceSlice:0
+                  sourceLevel:0
+                 sourceOrigin:MTLOriginMake(0, 0, 0)
+                   sourceSize:MTLSizeMake(s->texture.width, s->texture.height, 1)
+                    toTexture:d->texture
+             destinationSlice:0
+             destinationLevel:0
+            destinationOrigin:MTLOriginMake(0, 0, 0)];
+        [blit endEncoding];
+        d->uploaded = true;
+        return passes.MarkInitialized(destination);
     }
     bool BindTexture(std::uint32_t slot, Handle h) override {
         if (!modelReady || slot >= textures.size())

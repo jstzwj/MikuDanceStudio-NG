@@ -335,6 +335,12 @@ if(BUILD_TESTING)
     add_test(NAME graphics_api_draw_ab COMMAND graphics_api_draw_ab_test)
     set_tests_properties(graphics_api_draw_ab PROPERTIES LABELS "graphics;gpu"
                          SKIP_RETURN_CODE 77)
+    add_executable(graphics_api_copy_texture_test tests/graphics_api_copy_texture_test.cpp)
+    target_link_libraries(graphics_api_copy_texture_test PRIVATE mikudancestudio_graphics
+                                                                    mikudancestudio_rhi)
+    add_test(NAME graphics_api_copy_texture COMMAND graphics_api_copy_texture_test)
+    set_tests_properties(graphics_api_copy_texture PROPERTIES LABELS "graphics;gpu"
+                         SKIP_RETURN_CODE 77)
     add_executable(graphics_api_camera_math_test tests/graphics_api_camera_math_test.cpp)
     target_link_libraries(graphics_api_camera_math_test PRIVATE mikudancestudio_graphics_scene
                                                                 mikudancestudio_formats
@@ -787,6 +793,10 @@ if(BUILD_TESTING)
     target_link_libraries(rhi_render_graph_test PRIVATE mikudancestudio_rhi)
     add_test(NAME rhi_render_graph COMMAND rhi_render_graph_test)
     set_tests_properties(rhi_render_graph PROPERTIES LABELS "rhi;frame;headless")
+    add_executable(rhi_copy_texture_test tests/rhi_copy_texture_test.cpp)
+    target_link_libraries(rhi_copy_texture_test PRIVATE mikudancestudio_rhi)
+    add_test(NAME rhi_copy_texture COMMAND rhi_copy_texture_test)
+    set_tests_properties(rhi_copy_texture PROPERTIES LABELS "rhi;frame;headless")
     add_executable(rhi_scene_frame_test tests/rhi_scene_frame_test.cpp)
     target_link_libraries(rhi_scene_frame_test PRIVATE mikudancestudio_rhi)
     add_test(NAME rhi_scene_frame COMMAND rhi_scene_frame_test)

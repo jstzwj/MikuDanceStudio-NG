@@ -104,6 +104,10 @@ bool CompileSceneCommands(const rhi::RenderFrame& frame, FrameCommandStream& com
     std::uint32_t nextProgram = 1;
     std::uint64_t nextMaterial = 0x700000000ull;
     for (const auto& pass : frame.passes) {
+        if (pass.copy) {
+            reason = "scene_copy_texture_not_supported";
+            return false;
+        }
         RenderTargetBinding colors[4]{};
         std::uint32_t colorCount = 0;
         const auto append = [&](const rhi::FrameAttachment& attachment) {

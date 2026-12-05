@@ -1018,7 +1018,7 @@ M6h 当前落地的覆盖：
 | GAPI-CB-015 | 临时 RT 生命周期 | Get → 使用 → Release；Release 后再用 → `released_temporary` |
 | GAPI-CB-016 | 临时 RT 自动释放 | Submit 结束仍未释放 → 资源表无残留；下一帧可复用 |
 | GAPI-CB-017 | GenerateMips 非法 | 无 mip / 未初始化 → 失败；合法目标产生 mip |
-| GAPI-CB-018 | CopyTexture 规则 | 格式/尺寸/MSAA 不匹配 → 失败；合法 RGBA8 拷贝逐字节 |
+| GAPI-CB-018 | CopyTexture 规则 | 格式/尺寸/MSAA 不匹配 → 失败；合法 RGBA8 拷贝逐字节；已由 `graphics_api_copy_texture` / `rhi_copy_texture` 覆盖 |
 | GAPI-CB-019 | Fence 顺序 | Create → Wait；未完成时 Wait 超时；完成后成功 |
 | GAPI-CB-020 | Async 白名单 | DrawMesh 进入 async → `unsupported_async_command`；允许集合通过 |
 | GAPI-CB-021 | `sizeInBytes` | 录制增长；Clear 归零；估算与实际命令数一致 |

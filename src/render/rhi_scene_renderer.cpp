@@ -43,6 +43,8 @@ struct Draw {
 struct PreparedPass {
     RenderPassDesc description;
     Handle generateMips;
+    Handle copySource, copyDestination;
+    bool copy = false;
     std::size_t firstDraw = 0, draws = 0;
 };
 }
@@ -238,7 +240,20 @@ ModelReplayResult SceneRenderer::PrepareImpl(std::uint64_t id, const ModelReplay
                                              const RenderFrame* frame) {
     if (output != FrameOutput::Offscreen && output != FrameOutput::Presentation)
         return {false, 0, 0, "invalid_frame_output"};
-    auto result = frame ? detail::ValidateFrameReplay(stream) : ValidateModelReplay(stream);
+    ModelReplayResult result;
+    if (frame) {
+        bool hasCopy = false;
+        for (const auto& pass : frame->passes)
+            hasCopy = hasCopy || pass.copy.has_value();
+        bool hasDraw = false;
+        for (const auto& event : stream.events)
+            hasDraw = hasDraw || event.op == ModelReplayOp::Draw;
+        // A copy-only frame has no draw events to replay; the frame validator
+        // already checked the copy destination and source dimensions.
+        result = (hasCopy && !hasDraw) ? ModelReplayResult{true, 0, 0, "frame"}
+                                       : detail::ValidateFrameReplay(stream);
+    } else
+        result = ValidateModelReplay(stream);
     if (!result)
         return result;
     if (!id)
@@ -328,6 +343,10 @@ ModelReplayResult SceneRenderer::PrepareImpl(std::uint64_t id, const ModelReplay
             ((r.texture.generateMips && !caps.generateMips) ||
              (r.texture.levels.size() > 1 && !caps.explicitMips) || (r.texture.srgb && !caps.srgb)))
             return {false, 0, 0, "unsupported_texture_contract"};
+    if (frame && !d.Features().copyTexture)
+        for (const auto& pass : frame->passes)
+            if (pass.copy)
+                return {false, 0, 0, "copy_texture_not_supported"};
     auto existing = impl->scenes.find(id);
     // Validate across frames before any upload, target change or cache mutation.
     if (existing != impl->scenes.end())
@@ -517,6 +536,13 @@ ModelReplayResult SceneRenderer::PrepareImpl(std::uint64_t id, const ModelReplay
                                  ? 0
                                  : data->passes.back().firstDraw + data->passes.back().draws;
             pass.draws = p.draws.size();
+            if (p.copy) {
+                pass.copy = true;
+                pass.copySource = scene.resources.at(p.copy->source).handle;
+                pass.copyDestination = scene.targets.at(p.copy->destination).handle;
+                data->passes.push_back(std::move(pass));
+                continue;
+            }
             if (p.generateMips)
                 pass.generateMips = scene.targets.at(p.generateMips).handle;
             const auto attachment = [&](const std::optional<FrameAttachment>& a,
@@ -617,6 +643,13 @@ ModelReplayResult SceneRenderer::Submit(const PreparedModelFrame& frame,
                 break;
     } else
         for (const auto& pass : f->passes) {
+            if (pass.copy) {
+                if (!d.CopyTexture(pass.copySource, pass.copyDestination)) {
+                    result = {false, 0, result.draws, "copy_texture_failed"};
+                    break;
+                }
+                continue;
+            }
             if (pass.generateMips) {
                 if (!d.GenerateRenderMips(pass.generateMips)) {
                     result = {false, 0, result.draws, "mip_generation_failed"};

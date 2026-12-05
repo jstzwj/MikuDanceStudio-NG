@@ -12,17 +12,18 @@ RenderFrame 是不可变 CPU 帧快照：目标、资源版本和有序 Pass 都
 | [`AttachmentReadback`](#attachmentreadback) | 结构体 | 附件回读：目标描述和紧密排列的原生值字节 |
 | [`AttachmentStore`](#attachmentstore) | 枚举 | 附件存储操作：`Store` 或 `Discard` |
 | [`FrameAttachment`](#frameattachment) | 结构体 | 帧图中的附件引用：目标 id、load/store、清屏值和 resolve 目标 |
+| [`FrameCopy`](#framecopy) | 结构体 | 一帧内的精确纹理拷贝：从不可变 RGBA8 纹理资源复制第 0 层到同尺寸、单采样、RGBA8 的颜色 RenderTarget；目标在拷贝后视为已初始化 |
 | [`FrameGraphEdge`](#framegraphedge) | 结构体 | 帧图依赖边：`producer` Pass 先于 `consumer` 访问 `target`，覆盖 RAW/WAR/WAW |
 | [`FrameGraphLifetime`](#framegraphlifetime) | 结构体 | 目标生命周期：按输出 Pass 索引记录首次/末次使用、是否被读，用于诊断和临时资源别名规划 |
 | [`FrameGraphOptions`](#framegraphoptions) | 结构体 | 帧图编译选项：是否重排独立 Pass、合并相邻 Pass、删除空 Pass、裁剪中间 Store，以及是否保留所有外部可见目标 |
 | [`FrameGraphPlan`](#framegraphplan) | 结构体 | 编译后的帧图计划：调度后的 `RenderFrame`、每个输出 Pass 的输入索引、依赖边、目标生命周期和统计 |
 | [`FrameGraphStats`](#framegraphstats) | 结构体 | 一次帧图编译的统计：输入/输出 Pass 数、删除/合并/重排数、依赖边数、最大同时存活目标数、别名候选和 Store 裁剪数 |
-| [`FramePass`](#framepass) | 结构体 | 一个有序渲染通道：颜色/深度附件、采样目标、绘制列表、MRT 颜色附件和显式 mip 生成操作 |
+| [`FramePass`](#framepass) | 结构体 | 一个有序渲染通道：颜色/深度附件、采样目标、绘制列表、MRT 颜色附件、显式 mip 生成或纹理拷贝操作 |
 | [`FrameTarget`](#frametarget) | 结构体 | 帧图中的渲染目标：id、`RenderTextureDesc` 和可选跨帧历史清屏色 |
 | [`PassAttachment`](#passattachment) | 结构体 | 原生 Pass 附件：纹理句柄、load/store、清屏值、resolve 目标 |
 | [`RenderFrame`](#renderframe) | 结构体 | 一帧的不可变 CPU 描述：目标、资源版本、Pass 和可选最终颜色 |
 | [`RenderPassDesc`](#renderpassdesc) | 结构体 | 原生显式渲染通道描述：单颜色/深度、采样纹理和 MRT 颜色列表 |
-| [`RenderPassState`](#renderpassstate) | 类 | 后端共享的 Pass 状态跟踪器：注册渲染纹理、校验 Pass、mip 生成、采样/读取权限和初始化状态 |
+| [`RenderPassState`](#renderpassstate) | 类 | 后端共享的 Pass 状态跟踪器：注册渲染纹理、校验 Pass、mip 生成、采样/读取权限、初始化状态和拷贝后的目标初始化标记 |
 | [`RenderTextureDesc`](#rendertexturedesc) | 结构体 | 离屏渲染纹理描述：尺寸、格式、访问位、mip/层/样本数 |
 | [`SharedFrameTargets`](#sharedframetargets) | 类 | 帧内共享目标注册表：按 CPU 身份声明唯一目标，并发放可解析的租约 |
 | [`SharedTargetLease`](#sharedtargetlease) | 结构体 | 共享帧目标租约：identity + epoch |
@@ -107,6 +108,27 @@ struct FrameAttachment
 | `clearDepth` | `float` | `1` | - |
 | `clearStencil` | `std::uint8_t` | `0` | - |
 | `resolve` | `std::uint64_t` | `0` | - |
+
+---
+
+### FrameCopy
+
+*结构体*
+
+一帧内的精确纹理拷贝：从不可变 RGBA8 纹理资源复制第 0 层到同尺寸、单采样、RGBA8 的颜色 RenderTarget；目标在拷贝后视为已初始化。
+
+> Exact level-zero copy from an immutable RGBA8 texture upload to a single-sample RGBA8 render target. The source must be a resource in the same RenderFrame and must not be a render target.
+
+```cpp
+struct FrameCopy
+```
+
+来源：[`src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp:25`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp#L25)
+
+| 成员 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `source` | `ReplayResourceKey` | - | - |
+| `destination` | `std::uint64_t` | `0` | - |
 
 ---
 
@@ -231,13 +253,13 @@ struct FrameGraphStats
 
 *结构体*
 
-一个有序渲染通道：颜色/深度附件、采样目标、绘制列表、MRT 颜色附件和显式 mip 生成操作。
+一个有序渲染通道：颜色/深度附件、采样目标、绘制列表、MRT 颜色附件、显式 mip 生成或纹理拷贝操作。
 
 ```cpp
 struct FramePass
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp:22`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp#L22)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp:29`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp#L29)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -248,6 +270,7 @@ struct FramePass
 | `draws` | `std::vector<ModelReplayDraw>` | - | - |
 | `colors` | `std::vector<FrameAttachment>` | - | - |
 | `generateMips` | `std::uint64_t` | `0` | A separate operation with no attachments, samples or draws. |
+| `copy` | `std::optional<FrameCopy>` | - | A separate copy operation with no attachments, samples or draws. `destination` is marked initialized after the copy. |
 
 ---
 
@@ -307,7 +330,7 @@ struct PassAttachment
 struct RenderFrame
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp:33`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp#L33)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp:43`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp#L43)
 
 **构造一个最小帧**
 
@@ -395,7 +418,7 @@ return device.EndFrame() && recorded;
 
 *类*
 
-后端共享的 Pass 状态跟踪器：注册渲染纹理、校验 Pass、mip 生成、采样/读取权限和初始化状态。
+后端共享的 Pass 状态跟踪器：注册渲染纹理、校验 Pass、mip 生成、采样/读取权限、初始化状态和拷贝后的目标初始化标记。
 
 > Shared validation for Null and native backends. The owner registers only successfully created native resources. Validation has no native side effects; initialization is committed at End, after the backend accepts the pass.
 
@@ -448,6 +471,20 @@ auto result = renderPassState.Begin(renderPassDesc);
 
 ```cpp
 auto result = renderPassState.End();
+```
+
+</details>
+
+<details><summary><code>bool MarkInitialized(Handle)</code></summary>
+
+Mark a registered target initialized without a render pass. Used by operations that fully overwrite a target, such as texture copies.
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `-` | `Handle` | - |
+
+```cpp
+auto result = renderPassState.MarkInitialized(handle);
 ```
 
 </details>
@@ -777,7 +814,7 @@ ModelReplayResult ApplyFrameMultisampling(RenderFrame&, unsigned samples)
 auto result = ApplyFrameMultisampling(renderFrame, samples);
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp:47`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp#L47)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp:57`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp#L57)
 
 ---
 
@@ -915,7 +952,7 @@ ModelReplayStream FlattenRenderFrame(const RenderFrame&)
 auto result = FlattenRenderFrame(renderFrame);
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp:50`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp#L50)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp:60`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp#L60)
 
 ---
 
@@ -1027,7 +1064,7 @@ ModelReplayResult ValidateRenderFrame(const RenderFrame&)
 auto result = ValidateRenderFrame(renderFrame);
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp:42`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp#L42)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp:52`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp#L52)
 
 ---
 

@@ -19,11 +19,13 @@ void AppendUnique(std::vector<std::uint64_t>& list, std::uint64_t id) {
 
 bool EmptyPass(const FramePass& pass) {
     return pass.draws.empty() && pass.sampled.empty() && pass.generateMips == 0 &&
-           !pass.color && pass.colors.empty() && !pass.depthStencil;
+           !pass.copy && !pass.color && pass.colors.empty() && !pass.depthStencil;
 }
 
 Access ReadAccess(const FramePass& pass) {
     Access access;
+    if (pass.copy)
+        AppendUnique(access.writes, pass.copy->destination);
     const auto append = [&](const FrameAttachment& attachment, bool read) {
         AppendUnique(access.writes, attachment.target);
         if (read)
@@ -194,8 +196,8 @@ bool SameAttachments(const FramePass& a, const FramePass& b) {
 }
 
 bool Mergeable(const FramePass& before, const FramePass& after) {
-    if (before.sampled.size() || after.sampled.size() || before.generateMips ||
-        after.generateMips || !SameAttachments(before, after))
+    if (before.copy || after.copy || before.sampled.size() || after.sampled.size() ||
+        before.generateMips || after.generateMips || !SameAttachments(before, after))
         return false;
     if (before.colors.empty() != after.colors.empty() || bool(before.color) != bool(after.color))
         return false;
@@ -319,7 +321,9 @@ void TrimStores(RenderFrame& frame, FrameGraphStats& stats) {
 
 void PruneResources(RenderFrame& frame) {
     std::set<std::uint64_t> used;
-    for (const auto& pass : frame.passes)
+    for (const auto& pass : frame.passes) {
+        if (pass.copy)
+            used.insert(pass.copy->source.id);
         for (const auto& draw : pass.draws) {
             used.insert(draw.vertices.id);
             if (draw.indexed)
@@ -332,6 +336,7 @@ void PruneResources(RenderFrame& frame) {
                     if (texture.texture.id)
                         used.insert(texture.texture.id);
         }
+    }
     frame.resources.erase(
         std::remove_if(frame.resources.begin(), frame.resources.end(),
                        [&](const ModelReplayResource& resource) {

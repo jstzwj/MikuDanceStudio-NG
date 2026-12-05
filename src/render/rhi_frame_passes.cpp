@@ -1,5 +1,6 @@
 #include "mikudancestudio/rhi_frame_passes.hpp"
 #include <algorithm>
+#include <map>
 #include <set>
 namespace mikudancestudio::rhi {
 namespace {
@@ -15,7 +16,7 @@ ModelReplayStream Stream(const RenderFrame& f, const FramePass* pass) {
     s.source = f.source;
     s.resources = f.resources;
     if (pass) {
-        if (!PrimaryAttachment(*pass))
+        if (pass->copy || !PrimaryAttachment(*pass))
             return {};
         const auto* t = Target(f, PrimaryAttachment(*pass)->target);
         if (!t)
@@ -42,7 +43,7 @@ ModelReplayStream Stream(const RenderFrame& f, const FramePass* pass) {
         s.events.push_back(e);
     }
     for (const auto& p : f.passes) {
-        if (p.generateMips)
+        if (p.generateMips || p.copy)
             continue;
         if (pass && &p != pass)
             continue;
@@ -80,6 +81,9 @@ ModelReplayResult ApplyFrameMultisampling(RenderFrame& frame, unsigned samples) 
         return valid;
     if (samples != 2 && samples != 4 && samples != 8)
         return fail("invalid_frame_sample_count");
+    for (const auto& pass : frame.passes)
+        if (pass.copy)
+            return fail("frame_copy_multisampling_unsupported");
     auto next = frame;
     std::map<std::uint64_t, std::uint64_t> colors, depths;
     std::set<std::uint64_t> ids;
@@ -160,12 +164,55 @@ ModelReplayResult ValidateRenderFrame(const RenderFrame& f) {
                 return fail("invalid_history_clear");
         }
     }
-    std::set<std::uint64_t> resources;
-    for (const auto& r : f.resources)
-        if (!resources.insert(r.key.id).second)
+    std::set<std::uint64_t> resourceIds;
+    std::map<ReplayResourceKey, const ModelReplayResource*> resources;
+    for (const auto& r : f.resources) {
+        if (!resourceIds.insert(r.key.id).second)
             return fail("multiple_frame_resource_versions");
+        if (!resources.emplace(r.key, &r).second)
+            return fail("duplicate_frame_resource_key");
+    }
     std::size_t draws = 0;
+    bool copies = false;
     for (const auto& p : f.passes) {
+        if (p.copy) {
+            if (p.generateMips || p.color || p.depthStencil || !p.colors.empty() ||
+                !p.sampled.empty() || !p.draws.empty())
+                return fail("invalid_frame_copy");
+            const auto source = resources.find(p.copy->source);
+            if (source == resources.end() ||
+                source->second->kind != ReplayResourceKind::Texture ||
+                source->second->texture.generateMips || source->second->texture.srgb ||
+                source->second->texture.levels.empty())
+                return fail("invalid_frame_copy_source");
+            unsigned sourceWidth = source->second->texture.levels.front().width;
+            unsigned sourceHeight = source->second->texture.levels.front().height;
+            for (const auto& level : source->second->texture.levels) {
+                if (!level.width || !level.height || level.width != sourceWidth ||
+                    level.height != sourceHeight ||
+                    level.pixels.size() != std::uint64_t(level.width) * level.height * 4 ||
+                    (sourceWidth == 1 && sourceHeight == 1 &&
+                     &level != &source->second->texture.levels.back()))
+                    return fail("invalid_frame_copy_source");
+                sourceWidth = sourceWidth > 1 ? sourceWidth / 2 : 1;
+                sourceHeight = sourceHeight > 1 ? sourceHeight / 2 : 1;
+            }
+            const auto destination = handles.find(p.copy->destination);
+            if (destination == handles.end())
+                return fail("unknown_frame_copy_destination");
+            const auto* target = Target(f, p.copy->destination);
+            const auto& level = source->second->texture.levels.front();
+            if (!target || target->description.format != TextureFormat::Rgba8 ||
+                target->description.mips != 1 || target->description.samples != 1 ||
+                !(target->description.access & unsigned(TextureAccess::ColorAttachment)) ||
+                target->description.width != level.width ||
+                target->description.height != level.height)
+                return fail("invalid_frame_copy_destination");
+            if (!state.MarkInitialized(destination->second))
+                return fail("invalid_frame_copy_destination");
+            copies = true;
+            continue;
+        }
         if (p.generateMips) {
             const auto target = handles.find(p.generateMips);
             if (p.color || p.depthStencil || !p.colors.empty() || !p.draws.empty() ||
@@ -271,7 +318,7 @@ ModelReplayResult ValidateRenderFrame(const RenderFrame& f) {
             !state.CanRead(handles.at(t->id)))
             return fail("invalid_final_color");
     }
-    if (!draws && !f.resources.empty())
+    if (!draws && !copies && !f.resources.empty())
         return fail("unused_frame_resources");
     return {true, 0, draws, "valid_frame"};
 }

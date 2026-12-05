@@ -374,7 +374,7 @@ public:
     }
     bool Live() const { return native && !lost && !pending && !retired; }
     Backend BackendType() const override { return Backend::Vulkan; }
-    Capabilities Features() const override { return {true, false, true, true}; }
+    Capabilities Features() const override { return {true, false, true, true, true}; }
     RenderTargetLimits TargetLimits() const override {
         return {(std::min)({16384u, properties.limits.maxImageDimension2D,
                             properties.limits.maxFramebufferWidth}),
@@ -1460,6 +1460,33 @@ public:
             return false;
         out = std::move(next);
         return true;
+    }
+    bool CopyTexture(Handle source, Handle destination) override {
+        auto* s = Find(source);
+        auto* d = Find(destination);
+        const auto* target = passes.Description(destination);
+        if (!Live() || !inFrame || rendering || passes.Active() || !s || !d || !s->image ||
+            !d->image || !s->uploaded || !target || passes.Description(source) || s == d ||
+            s->format != d->format || target->width != d->texture.width ||
+            target->height != d->texture.height)
+            return false;
+        const auto cmd = frames[frameIndex].commands;
+        const auto sourceLayout = s->layout;
+        const auto sourceStage = s->stage;
+        const auto sourceAccess = s->access;
+        Barrier(cmd, *s, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_PIPELINE_STAGE_2_COPY_BIT,
+                VK_ACCESS_2_TRANSFER_READ_BIT);
+        Barrier(cmd, *d, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_COPY_BIT,
+                VK_ACCESS_2_TRANSFER_WRITE_BIT);
+        VkImageCopy copy{};
+        copy.srcSubresource = copy.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        copy.extent = {target->width, target->height, 1};
+        vkCmdCopyImage(cmd, s->image, s->layout, d->image, d->layout, 1, &copy);
+        Barrier(cmd, *d, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+        Barrier(cmd, *s, sourceLayout, sourceStage, sourceAccess);
+        return passes.MarkInitialized(destination);
     }
     bool BindTexture(std::uint32_t slot, Handle h) override {
         if (genericReady)
