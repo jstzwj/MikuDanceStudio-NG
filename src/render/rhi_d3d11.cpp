@@ -70,24 +70,26 @@ public:
         return c;
     }
     TextureFormatCapabilities FormatFeatures(TextureFormat f) const override {
-        UINT flags = 0;
-        if (!native || FAILED(native->CheckFormatSupport(detail::DxgiFormat(f), &flags)))
-            return {};
         const bool depth = IsDepthStencil(f);
+        const auto format = depth ? detail::DxgiDepthTypeless(f) : detail::DxgiFormat(f);
+        const auto sampleFormat = depth ? detail::DxgiDepthSample(f) : format;
+        UINT flags = 0, sampleFlags = 0;
+        if (!native || FAILED(native->CheckFormatSupport(format, &flags)) ||
+            FAILED(native->CheckFormatSupport(sampleFormat, &sampleFlags)))
+            return {};
         unsigned samples = 1;
         for (unsigned count : {2u, 4u, 8u}) {
             UINT quality = 0;
             if ((depth || (flags & D3D11_FORMAT_SUPPORT_MULTISAMPLE_RESOLVE)) &&
-                SUCCEEDED(native->CheckMultisampleQualityLevels(detail::DxgiFormat(f), count,
-                                                                &quality)) &&
+                SUCCEEDED(native->CheckMultisampleQualityLevels(format, count, &quality)) &&
                 quality)
                 samples |= count;
         }
         return {bool(flags & (depth ? D3D11_FORMAT_SUPPORT_DEPTH_STENCIL
                                     : D3D11_FORMAT_SUPPORT_RENDER_TARGET)),
-                !depth && bool(flags & D3D11_FORMAT_SUPPORT_SHADER_SAMPLE),
+                bool(sampleFlags & D3D11_FORMAT_SUPPORT_SHADER_SAMPLE),
                 !depth && bool(flags & D3D11_FORMAT_SUPPORT_BLENDABLE),
-                f != TextureFormat::DepthStencil && bool(flags & D3D11_FORMAT_SUPPORT_TEXTURE2D),
+                bool(flags & D3D11_FORMAT_SUPPORT_TEXTURE2D),
                 f == TextureFormat::Rgba8 && bool(flags & D3D11_FORMAT_SUPPORT_MIP_AUTOGEN),
                 samples};
     }
@@ -181,7 +183,7 @@ public:
     }
     Handle shadowTexture;
     ComPtr<ID3D11VertexShader> shadowVs, shadowUvVs, shadowOutlineVs;
-    ComPtr<ID3D11PixelShader> shadowPs;
+    ComPtr<ID3D11PixelShader> shadowPs, shadowDepthPs;
     ComPtr<ID3D11InputLayout> shadowLayout, shadowUvLayout, shadowOutlineLayout;
     ComPtr<ID3D11Buffer> shadowConstants;
     ComPtr<ID3D11SamplerState> shadowSampler;
@@ -272,7 +274,7 @@ public:
             p.topology != PrimitiveTopology::TriangleList)
             return false;
         if (!shadowVs) {
-            ComPtr<ID3DBlob> vertex, outline, pixel, errors;
+            ComPtr<ID3DBlob> vertex, outline, pixel, depthPixel, errors;
             lastError = D3DCompile(builtinShadowSource, std::strlen(builtinShadowSource), nullptr,
                                    nullptr, nullptr, "shadow_vs", "vs_5_0",
                                    D3DCOMPILE_IEEE_STRICTNESS, 0, &vertex, &errors);
@@ -284,10 +286,14 @@ public:
                 lastError = D3DCompile(builtinShadowSource, std::strlen(builtinShadowSource),
                                        nullptr, nullptr, nullptr, "shadow_ps", "ps_5_0",
                                        D3DCOMPILE_IEEE_STRICTNESS, 0, &pixel, &errors);
+            if (SUCCEEDED(lastError))
+                lastError = D3DCompile(builtinShadowSource, std::strlen(builtinShadowSource),
+                                       nullptr, nullptr, nullptr, "shadow_depth_ps", "ps_5_0",
+                                       D3DCOMPILE_IEEE_STRICTNESS, 0, &depthPixel, &errors);
             if (FAILED(lastError))
                 return false;
             ComPtr<ID3D11VertexShader> vs;
-            ComPtr<ID3D11PixelShader> ps;
+            ComPtr<ID3D11PixelShader> ps, depthPs;
             ComPtr<ID3D11InputLayout> layout;
             const D3D11_INPUT_ELEMENT_DESC elements[] = {
                 {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
@@ -298,6 +304,9 @@ public:
             if (SUCCEEDED(lastError))
                 lastError = native->CreatePixelShader(pixel->GetBufferPointer(),
                                                       pixel->GetBufferSize(), nullptr, &ps);
+            if (SUCCEEDED(lastError))
+                lastError = native->CreatePixelShader(
+                    depthPixel->GetBufferPointer(), depthPixel->GetBufferSize(), nullptr, &depthPs);
             if (SUCCEEDED(lastError))
                 lastError = native->CreateInputLayout(elements, 3, vertex->GetBufferPointer(),
                                                       vertex->GetBufferSize(), &layout);
@@ -324,6 +333,7 @@ public:
                 return false;
             shadowVs = vs;
             shadowPs = ps;
+            shadowDepthPs = depthPs;
             shadowLayout = layout;
         }
         const bool extraUv = AdditionalVertexUvs(p.vertexLayout) != 0;
@@ -345,7 +355,9 @@ public:
                              : extraUv ? shadowUvVs.Get()
                                        : shadowVs.Get(),
                              nullptr, 0);
-        context->PSSetShader(shadowPs.Get(), nullptr, 0);
+        const bool depthOnly =
+            p.shadow.mode == BuiltinShadowMode::Depth && ColorAttachments(passes.Current()).empty();
+        context->PSSetShader(depthOnly ? shadowDepthPs.Get() : shadowPs.Get(), nullptr, 0);
         return true;
     }
     bool BindShadowTexture(Handle h) override {
@@ -353,7 +365,8 @@ public:
         const auto* desc = passes.Description(h);
         if (!Live() || !inFrame || !modelReady ||
             modelPipeline.shadow.mode != BuiltinShadowMode::Material || !passes.CanSample(h) ||
-            !desc || desc->format != TextureFormat::R32Float || !r || !r->view)
+            !desc || (desc->format != TextureFormat::R32Float && !IsDepthStencil(desc->format)) ||
+            !r || !r->view)
             return false;
         auto* view = r->view.Get();
         context->PSSetShaderResources(3, 1, &view);
@@ -412,21 +425,36 @@ public:
         t.MipLevels = d.mips;
         if (d.mips > 1)
             t.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
-        t.Format = detail::DxgiFormat(d.format);
-        t.BindFlags =
-            IsDepthStencil(d.format) ? D3D11_BIND_DEPTH_STENCIL : D3D11_BIND_RENDER_TARGET;
-        if (d.access & std::uint32_t(TextureAccess::Sampled))
+        const bool depth = IsDepthStencil(d.format);
+        const bool sampled = (d.access & std::uint32_t(TextureAccess::Sampled)) != 0;
+        t.Format =
+            depth && sampled ? detail::DxgiDepthTypeless(d.format) : detail::DxgiFormat(d.format);
+        t.BindFlags = depth ? D3D11_BIND_DEPTH_STENCIL : D3D11_BIND_RENDER_TARGET;
+        if (sampled)
             t.BindFlags |= D3D11_BIND_SHADER_RESOURCE;
         Resource r;
         r.alive = r.uploaded = true;
         lastError = native->CreateTexture2D(&t, nullptr, &r.texture);
-        if (SUCCEEDED(lastError))
+        if (SUCCEEDED(lastError)) {
+            if (depth) {
+                D3D11_DEPTH_STENCIL_VIEW_DESC dsv{};
+                dsv.Format = detail::DxgiFormat(d.format);
+                dsv.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+                lastError = native->CreateDepthStencilView(r.texture.Get(), &dsv, &r.depthView);
+            } else {
+                lastError = native->CreateRenderTargetView(r.texture.Get(), nullptr, &r.renderView);
+            }
+        }
+        if (SUCCEEDED(lastError) && sampled) {
+            D3D11_SHADER_RESOURCE_VIEW_DESC srv{};
+            if (depth) {
+                srv.Format = detail::DxgiDepthSample(d.format);
+                srv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+                srv.Texture2D.MipLevels = 1;
+            }
             lastError =
-                IsDepthStencil(d.format)
-                    ? native->CreateDepthStencilView(r.texture.Get(), nullptr, &r.depthView)
-                    : native->CreateRenderTargetView(r.texture.Get(), nullptr, &r.renderView);
-        if (SUCCEEDED(lastError) && (d.access & std::uint32_t(TextureAccess::Sampled)))
-            lastError = native->CreateShaderResourceView(r.texture.Get(), nullptr, &r.view);
+                native->CreateShaderResourceView(r.texture.Get(), depth ? &srv : nullptr, &r.view);
+        }
         if (FAILED(lastError))
             return {};
         const auto h = Insert(std::move(r));
@@ -725,8 +753,7 @@ public:
         ID3D11ShaderResourceView* empty[GraphicsTextureSlots]{};
         context->PSSetShaderResources(0, GraphicsTextureSlots, empty);
         context->OMSetRenderTargets(0, nullptr, nullptr);
-        context->CopySubresourceRegion(d->texture.Get(), 0, 0, 0, 0, s->texture.Get(), 0,
-                                       nullptr);
+        context->CopySubresourceRegion(d->texture.Get(), 0, 0, 0, 0, s->texture.Get(), 0, nullptr);
         if (native->GetDeviceRemovedReason() != S_OK)
             return false;
         return passes.MarkInitialized(destination);

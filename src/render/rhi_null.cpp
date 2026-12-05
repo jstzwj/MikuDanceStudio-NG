@@ -39,8 +39,7 @@ public:
         if (!TexturePixelBytes(f) && f != TextureFormat::DepthStencil)
             return {};
         const bool color = !IsDepthStencil(f);
-        return {true, color, color, f != TextureFormat::DepthStencil, f == TextureFormat::Rgba8,
-                15};
+        return {true, true, color, true, f == TextureFormat::Rgba8, 15};
     }
     bool PrepareShaderPipeline(const ShaderPipeline& p) override {
         const auto result = ValidateShaderTargetSupport(*this, p);

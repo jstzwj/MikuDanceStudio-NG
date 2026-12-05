@@ -18,4 +18,22 @@ inline DXGI_FORMAT DxgiFormat(TextureFormat f) {
     }
     return DXGI_FORMAT_UNKNOWN;
 }
+inline DXGI_FORMAT DxgiDepthTypeless(TextureFormat f) {
+    switch (f) {
+    case TextureFormat::Depth24Stencil8:
+    case TextureFormat::DepthStencil:
+        return DXGI_FORMAT_R24G8_TYPELESS;
+    default:
+        return DXGI_FORMAT_UNKNOWN;
+    }
+}
+inline DXGI_FORMAT DxgiDepthSample(TextureFormat f) {
+    switch (f) {
+    case TextureFormat::Depth24Stencil8:
+    case TextureFormat::DepthStencil:
+        return DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
+    default:
+        return DXGI_FORMAT_UNKNOWN;
+    }
+}
 }

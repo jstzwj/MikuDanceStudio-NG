@@ -275,9 +275,12 @@ main:
 ```
 
 Vulkan uses `VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL` for the sampled
-depth target. `GraphicsScene::Build` defaults to the depth-only external target
-when the effective self-shadow mode is enabled; `BuildLegacy` retains the old
-R32Float A-side.
+depth target. D3D11 creates the depth target as `R24G8_TYPELESS`, binds it as a
+D24 DSV and samples it through an `R24_UNORM_X8_TYPELESS` SRV; its depth-only
+pixel shader writes `SV_Depth`. `GraphicsScene::Build` defaults to the
+depth-only external target when the effective self-shadow mode is enabled and
+the active backend reports depth sampling; otherwise it falls back to R32.
+`BuildLegacy` retains the old R32Float A-side.
 
 ### ShadowGraph → MainGraph 共享目标
 
