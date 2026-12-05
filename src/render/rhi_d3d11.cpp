@@ -442,7 +442,8 @@ public:
             if (depth) {
                 D3D11_DEPTH_STENCIL_VIEW_DESC dsv{};
                 dsv.Format = detail::DxgiFormat(d.format);
-                dsv.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+                dsv.ViewDimension =
+                    d.samples > 1 ? D3D11_DSV_DIMENSION_TEXTURE2DMS : D3D11_DSV_DIMENSION_TEXTURE2D;
                 lastError = native->CreateDepthStencilView(r.texture.Get(), &dsv, &r.depthView);
             } else {
                 lastError = native->CreateRenderTargetView(r.texture.Get(), nullptr, &r.renderView);
