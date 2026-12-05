@@ -83,7 +83,8 @@ public:
         for (unsigned count : {2u, 4u, 8u}) {
             UINT quality = 0;
             if ((depth || (flags & D3D11_FORMAT_SUPPORT_MULTISAMPLE_RESOLVE)) &&
-                SUCCEEDED(native->CheckMultisampleQualityLevels(format, count, &quality)) &&
+                SUCCEEDED(native->CheckMultisampleQualityLevels(
+                    depth ? detail::DxgiFormat(f) : format, count, &quality)) &&
                 quality)
                 samples |= count;
         }
