@@ -1095,6 +1095,25 @@ M6h 当前落地的覆盖：
 > 已有统计，但尚未把两个目标身份重写成同一原生分配。关闭 `FrameGraphOptions`
 > 对应开关时仍走 GRAPH-001..009 的顺序路径。
 
+> 2026-12-05：公共作者层由 `graphics_render_graph_test` 覆盖（图级 culling/生命周期/
+> transient/别名/MSAA/final output/错误路径）；`graphics_shader_program_test` 覆盖
+> 自定义 Program、RenderTarget 采样、常量、MRT，以及 Vulkan 上的像素验证。
+> 公共图在 lowering 后仍走 `CompileRenderGraph`，因此 GRAPH-010..012 的 IR 规则同样生效。
+>
+> Phase 4 compute：`graphics_compute_test` 在 Vulkan 上通过 storage buffer + compute
+> dispatch 写入 64 个已知值并经 `ReadBuffer` 回读，验证多 storage buffer + constant
+> buffer + `WriteBuffer` 重派发、immutable RGBA8 纹理采样 + sampler、storage texture/UAV
+> 写入与回读，以及 RenderGraph compute pass；可用第二队列时验证
+> `DispatchComputeAsync` + `ComputeFence`，验证 compute 等待图形 fence，以及图形提交
+> 通过 `ComputeFence` 在 GPU 上等待 compute timeline；`rhi_compute_contract_test` 覆盖 Null 的
+> 命令/资源契约；`graphics_null_smoke_test` 覆盖公共 `GraphicsHost(Null)` 的 RenderGraph
+> clear 与同步/异步 compute；`graphics_phase4_capability_test` 验证 async 边界；
+> `graphics_compute_test` 覆盖 graph buffer 句柄、图拥有 transient buffer、RenderGraph
+> 异步 compute fence、同图异步→同步 compute 顺序，以及 host 提交时的自动 GPU 等待；
+> `graphics_render_graph_test` 覆盖 `nativePassBatching` 的 Pass 边界削减、显式
+> `AddBarrier`/`AddDepthBarrier` 边界（深度路径含提交与像素验证）和 RenderFunc
+> 默认禁止合并。真正的 Vulkan subpass 仍未覆盖。
+
 ### 3.6 URP 调度契约（SCHED）
 
 | ID | 用例 | 断言 |

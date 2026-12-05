@@ -78,6 +78,7 @@ struct SceneRenderer::Impl {
             CompletionToken lastUse;
             std::optional<ClearColor> history;
             std::uint64_t historyEpoch = 0;
+            bool initialized = false;
         };
         std::map<std::uint64_t, Target> targets;
     };
@@ -401,7 +402,11 @@ ModelReplayResult SceneRenderer::PrepareImpl(std::uint64_t id, const ModelReplay
     }
     const auto before = d.Status();
     auto outputTarget = stream.target;
-    if (frame && frame->finalColor)
+    if (frame && frame->shadowOnly) {
+        outputTarget.width = 1;
+        outputTarget.height = 1;
+        outputTarget.samples = 1;
+    } else if (frame && frame->finalColor)
         for (const auto& t : frame->targets)
             if (t.id == frame->finalColor) {
                 outputTarget.width = t.description.width;
@@ -442,10 +447,20 @@ ModelReplayResult SceneRenderer::PrepareImpl(std::uint64_t id, const ModelReplay
                 auto& old = scene.targets[t.id];
                 if (old.handle)
                     impl->retired.push_back({old.handle, old.lastUse});
-                old = {t.description, allocation->second, {}, t.history, 0};
+                old = {t.description, allocation->second, {}, t.history, 0, t.initialized};
                 targetAllocations.erase(allocation);
             }
         }
+    if (frame) {
+        for (const auto& t : frame->targets) {
+            auto found = scene.targets.find(t.id);
+            if (found == scene.targets.end())
+                continue;
+            if (t.initialized && !d.MarkTargetInitialized(found->second.handle))
+                return {false, 0, 0, "target_initialization_unsupported"};
+            found->second.initialized = t.initialized;
+        }
+    }
     for (auto i = scene.targets.begin(); i != scene.targets.end();)
         if (!wantedTargets.count(i->first)) {
             if (i->second.handle)

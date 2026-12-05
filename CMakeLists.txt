@@ -144,6 +144,7 @@ add_library(mikudancestudio_graphics STATIC
     src/render/graphics/graphics_context.cpp
     src/render/graphics/graphics_runtime.cpp
     src/render/graphics/graphics_host.cpp
+    src/render/graphics/render_graph.cpp
     src/render/graphics/scene_frame.cpp)
 target_link_libraries(mikudancestudio_graphics PRIVATE mikudancestudio_rhi)
 target_include_directories(mikudancestudio_graphics PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
@@ -235,6 +236,121 @@ if(BUILD_TESTING)
     target_link_libraries(graphics_api_contract_test PRIVATE mikudancestudio_graphics)
     add_test(NAME graphics_api_contract COMMAND graphics_api_contract_test)
     set_tests_properties(graphics_api_contract PROPERTIES LABELS "headless;portable;graphics")
+    add_executable(graphics_render_graph_test tests/graphics_render_graph_test.cpp)
+    target_link_libraries(graphics_render_graph_test PRIVATE mikudancestudio_graphics)
+    add_test(NAME graphics_render_graph COMMAND graphics_render_graph_test)
+    set_tests_properties(graphics_render_graph PROPERTIES LABELS "headless;portable;graphics;graph"
+        SKIP_RETURN_CODE 77)
+    add_executable(graphics_compute_test tests/graphics_compute_test.cpp)
+    target_link_libraries(graphics_compute_test PRIVATE mikudancestudio_graphics)
+    add_test(NAME graphics_compute COMMAND graphics_compute_test)
+    set_tests_properties(graphics_compute PROPERTIES LABELS "graphics;phase4;gpu"
+        SKIP_RETURN_CODE 77)
+    add_executable(graphics_phase4_capability_test tests/graphics_phase4_capability_test.cpp)
+    target_link_libraries(graphics_phase4_capability_test PRIVATE mikudancestudio_graphics)
+    add_test(NAME graphics_phase4_capability COMMAND graphics_phase4_capability_test)
+    set_tests_properties(graphics_phase4_capability PROPERTIES LABELS "graphics;phase4"
+        SKIP_RETURN_CODE 77)
+    add_executable(graphics_shader_program_test tests/graphics_shader_program_test.cpp)
+    target_link_libraries(graphics_shader_program_test PRIVATE mikudancestudio_graphics)
+    target_include_directories(graphics_shader_program_test PRIVATE src/render/graphics)
+    add_test(NAME graphics_shader_program COMMAND graphics_shader_program_test)
+    set_tests_properties(graphics_shader_program PROPERTIES LABELS "headless;portable;graphics;shader"
+        SKIP_RETURN_CODE 77)
+    if(MIKUDANCESTUDIO_RHI_VULKAN)
+        set(MDS_GRAPH_EFFECT_SPV_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/render_graph_effect")
+        file(MAKE_DIRECTORY "${MDS_GRAPH_EFFECT_SPV_DIR}")
+        set(MDS_GRAPH_EFFECT_VS "${MDS_GRAPH_EFFECT_SPV_DIR}/effect_vs.spv")
+        set(MDS_GRAPH_EFFECT_PS "${MDS_GRAPH_EFFECT_SPV_DIR}/effect_ps.spv")
+        set(MDS_GRAPH_MRT_PS "${MDS_GRAPH_EFFECT_SPV_DIR}/mrt_ps.spv")
+        set(MDS_GRAPH_SHADOW_PS "${MDS_GRAPH_EFFECT_SPV_DIR}/shadow_debug_ps.spv")
+        set(MDS_GRAPH_COMPUTE_SPV "${MDS_GRAPH_EFFECT_SPV_DIR}/compute_fill.spv")
+        set(MDS_GRAPH_COMBINE_SPV "${MDS_GRAPH_EFFECT_SPV_DIR}/compute_combine.spv")
+        set(MDS_GRAPH_SAMPLE_SPV "${MDS_GRAPH_EFFECT_SPV_DIR}/compute_sample.spv")
+        set(MDS_GRAPH_STORAGE_SPV "${MDS_GRAPH_EFFECT_SPV_DIR}/compute_storage.spv")
+        add_custom_command(
+            OUTPUT "${MDS_GRAPH_EFFECT_VS}" "${MDS_GRAPH_EFFECT_PS}" "${MDS_GRAPH_MRT_PS}"
+                "${MDS_GRAPH_SHADOW_PS}" "${MDS_GRAPH_COMPUTE_SPV}" "${MDS_GRAPH_COMBINE_SPV}"
+                "${MDS_GRAPH_SAMPLE_SPV}" "${MDS_GRAPH_STORAGE_SPV}"
+            COMMAND "${MDS_DXC}" -spirv -fspv-target-env=vulkan1.3 -fvk-use-dx-layout
+                -fvk-stage-io-order=decl -fvk-b-shift 0 0 -fvk-t-shift 4 0
+                -fvk-s-shift 20 0 -T vs_6_0 -E vs_main -Ges -Gis
+                -Fo "${MDS_GRAPH_EFFECT_VS}"
+                "${PROJECT_SOURCE_DIR}/tests/shaders/render_graph_effect.hlsl"
+            COMMAND "${MDS_DXC}" -spirv -fspv-target-env=vulkan1.3 -fvk-use-dx-layout
+                -fvk-stage-io-order=decl -fvk-b-shift 0 0 -fvk-t-shift 4 0
+                -fvk-s-shift 20 0 -T ps_6_0 -E ps_main -Ges -Gis
+                -Fo "${MDS_GRAPH_EFFECT_PS}"
+                "${PROJECT_SOURCE_DIR}/tests/shaders/render_graph_effect.hlsl"
+            COMMAND "${MDS_SPIRV_VAL}" --target-env vulkan1.3 --relax-block-layout
+                "${MDS_GRAPH_EFFECT_VS}"
+            COMMAND "${MDS_SPIRV_VAL}" --target-env vulkan1.3 --relax-block-layout
+                "${MDS_GRAPH_EFFECT_PS}"
+            COMMAND "${MDS_DXC}" -spirv -fspv-target-env=vulkan1.3 -fvk-use-dx-layout
+                -fvk-stage-io-order=decl -fvk-b-shift 0 0 -fvk-t-shift 4 0
+                -fvk-s-shift 20 0 -T ps_6_0 -E ps_main -Ges -Gis
+                -Fo "${MDS_GRAPH_MRT_PS}"
+                "${PROJECT_SOURCE_DIR}/tests/shaders/render_graph_mrt.hlsl"
+            COMMAND "${MDS_SPIRV_VAL}" --target-env vulkan1.3 --relax-block-layout
+                "${MDS_GRAPH_MRT_PS}"
+            COMMAND "${MDS_DXC}" -spirv -fspv-target-env=vulkan1.3 -fvk-use-dx-layout
+                -fvk-stage-io-order=decl -fvk-b-shift 0 0 -fvk-t-shift 4 0
+                -fvk-s-shift 20 0 -T ps_6_0 -E ps_main -Ges -Gis
+                -Fo "${MDS_GRAPH_SHADOW_PS}"
+                "${PROJECT_SOURCE_DIR}/tests/shaders/shadow_debug.hlsl"
+            COMMAND "${MDS_SPIRV_VAL}" --target-env vulkan1.3 --relax-block-layout
+                "${MDS_GRAPH_SHADOW_PS}"
+            COMMAND "${MDS_DXC}" -spirv -fspv-target-env=vulkan1.3 -fvk-use-dx-layout
+                -fvk-u-shift 0 0 -T cs_6_0 -E main -Ges -Gis
+                -Fo "${MDS_GRAPH_COMPUTE_SPV}"
+                "${PROJECT_SOURCE_DIR}/tests/shaders/compute_fill.hlsl"
+            COMMAND "${MDS_SPIRV_VAL}" --target-env vulkan1.3 --relax-block-layout
+                "${MDS_GRAPH_COMPUTE_SPV}"
+            COMMAND "${MDS_DXC}" -spirv -fspv-target-env=vulkan1.3 -fvk-use-dx-layout
+                -fvk-u-shift 0 0 -fvk-b-shift 2 0 -T cs_6_0 -E main -Ges -Gis
+                -Fo "${MDS_GRAPH_COMBINE_SPV}"
+                "${PROJECT_SOURCE_DIR}/tests/shaders/compute_combine.hlsl"
+            COMMAND "${MDS_SPIRV_VAL}" --target-env vulkan1.3 --relax-block-layout
+                "${MDS_GRAPH_COMBINE_SPV}"
+            COMMAND "${MDS_DXC}" -spirv -fspv-target-env=vulkan1.3 -fvk-use-dx-layout
+                -fvk-u-shift 0 0 -fvk-t-shift 1 0 -fvk-s-shift 2 0 -T cs_6_0 -E main
+                -Ges -Gis -Fo "${MDS_GRAPH_SAMPLE_SPV}"
+                "${PROJECT_SOURCE_DIR}/tests/shaders/compute_sample.hlsl"
+            COMMAND "${MDS_SPIRV_VAL}" --target-env vulkan1.3 --relax-block-layout
+                "${MDS_GRAPH_SAMPLE_SPV}"
+            COMMAND "${MDS_DXC}" -spirv -fspv-target-env=vulkan1.3 -fvk-use-dx-layout
+                -fvk-u-shift 0 0 -T cs_6_0 -E main -Ges -Gis -Fo "${MDS_GRAPH_STORAGE_SPV}"
+                "${PROJECT_SOURCE_DIR}/tests/shaders/compute_storage.hlsl"
+            COMMAND "${MDS_SPIRV_VAL}" --target-env vulkan1.3 --relax-block-layout
+                "${MDS_GRAPH_STORAGE_SPV}"
+            DEPENDS "${PROJECT_SOURCE_DIR}/tests/shaders/render_graph_effect.hlsl"
+                "${PROJECT_SOURCE_DIR}/tests/shaders/render_graph_mrt.hlsl"
+                "${PROJECT_SOURCE_DIR}/tests/shaders/shadow_debug.hlsl"
+                "${PROJECT_SOURCE_DIR}/tests/shaders/compute_fill.hlsl"
+                "${PROJECT_SOURCE_DIR}/tests/shaders/compute_combine.hlsl"
+                "${PROJECT_SOURCE_DIR}/tests/shaders/compute_sample.hlsl"
+                "${PROJECT_SOURCE_DIR}/tests/shaders/compute_storage.hlsl"
+            VERBATIM)
+        add_custom_target(render_graph_effect_spirv
+            DEPENDS "${MDS_GRAPH_EFFECT_VS}" "${MDS_GRAPH_EFFECT_PS}" "${MDS_GRAPH_MRT_PS}"
+                "${MDS_GRAPH_SHADOW_PS}" "${MDS_GRAPH_COMPUTE_SPV}" "${MDS_GRAPH_COMBINE_SPV}"
+                "${MDS_GRAPH_SAMPLE_SPV}" "${MDS_GRAPH_STORAGE_SPV}")
+        add_dependencies(graphics_shader_program_test render_graph_effect_spirv)
+        add_dependencies(graphics_render_graph_test render_graph_effect_spirv)
+        add_dependencies(graphics_compute_test render_graph_effect_spirv)
+        target_compile_definitions(graphics_shader_program_test PRIVATE
+            MDS_RENDER_GRAPH_EFFECT_VS_SPV="${MDS_GRAPH_EFFECT_VS}"
+            MDS_RENDER_GRAPH_EFFECT_PS_SPV="${MDS_GRAPH_EFFECT_PS}"
+            MDS_RENDER_GRAPH_MRT_PS_SPV="${MDS_GRAPH_MRT_PS}")
+        target_compile_definitions(graphics_render_graph_test PRIVATE
+            MDS_RENDER_GRAPH_EFFECT_VS_SPV="${MDS_GRAPH_EFFECT_VS}"
+            MDS_RENDER_GRAPH_EFFECT_PS_SPV="${MDS_GRAPH_EFFECT_PS}")
+        target_compile_definitions(graphics_compute_test PRIVATE
+            MDS_COMPUTE_FILL_SPV="${MDS_GRAPH_COMPUTE_SPV}"
+            MDS_COMPUTE_COMBINE_SPV="${MDS_GRAPH_COMBINE_SPV}"
+            MDS_COMPUTE_SAMPLE_SPV="${MDS_GRAPH_SAMPLE_SPV}"
+            MDS_COMPUTE_STORAGE_SPV="${MDS_GRAPH_STORAGE_SPV}")
+    endif()
     add_executable(graphics_api_internal_test tests/graphics_api_internal_test.cpp)
     target_link_libraries(graphics_api_internal_test PRIVATE mikudancestudio_graphics
                                                            mikudancestudio_rhi)
@@ -299,6 +415,23 @@ if(BUILD_TESTING)
     set_tests_properties(graphics_api_model_ab PROPERTIES LABELS "graphics;gpu;model"
                          SKIP_RETURN_CODE 77
                          ENVIRONMENT "MDS_TEST_ASSETS=${CMAKE_CURRENT_SOURCE_DIR}/res/assets")
+    add_executable(graphics_shadow_graph_test tests/graphics_shadow_graph_test.cpp)
+    target_link_libraries(graphics_shadow_graph_test PRIVATE mikudancestudio_graphics
+                                                             mikudancestudio_graphics_scene
+                                                             mikudancestudio_scene_render
+                                                             mikudancestudio_rhi)
+    add_test(NAME graphics_shadow_graph COMMAND graphics_shadow_graph_test)
+    set_tests_properties(graphics_shadow_graph PROPERTIES LABELS "graphics;gpu;shadow"
+                         SKIP_RETURN_CODE 77
+                         ENVIRONMENT "MDS_TEST_ASSETS=${CMAKE_CURRENT_SOURCE_DIR}/res/assets")
+    if(MIKUDANCESTUDIO_RHI_VULKAN)
+        add_dependencies(graphics_shadow_graph_test render_graph_effect_spirv)
+        target_compile_definitions(graphics_shadow_graph_test PRIVATE
+            MDS_RENDER_GRAPH_EFFECT_VS_SPV="${MDS_GRAPH_EFFECT_VS}"
+            MDS_RENDER_GRAPH_EFFECT_PS_SPV="${MDS_GRAPH_EFFECT_PS}"
+            MDS_SHADOW_DEBUG_PS_SPV="${MDS_GRAPH_SHADOW_PS}")
+    endif()
+
     add_executable(graphics_api_mip_ab_test tests/graphics_api_mip_ab_test.cpp)
     target_link_libraries(graphics_api_mip_ab_test PRIVATE mikudancestudio_graphics
                                                              mikudancestudio_rhi)
@@ -789,6 +922,14 @@ if(BUILD_TESTING)
     add_executable(rhi_frame_passes_test tests/rhi_frame_passes_test.cpp)
     target_link_libraries(rhi_frame_passes_test PRIVATE mikudancestudio_rhi)
     add_test(NAME rhi_frame_passes COMMAND rhi_frame_passes_test)
+    add_executable(graphics_null_smoke_test tests/graphics_null_smoke_test.cpp)
+    target_link_libraries(graphics_null_smoke_test PRIVATE mikudancestudio_graphics)
+    add_test(NAME graphics_null_smoke COMMAND graphics_null_smoke_test)
+    set_tests_properties(graphics_null_smoke PROPERTIES LABELS "graphics;headless;null")
+    add_executable(rhi_compute_contract_test tests/rhi_compute_contract_test.cpp)
+    target_link_libraries(rhi_compute_contract_test PRIVATE mikudancestudio_rhi)
+    add_test(NAME rhi_compute_contract COMMAND rhi_compute_contract_test)
+    set_tests_properties(rhi_compute_contract PROPERTIES LABELS "rhi;headless;phase4")
     add_executable(rhi_render_graph_test tests/rhi_render_graph_test.cpp)
     target_link_libraries(rhi_render_graph_test PRIVATE mikudancestudio_rhi)
     add_test(NAME rhi_render_graph COMMAND rhi_render_graph_test)

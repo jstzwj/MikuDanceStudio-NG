@@ -6,7 +6,9 @@
 
 namespace mikudancestudio::graphics {
 
-namespace detail { class SceneFrameAccess; }
+namespace detail {
+class SceneFrameAccess;
+}
 
 // Immutable scene snapshot produced by the scene layer and imported into the
 // Graphics host. Applications never inspect or construct RHI frames directly.
@@ -21,8 +23,14 @@ public:
     bool Empty() const;
     // Final RGBA8 target identity; zero when the frame has no final product.
     RenderTextureHandle FinalTarget() const;
+    // Renderer scene namespace needed when a RenderGraph samples a target
+    // produced by this frame.
+    std::uint64_t RenderSceneId() const;
     // Scene namespace used by the host; distinct per GraphicsScene.
     std::uint64_t SceneId() const;
+    // Optional shadow-only producer frame submitted before this frame.
+    const SceneFrame* ShadowFrame() const;
+    void AttachShadowFrame(SceneFrame shadowFrame);
 
 private:
     struct Impl;
@@ -31,7 +39,13 @@ private:
     friend class detail::SceneFrameAccess;
 };
 
-enum class GraphicsWindowSystem { Win32, Cocoa, Xcb, Wayland, Android };
+enum class GraphicsWindowSystem {
+    Win32,
+    Cocoa,
+    Xcb,
+    Wayland,
+    Android
+};
 
 struct GraphicsWindowDesc {
     GraphicsWindowSystem system = GraphicsWindowSystem::Xcb;
@@ -50,8 +64,7 @@ struct GraphicsMemoryStats {
 
 class GraphicsHost {
 public:
-    static std::unique_ptr<GraphicsHost> CreateOffscreen(std::uint32_t width,
-                                                         std::uint32_t height,
+    static std::unique_ptr<GraphicsHost> CreateOffscreen(std::uint32_t width, std::uint32_t height,
                                                          GraphicsDeviceType deviceType,
                                                          std::string& reason);
     static std::unique_ptr<GraphicsHost> CreateForWindow(const GraphicsWindowDesc& window,
@@ -67,14 +80,20 @@ public:
                     std::string& reason);
     // Explicit scene namespace; avoids relying on the most recently submitted
     // scene when several SceneFrames are alive.
-    bool ReadTarget(const SceneFrame& frame, RenderTargetReadback& readback,
-                    std::string& reason);
+    bool ReadTarget(const SceneFrame& frame, RenderTargetReadback& readback, std::string& reason);
     bool ReadPresentation(RenderTargetReadback& readback, std::string& reason);
     bool SubmitFrame(const SceneFrame& frame, GraphicsFence* fence, std::string& reason);
     // Execute a compiled CommandBuffer through the public scheduling path and
     // finish the implicit frame. Caller must not have BeginFrame active.
+    bool SubmitCommandBuffer(CommandBuffer& commands, GraphicsFence* fence, std::string& reason);
+    // Add a GPU dependency from the graphics submission to an outstanding
+    // asynchronous compute fence. The graphics queue waits on the compute
+    // timeline semaphore; no CPU wait is performed.
     bool SubmitCommandBuffer(CommandBuffer& commands, GraphicsFence* fence,
-                             std::string& reason);
+                             const ComputeFence* waitForCompute, std::string& reason);
+    // Wait for all submissions started by this host/runtime (including
+    // non-blocking ExecuteCommandBufferAsync work) to complete.
+    bool WaitForPending(std::uint32_t timeoutMs, std::string& reason);
     bool UnloadScene(std::uint64_t scene, std::string& reason);
     // Release one frame's render-scene resources; later frames of the same
     // logical scene remain readable.
@@ -85,6 +104,14 @@ public:
     std::size_t PendingFrameCount() const;
     // Backend-owned device memory when available; zeros for non-Vulkan.
     GraphicsMemoryStats MemoryStats() const;
+    // Register a target produced by an external/SceneFrame path so a
+    // RenderGraph can import and sample it. The target id must match the
+    // renderer's scene namespace and inverted extent.
+    bool RegisterTarget(RenderTextureHandle target, const RenderTextureDesc& description,
+                        std::string& reason);
+    // Register every target of a compiled SceneFrame so a RenderGraph can
+    // import and replay it.
+    bool RegisterFrameTargets(const SceneFrame& frame, std::string& reason);
     bool Resize(std::uint32_t width, std::uint32_t height, std::string& reason);
     bool Present(std::string& reason);
     GraphicsDeviceType DeviceType() const;

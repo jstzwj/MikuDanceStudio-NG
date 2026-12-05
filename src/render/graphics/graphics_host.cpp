@@ -11,6 +11,38 @@
 
 namespace mikudancestudio::graphics {
 namespace {
+GraphicsFormat MapFrameFormat(rhi::TextureFormat format) {
+    switch (format) {
+    case rhi::TextureFormat::Rgba8:
+        return GraphicsFormat::Rgba8Unorm;
+    case rhi::TextureFormat::Depth24Stencil8:
+        return GraphicsFormat::Depth24Stencil8;
+    case rhi::TextureFormat::DepthStencil:
+        return GraphicsFormat::Depth32FloatStencil8;
+    case rhi::TextureFormat::R32Float:
+        return GraphicsFormat::R32Float;
+    case rhi::TextureFormat::Rgba16Float:
+        return GraphicsFormat::Rgba16Float;
+    case rhi::TextureFormat::R8Unorm:
+        return GraphicsFormat::R8Unorm;
+    }
+    return GraphicsFormat::Rgba8Unorm;
+}
+
+RenderTextureDesc MapFrameTarget(const rhi::RenderTextureDesc& source) {
+    RenderTextureDesc target;
+    target.width = source.width;
+    target.height = source.height;
+    target.format = MapFrameFormat(source.format);
+    target.access = source.access;
+    target.mips = source.mips;
+    target.layers = source.layers;
+    target.samples = source.samples;
+    return target;
+}
+} // namespace
+
+namespace {
 
 GraphicsFormat MapReadbackFormat(rhi::TextureFormat format) {
     switch (format) {
@@ -80,10 +112,9 @@ std::unique_ptr<GraphicsHost> GraphicsHost::CreateForWindow(const GraphicsWindow
         reason = "graphics_host_already_active";
         return nullptr;
     }
-    if (!window.handle ||
-        ((window.system == GraphicsWindowSystem::Xcb ||
-          window.system == GraphicsWindowSystem::Wayland) &&
-         !window.display)) {
+    if (!window.handle || ((window.system == GraphicsWindowSystem::Xcb ||
+                            window.system == GraphicsWindowSystem::Wayland) &&
+                           !window.display)) {
         reason = "window_surface_invalid";
         return nullptr;
     }
@@ -132,10 +163,10 @@ std::unique_ptr<GraphicsHost> GraphicsHost::CreateOffscreen(std::uint32_t width,
     return std::unique_ptr<GraphicsHost>(new GraphicsHost(std::move(impl)));
 }
 
-GraphicsHost::GraphicsHost(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
+GraphicsHost::GraphicsHost(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {
+}
 
-bool GraphicsHost::SubmitFrame(const SceneFrame& frame, GraphicsFence* fence,
-                               std::string& reason) {
+bool GraphicsHost::SubmitFrame(const SceneFrame& frame, GraphicsFence* fence, std::string& reason) {
     auto* runtime = detail::ActiveRuntime();
     if (!runtime) {
         reason = "graphics_not_initialized";
@@ -148,6 +179,20 @@ bool GraphicsHost::SubmitFrame(const SceneFrame& frame, GraphicsFence* fence,
     if (frame.Empty()) {
         reason = "empty_scene_frame";
         return false;
+    }
+    if (const auto* shadow = frame.ShadowFrame()) {
+        std::string shadowReason;
+        GraphicsFence shadowFence;
+        if (!SubmitFrame(*shadow, &shadowFence, shadowReason)) {
+            reason = "shadow_submit_failed: " + shadowReason;
+            return false;
+        }
+        // Both frames share one SceneRenderer namespace; finish the producer
+        // before queuing the consumer on that namespace.
+        if (!shadowFence.Wait(10000)) {
+            reason = "shadow_submit_wait_failed";
+            return false;
+        }
     }
     auto commands = detail::SceneFrameAccess::Commands(frame);
     if (!commands) {
@@ -245,6 +290,39 @@ std::size_t GraphicsHost::PendingFrameCount() const {
     return runtime ? runtime->context->PendingCount() : 0;
 }
 
+bool GraphicsHost::RegisterTarget(RenderTextureHandle target, const RenderTextureDesc& description,
+                                  std::string& reason) {
+    auto* runtime = detail::ActiveRuntime();
+    if (!runtime) {
+        reason = "graphics_not_initialized";
+        return false;
+    }
+    if (!target) {
+        reason = "invalid_render_target";
+        return false;
+    }
+    return runtime->context->Registry().AddRenderTexture(target, description, reason, true);
+}
+
+bool GraphicsHost::RegisterFrameTargets(const SceneFrame& frame, std::string& reason) {
+    auto* runtime = detail::ActiveRuntime();
+    if (!runtime) {
+        reason = "graphics_not_initialized";
+        return false;
+    }
+    for (const auto& target : detail::SceneFrameAccess::Targets(frame)) {
+        std::string ignored;
+        if (!runtime->context->Registry().AddRenderTexture(RenderTextureHandle{target.id},
+                                                           MapFrameTarget(target.description),
+                                                           ignored, target.initialized)) {
+            reason = "duplicate_frame_target";
+            return false;
+        }
+    }
+    reason.clear();
+    return true;
+}
+
 GraphicsMemoryStats GraphicsHost::MemoryStats() const {
 #ifdef MIKUDANCESTUDIO_RHI_VULKAN
     auto* runtime = detail::ActiveRuntime();
@@ -290,7 +368,6 @@ bool GraphicsHost::Present(std::string& reason) {
     }
     return runtime->context->Present(reason);
 }
-
 
 GraphicsHost::~GraphicsHost() {
     detail::DestroyActiveRuntime();
@@ -339,11 +416,36 @@ bool GraphicsHost::EndFrame(std::string& reason) {
 
 bool GraphicsHost::SubmitCommandBuffer(CommandBuffer& commands, GraphicsFence* fence,
                                        std::string& reason) {
+    return SubmitCommandBuffer(commands, fence, nullptr, reason);
+}
+
+bool GraphicsHost::SubmitCommandBuffer(CommandBuffer& commands, GraphicsFence* fence,
+                                       const ComputeFence* waitForCompute, std::string& reason) {
     auto* runtime = detail::ActiveRuntime();
     if (!runtime) {
         reason = "graphics_not_initialized";
         return false;
     }
+    rhi::ComputeToken computeWait;
+    const auto resolveComputeFence = [&](std::uint64_t value) -> bool {
+        if (!value || value <= runtime->lastCompletedComputeFence)
+            return true;
+        const auto found = runtime->computeFences.find(value);
+        if (found == runtime->computeFences.end())
+            return false;
+        if (!computeWait || found->second.value > computeWait.value)
+            computeWait = found->second;
+        return true;
+    };
+    if (waitForCompute && !resolveComputeFence(waitForCompute->value)) {
+        reason = "compute_fence_not_pending";
+        return false;
+    }
+    for (const auto& fence : detail::CommandBufferAccess::ComputeFences(commands))
+        if (!resolveComputeFence(fence.value)) {
+            reason = "compute_fence_not_pending";
+            return false;
+        }
     if (runtime->frameBegun) {
         reason = "frame_in_progress";
         return false;
@@ -356,8 +458,10 @@ bool GraphicsHost::SubmitCommandBuffer(CommandBuffer& commands, GraphicsFence* f
         reason = executed.reason;
         return false;
     }
+    runtime->context->SetComputeWait(computeWait);
     GraphicsFence local;
     const auto submitted = Graphics::Submit(&local);
+    runtime->context->SetComputeWait({});
     if (!submitted) {
         runtime->frameBegun = false;
         runtime->stream = {};
@@ -369,6 +473,10 @@ bool GraphicsHost::SubmitCommandBuffer(CommandBuffer& commands, GraphicsFence* f
     if (fence)
         *fence = local;
     return true;
+}
+
+bool GraphicsHost::WaitForPending(std::uint32_t timeoutMs, std::string& reason) {
+    return detail::WaitForPending(timeoutMs, reason);
 }
 
 bool GraphicsHost::ReadTarget(RenderTextureHandle target, RenderTargetReadback& readback,

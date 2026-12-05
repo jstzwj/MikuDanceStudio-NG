@@ -57,23 +57,22 @@ namespace {
 // (for example the compiler unit test). Full frames use the graph compiler,
 // which also validates before and after scheduling.
 void ConservativelyOptimize(rhi::RenderFrame& frame) {
-    frame.passes.erase(
-        std::remove_if(frame.passes.begin(), frame.passes.end(),
-                       [](const rhi::FramePass& pass) {
-                           return pass.draws.empty() && pass.sampled.empty() &&
-                                  pass.generateMips == 0 && !pass.color && pass.colors.empty() &&
-                                  !pass.depthStencil;
-                       }),
-        frame.passes.end());
+    frame.passes.erase(std::remove_if(frame.passes.begin(), frame.passes.end(),
+                                      [](const rhi::FramePass& pass) {
+                                          return pass.draws.empty() && pass.sampled.empty() &&
+                                                 pass.generateMips == 0 && !pass.color &&
+                                                 pass.colors.empty() && !pass.depthStencil;
+                                      }),
+                       frame.passes.end());
     for (std::size_t i = 1; i < frame.passes.size();) {
         auto& before = frame.passes[i - 1];
         auto& after = frame.passes[i];
         if (before.color && after.color && before.color->target == after.color->target &&
             before.color->store == rhi::AttachmentStore::Store &&
-            after.color->load == rhi::AttachmentLoad::Load &&
-            before.depthStencil == std::nullopt && after.depthStencil == std::nullopt &&
-            before.sampled.empty() && after.sampled.empty() && !before.generateMips &&
-            !after.generateMips && after.color->load != rhi::AttachmentLoad::Clear) {
+            after.color->load == rhi::AttachmentLoad::Load && before.depthStencil == std::nullopt &&
+            after.depthStencil == std::nullopt && before.sampled.empty() && after.sampled.empty() &&
+            !before.generateMips && !after.generateMips &&
+            after.color->load != rhi::AttachmentLoad::Clear) {
             before.draws.insert(before.draws.end(), after.draws.begin(), after.draws.end());
             frame.passes.erase(frame.passes.begin() + static_cast<std::ptrdiff_t>(i));
         } else {
@@ -92,15 +91,19 @@ void OptimizeRenderFrame(rhi::RenderFrame& frame) {
 bool CompileSceneCommands(const rhi::RenderFrame& frame, FrameCommandStream& commands,
                           ResourceRegistry& registry, std::string& reason) {
     commands.declaredTargets = frame.targets;
+    commands.shadowOnly = frame.shadowOnly;
     for (const auto& target : frame.targets) {
         if (!registry.AddRenderTexture(RenderTextureHandle{target.id},
-                                       MapTarget(target.description), reason))
+                                       MapTarget(target.description), reason, target.initialized))
             return false;
     }
 
     auto sharedResources =
         std::make_shared<const std::vector<rhi::ModelReplayResource>>(frame.resources);
     CommandBuffer buffer;
+    const bool embedsSelfShadow =
+        std::any_of(frame.passes.begin(), frame.passes.end(),
+                    [](const rhi::FramePass& pass) { return pass.name == "self_shadow"; });
     std::uint32_t nextProgram = 1;
     std::uint64_t nextMaterial = 0x700000000ull;
     for (const auto& pass : frame.passes) {
@@ -120,6 +123,7 @@ bool CompileSceneCommands(const rhi::RenderFrame& frame, FrameCommandStream& com
             binding.clear = MapClear(attachment.clear);
             binding.clearDepth = attachment.clearDepth;
             binding.clearStencil = attachment.clearStencil;
+            binding.resolve = RenderTextureHandle{attachment.resolve};
         };
         if (!pass.colors.empty()) {
             for (const auto& attachment : pass.colors)
@@ -136,10 +140,15 @@ bool CompileSceneCommands(const rhi::RenderFrame& frame, FrameCommandStream& com
             depth.clear = MapClear(pass.depthStencil->clear);
             depth.clearDepth = pass.depthStencil->clearDepth;
             depth.clearStencil = pass.depthStencil->clearStencil;
+            depth.resolve = RenderTextureHandle{pass.depthStencil->resolve};
             depthPtr = &depth;
         }
         if (colorCount || depthPtr)
             buffer.SetRenderTargets(colors, colorCount, depthPtr);
+        if (!embedsSelfShadow)
+            for (const auto sampled : pass.sampled)
+                if (sampled)
+                    buffer.SetTexture(0, RenderTextureHandle{sampled});
 
         for (const auto& source : pass.draws) {
             const std::uint32_t program = nextProgram++;

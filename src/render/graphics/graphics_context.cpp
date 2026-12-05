@@ -1,4 +1,5 @@
 #include "graphics_context.hpp"
+#include <algorithm>
 #include "system_info_internal.hpp"
 #include <utility>
 
@@ -24,9 +25,9 @@ std::unique_ptr<GraphicsContext> GraphicsContext::CreateOffscreen(rhi::Backend b
     return context;
 }
 
-std::unique_ptr<GraphicsContext> GraphicsContext::CreateWindow(
-    const rhi::SwapchainDesc& description, const rhi::BackendOptions& options,
-    std::string& reason) {
+std::unique_ptr<GraphicsContext>
+GraphicsContext::CreateWindow(const rhi::SwapchainDesc& description,
+                              const rhi::BackendOptions& options, std::string& reason) {
     reason.clear();
     auto native = rhi::CreateBackendDevice(description, options);
     if (!native) {
@@ -91,16 +92,467 @@ MaterialHandle GraphicsContext::CreateMaterial(const MaterialDesc& description,
     return handle;
 }
 
+namespace {
+
+rhi::BufferUsage MapBufferUsage(BufferUsage usage) {
+    switch (usage) {
+    case BufferUsage::Vertex:
+        return rhi::BufferUsage::Vertex;
+    case BufferUsage::Index:
+        return rhi::BufferUsage::Index;
+    case BufferUsage::Constant:
+        return rhi::BufferUsage::Uniform;
+    case BufferUsage::Structured:
+        return rhi::BufferUsage::Storage;
+    }
+    return rhi::BufferUsage::Vertex;
+}
+
+} // namespace
+
+ComputeProgramHandle GraphicsContext::CreateComputeProgram(const ComputeProgramDesc& description,
+                                                           std::string& reason) {
+    reason.clear();
+    if (description.name.empty() || (description.spirv.empty() && description.hlsl.empty())) {
+        reason = "invalid_compute_program_description";
+        return {};
+    }
+    rhi::ComputeProgramDesc native;
+    native.name = description.name;
+    native.module.stage = rhi::ShaderStage::Compute;
+    native.module.entry = description.entry.empty() ? "main" : description.entry;
+    native.module.hlsl = description.hlsl;
+    if (!description.spirv.empty())
+        native.module.spirv =
+            rhi::SnapshotBytes::CopySealed(description.spirv.data(), description.spirv.size());
+    for (const auto& binding : description.bindings) {
+        if (binding.stages != 4) {
+            reason = "compute_binding_stage_mismatch";
+            return {};
+        }
+        rhi::ShaderBinding mapped;
+        switch (binding.kind) {
+        case ShaderBindingKind::StorageBuffer:
+            mapped.kind = rhi::ShaderBindingKind::StorageBuffer;
+            break;
+        case ShaderBindingKind::Constants:
+            mapped.kind = rhi::ShaderBindingKind::Constants;
+            break;
+        case ShaderBindingKind::Texture:
+            mapped.kind = rhi::ShaderBindingKind::Texture;
+            break;
+        case ShaderBindingKind::Sampler:
+            mapped.kind = rhi::ShaderBindingKind::Sampler;
+            break;
+        case ShaderBindingKind::StorageTexture:
+            mapped.kind = rhi::ShaderBindingKind::StorageTexture;
+            break;
+        default:
+            reason = "invalid_compute_binding_kind";
+            return {};
+        }
+        mapped.slot = binding.slot;
+        mapped.stages = 4;
+        mapped.bytes = binding.bytes;
+        native.bindings.push_back(mapped);
+    }
+    if (!Device().PrepareComputeProgram(native)) {
+        reason = "compute_program_not_supported";
+        return {};
+    }
+    const ComputeProgramHandle handle{nextHandle_};
+    computePrograms_.emplace(handle.value, std::move(native));
+    ++nextHandle_;
+    return handle;
+}
+
+GraphicsBufferHandle GraphicsContext::CreateBuffer(const BufferDesc& description, ByteView bytes,
+                                                   std::string& reason) {
+    reason.clear();
+    if (!description.size) {
+        reason = "invalid_buffer_size";
+        return {};
+    }
+    rhi::BufferDesc native;
+    native.usage = MapBufferUsage(description.usage);
+    native.size = description.size;
+    native.dynamic = description.dynamic;
+    const auto handle = Device().CreateBuffer(native, bytes.data);
+    if (!handle) {
+        reason = "buffer_creation_not_supported";
+        return {};
+    }
+    const GraphicsBufferHandle result{nextHandle_};
+    buffers_.emplace(result.value, BufferRecord{handle, description});
+    ++nextHandle_;
+    return result;
+}
+
+ComputeTextureHandle GraphicsContext::CreateComputeTexture(const ComputeTextureDesc& description,
+                                                           std::string& reason) {
+    reason.clear();
+    if (!description.width || !description.height ||
+        description.format != GraphicsFormat::Rgba8Unorm) {
+        reason = "invalid_compute_texture_description";
+        return {};
+    }
+    rhi::TextureDesc native;
+    native.width = description.width;
+    native.height = description.height;
+    native.format = rhi::TextureFormat::Rgba8;
+    native.mips = rhi::TextureDesc::Mips::SingleLevel;
+    native.storage = true;
+    const auto handle = Device().CreateTexture(native);
+    if (!handle) {
+        reason = "compute_texture_creation_not_supported";
+        return {};
+    }
+    const ComputeTextureHandle result{nextHandle_};
+    computeTextures_.emplace(result.value, handle);
+    ++nextHandle_;
+    return result;
+}
+
+bool GraphicsContext::ReadComputeTexture(ComputeTextureHandle texture, void* output,
+                                         std::size_t rowPitch, std::size_t bytes,
+                                         std::string& reason) {
+    reason.clear();
+    const auto found = computeTextures_.find(texture.value);
+    if (found == computeTextures_.end()) {
+        reason = "unknown_compute_texture";
+        return false;
+    }
+    if (!output || !rowPitch || !bytes ||
+        !Device().ReadTexture(found->second, output, rowPitch, bytes)) {
+        reason = "compute_texture_readback_not_supported";
+        return false;
+    }
+    return true;
+}
+
+GraphicsResult GraphicsContext::DispatchCompute(ComputeProgramHandle program,
+                                                const ComputeBufferBinding* bindings,
+                                                std::uint32_t bindingCount, std::uint32_t groupsX,
+                                                std::uint32_t groupsY, std::uint32_t groupsZ) {
+    ComputeBindings values;
+    if (bindings && bindingCount)
+        values.buffers.assign(bindings, bindings + bindingCount);
+    return DispatchCompute(program, values, groupsX, groupsY, groupsZ);
+}
+
+bool GraphicsContext::MapComputeBindings(ComputeProgramHandle program,
+                                         const ComputeBindings& values,
+                                         NativeComputeBindings& native,
+                                         const rhi::ComputeProgramDesc*& description,
+                                         std::string& reason) {
+    const auto found = computePrograms_.find(program.value);
+    if (found == computePrograms_.end()) {
+        reason = "unknown_compute_program";
+        return false;
+    }
+    description = &found->second;
+    std::size_t expectedBuffers = 0, expectedTextures = 0, expectedStorageTextures = 0,
+                expectedSamplers = 0;
+    for (const auto& binding : found->second.bindings) {
+        switch (binding.kind) {
+        case rhi::ShaderBindingKind::Constants:
+        case rhi::ShaderBindingKind::StorageBuffer:
+            ++expectedBuffers;
+            break;
+        case rhi::ShaderBindingKind::Texture:
+            ++expectedTextures;
+            break;
+        case rhi::ShaderBindingKind::StorageTexture:
+            ++expectedStorageTextures;
+            break;
+        case rhi::ShaderBindingKind::Sampler:
+            ++expectedSamplers;
+            break;
+        }
+    }
+    if (values.buffers.size() != expectedBuffers || values.textures.size() != expectedTextures ||
+        values.storageTextures.size() != expectedStorageTextures ||
+        values.samplers.size() != expectedSamplers) {
+        reason = "compute_binding_count_mismatch";
+        return false;
+    }
+    const auto declared = [&](std::uint32_t slot) -> const rhi::ShaderBinding* {
+        for (const auto& binding : found->second.bindings)
+            if (binding.slot == slot)
+                return &binding;
+        return nullptr;
+    };
+    for (const auto& value : values.buffers) {
+        const auto buffer = buffers_.find(value.buffer.value);
+        if (buffer == buffers_.end()) {
+            reason = "unknown_compute_buffer";
+            return false;
+        }
+        const auto* binding = declared(value.slot);
+        if (!binding) {
+            reason = "unknown_compute_binding_slot";
+            return false;
+        }
+        if (binding->kind == rhi::ShaderBindingKind::Constants &&
+            buffer->second.description.usage != BufferUsage::Constant) {
+            reason = "compute_constant_buffer_required";
+            return false;
+        }
+        if (binding->kind == rhi::ShaderBindingKind::StorageBuffer &&
+            buffer->second.description.usage != BufferUsage::Structured) {
+            reason = "compute_storage_buffer_required";
+            return false;
+        }
+        if (binding->kind != rhi::ShaderBindingKind::Constants &&
+            binding->kind != rhi::ShaderBindingKind::StorageBuffer) {
+            reason = "compute_buffer_binding_kind_mismatch";
+            return false;
+        }
+        native.buffers.push_back({value.slot, buffer->second.handle});
+    }
+    for (const auto& value : values.textures) {
+        const auto* binding = declared(value.slot);
+        if (!binding || binding->kind != rhi::ShaderBindingKind::Texture) {
+            reason = "compute_texture_binding_kind_mismatch";
+            return false;
+        }
+        std::string textureReason;
+        const auto texture = EnsureTexture(value.texture, textureReason);
+        if (!texture) {
+            reason = textureReason.empty() ? "compute_texture_upload_failed" : textureReason;
+            return false;
+        }
+        native.textures.push_back({value.slot, texture});
+    }
+    for (const auto& value : values.storageTextures) {
+        const auto* binding = declared(value.slot);
+        if (!binding || binding->kind != rhi::ShaderBindingKind::StorageTexture) {
+            reason = "compute_storage_texture_binding_kind_mismatch";
+            return false;
+        }
+        const auto texture = computeTextures_.find(value.texture.value);
+        if (texture == computeTextures_.end()) {
+            reason = "unknown_compute_texture";
+            return false;
+        }
+        native.storageTextures.push_back({value.slot, texture->second});
+    }
+    for (const auto& value : values.samplers) {
+        const auto* binding = declared(value.slot);
+        if (!binding || binding->kind != rhi::ShaderBindingKind::Sampler) {
+            reason = "compute_sampler_binding_kind_mismatch";
+            return false;
+        }
+        rhi::SamplerDesc sampler;
+        sampler.min = sampler.mag = sampler.mip =
+            value.linear ? rhi::SamplerFilter::Linear : rhi::SamplerFilter::Point;
+        sampler.u = sampler.v =
+            value.clamp ? rhi::SamplerAddress::Clamp : rhi::SamplerAddress::Wrap;
+        sampler.maxAnisotropy = 1;
+        sampler.mipmaps = true;
+        native.samplers.push_back({value.slot, sampler});
+    }
+    reason.clear();
+    return true;
+}
+
+GraphicsResult GraphicsContext::DispatchCompute(ComputeProgramHandle program,
+                                                const ComputeBindings& values,
+                                                std::uint32_t groupsX, std::uint32_t groupsY,
+                                                std::uint32_t groupsZ) {
+    if (!groupsX || !groupsY || !groupsZ)
+        return {false, "invalid_compute_dispatch"};
+    NativeComputeBindings native;
+    const rhi::ComputeProgramDesc* description = nullptr;
+    std::string reason;
+    if (!MapComputeBindings(program, values, native, description, reason))
+        return {false, reason};
+    if (!Device().DispatchCompute(
+            *description, native.buffers.data(), native.buffers.size(), native.textures.data(),
+            native.textures.size(), native.storageTextures.data(), native.storageTextures.size(),
+            native.samplers.data(), native.samplers.size(), groupsX, groupsY, groupsZ))
+        return {false, "compute_dispatch_not_supported"};
+    return {true, {}};
+}
+
+rhi::ComputeToken
+GraphicsContext::DispatchComputeAsync(ComputeProgramHandle program, const ComputeBindings& values,
+                                      std::uint32_t groupsX, std::uint32_t groupsY,
+                                      std::uint32_t groupsZ, rhi::CompletionToken waitFor,
+                                      std::string& reason) {
+    if (!groupsX || !groupsY || !groupsZ) {
+        reason = "invalid_compute_dispatch";
+        return {};
+    }
+    NativeComputeBindings native;
+    const rhi::ComputeProgramDesc* description = nullptr;
+    if (!MapComputeBindings(program, values, native, description, reason))
+        return {};
+    const auto token = Device().DispatchComputeAsync(
+        *description, native.buffers.data(), native.buffers.size(), native.textures.data(),
+        native.textures.size(), native.storageTextures.data(), native.storageTextures.size(),
+        native.samplers.data(), native.samplers.size(), groupsX, groupsY, groupsZ, waitFor);
+    if (!token)
+        reason = "async_compute_not_supported";
+    return token;
+}
+
+rhi::CompletionState GraphicsContext::PollCompute(rhi::ComputeToken token) {
+    return Device().PollCompute(token);
+}
+
+bool GraphicsContext::WaitCompute(rhi::ComputeToken token, std::uint32_t timeoutMs) {
+    return Device().WaitCompute(token, timeoutMs);
+}
+
+void GraphicsContext::SetComputeWait(rhi::ComputeToken token) {
+    Device().SetComputeWait(token);
+}
+
+rhi::Handle GraphicsContext::EnsureTexture(TextureHandle handle, std::string& reason) {
+    const auto existing = textureHandles_.find(handle.value);
+    if (existing != textureHandles_.end())
+        return existing->second;
+    const auto* record = registry_.FindTexture(handle);
+    if (!record) {
+        reason = "unknown_texture";
+        return {};
+    }
+    if (record->srgb) {
+        reason = "compute_sampled_texture_srgb_not_supported";
+        return {};
+    }
+    rhi::TextureDesc description;
+    description.width = record->description.width;
+    description.height = record->description.height;
+    description.format = MapTextureFormat(record->description.format);
+    // Compute sampled inputs only need the base level in this contract. Keep
+    // the GPU texture single-level even when the public texture carries
+    // generated mips; shader sampling uses LOD 0.
+    description.mips = rhi::TextureDesc::Mips::SingleLevel;
+    const auto texture = Device().CreateTexture(description);
+    if (!texture) {
+        reason = "texture_creation_not_supported";
+        return {};
+    }
+    if (!record->levels.empty()) {
+        const auto& base = record->levels.front();
+        rhi::TexturePixels pixels{base.data(), std::size_t(record->description.width) * 4,
+                                  base.size()};
+        if (!Device().UploadTexture(texture, pixels)) {
+            Device().Destroy(texture);
+            reason = "texture_upload_not_supported";
+            return {};
+        }
+    }
+    textureHandles_.emplace(handle.value, texture);
+    return texture;
+}
+
+bool GraphicsContext::WriteBuffer(GraphicsBufferHandle buffer, ByteView bytes,
+                                  std::string& reason) {
+    reason.clear();
+    const auto found = buffers_.find(buffer.value);
+    if (found == buffers_.end()) {
+        reason = "unknown_graphics_buffer";
+        return false;
+    }
+    if (!bytes.data || !bytes.size || bytes.size > found->second.description.size ||
+        !Device().Upload(found->second.handle, 0, bytes.data, bytes.size)) {
+        reason = "buffer_write_not_supported";
+        return false;
+    }
+    return true;
+}
+
+bool GraphicsContext::ReadBuffer(GraphicsBufferHandle buffer, void* output, std::size_t bytes,
+                                 std::string& reason) {
+    reason.clear();
+    const auto found = buffers_.find(buffer.value);
+    if (found == buffers_.end()) {
+        reason = "unknown_graphics_buffer";
+        return false;
+    }
+    if (!output || !bytes || !Device().ReadBuffer(found->second.handle, output, bytes)) {
+        reason = "buffer_readback_not_supported";
+        return false;
+    }
+    return true;
+}
+
+void GraphicsContext::Destroy(ComputeProgramHandle handle) {
+    computePrograms_.erase(handle.value);
+}
+
+void GraphicsContext::Destroy(ComputeTextureHandle handle) {
+    const auto found = computeTextures_.find(handle.value);
+    if (found == computeTextures_.end())
+        return;
+    Device().Destroy(found->second);
+    computeTextures_.erase(found);
+}
+
+void GraphicsContext::Destroy(GraphicsBufferHandle handle) {
+    const auto found = buffers_.find(handle.value);
+    if (found == buffers_.end())
+        return;
+    Device().Destroy(found->second.handle);
+    buffers_.erase(found);
+}
+
+ProgramHandle GraphicsContext::CreateProgram(const ProgramDesc& description, std::string& reason) {
+    reason.clear();
+    if (description.name.empty() || description.colorOutputs.empty() ||
+        description.colorOutputs.size() > 4) {
+        reason = "invalid_shader_program_description";
+        return {};
+    }
+    auto native = detail::MapShaderProgramDesc(description);
+    auto program = std::make_shared<const rhi::ShaderProgram>(std::move(native));
+    rhi::ShaderPipeline pipeline;
+    pipeline.program = program;
+    // Creation validates linkage and backend compilation with a representative
+    // attachment layout. The actual draw revalidates the real color formats.
+    pipeline.colorFormats.clear();
+    for (const auto components : description.colorOutputs)
+        pipeline.colorFormats.push_back(components == 1 ? rhi::TextureFormat::R32Float
+                                                        : rhi::TextureFormat::Rgba8);
+    pipeline.vertexLayout = rhi::VertexLayout::PositionNormalUv;
+    const auto validation = rhi::ValidateShaderPipeline(pipeline, Device().ShaderFeatures());
+    if (!validation) {
+        reason = validation.reason;
+        return {};
+    }
+    if (!Device().PrepareShaderPipeline(pipeline)) {
+        reason = Device().ShaderDiagnostic();
+        return {};
+    }
+    const ProgramHandle handle{nextHandle_};
+    if (!registry_.AddShaderProgram(handle, description, program, reason))
+        return {};
+    ++nextHandle_;
+    return handle;
+}
+
 void GraphicsContext::Destroy(MeshHandle handle) {
     registry_.RemoveMesh(handle);
 }
 
 void GraphicsContext::Destroy(TextureHandle handle) {
+    const auto found = textureHandles_.find(handle.value);
+    if (found != textureHandles_.end()) {
+        Device().Destroy(found->second);
+        textureHandles_.erase(found);
+    }
     registry_.RemoveTexture(handle);
 }
 
 void GraphicsContext::Destroy(MaterialHandle handle) {
     registry_.RemoveMaterial(handle);
+}
+
+void GraphicsContext::Destroy(ProgramHandle handle) {
+    registry_.RemoveShaderProgram(handle);
 }
 
 GraphicsContext::~GraphicsContext() {
@@ -136,8 +588,7 @@ bool GraphicsContext::SubmitFrame(const rhi::RenderFrame& frame, std::uint64_t s
             return false;
         }
     auto prepared = std::make_unique<rhi::PreparedModelFrame>();
-    const auto output =
-        windowMode_ ? rhi::FrameOutput::Presentation : rhi::FrameOutput::Offscreen;
+    const auto output = windowMode_ ? rhi::FrameOutput::Presentation : rhi::FrameOutput::Offscreen;
     const auto preparedResult = renderer_->Prepare(scene, frame, *prepared, output);
     if (!preparedResult) {
         reason = preparedResult.reason.empty() ? "prepare_failed" : preparedResult.reason;

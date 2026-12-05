@@ -16,8 +16,8 @@ bool IsTemporary(RenderTextureHandle handle) {
 }
 
 bool ValidTemporaryDesc(const RenderTextureDesc& d) {
-    if (!d.width || !d.height || d.width > 4096 || d.height > 4096 || !d.access ||
-        d.layers != 1 || d.mips == 0 || d.mips > 13)
+    if (!d.width || !d.height || d.width > 4096 || d.height > 4096 || !d.access || d.layers != 1 ||
+        d.mips == 0 || d.mips > 13)
         return false;
     if (d.samples != 1 && d.samples != 2 && d.samples != 4 && d.samples != 8)
         return false;
@@ -62,6 +62,8 @@ struct CommandBuffer::Impl {
         int pass = -1;
         std::uint32_t slot = 0;
         TextureHandle texture{};
+        RenderTextureHandle textureTarget{};
+        bool textureIsTarget = false;
         ByteView constants{};
         MeshHandle mesh{};
         Matrix4x4 world{};
@@ -93,6 +95,7 @@ struct CommandBuffer::Impl {
     std::uint64_t compiledLogicalScene = 0;
     std::uint64_t compiledRenderScene = 0;
     RenderTextureHandle compiledTarget{};
+    std::vector<ComputeFence> computeFences;
     std::size_t stringBytes = 0;
     std::size_t constantBytes = 0;
 
@@ -102,6 +105,7 @@ struct CommandBuffer::Impl {
         compiledLogicalScene = 0;
         compiledRenderScene = 0;
         compiledTarget = {};
+        computeFences.clear();
         hasTarget = false;
         targetColorCount = 0;
         targetDepth = {};
@@ -120,7 +124,8 @@ struct CommandBuffer::Impl {
     }
 };
 
-CommandBuffer::CommandBuffer() : impl_(std::make_unique<Impl>()) {}
+CommandBuffer::CommandBuffer() : impl_(std::make_unique<Impl>()) {
+}
 CommandBuffer::~CommandBuffer() = default;
 CommandBuffer::CommandBuffer(CommandBuffer&&) noexcept = default;
 CommandBuffer& CommandBuffer::operator=(CommandBuffer&&) noexcept = default;
@@ -197,6 +202,14 @@ void CommandBuffer::SetTexture(std::uint32_t slot, TextureHandle texture) {
     auto& command = impl_->Push(Impl::Type::Texture);
     command.slot = slot;
     command.texture = texture;
+    command.textureIsTarget = false;
+}
+
+void CommandBuffer::SetTexture(std::uint32_t slot, RenderTextureHandle texture) {
+    auto& command = impl_->Push(Impl::Type::Texture);
+    command.slot = slot;
+    command.textureTarget = texture;
+    command.textureIsTarget = true;
 }
 
 void CommandBuffer::SetConstantBuffer(std::uint32_t slot, ByteView bytes) {
@@ -342,13 +355,13 @@ bool CommandBuffer::Validate(std::string& reason) const {
     std::vector<RenderTextureHandle> temporaries;
     std::vector<std::uint64_t> fences;
     std::uint32_t sampleDepth = 0;
+    MaterialHandle currentPipeline;
 
     const auto active = [&](RenderTextureHandle handle) {
-        return !IsTemporary(handle) ||
-               std::find_if(temporaries.begin(), temporaries.end(),
-                            [&](RenderTextureHandle candidate) {
-                                return candidate.value == handle.value;
-                            }) != temporaries.end();
+        return !IsTemporary(handle) || std::find_if(temporaries.begin(), temporaries.end(),
+                                                    [&](RenderTextureHandle candidate) {
+                                                        return candidate.value == handle.value;
+                                                    }) != temporaries.end();
     };
     const auto targetsActive = [&]() {
         for (std::uint32_t i = 0; i < colorCount; ++i)
@@ -404,16 +417,15 @@ bool CommandBuffer::Validate(std::string& reason) const {
                                   command.colors[0].clear.b, command.colors[0].clear.a})
                 if (!std::isfinite(channel))
                     return fail("invalid_clear_color");
-            if (!std::isfinite(command.colors[0].clearDepth) ||
-                command.colors[0].clearDepth < 0 || command.colors[0].clearDepth > 1)
+            if (!std::isfinite(command.colors[0].clearDepth) || command.colors[0].clearDepth < 0 ||
+                command.colors[0].clearDepth > 1)
                 return fail("invalid_clear_depth");
             break;
         }
         case Impl::Type::Viewport: {
             const auto& v = command.viewport;
-            if (!v.width || !v.height || !std::isfinite(v.minDepth) ||
-                !std::isfinite(v.maxDepth) || v.minDepth < 0 || v.maxDepth > 1 ||
-                v.minDepth > v.maxDepth)
+            if (!v.width || !v.height || !std::isfinite(v.minDepth) || !std::isfinite(v.maxDepth) ||
+                v.minDepth < 0 || v.maxDepth > 1 || v.minDepth > v.maxDepth)
                 return fail("invalid_viewport");
             break;
         }
@@ -422,10 +434,15 @@ bool CommandBuffer::Validate(std::string& reason) const {
                 return fail("invalid_material");
             if (command.pass < -1)
                 return fail("invalid_pass");
+            currentPipeline = command.material;
             break;
         case Impl::Type::Texture:
-            if (command.texture.value == 0)
+            if (command.textureIsTarget) {
+                if (command.textureTarget.value == 0)
+                    return fail("invalid_texture");
+            } else if (command.texture.value == 0) {
                 return fail("invalid_texture");
+            }
             break;
         case Impl::Type::Constants:
             if (!command.constants.size || !command.constants.data)
@@ -436,7 +453,8 @@ bool CommandBuffer::Validate(std::string& reason) const {
                 return fail("draw_requires_target");
             if (!targetsActive())
                 return fail("released_temporary_texture");
-            if (command.mesh.value == 0 || command.material.value == 0)
+            if (command.mesh.value == 0 ||
+                (command.material.value == 0 && currentPipeline.value == 0))
                 return fail("invalid_draw_resource");
             if (command.pass < -1)
                 return fail("invalid_pass");
@@ -477,10 +495,9 @@ bool CommandBuffer::Validate(std::string& reason) const {
         case Impl::Type::Temporary: {
             if (!ValidTemporaryDesc(command.temporary))
                 return fail("invalid_temporary_texture");
-            if (std::find_if(temporaries.begin(), temporaries.end(),
-                             [&](RenderTextureHandle h) {
-                                 return h.value == command.temporaryHandle.value;
-                             }) != temporaries.end())
+            if (std::find_if(temporaries.begin(), temporaries.end(), [&](RenderTextureHandle h) {
+                    return h.value == command.temporaryHandle.value;
+                }) != temporaries.end())
                 return fail("duplicate_temporary_texture");
             temporaries.push_back(command.temporaryHandle);
             break;
@@ -488,10 +505,10 @@ bool CommandBuffer::Validate(std::string& reason) const {
         case Impl::Type::ReleaseTemporary: {
             if (!IsTemporary(command.temporaryHandle))
                 return fail("invalid_temporary_texture");
-            const auto found = std::find_if(temporaries.begin(), temporaries.end(),
-                                            [&](RenderTextureHandle h) {
-                                                return h.value == command.temporaryHandle.value;
-                                            });
+            const auto found =
+                std::find_if(temporaries.begin(), temporaries.end(), [&](RenderTextureHandle h) {
+                    return h.value == command.temporaryHandle.value;
+                });
             if (found == temporaries.end())
                 return fail("released_temporary_texture");
             temporaries.erase(found);
@@ -532,8 +549,7 @@ bool CommandBuffer::Validate(std::string& reason) const {
 
 namespace detail {
 
-void CommandBufferAccess::AttachCompiledCommands(CommandBuffer& buffer,
-                                                 FrameCommandStream commands,
+void CommandBufferAccess::AttachCompiledCommands(CommandBuffer& buffer, FrameCommandStream commands,
                                                  ResourceRegistry registry,
                                                  std::uint64_t logicalScene,
                                                  std::uint64_t renderScene,
@@ -547,6 +563,25 @@ void CommandBufferAccess::AttachCompiledCommands(CommandBuffer& buffer,
     buffer.impl_->compiledTarget = target;
 }
 
+void CommandBufferAccess::Append(CommandBuffer& target, const CommandBuffer& source) {
+    if (!source.impl_)
+        return;
+    for (const auto& command : source.impl_->commands) {
+        auto& appended = target.impl_->Push(command.type);
+        appended = command;
+    }
+}
+
+void CommandBufferAccess::SetComputeFences(CommandBuffer& buffer,
+                                           std::vector<ComputeFence> fences) {
+    buffer.impl_->computeFences = std::move(fences);
+}
+
+const std::vector<ComputeFence>& CommandBufferAccess::ComputeFences(const CommandBuffer& buffer) {
+    static const std::vector<ComputeFence> empty;
+    return buffer.impl_ ? buffer.impl_->computeFences : empty;
+}
+
 const FrameCommandStream* CommandBufferAccess::CompiledCommands(const CommandBuffer& buffer) {
     return buffer.impl_->compiledCommands ? &*buffer.impl_->compiledCommands : nullptr;
 }
@@ -554,7 +589,6 @@ const FrameCommandStream* CommandBufferAccess::CompiledCommands(const CommandBuf
 const ResourceRegistry* CommandBufferAccess::CompiledRegistry(const CommandBuffer& buffer) {
     return buffer.impl_->compiledRegistry ? &*buffer.impl_->compiledRegistry : nullptr;
 }
-
 
 std::uint64_t CommandBufferAccess::CompiledLogicalScene(const CommandBuffer& buffer) {
     return buffer.impl_->compiledLogicalScene;
@@ -628,6 +662,8 @@ CommandBufferSnapshot CommandBufferAccess::Capture(const CommandBuffer& buffer) 
         recorded.pass = command.pass;
         recorded.slot = command.slot;
         recorded.texture = command.texture;
+        recorded.textureTarget = command.textureTarget;
+        recorded.textureIsTarget = command.textureIsTarget;
         recorded.mesh = command.mesh;
         recorded.world = command.world;
         recorded.submesh = command.submesh;

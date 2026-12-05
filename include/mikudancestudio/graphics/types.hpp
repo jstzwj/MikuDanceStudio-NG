@@ -7,7 +7,15 @@
 
 namespace mikudancestudio::graphics {
 
-enum class GraphicsDeviceType { Unknown, Null, Direct3D9, Direct3D11, Direct3D12, Vulkan, Metal };
+enum class GraphicsDeviceType {
+    Unknown,
+    Null,
+    Direct3D9,
+    Direct3D11,
+    Direct3D12,
+    Vulkan,
+    Metal
+};
 enum class GraphicsFormat {
     Rgba8Unorm,
     Rgba8Srgb,
@@ -17,9 +25,21 @@ enum class GraphicsFormat {
     Depth24Stencil8,
     Depth32FloatStencil8
 };
-enum class FormatUsage { Render, Sample, Blend, Readback };
-enum class LoadOp { Load, Clear, Discard };
-enum class StoreOp { Store, Discard };
+enum class FormatUsage {
+    Render,
+    Sample,
+    Blend,
+    Readback
+};
+enum class LoadOp {
+    Load,
+    Clear,
+    Discard
+};
+enum class StoreOp {
+    Store,
+    Discard
+};
 enum class VertexLayout {
     PositionColor,
     PositionNormalUv,
@@ -28,9 +48,26 @@ enum class VertexLayout {
     PositionNormalUv3,
     PositionNormalUv4
 };
-enum class IndexFormat { UInt16, UInt32 };
-enum class BufferUsage { Vertex, Index, Constant, Structured };
-enum class CompareOp { Never, Less, Equal, LessEqual, Greater, NotEqual, GreaterEqual, Always };
+enum class IndexFormat {
+    UInt16,
+    UInt32
+};
+enum class BufferUsage {
+    Vertex,
+    Index,
+    Constant,
+    Structured
+};
+enum class CompareOp {
+    Never,
+    Less,
+    Equal,
+    LessEqual,
+    Greater,
+    NotEqual,
+    GreaterEqual,
+    Always
+};
 enum class BlendFactor {
     Zero,
     One,
@@ -44,11 +81,28 @@ enum class BlendFactor {
     InvDestinationColor,
     SourceAlphaSaturate
 };
-enum class CullMode { None, Clockwise, CounterClockwise };
-enum class MaterialKind { BuiltinModel, Program };
-enum class ComputeQueueType { Default, Background, Urgent };
-enum class GraphicsFenceType { GraphicsQueueSynchronisation, AsyncQueueSynchronisation };
-enum class SynchronisationStage { VertexProcessing, PixelProcessing };
+enum class CullMode {
+    None,
+    Clockwise,
+    CounterClockwise
+};
+enum class MaterialKind {
+    BuiltinModel,
+    Program
+};
+enum class ComputeQueueType {
+    Default,
+    Background,
+    Urgent
+};
+enum class GraphicsFenceType {
+    GraphicsQueueSynchronisation,
+    AsyncQueueSynchronisation
+};
+enum class SynchronisationStage {
+    VertexProcessing,
+    PixelProcessing
+};
 
 enum class TextureAccess : std::uint32_t {
     ColorAttachment = 1,
@@ -82,7 +136,10 @@ struct Matrix4x4 {
     float m[16]{};
 };
 
-enum class TextureMipPolicy { SingleLevel, GenerateLinear };
+enum class TextureMipPolicy {
+    SingleLevel,
+    GenerateLinear
+};
 
 struct TextureDesc {
     std::uint32_t width = 0, height = 0;
@@ -101,27 +158,49 @@ struct RasterState {
 
 struct MeshHandle {
     std::uint64_t value = 0;
+    explicit operator bool() const { return value != 0; }
 };
 struct TextureHandle {
     std::uint64_t value = 0;
+    explicit operator bool() const { return value != 0; }
 };
 struct RenderTextureHandle {
     std::uint64_t value = 0;
+    explicit operator bool() const { return value != 0; }
 };
 struct MaterialHandle {
     std::uint64_t value = 0;
+    explicit operator bool() const { return value != 0; }
 };
 struct GraphicsBufferHandle {
     std::uint64_t value = 0;
+    explicit operator bool() const { return value != 0; }
+};
+struct ProgramHandle {
+    std::uint64_t value = 0;
+    explicit operator bool() const { return value != 0; }
+};
+struct ComputeProgramHandle {
+    std::uint64_t value = 0;
+    explicit operator bool() const { return value != 0; }
+};
+struct ComputeTextureHandle {
+    std::uint64_t value = 0;
+    explicit operator bool() const { return value != 0; }
 };
 using TemporaryTextureId = RenderTextureHandle;
 
+struct ComputeTextureDesc {
+    std::uint32_t width = 0, height = 0;
+    // Compute storage textures currently support Rgba8Unorm only.
+    GraphicsFormat format = GraphicsFormat::Rgba8Unorm;
+};
 
 struct RenderTextureDesc {
     std::uint32_t width = 0, height = 0;
     GraphicsFormat format = GraphicsFormat::Rgba8Unorm;
-    std::uint32_t access = TextureAccess::ColorAttachment | TextureAccess::Sampled |
-                           TextureAccess::CopySource;
+    std::uint32_t access =
+        TextureAccess::ColorAttachment | TextureAccess::Sampled | TextureAccess::CopySource;
     std::uint32_t mips = 1, layers = 1, samples = 1;
     // Optional cross-frame history; only RGBA8 targets can declare it.
     std::optional<Color> history;
@@ -137,8 +216,11 @@ struct MeshDesc {
 struct MaterialDesc {
     MaterialKind kind = MaterialKind::BuiltinModel;
     RasterState raster;
-    // Opaque id from a future program registry; zero for built-in materials.
+    // Legacy scene-program id. Applications should use programHandle below;
+    // this value remains for internal compiled-scene transport.
     std::uint32_t program = 0;
+    // Public custom shader program. Nonzero selects the generic shader path.
+    ProgramHandle programHandle{};
 };
 
 struct BufferDesc {
@@ -154,6 +236,9 @@ struct RenderTargetBinding {
     Color clear{0, 0, 0, 1};
     float clearDepth = 1;
     std::uint8_t clearStencil = 0;
+    // Optional single-sample resolve destination, used by multisampled graph
+    // transport. Zero means no resolve.
+    RenderTextureHandle resolve{};
 };
 
 struct FormatSupport {
@@ -204,6 +289,13 @@ struct GraphicsFence {
     bool IsValid() const;
     bool IsComplete() const;
     bool Wait(std::uint32_t timeoutMs);
+};
+
+struct ComputeFence {
+    std::uint64_t value = 0;
+    bool IsValid() const;
+    bool IsComplete() const;
+    bool Wait(std::uint32_t timeoutMs) const;
 };
 
 } // namespace mikudancestudio::graphics

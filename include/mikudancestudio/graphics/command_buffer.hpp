@@ -5,7 +5,9 @@
 namespace mikudancestudio::graphics {
 
 class Graphics;
-namespace detail { class CommandBufferAccess; }
+namespace detail {
+class CommandBufferAccess;
+}
 
 // Ordered CPU command stream. Recording does not touch the GPU; Graphics owns
 // scheduling and frame submission.
@@ -33,6 +35,9 @@ public:
     void SetViewport(Viewport viewport);
     void SetPipeline(MaterialHandle material, int pass = -1);
     void SetTexture(std::uint32_t slot, TextureHandle texture);
+    // Bind a render target as a sampled texture. Requires a later pass to
+    // declare the target in its sampled set.
+    void SetTexture(std::uint32_t slot, RenderTextureHandle texture);
     void SetConstantBuffer(std::uint32_t slot, ByteView bytes);
 
     // Draw / copy / post-process.

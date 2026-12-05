@@ -21,13 +21,20 @@ struct Resource {
 class NullDevice final : public Device {
 public:
     Backend BackendType() const override { return Backend::Null; }
-    Capabilities Features() const override { return {false, false, false, false, true}; }
+    Capabilities Features() const override { return {false, true, true, true, true, true}; }
     ShaderCapabilities ShaderFeatures() const override {
         auto c = GraphicsShaderProfile(true, true);
         c.maxColorAttachments = 4;
         return c;
     }
     RasterCapabilities RasterFeatures() const override { return {true}; }
+    ModelCapabilities ModelFeatures() const override {
+        return {true, true, true, true, true, true, true, true, true, true, false, 4096};
+    }
+    bool EnsureModelTarget(const HistoryDesc&) override { return true; }
+    bool EnsurePresentationTarget(const HistoryDesc&) override { return true; }
+    bool CopyToFrameOutput(Handle) override { return true; }
+    bool ReadModelTarget(RgbaImage&) override { return true; }
     TextureFormatCapabilities FormatFeatures(TextureFormat f) const override {
         if (!TexturePixelBytes(f) && f != TextureFormat::DepthStencil)
             return {};
@@ -41,6 +48,116 @@ public:
         return bool(result);
     }
     const char* ShaderDiagnostic() const override { return shaderError_.c_str(); }
+    bool PrepareComputeProgram(const ComputeProgramDesc& p) override {
+        if (p.module.stage != ShaderStage::Compute || p.module.entry.empty() ||
+            (p.module.hlsl.empty() && p.module.spirv.empty()))
+            return false;
+        std::vector<unsigned> slots;
+        for (const auto& binding : p.bindings) {
+            if (binding.slot >= 8 ||
+                std::find(slots.begin(), slots.end(), binding.slot) != slots.end())
+                return false;
+            slots.push_back(binding.slot);
+        }
+        return true;
+    }
+    bool DispatchCompute(const ComputeProgramDesc& p, const ComputeBinding* bindings,
+                         std::size_t count, const ComputeTextureBinding* textures,
+                         std::size_t textureCount,
+                         const ComputeStorageTextureBinding* storageTextures,
+                         std::size_t storageTextureCount, const ComputeSamplerBinding* samplers,
+                         std::size_t samplerCount, std::uint32_t x, std::uint32_t y,
+                         std::uint32_t z) override {
+        std::size_t expectedBuffers = 0, expectedTextures = 0, expectedStorageTextures = 0,
+                    expectedSamplers = 0;
+        for (const auto& binding : p.bindings) {
+            if (binding.kind == ShaderBindingKind::Constants ||
+                binding.kind == ShaderBindingKind::StorageBuffer)
+                ++expectedBuffers;
+            else if (binding.kind == ShaderBindingKind::Texture)
+                ++expectedTextures;
+            else if (binding.kind == ShaderBindingKind::StorageTexture)
+                ++expectedStorageTextures;
+            else if (binding.kind == ShaderBindingKind::Sampler)
+                ++expectedSamplers;
+        }
+        if (resetPending_ || !x || !y || !z || count != expectedBuffers ||
+            textureCount != expectedTextures || storageTextureCount != expectedStorageTextures ||
+            samplerCount != expectedSamplers || (expectedBuffers && !bindings) ||
+            (expectedTextures && !textures) || (expectedStorageTextures && !storageTextures) ||
+            (expectedSamplers && !samplers))
+            return false;
+        for (std::size_t i = 0; i < storageTextureCount; ++i) {
+            auto* resource = Find(storageTextures[i].texture);
+            if (!resource || !resource->texture || !resource->textureDescription.storage)
+                return false;
+        }
+        for (std::size_t i = 0; i < count; ++i) {
+            auto* resource = Find(bindings[i].buffer);
+            if (!resource || resource->texture || resource->buffer.usage != BufferUsage::Storage)
+                return false;
+            bool declared = false;
+            for (const auto& binding : p.bindings)
+                if (binding.slot == bindings[i].slot)
+                    declared = true;
+            if (!declared)
+                return false;
+        }
+        return true;
+    }
+    ComputeToken DispatchComputeAsync(const ComputeProgramDesc& p, const ComputeBinding* bindings,
+                                      std::size_t count, const ComputeTextureBinding* textures,
+                                      std::size_t textureCount,
+                                      const ComputeStorageTextureBinding* storageTextures,
+                                      std::size_t storageTextureCount,
+                                      const ComputeSamplerBinding* samplers,
+                                      std::size_t samplerCount, std::uint32_t x, std::uint32_t y,
+                                      std::uint32_t z, CompletionToken) override {
+        if (!DispatchCompute(p, bindings, count, textures, textureCount, storageTextures,
+                             storageTextureCount, samplers, samplerCount, x, y, z))
+            return {};
+        return {identity_, ++asyncValue};
+    }
+    CompletionState PollCompute(ComputeToken token) override {
+        if (token.device != identity_ || !token.value || token.value > asyncValue)
+            return CompletionState::Invalid;
+        return CompletionState::Complete;
+    }
+    bool WaitCompute(ComputeToken token, std::uint32_t) override {
+        return PollCompute(token) == CompletionState::Complete;
+    }
+
+    CompletionToken SignalCompletion() override { return {identity_, ++completionValue}; }
+    CompletionState PollCompletion(CompletionToken token) override {
+        if (token.device != identity_ || !token.value || token.value > completionValue)
+            return CompletionState::Invalid;
+        return CompletionState::Complete;
+    }
+    bool WaitCompletion(CompletionToken token, std::uint32_t) override {
+        return PollCompletion(token) == CompletionState::Complete;
+    }
+
+    bool ReadTexture(Handle handle, void* output, std::size_t rowPitch,
+                     std::size_t bytes) override {
+        auto* resource = Find(handle);
+        if (!resource || !resource->texture || !resource->textureDescription.storage || !output ||
+            !resource->textureDescription.width ||
+            rowPitch < std::size_t(resource->textureDescription.width) * 4 ||
+            bytes < rowPitch * (resource->textureDescription.height - 1) +
+                        std::size_t(resource->textureDescription.width) * 4)
+            return false;
+        std::memset(output, 0, bytes);
+        return true;
+    }
+
+    bool ReadBuffer(Handle handle, void* output, std::size_t bytes) override {
+        auto* resource = Find(handle);
+        if (!resource || resource->texture || !output || !bytes ||
+            resource->buffer.usage != BufferUsage::Storage || bytes > resource->bytes.size())
+            return false;
+        std::memcpy(output, resource->bytes.data(), bytes);
+        return true;
+    }
     bool SetShaderPipeline(const ShaderPipeline& p) override {
         shaderReady_ = bindingsReady_ = linePipelineReady_ = false;
         const auto result = ValidateShaderTargetSupport(*this, p);
@@ -99,6 +216,9 @@ public:
                        (IsDepthStencil(d.format) ? 4 : TexturePixelBytes(d.format)));
         const auto h = Insert(std::move(r));
         return passes_.Register(h, d) ? h : Handle{};
+    }
+    bool MarkTargetInitialized(Handle h) override {
+        return !resetPending_ && passes_.Description(h) && passes_.MarkInitialized(h);
     }
     bool BeginRenderPass(const RenderPassDesc& p) override {
         if (!inFrame_ || resetPending_ || !passes_.Begin(p))
@@ -232,8 +352,7 @@ public:
             s->textureDescription.width != target->width ||
             s->textureDescription.height != target->height ||
             s->textureDescription.format != TextureFormat::Rgba8 ||
-            target->format != TextureFormat::Rgba8 || target->mips != 1 ||
-            target->samples != 1)
+            target->format != TextureFormat::Rgba8 || target->mips != 1 || target->samples != 1)
             return false;
         const auto bytes = std::size_t(target->width) * target->height * 4;
         if (s->bytes.size() < bytes || d->bytes.size() < bytes)
@@ -454,6 +573,8 @@ private:
     Handle boundTexture_{};
     FixedPipelineState currentPipeline_{};
     const std::uint64_t identity_ = detail::NextDeviceIdentity();
+    std::uint64_t asyncValue = 0;
+    std::uint64_t completionValue = 0;
     std::uint64_t epoch_ = 1;
     bool inFrame_ = false, ready_ = false;
     bool resetPending_ = false, linePipelineReady_ = false;

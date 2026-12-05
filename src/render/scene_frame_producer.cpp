@@ -101,9 +101,8 @@ bool Camera(const runtime::SceneRuntime& scene, ModelFrameInputs& f, std::string
             std::copy_n(attachment.begin() + 12, 3, focus.begin());
             attachment[12] = attachment[13] = attachment[14] = 0;
         }
-        const auto rotation =
-            Multiply(Multiply(RotationY(c.rotation[1]), RotationX(c.rotation[0])),
-                     RotationZ(c.rotation[2]));
+        const auto rotation = Multiply(Multiply(RotationY(c.rotation[1]), RotationX(c.rotation[0])),
+                                       RotationZ(c.rotation[2]));
         f.lightRotation = Multiply(attachment, rotation);
         f.world = Multiply(Translation({-focus[0], -focus[1], -focus[2]}), f.lightRotation);
         return true;
@@ -834,7 +833,18 @@ bool SceneFrameProducer::Build(const runtime::SceneRuntime& scene,
     }
     FramePass cast;
     cast.name = "self_shadow";
-    if (mode) {
+    const bool externalShadow = settings.externalShadowTarget != 0;
+    if (mode && externalShadow) {
+        if (!settings.externalShadowWidth || !settings.externalShadowHeight)
+            return Fail(reason, "external_shadow_extent_missing");
+        rhi::FrameTarget shadowTarget;
+        shadowTarget.id = settings.externalShadowTarget;
+        shadowTarget.description = {settings.externalShadowWidth, settings.externalShadowHeight,
+                                    TextureFormat::R32Float, access};
+        shadowTarget.initialized = true;
+        result.targets.push_back(shadowTarget);
+        main.sampled.push_back(settings.externalShadowTarget);
+    } else if (mode) {
         result.targets.push_back(
             {3,
              {settings.shadow.mapSize, settings.shadow.mapSize, TextureFormat::R32Float, access}});
@@ -1395,7 +1405,7 @@ bool SceneFrameProducer::Build(const runtime::SceneRuntime& scene,
             }
         }
     }
-    if (mode)
+    if (mode && !externalShadow)
         result.passes.push_back(std::move(cast));
     std::vector<ScreenTextureConsumer> consumers;
     for (std::size_t n = 0; n < main.draws.size(); ++n)
@@ -1437,6 +1447,41 @@ bool SceneFrameProducer::Build(const runtime::SceneRuntime& scene,
 } catch (const std::exception& e) {
     return Fail(reason, e.what());
 }
+bool SceneFrameProducer::BuildShadow(const runtime::SceneRuntime& scene,
+                                     const SceneRenderSettings& settings, RenderFrame& output,
+                                     std::string& reason, bool forceShadow) try {
+    SceneRenderSettings shadowSettings = settings;
+    if (forceShadow) {
+        shadowSettings.shadow.mode = 1;
+        shadowSettings.editorModel.reset();
+        if (shadowSettings.shadow.mapSize < 16)
+            shadowSettings.shadow.mapSize = 256;
+    }
+    RenderFrame full;
+    if (!Build(scene, shadowSettings, full, reason))
+        return false;
+    output = {};
+    output.source = full.source;
+    output.shadowOnly = true;
+    output.finalColor = 0;
+    for (const auto& target : full.targets)
+        if (target.id == 3 || target.id == 4)
+            output.targets.push_back(target);
+    for (const auto& pass : full.passes)
+        if (pass.name == "self_shadow")
+            output.passes.push_back(pass);
+    if (output.targets.size() != 2 || output.passes.empty()) {
+        reason = "shadow_pass_missing";
+        return false;
+    }
+    output.resources = full.resources;
+    reason.clear();
+    return true;
+} catch (const std::exception& error) {
+    reason = error.what();
+    return false;
+}
+
 bool SceneFrameProducer::Commit() {
     if (!impl_ || !impl_->pending)
         return false;

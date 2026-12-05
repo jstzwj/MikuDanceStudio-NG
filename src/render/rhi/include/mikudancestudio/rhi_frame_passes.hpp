@@ -9,6 +9,9 @@ struct FrameTarget {
     // Explicit cross-frame RGBA8 history. Initialized to this color after
     // allocation/reset/replacement; ordinary targets remain frame-local.
     std::optional<ClearColor> history;
+    // The target already contains valid contents at frame entry. Used by
+    // imported/persistent targets shared between render graphs.
+    bool initialized = false;
 };
 struct FrameAttachment {
     std::uint64_t target = 0;
@@ -48,6 +51,9 @@ struct RenderFrame {
     // Optional final RGBA8 render product. Copied to the selected output after
     // all passes; no CPU readback or implicit scaling. Zero preserves legacy use.
     std::uint64_t finalColor = 0;
+    // Shadow-only frames may omit an RGBA8 final color; their outputs are
+    // declared shadow targets such as R32Float + depth.
+    bool shadowOnly = false;
 };
 ModelReplayResult ValidateRenderFrame(const RenderFrame&);
 // Insert multisample color/depth attachments and resolve each color write back

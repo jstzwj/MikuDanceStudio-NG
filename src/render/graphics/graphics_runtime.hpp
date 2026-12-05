@@ -17,19 +17,24 @@ struct GraphicsRuntime {
     std::uint64_t lastCompletedFence = 0;
     std::uint64_t lastScene = 1;
     std::map<std::uint64_t, rhi::CompletionToken> pendingFences;
+    std::map<std::uint64_t, rhi::ComputeToken> computeFences;
+    std::uint64_t nextComputeFence = 1;
+    std::uint64_t lastCompletedComputeFence = 0;
     std::map<std::uint64_t, std::set<std::uint64_t>> sceneFrames;
 };
 
 bool WaitForPending(std::uint32_t timeoutMs, std::string& reason);
 bool IsFenceComplete(std::uint64_t value);
 bool WaitForFence(std::uint64_t value, std::uint32_t timeoutMs, std::string& reason);
+bool IsComputeFenceComplete(std::uint64_t value);
+bool WaitForComputeFence(std::uint64_t value, std::uint32_t timeoutMs, std::string& reason);
 bool UnloadSceneGroup(std::uint64_t logicalScene, std::string& reason);
 
 GraphicsRuntime* ActiveRuntime();
-bool CreateActiveRuntime(GraphicsDeviceType deviceType, std::uint32_t width,
-                         std::uint32_t height, std::string& reason);
-bool CreateWindowRuntime(const rhi::SwapchainDesc& description,
-                         const rhi::BackendOptions& options, std::string& reason);
+bool CreateActiveRuntime(GraphicsDeviceType deviceType, std::uint32_t width, std::uint32_t height,
+                         std::string& reason);
+bool CreateWindowRuntime(const rhi::SwapchainDesc& description, const rhi::BackendOptions& options,
+                         std::string& reason);
 void DestroyActiveRuntime();
 
 } // namespace mikudancestudio::graphics::detail

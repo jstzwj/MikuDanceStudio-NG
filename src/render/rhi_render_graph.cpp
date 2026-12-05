@@ -18,8 +18,8 @@ void AppendUnique(std::vector<std::uint64_t>& list, std::uint64_t id) {
 }
 
 bool EmptyPass(const FramePass& pass) {
-    return pass.draws.empty() && pass.sampled.empty() && pass.generateMips == 0 &&
-           !pass.copy && !pass.color && pass.colors.empty() && !pass.depthStencil;
+    return pass.draws.empty() && pass.sampled.empty() && pass.generateMips == 0 && !pass.copy &&
+           !pass.color && pass.colors.empty() && !pass.depthStencil;
 }
 
 Access ReadAccess(const FramePass& pass) {
@@ -59,8 +59,8 @@ bool SameWriteSignature(const Access& a, const Access& b) {
     return WriteSignature(a) == WriteSignature(b);
 }
 
-void AddEdge(std::vector<FrameGraphEdge>& edges, std::set<std::tuple<std::uint32_t, std::uint32_t,
-                                                                  std::uint64_t>>& seen,
+void AddEdge(std::vector<FrameGraphEdge>& edges,
+             std::set<std::tuple<std::uint32_t, std::uint32_t, std::uint64_t>>& seen,
              std::uint32_t producer, std::uint32_t consumer, std::uint64_t target) {
     if (producer == consumer)
         return;
@@ -210,15 +210,13 @@ bool Mergeable(const FramePass& before, const FramePass& after) {
         if (attachment.load != AttachmentLoad::Load || attachment.resolve)
             return false;
     if (before.depthStencil &&
-        (before.depthStencil->store != AttachmentStore::Store ||
-         before.depthStencil->resolve || after.depthStencil->load != AttachmentLoad::Load ||
-         after.depthStencil->resolve))
+        (before.depthStencil->store != AttachmentStore::Store || before.depthStencil->resolve ||
+         after.depthStencil->load != AttachmentLoad::Load || after.depthStencil->resolve))
         return false;
     return true;
 }
 
-void MergePasses(RenderFrame& frame, FrameGraphStats& stats,
-                 std::vector<std::uint32_t>* schedule) {
+void MergePasses(RenderFrame& frame, FrameGraphStats& stats, std::vector<std::uint32_t>* schedule) {
     for (std::size_t i = 1; i < frame.passes.size();) {
         if (Mergeable(frame.passes[i - 1], frame.passes[i])) {
             auto& before = frame.passes[i - 1];
@@ -301,8 +299,7 @@ void TrimStores(RenderFrame& frame, FrameGraphStats& stats) {
                     trimmed = true;
                 }
                 for (auto& attachment : pass.colors)
-                    if (attachment.target == target &&
-                        attachment.store == AttachmentStore::Store) {
+                    if (attachment.target == target && attachment.store == AttachmentStore::Store) {
                         attachment.store = AttachmentStore::Discard;
                         trimmed = true;
                     }
@@ -337,12 +334,11 @@ void PruneResources(RenderFrame& frame) {
                         used.insert(texture.texture.id);
         }
     }
-    frame.resources.erase(
-        std::remove_if(frame.resources.begin(), frame.resources.end(),
-                       [&](const ModelReplayResource& resource) {
-                           return !used.count(resource.key.id);
-                       }),
-        frame.resources.end());
+    frame.resources.erase(std::remove_if(frame.resources.begin(), frame.resources.end(),
+                                         [&](const ModelReplayResource& resource) {
+                                             return !used.count(resource.key.id);
+                                         }),
+                          frame.resources.end());
 }
 
 void ComputeLifetimes(const RenderFrame& frame, FrameGraphPlan& plan) {
@@ -416,9 +412,7 @@ void ComputeLifetimes(const RenderFrame& frame, FrameGraphPlan& plan) {
 ModelReplayResult CompileRenderGraph(const RenderFrame& frame, const FrameGraphOptions& options,
                                      FrameGraphPlan& plan) {
     plan = {};
-    const auto fail = [](const std::string& why) {
-        return ModelReplayResult{false, 0, 0, why};
-    };
+    const auto fail = [](const std::string& why) { return ModelReplayResult{false, 0, 0, why}; };
     FrameGraphStats stats;
     stats.inputPasses = static_cast<std::uint32_t>(frame.passes.size());
 
@@ -427,6 +421,7 @@ ModelReplayResult CompileRenderGraph(const RenderFrame& frame, const FrameGraphO
     work.targets = frame.targets;
     work.resources = frame.resources;
     work.finalColor = frame.finalColor;
+    work.shadowOnly = frame.shadowOnly;
     std::vector<std::uint32_t> sourceIndices;
     for (std::uint32_t i = 0; i < frame.passes.size(); ++i) {
         if (options.cullEmptyPasses && EmptyPass(frame.passes[i])) {
@@ -485,6 +480,7 @@ ModelReplayResult CompileRenderGraph(const RenderFrame& frame, const FrameGraphO
     scheduled.targets = work.targets;
     scheduled.resources = work.resources;
     scheduled.finalColor = work.finalColor;
+    scheduled.shadowOnly = work.shadowOnly;
     scheduled.passes.reserve(work.passes.size());
     plan.schedule.reserve(work.passes.size());
     for (const auto index : order) {

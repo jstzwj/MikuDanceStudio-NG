@@ -56,8 +56,8 @@ rhi::RenderTextureDesc MapRenderTextureDesc(const RenderTextureDesc& description
 }
 
 bool ResourceRegistry::AddRenderTexture(RenderTextureHandle handle,
-                                        const RenderTextureDesc& description,
-                                        std::string& reason) {
+                                        const RenderTextureDesc& description, std::string& reason,
+                                        bool initialized) {
     if (handle.value == 0) {
         reason = "invalid_render_texture_handle";
         return false;
@@ -75,8 +75,14 @@ bool ResourceRegistry::AddRenderTexture(RenderTextureHandle handle,
         reason = "unsupported_render_texture_description";
         return false;
     }
-    renderTextures_.emplace(handle.value, RenderTextureRecord{description, mapped});
+    renderTextures_.emplace(handle.value, RenderTextureRecord{description, mapped, initialized});
     return true;
+}
+
+void ResourceRegistry::MarkRenderTextureInitialized(RenderTextureHandle handle) {
+    const auto found = renderTextures_.find(handle.value);
+    if (found != renderTextures_.end())
+        found->second.initialized = true;
 }
 
 const RenderTextureRecord* ResourceRegistry::FindRenderTexture(RenderTextureHandle handle) const {
@@ -182,8 +188,8 @@ bool ResourceRegistry::AddTexture(TextureHandle handle, const TextureDesc& descr
         return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
     };
     const auto encode = [](double value) {
-        const double c = value <= 0.0031308 ? 12.92 * value
-                                            : 1.055 * std::pow(value, 1.0 / 2.4) - 0.055;
+        const double c =
+            value <= 0.0031308 ? 12.92 * value : 1.055 * std::pow(value, 1.0 / 2.4) - 0.055;
         return static_cast<std::uint8_t>(std::lround(std::clamp(c, 0.0, 1.0) * 255.0));
     };
     if (description.mips == TextureMipPolicy::GenerateLinear) {
@@ -244,7 +250,8 @@ bool ResourceRegistry::AddMaterial(MaterialHandle handle, const MaterialDesc& de
         reason = "invalid_material_description";
         return false;
     }
-    if (description.kind == MaterialKind::Program && description.program == 0) {
+    if (description.kind == MaterialKind::Program && description.program == 0 &&
+        !description.programHandle) {
         reason = "invalid_material_program";
         return false;
     }
@@ -266,9 +273,9 @@ bool ResourceRegistry::RemoveMaterial(MaterialHandle handle) {
     return materials_.erase(handle.value) != 0;
 }
 
-bool ResourceRegistry::AddProgram(std::uint32_t id, rhi::ModelReplayDraw draw,
-                                  std::shared_ptr<const std::vector<rhi::ModelReplayResource>>
-                                      resources) {
+bool ResourceRegistry::AddProgram(
+    std::uint32_t id, rhi::ModelReplayDraw draw,
+    std::shared_ptr<const std::vector<rhi::ModelReplayResource>> resources) {
     if (id == 0 || programs_.count(id))
         return false;
     programs_.emplace(id, ProgramRecord{std::move(draw), std::move(resources)});
@@ -278,6 +285,157 @@ bool ResourceRegistry::AddProgram(std::uint32_t id, rhi::ModelReplayDraw draw,
 const ProgramRecord* ResourceRegistry::FindProgram(std::uint32_t id) const {
     const auto found = programs_.find(id);
     return found == programs_.end() ? nullptr : &found->second;
+}
+
+void ResourceRegistry::CopyAssetsFrom(const ResourceRegistry& other) {
+    meshes_ = other.meshes_;
+    textures_ = other.textures_;
+    materials_ = other.materials_;
+    shaderPrograms_ = other.shaderPrograms_;
+}
+
+void ResourceRegistry::CopyAllFrom(const ResourceRegistry& other) {
+    renderTextures_ = other.renderTextures_;
+    meshes_ = other.meshes_;
+    textures_ = other.textures_;
+    materials_ = other.materials_;
+    programs_ = other.programs_;
+    shaderPrograms_ = other.shaderPrograms_;
+}
+
+} // namespace mikudancestudio::graphics::detail
+
+namespace mikudancestudio::graphics::detail {
+namespace {
+
+rhi::ShaderStage MapStage(ShaderStage stage) {
+    return stage == ShaderStage::Vertex ? rhi::ShaderStage::Vertex : rhi::ShaderStage::Pixel;
+}
+
+rhi::ShaderBindingKind MapBindingKind(ShaderBindingKind kind) {
+    switch (kind) {
+    case ShaderBindingKind::Constants:
+        return rhi::ShaderBindingKind::Constants;
+    case ShaderBindingKind::Texture:
+        return rhi::ShaderBindingKind::Texture;
+    case ShaderBindingKind::Sampler:
+        return rhi::ShaderBindingKind::Sampler;
+    }
+    return rhi::ShaderBindingKind::Constants;
+}
+
+rhi::ShaderValueType MapValueType(ShaderValueType type) {
+    switch (type) {
+    case ShaderValueType::Float:
+        return rhi::ShaderValueType::Float;
+    case ShaderValueType::Float2:
+        return rhi::ShaderValueType::Float2;
+    case ShaderValueType::Float3:
+        return rhi::ShaderValueType::Float3;
+    case ShaderValueType::Float4:
+        return rhi::ShaderValueType::Float4;
+    case ShaderValueType::Int:
+        return rhi::ShaderValueType::Int;
+    case ShaderValueType::UInt:
+        return rhi::ShaderValueType::UInt;
+    case ShaderValueType::Matrix4x4:
+        return rhi::ShaderValueType::Matrix4x4;
+    }
+    return rhi::ShaderValueType::Float4;
+}
+
+rhi::ShaderVertexFormat MapVertexFormat(ShaderVertexFormat format) {
+    switch (format) {
+    case ShaderVertexFormat::Float2:
+        return rhi::ShaderVertexFormat::Float2;
+    case ShaderVertexFormat::Float3:
+        return rhi::ShaderVertexFormat::Float3;
+    case ShaderVertexFormat::Float4:
+        return rhi::ShaderVertexFormat::Float4;
+    case ShaderVertexFormat::Rgba8:
+        return rhi::ShaderVertexFormat::Rgba8;
+    }
+    return rhi::ShaderVertexFormat::Float3;
+}
+
+rhi::ShaderModule MapShaderModule(const ShaderModule& module) {
+    rhi::ShaderModule out;
+    out.stage = MapStage(module.stage);
+    out.entry = module.entry;
+    out.hlsl = module.hlsl;
+    if (!module.spirv.empty())
+        out.spirv = rhi::SnapshotBytes::CopySealed(module.spirv.data(), module.spirv.size());
+    return out;
+}
+
+rhi::ShaderProgramDesc MapProgramDescImpl(const ProgramDesc& description) {
+    rhi::ShaderProgramDesc out;
+    out.name = description.name;
+    out.vertex = MapShaderModule(description.vertex);
+    out.pixel = MapShaderModule(description.pixel);
+    out.colorOutputs = description.colorOutputs;
+    for (const auto& binding : description.bindings) {
+        rhi::ShaderBinding mapped;
+        mapped.kind = MapBindingKind(binding.kind);
+        mapped.slot = binding.slot;
+        mapped.stages = binding.stages;
+        mapped.bytes = binding.bytes;
+        mapped.srgb = binding.srgb;
+        for (const auto& member : binding.members) {
+            rhi::ShaderConstantMember m;
+            m.name = member.name;
+            m.type = MapValueType(member.type);
+            m.offset = member.offset;
+            m.count = member.count;
+            mapped.members.push_back(std::move(m));
+        }
+        out.bindings.push_back(std::move(mapped));
+    }
+    for (const auto& input : description.inputs) {
+        rhi::ShaderVertexInput mapped;
+        mapped.semantic = input.semantic;
+        mapped.semanticIndex = input.semanticIndex;
+        mapped.location = input.location;
+        mapped.offset = input.offset;
+        mapped.format = MapVertexFormat(input.format);
+        out.inputs.push_back(std::move(mapped));
+    }
+    return out;
+}
+
+} // namespace
+
+rhi::ShaderProgramDesc MapShaderProgramDesc(const ProgramDesc& description) {
+    return MapProgramDescImpl(description);
+}
+
+bool ResourceRegistry::AddShaderProgram(ProgramHandle handle, const ProgramDesc& description,
+                                        std::shared_ptr<const rhi::ShaderProgram> program,
+                                        std::string& reason) {
+    if (!handle || !program) {
+        reason = "invalid_shader_program";
+        return false;
+    }
+    if (shaderPrograms_.count(handle.value)) {
+        reason = "duplicate_shader_program_handle";
+        return false;
+    }
+    ShaderProgramRecord record;
+    record.publicDescription = description;
+    record.nativeDescription = MapShaderProgramDesc(description);
+    record.program = std::move(program);
+    shaderPrograms_.emplace(handle.value, std::move(record));
+    reason.clear();
+    return true;
+}
+
+const ShaderProgramRecord* ResourceRegistry::FindShaderProgram(ProgramHandle handle) const {
+    const auto found = shaderPrograms_.find(handle.value);
+    return found == shaderPrograms_.end() ? nullptr : &found->second;
+}
+
+bool ResourceRegistry::RemoveShaderProgram(ProgramHandle handle) {
+    return shaderPrograms_.erase(handle.value) != 0;
 }
 
 } // namespace mikudancestudio::graphics::detail

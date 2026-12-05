@@ -153,6 +153,8 @@ ModelReplayResult ValidateRenderFrame(const RenderFrame& f) {
         Handle h{std::uint32_t(handles.size()), 1, 1};
         if (!t.id || !handles.emplace(t.id, h).second || !state.Register(h, t.description))
             return fail("invalid_or_duplicate_frame_target");
+        if (t.initialized && !state.MarkInitialized(h))
+            return fail("invalid_initialized_frame_target");
         if (t.history) {
             if (t.description.mips != 1 || t.description.format != TextureFormat::Rgba8 ||
                 !(t.description.access & unsigned(TextureAccess::Sampled)))
@@ -180,8 +182,7 @@ ModelReplayResult ValidateRenderFrame(const RenderFrame& f) {
                 !p.sampled.empty() || !p.draws.empty())
                 return fail("invalid_frame_copy");
             const auto source = resources.find(p.copy->source);
-            if (source == resources.end() ||
-                source->second->kind != ReplayResourceKind::Texture ||
+            if (source == resources.end() || source->second->kind != ReplayResourceKind::Texture ||
                 source->second->texture.generateMips || source->second->texture.srgb ||
                 source->second->texture.levels.empty())
                 return fail("invalid_frame_copy_source");

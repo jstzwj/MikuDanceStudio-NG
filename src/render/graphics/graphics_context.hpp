@@ -5,6 +5,7 @@
 #include "mikudancestudio/rhi_scene_renderer.hpp"
 #include "mikudancestudio/graphics/system_info.hpp"
 #include <memory>
+#include <unordered_map>
 #include <string>
 
 namespace mikudancestudio::graphics::detail {
@@ -37,12 +38,41 @@ public:
     TextureHandle CreateTexture(const TextureDesc& description, ByteView pixels,
                                 std::string& reason);
     MaterialHandle CreateMaterial(const MaterialDesc& description, std::string& reason);
+    ProgramHandle CreateProgram(const ProgramDesc& description, std::string& reason);
+    ComputeProgramHandle CreateComputeProgram(const ComputeProgramDesc& description,
+                                              std::string& reason);
+    ComputeTextureHandle CreateComputeTexture(const ComputeTextureDesc& description,
+                                              std::string& reason);
+    bool ReadComputeTexture(ComputeTextureHandle texture, void* output, std::size_t rowPitch,
+                            std::size_t bytes, std::string& reason);
+    GraphicsBufferHandle CreateBuffer(const BufferDesc& description, ByteView bytes,
+                                      std::string& reason);
+    bool WriteBuffer(GraphicsBufferHandle buffer, ByteView bytes, std::string& reason);
+    GraphicsResult DispatchCompute(ComputeProgramHandle program,
+                                   const ComputeBufferBinding* bindings, std::uint32_t bindingCount,
+                                   std::uint32_t groupsX, std::uint32_t groupsY,
+                                   std::uint32_t groupsZ);
+    GraphicsResult DispatchCompute(ComputeProgramHandle program, const ComputeBindings& bindings,
+                                   std::uint32_t groupsX, std::uint32_t groupsY,
+                                   std::uint32_t groupsZ);
+    rhi::ComputeToken DispatchComputeAsync(ComputeProgramHandle program,
+                                           const ComputeBindings& bindings, std::uint32_t groupsX,
+                                           std::uint32_t groupsY, std::uint32_t groupsZ,
+                                           rhi::CompletionToken waitFor, std::string& reason);
+    rhi::CompletionState PollCompute(rhi::ComputeToken token);
+    bool WaitCompute(rhi::ComputeToken token, std::uint32_t timeoutMs);
+    void SetComputeWait(rhi::ComputeToken token);
+    bool ReadBuffer(GraphicsBufferHandle buffer, void* output, std::size_t bytes,
+                    std::string& reason);
     void Destroy(MeshHandle handle);
     void Destroy(TextureHandle handle);
     void Destroy(MaterialHandle handle);
+    void Destroy(ProgramHandle handle);
+    void Destroy(ComputeProgramHandle handle);
+    void Destroy(ComputeTextureHandle handle);
+    void Destroy(GraphicsBufferHandle handle);
 
-    bool Submit(const FrameCommandStream& stream, rhi::CompletionToken& token,
-                std::string& reason);
+    bool Submit(const FrameCommandStream& stream, rhi::CompletionToken& token, std::string& reason);
     bool SubmitFrame(const rhi::RenderFrame& frame, std::uint64_t scene,
                      rhi::CompletionToken& token, std::string& reason);
     bool WaitAndCollect(const rhi::CompletionToken& token, std::uint32_t timeoutMs,
@@ -68,6 +98,24 @@ private:
     bool windowMode_ = false;
     std::unique_ptr<rhi::SceneRenderer> renderer_;
     ResourceRegistry registry_;
+    std::unordered_map<std::uint64_t, rhi::ComputeProgramDesc> computePrograms_;
+    struct BufferRecord {
+        rhi::Handle handle;
+        BufferDesc description;
+    };
+    std::unordered_map<std::uint64_t, BufferRecord> buffers_;
+    std::unordered_map<std::uint64_t, rhi::Handle> textureHandles_;
+    std::unordered_map<std::uint64_t, rhi::Handle> computeTextures_;
+    struct NativeComputeBindings {
+        std::vector<rhi::ComputeBinding> buffers;
+        std::vector<rhi::ComputeTextureBinding> textures;
+        std::vector<rhi::ComputeStorageTextureBinding> storageTextures;
+        std::vector<rhi::ComputeSamplerBinding> samplers;
+    };
+    bool MapComputeBindings(ComputeProgramHandle program, const ComputeBindings& values,
+                            NativeComputeBindings& native,
+                            const rhi::ComputeProgramDesc*& description, std::string& reason);
+    rhi::Handle EnsureTexture(TextureHandle handle, std::string& reason);
     SystemInfoSnapshot info_;
     std::uint64_t nextHandle_ = 1;
     struct PendingFrame {

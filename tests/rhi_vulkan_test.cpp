@@ -38,7 +38,8 @@ int main(int argc, char** argv) {
     auto& d = *native.device;
     CHECK(d.BackendType() == Backend::Vulkan && d.ModelFeatures().offscreen &&
           !d.ModelFeatures().presentation && !d.Present());
-    CHECK(!d.ModelFeatures().generateMips && !d.Features().compute);
+    // Vulkan now exposes the Phase 4 storage-buffer/compute contract.
+    CHECK(!d.ModelFeatures().generateMips && d.Features().compute);
     constexpr std::array<float, 16> identity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     struct Vertex {
         float x, y, z;

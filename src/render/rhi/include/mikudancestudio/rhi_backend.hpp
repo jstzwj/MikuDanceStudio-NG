@@ -32,6 +32,7 @@ struct BackendDevice {
     std::int64_t nativeError = 0;
     explicit operator bool() const { return device && swapchain; }
 };
+std::unique_ptr<Device> CreateNullDevice();
 bool BackendAvailable(Backend);
 Backend DefaultBackend();
 BackendDevice CreateBackendDevice(const SwapchainDesc&, const BackendOptions&);

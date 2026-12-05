@@ -121,15 +121,15 @@ SystemInfoSnapshot BuildSystemInfoSnapshot(const rhi::Device& device,
     snapshot.maxDrawsPerFrame = model.maxDraws;
 
     snapshot.features.compute = features.compute;
+    snapshot.features.asyncCompute = features.asyncCompute;
     snapshot.features.multisampledTextures =
         (device.FormatFeatures(rhi::TextureFormat::Rgba8).sampleCounts & ~1u) != 0;
     snapshot.features.wireframe = raster.wireframe;
     snapshot.features.offscreen = model.offscreen;
     snapshot.features.presentation = model.presentation;
-    snapshot.features.history =
-        history.colorCapture != rhi::HistoryAccess::Unsupported ||
-        history.depthCapture != rhi::HistoryAccess::Unsupported ||
-        history.stencilCapture != rhi::HistoryAccess::Unsupported;
+    snapshot.features.history = history.colorCapture != rhi::HistoryAccess::Unsupported ||
+                                history.depthCapture != rhi::HistoryAccess::Unsupported ||
+                                history.stencilCapture != rhi::HistoryAccess::Unsupported;
     snapshot.features.copyTexture = features.copyTexture;
     snapshot.features.graphicsFence = false;
     snapshot.usesLoadStoreActions = true;

@@ -16,7 +16,6 @@ namespace detail {
 const runtime::SceneRuntime* GraphicsSceneRuntime(const GraphicsScene&);
 }
 
-
 struct GraphicsModelSlot {
     std::uint8_t slot = 1;
     std::filesystem::path path;
@@ -87,6 +86,16 @@ public:
     void SetPlaybackLoop(bool enabled);
     bool PlaybackLoop() const;
     bool Build(SceneFrame& frame, std::string& reason) const;
+    // Legacy path retained for A/B and compatibility: shadow cast is embedded
+    // in the full scene frame instead of produced by ShadowGraph.
+    bool BuildLegacy(SceneFrame& frame, std::string& reason) const;
+    bool BuildShadowFrame(SceneFrame& frame, RenderTextureHandle& shadowTarget,
+                          std::string& reason) const;
+    // Build a shadow-only ShadowGraph frame and the full scene frame using that
+    // shadow target. Both frames share a SceneRenderer namespace and must be
+    // submitted in shadow -> main order.
+    bool BuildWithShadowGraph(SceneFrame& mainFrame, SceneFrame& shadowFrame, std::string& reason,
+                              bool forceShadow = false) const;
     // Compile the current scene frame into the public command-buffer transport.
     // Stage 1 carries an already compiled scene payload; submission goes through
     // Graphics::ExecuteCommandBuffer/Submit rather than GraphicsHost::SubmitFrame.

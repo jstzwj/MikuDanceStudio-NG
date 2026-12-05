@@ -173,9 +173,8 @@ MergeDisplayTrack(const format::PmmKeyTrack<format::PmmDisplayKey>& original,
 }
 
 bool ApplyPmmMotion(format::SceneSession& session,
-                    const std::map<std::uint8_t, format::ModelDocument>& models,
-                    std::uint8_t slot, const std::filesystem::path& path,
-                    std::string& reason) {
+                    const std::map<std::uint8_t, format::ModelDocument>& models, std::uint8_t slot,
+                    const std::filesystem::path& path, std::string& reason) {
     const auto model = models.find(slot);
     if (model == models.end()) {
         reason = "graphics_scene_pmm_motion_slot_missing";
@@ -291,23 +290,21 @@ bool ValidateCamera(const GraphicsCamera& camera, std::string& reason) {
 }
 
 format::PmmEvaluatedCamera EvaluateCamera(const format::VmdDocument& motion, std::uint32_t frame,
-                                           format::PmmCameraInterpolation mode) {
+                                          format::PmmCameraInterpolation mode) {
     const auto& keys = motion.cameras;
     format::PmmEvaluatedCamera camera;
     if (keys.empty())
         return camera;
-    const auto upper = std::upper_bound(keys.begin(), keys.end(), frame,
-                                       [](std::uint32_t value, const format::VmdCameraKey& key) {
-                                           return value < key.frame;
-                                       });
+    const auto upper = std::upper_bound(
+        keys.begin(), keys.end(), frame,
+        [](std::uint32_t value, const format::VmdCameraKey& key) { return value < key.frame; });
     if (upper == keys.begin())
         frame = keys.front().frame;
     if (upper == keys.end())
         frame = keys.back().frame;
-    const auto next = std::upper_bound(keys.begin(), keys.end(), frame,
-                                       [](std::uint32_t value, const format::VmdCameraKey& key) {
-                                           return value < key.frame;
-                                       });
+    const auto next = std::upper_bound(
+        keys.begin(), keys.end(), frame,
+        [](std::uint32_t value, const format::VmdCameraKey& key) { return value < key.frame; });
     const auto right = next == keys.end() ? keys.end() - 1 : next;
     const auto left = next == keys.begin() ? keys.begin() : next - 1;
     if (mode == format::PmmCameraInterpolation::Playback && right->frame - left->frame == 1) {
@@ -349,8 +346,8 @@ std::unique_ptr<GraphicsScene> GraphicsScene::Load(const GraphicsSceneDesc& desc
         return nullptr;
     }
     const bool selfContained = description.modelPath.empty() && !description.scenePath.empty();
-    if (!selfContained && (description.modelPath.empty() ||
-                           !std::filesystem::exists(description.modelPath))) {
+    if (!selfContained &&
+        (description.modelPath.empty() || !std::filesystem::exists(description.modelPath))) {
         reason = "graphics_scene_assets_missing";
         return nullptr;
     }
@@ -411,8 +408,7 @@ std::unique_ptr<GraphicsScene> GraphicsScene::Load(const GraphicsSceneDesc& desc
                 reason = "graphics_scene_model_parse_failed";
                 return nullptr;
             }
-            slotModels.documents.emplace(static_cast<std::uint8_t>(i + 1),
-                                         std::move(slotDocument));
+            slotModels.documents.emplace(static_cast<std::uint8_t>(i + 1), std::move(slotDocument));
             slotModels.paths.emplace(static_cast<std::uint8_t>(i + 1), path);
         }
         for (const auto& entry : description.modelSlots) {
@@ -435,8 +431,7 @@ std::unique_ptr<GraphicsScene> GraphicsScene::Load(const GraphicsSceneDesc& desc
             slotModels.documents.emplace(entry.slot, std::move(slotDocument));
             slotModels.paths.emplace(entry.slot, entry.path);
         }
-        const auto resolve = [](void* context, std::uint8_t slot,
-                                const std::array<char, 256>& path,
+        const auto resolve = [](void* context, std::uint8_t slot, const std::array<char, 256>& path,
                                 format::ModelDocument& model) {
             auto& slots = *static_cast<SlotModels*>(context);
             const auto found = slots.documents.find(slot);
@@ -480,14 +475,14 @@ std::unique_ptr<GraphicsScene> GraphicsScene::Load(const GraphicsSceneDesc& desc
         impl->playbackLoop = session.Document().timeline.playbackLoop != 0;
         if (description.enforcePlaybackRange) {
             const auto& timeline = session.Document().timeline;
-            impl->playbackRangeSet = timeline.playStartFrame >= 0 &&
-                                     timeline.playStopFrame >= timeline.playStartFrame;
+            impl->playbackRangeSet =
+                timeline.playStartFrame >= 0 && timeline.playStopFrame >= timeline.playStartFrame;
         }
         std::map<std::uint8_t, format::ModelDocument> models;
         for (const auto& model : session.Document().models) {
             const auto found = slotModels.documents.find(model.slot);
-            models.emplace(model.slot, found == slotModels.documents.end() ? document
-                                                                          : found->second);
+            models.emplace(model.slot,
+                           found == slotModels.documents.end() ? document : found->second);
             const auto path = slotModels.paths.find(model.slot);
             impl->sources.models.emplace(
                 model.slot, path == slotModels.paths.end() ? description.modelPath : path->second);
@@ -565,8 +560,8 @@ std::unique_ptr<GraphicsScene> GraphicsScene::Load(const GraphicsSceneDesc& desc
         const bool read = format::ReadVmd(motion, document);
         std::fclose(motion);
         std::shared_ptr<const runtime::MotionClip> clip;
-        if (!read || !runtime::MotionClip::Create(impl->runtime.Resource(0), document, clip,
-                                                  reason) ||
+        if (!read ||
+            !runtime::MotionClip::Create(impl->runtime.Resource(0), document, clip, reason) ||
             !impl->runtime.BindMotion(0, clip, reason))
             return nullptr;
         impl->modelMotion = std::move(clip);
@@ -585,8 +580,9 @@ std::unique_ptr<GraphicsScene> GraphicsScene::Load(const GraphicsSceneDesc& desc
         const bool read = format::ReadVmd(motion, document);
         std::fclose(motion);
         std::shared_ptr<const runtime::MotionClip> clip;
-        if (!read || !runtime::MotionClip::Create(impl->runtime.Resource(entry.slot), document,
-                                                  clip, reason) ||
+        if (!read ||
+            !runtime::MotionClip::Create(impl->runtime.Resource(entry.slot), document, clip,
+                                         reason) ||
             !impl->runtime.BindMotion(entry.slot, clip, reason))
             return nullptr;
         impl->slotMotions.push_back(std::move(clip));
@@ -594,11 +590,11 @@ std::unique_ptr<GraphicsScene> GraphicsScene::Load(const GraphicsSceneDesc& desc
     if (impl->hasCameraMotion && !impl->cameraMotion.cameras.empty())
         impl->frameCount = impl->cameraMotion.cameras.back().frame + 1;
     if (const auto* session = impl->runtime.Session())
-        impl->frameCount = std::max(
-            impl->frameCount,
-            static_cast<std::uint32_t>(std::max(
-                0, static_cast<int>(session->Document().timeline.lastRegisteredFrame))) +
-                1);
+        impl->frameCount =
+            std::max(impl->frameCount,
+                     static_cast<std::uint32_t>(std::max(
+                         0, static_cast<int>(session->Document().timeline.lastRegisteredFrame))) +
+                         1);
     for (const auto& clip : impl->slotMotions) {
         for (const auto& track : clip->BoneTracks())
             for (const auto& key : track)
@@ -624,7 +620,8 @@ std::unique_ptr<GraphicsScene> GraphicsScene::Load(const GraphicsSceneDesc& desc
     return std::unique_ptr<GraphicsScene>(new GraphicsScene(std::move(impl)));
 }
 
-GraphicsScene::GraphicsScene(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
+GraphicsScene::GraphicsScene(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {
+}
 
 GraphicsScene::~GraphicsScene() {
     if (!impl_)
@@ -661,12 +658,12 @@ bool GraphicsScene::SeekInternal(std::uint32_t frame, std::string& reason, bool 
     if (!impl_->runtime.Seek(frame, reason))
         return false;
     if (impl_->hasCameraMotion) {
-        impl_->settings.camera = EvaluateCamera(impl_->cameraMotion, frame,
-                                                format::PmmCameraInterpolation::Seek);
+        impl_->settings.camera =
+            EvaluateCamera(impl_->cameraMotion, frame, format::PmmCameraInterpolation::Seek);
     } else if (!impl_->cameraKeys.empty()) {
         auto upper = impl_->cameraKeys.upper_bound(frame);
-        auto left = upper == impl_->cameraKeys.begin() ? impl_->cameraKeys.begin()
-                                                       : std::prev(upper);
+        auto left =
+            upper == impl_->cameraKeys.begin() ? impl_->cameraKeys.begin() : std::prev(upper);
         auto right = upper == impl_->cameraKeys.end() ? std::prev(impl_->cameraKeys.end()) : upper;
         const double span = double(right->first) - double(left->first);
         const double t =
@@ -762,6 +759,46 @@ bool GraphicsScene::Build(SceneFrame& frame, std::string& reason) const {
         reason = "graphics_scene_not_loaded";
         return false;
     }
+    SceneFrame mainFrame;
+    SceneFrame shadowFrame;
+    if (!BuildWithShadowGraph(mainFrame, shadowFrame, reason, false))
+        return false;
+    if (!shadowFrame.Empty())
+        mainFrame.AttachShadowFrame(std::move(shadowFrame));
+    frame = std::move(mainFrame);
+    reason.clear();
+    return true;
+}
+
+bool GraphicsScene::BuildShadowFrame(SceneFrame& frame, RenderTextureHandle& shadowTarget,
+                                     std::string& reason) const {
+    if (!impl_) {
+        reason = "graphics_scene_not_loaded";
+        return false;
+    }
+    rhi::RenderFrame native;
+    if (!impl_->producer.BuildShadow(impl_->runtime, impl_->settings, native, reason))
+        return false;
+    const auto validation = rhi::ValidateRenderFrame(native);
+    if (!validation) {
+        reason = validation.reason;
+        return false;
+    }
+    frame = detail::SceneFrameAccess::Make(std::move(native), impl_->scene, NextRenderSceneId());
+    shadowTarget = RenderTextureHandle{3};
+    if (frame.Empty()) {
+        reason = "shadow_frame_compile_failed";
+        return false;
+    }
+    reason.clear();
+    return true;
+}
+
+bool GraphicsScene::BuildLegacy(SceneFrame& frame, std::string& reason) const {
+    if (!impl_) {
+        reason = "graphics_scene_not_loaded";
+        return false;
+    }
     rhi::RenderFrame native;
     if (!impl_->producer.Build(impl_->runtime, impl_->settings, native, reason))
         return false;
@@ -770,8 +807,54 @@ bool GraphicsScene::Build(SceneFrame& frame, std::string& reason) const {
         reason = validation.reason;
         return false;
     }
-    frame = detail::SceneFrameAccess::Make(std::move(native), impl_->scene,
-                                           NextRenderSceneId());
+    frame = detail::SceneFrameAccess::Make(std::move(native), impl_->scene, NextRenderSceneId());
+    return true;
+}
+
+bool GraphicsScene::BuildWithShadowGraph(SceneFrame& mainFrame, SceneFrame& shadowFrame,
+                                         std::string& reason, bool forceShadow) const {
+    if (!impl_) {
+        reason = "graphics_scene_not_loaded";
+        return false;
+    }
+    auto settings = impl_->settings;
+    if (forceShadow) {
+        settings.editorModel.reset();
+        settings.shadow.mode = 1;
+        settings.shadow.mapSize = std::max(settings.shadow.mapSize, 256u);
+    }
+    const auto scene = NextRenderSceneId();
+    rhi::RenderFrame shadowNative;
+    if (!impl_->producer.BuildShadow(impl_->runtime, settings, shadowNative, reason, forceShadow)) {
+        if (!forceShadow && reason == "shadow_pass_missing")
+            return BuildLegacy(mainFrame, reason);
+        return false;
+    }
+    if (!rhi::ValidateRenderFrame(shadowNative)) {
+        reason = "shadow_frame_invalid";
+        return false;
+    }
+    shadowFrame = detail::SceneFrameAccess::Make(std::move(shadowNative), impl_->scene, scene);
+    if (shadowFrame.Empty()) {
+        reason = "shadow_frame_compile_failed";
+        return false;
+    }
+    settings.externalShadowTarget = 3;
+    settings.externalShadowWidth = settings.shadow.mapSize;
+    settings.externalShadowHeight = settings.shadow.mapSize;
+    rhi::RenderFrame mainNative;
+    if (!impl_->producer.Build(impl_->runtime, settings, mainNative, reason))
+        return false;
+    if (!rhi::ValidateRenderFrame(mainNative)) {
+        reason = "main_frame_invalid";
+        return false;
+    }
+    mainFrame = detail::SceneFrameAccess::Make(std::move(mainNative), impl_->scene, scene);
+    if (mainFrame.Empty()) {
+        reason = "main_frame_compile_failed";
+        return false;
+    }
+    reason.clear();
     return true;
 }
 
@@ -967,8 +1050,7 @@ bool GraphicsScene::CurrentCamera(GraphicsCamera& camera) const {
     return true;
 }
 
-bool GraphicsScene::SetPlaybackRange(std::uint32_t start, std::uint32_t end,
-                                     std::string& reason) {
+bool GraphicsScene::SetPlaybackRange(std::uint32_t start, std::uint32_t end, std::string& reason) {
     if (!impl_) {
         reason = "graphics_scene_not_loaded";
         return false;
@@ -1089,8 +1171,7 @@ const runtime::SceneRuntime* GraphicsSceneRuntime(const GraphicsScene& scene) {
     return scene.impl_ ? &scene.impl_->runtime : nullptr;
 }
 
-format::PmmEvaluatedCamera EvaluateVmdCamera(const format::VmdDocument& motion,
-                                             std::uint32_t frame,
+format::PmmEvaluatedCamera EvaluateVmdCamera(const format::VmdDocument& motion, std::uint32_t frame,
                                              format::PmmCameraInterpolation mode) {
     return EvaluateCamera(motion, frame, mode);
 }

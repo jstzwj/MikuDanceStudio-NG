@@ -24,6 +24,8 @@
 | [RHI 设计总览](RHI_DESIGN_OVERVIEW.md) | 图文梳理分层、帧模型、资源与 Pass 契约、后端差异及设计取舍 |
 | [Unity 渲染上层 API 参考](UNITY_RENDERING_API_REFERENCE.md) | CommandBuffer / Graphics / SystemInfo / CommandBufferPool 的 URP 语义与陷阱 |
 | [渲染封装层设计](RENDERING_API_ENCAPSULATION.md) | 应用只经四个对象、RHI 内部化、RenderGraph 路线与迁移里程碑 |
+| [公共 RenderGraph](RENDER_GRAPH.md) | RenderGraph 对象/资源句柄/RenderFunc、自定义 Program、MRT/MSAA/别名及 Phase 4 边界 |
+| [Phase 4 现代执行设计](PHASE4_MODERN_EXECUTION.md) | compute/storage buffer/异步队列/barrier/native pass 的 RHI 契约与实施顺序 |
 | [渲染封装层测试与 A/B](RENDERING_API_TEST_PLAN.md) | 契约测试、GPU 集成、A/B 矩阵、CI 与验收标准 |
 | [RHI 功能支持](RHI_FEATURE_SUPPORT.md) | 多通道附件与资源依赖契约、后端支持及离屏验收 |
 | [Linux Vulkan 黑屏排查](LINUX_VULKAN_BLACK_VIEWPORT.md) | Xvfb／沙箱下的设备可见性、DRI3 呈现、硬件与软件截图模式 |

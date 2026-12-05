@@ -38,8 +38,8 @@ GraphicsRuntime* ActiveRuntime() {
     return RuntimeStorage().get();
 }
 
-bool CreateActiveRuntime(GraphicsDeviceType deviceType, std::uint32_t width,
-                         std::uint32_t height, std::string& reason) {
+bool CreateActiveRuntime(GraphicsDeviceType deviceType, std::uint32_t width, std::uint32_t height,
+                         std::string& reason) {
     if (RuntimeStorage()) {
         reason = "graphics_host_already_active";
         return false;
@@ -105,6 +105,53 @@ bool WaitForFence(std::uint64_t value, std::uint32_t timeoutMs, std::string& rea
     return true;
 }
 
+bool IsComputeFenceComplete(std::uint64_t value) {
+    auto* runtime = ActiveRuntime();
+    if (!runtime || !value)
+        return false;
+    if (value <= runtime->lastCompletedComputeFence)
+        return true;
+    const auto found = runtime->computeFences.find(value);
+    if (found == runtime->computeFences.end())
+        return false;
+    if (runtime->context->PollCompute(found->second) == rhi::CompletionState::Complete) {
+        runtime->lastCompletedComputeFence = std::max(runtime->lastCompletedComputeFence, value);
+        return true;
+    }
+    return false;
+}
+
+bool WaitForComputeFence(std::uint64_t value, std::uint32_t timeoutMs, std::string& reason) {
+    auto* runtime = ActiveRuntime();
+    if (!runtime) {
+        reason = "graphics_not_initialized";
+        return false;
+    }
+    if (value <= runtime->lastCompletedComputeFence) {
+        reason.clear();
+        return true;
+    }
+    const auto found = runtime->computeFences.find(value);
+    if (found == runtime->computeFences.end()) {
+        reason = "compute_fence_not_pending";
+        return false;
+    }
+    const auto state = runtime->context->PollCompute(found->second);
+    if (state == rhi::CompletionState::Invalid || state == rhi::CompletionState::DeviceLost) {
+        reason = "compute_fence_invalid";
+        return false;
+    }
+    if (state == rhi::CompletionState::Pending &&
+        !runtime->context->WaitCompute(found->second, timeoutMs)) {
+        reason = "compute_fence_timeout";
+        return false;
+    }
+    runtime->lastCompletedComputeFence = std::max(runtime->lastCompletedComputeFence, value);
+    runtime->computeFences.erase(found);
+    reason.clear();
+    return true;
+}
+
 bool UnloadSceneGroup(std::uint64_t logicalScene, std::string& reason) {
     auto* runtime = ActiveRuntime();
     if (!runtime) {
@@ -132,8 +179,8 @@ bool UnloadSceneGroup(std::uint64_t logicalScene, std::string& reason) {
     return true;
 }
 
-bool CreateWindowRuntime(const rhi::SwapchainDesc& description,
-                         const rhi::BackendOptions& options, std::string& reason) {
+bool CreateWindowRuntime(const rhi::SwapchainDesc& description, const rhi::BackendOptions& options,
+                         std::string& reason) {
     if (RuntimeStorage()) {
         reason = "graphics_host_already_active";
         return false;

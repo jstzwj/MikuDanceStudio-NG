@@ -726,6 +726,14 @@ CommandBuffer（线性）
 重排、合并、空 Pass 删除和中间 Store 裁剪；`preserveExternalTargets` 默认开启，
 因此外部 `ReadTarget` 仍能看到所有声明目标。
 
+> 2026-12-05：公共 `graphics::RenderGraph` 已落地（对象 / 资源句柄 / RenderFunc），
+> 并把自定义 Program、RenderTarget 采样、常量、MRT、MSAA 与 transient 别名接到同一条
+> lowering 链路。详见 [公共 RenderGraph](RENDER_GRAPH.md)。Phase 4 已增加
+> `BufferUsage::Structured`、compute program/dispatch/storage buffer、采样纹理、storage
+> texture/UAV 与同步回读，Vulkan 真实执行、Null 契约验证；图内 compute pass 在 render
+> 前同步执行。Vulkan 有第二队列时已提供异步 compute + `ComputeFence`；图形命令缓冲的
+> 异步提交与 native subpass 仍未实现，详见 [Phase 4 现代执行设计](PHASE4_MODERN_EXECUTION.md)。
+
 ### 8.4 不变量
 
 1. 应用层永远看不到 `Device`/`Swapchain`/`RenderFrame`。

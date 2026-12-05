@@ -7,6 +7,11 @@
 #include <vector>
 
 namespace mikudancestudio::rhi {
+struct ComputeProgramDesc;
+struct ComputeBinding;
+struct ComputeTextureBinding;
+struct ComputeStorageTextureBinding;
+struct ComputeSamplerBinding;
 enum class Backend {
     Null,
     D3D9,
@@ -18,7 +23,8 @@ enum class Backend {
 enum class BufferUsage {
     Vertex,
     Index,
-    Uniform
+    Uniform,
+    Storage
 };
 enum class IndexFormat {
     UInt16,
@@ -295,6 +301,9 @@ struct Capabilities {
     bool textureRenderTargets = false;
     bool deviceLoss = false;
     bool copyTexture = false;
+    // A second compute queue exists and the backend can submit compute work
+    // asynchronously with a pollable/waitable token.
+    bool asyncCompute = false;
 };
 struct RenderTargetLimits {
     // Zero means unknown/unsupported. Limits do not promise available memory.
@@ -355,6 +364,9 @@ struct TextureDesc {
     std::uint32_t width = 0, height = 0;
     TextureFormat format = TextureFormat::Rgba8;
     Mips mips = Mips::SingleLevel;
+    // Storage textures are sampled/readable and exposed as UAV/storage-image
+    // bindings; they are not render-target attachments.
+    bool storage = false;
 };
 // Rgba8 uses four bytes per pixel in R,G,B,A order at the portable boundary.
 // Backend upload code performs any native channel swizzle.
@@ -468,6 +480,10 @@ struct CompletionToken {
     std::uint64_t device = 0, value = 0;
     explicit operator bool() const { return device && value; }
 };
+struct ComputeToken {
+    std::uint64_t device = 0, value = 0;
+    explicit operator bool() const { return device && value; }
+};
 enum class CompletionState {
     Invalid,
     Pending,
@@ -506,6 +522,31 @@ public:
     virtual bool SetShaderPipeline(const ShaderPipeline&) { return false; }
     virtual bool BindShaderResources(const ShaderResourceBindings&) { return false; }
     virtual const char* ShaderDiagnostic() const { return "shader_programs_not_supported"; }
+    // Compute is a separate pipeline stage and resource contract. Backends
+    // without compute leave these defaults in place and report
+    // Capabilities.compute = false.
+    virtual bool PrepareComputeProgram(const ComputeProgramDesc&) { return false; }
+    virtual bool DispatchCompute(const ComputeProgramDesc&, const ComputeBinding*, std::size_t,
+                                 const ComputeTextureBinding*, std::size_t,
+                                 const ComputeStorageTextureBinding*, std::size_t,
+                                 const ComputeSamplerBinding*, std::size_t, std::uint32_t,
+                                 std::uint32_t, std::uint32_t) {
+        return false;
+    }
+    virtual bool ReadTexture(Handle, void*, std::size_t, std::size_t) { return false; }
+    virtual ComputeToken DispatchComputeAsync(const ComputeProgramDesc&, const ComputeBinding*,
+                                              std::size_t, const ComputeTextureBinding*,
+                                              std::size_t, const ComputeStorageTextureBinding*,
+                                              std::size_t, const ComputeSamplerBinding*,
+                                              std::size_t, std::uint32_t, std::uint32_t,
+                                              std::uint32_t, CompletionToken) {
+        return {};
+    }
+    virtual CompletionState PollCompute(ComputeToken) { return CompletionState::Invalid; }
+    virtual bool WaitCompute(ComputeToken, std::uint32_t) { return false; }
+    // Make the next graphics submission wait for compute completion on the GPU.
+    virtual void SetComputeWait(ComputeToken) {}
+    virtual bool ReadBuffer(Handle, void*, std::size_t) { return false; }
     virtual DeviceStatus Status() const { return {}; }
     virtual ResourceLifecycleCapabilities ResourceLifecycleFeatures() const { return {}; }
     // Unsupported by default. Capabilities describe implemented operations,
@@ -565,6 +606,9 @@ public:
     // Explicit single-queue passes. Unsupported backends fail before recording.
     // Begin/EndRenderPass are nested inside Begin/EndFrame, never each other.
     virtual Handle CreateRenderTexture(const RenderTextureDesc&) { return {}; }
+    // Mark an existing render target as containing valid contents before a
+    // frame begins. Used for imported/persistent targets shared between graphs.
+    virtual bool MarkTargetInitialized(Handle) { return false; }
     virtual bool BeginRenderPass(const RenderPassDesc&) { return false; }
     virtual bool EndRenderPass() { return false; }
     // Explicit operation between passes. Writing level zero invalidates lower

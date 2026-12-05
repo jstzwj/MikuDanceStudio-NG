@@ -17,7 +17,6 @@
 #include <array>
 #include <atomic>
 #include <cmath>
-#include <cstdio>
 #include <cstring>
 #include <limits>
 #include <filesystem>
@@ -64,6 +63,11 @@ std::uint64_t Nanoseconds(ProfileClock::time_point start) {
     X(DestroyCommandPool) \
     X(ResetCommandPool) \
     X(AllocateCommandBuffers) \
+    X(CreateFence) \
+    X(DestroyFence) \
+    X(ResetFences) \
+    X(GetFenceStatus) \
+    X(WaitForFences) \
     X(BeginCommandBuffer) \
     X(EndCommandBuffer) \
     X(CmdPipelineBarrier2) \
@@ -104,6 +108,7 @@ std::uint64_t Nanoseconds(ProfileClock::time_point start) {
     X(CreateShaderModule) \
     X(DestroyShaderModule) \
     X(CreateGraphicsPipelines) \
+    X(CreateComputePipelines) \
     X(DestroyPipeline) \
     X(CreateSampler) \
     X(DestroySampler) \
@@ -115,7 +120,8 @@ std::uint64_t Nanoseconds(ProfileClock::time_point start) {
     X(CmdBindVertexBuffers) \
     X(CmdBindIndexBuffer) \
     X(CmdDraw) \
-    X(CmdDrawIndexed)
+    X(CmdDrawIndexed) \
+    X(CmdDispatch)
 // clang-format on
 struct Buffer {
     VkBuffer native = VK_NULL_HANDLE;
@@ -184,6 +190,28 @@ VkBlendFactor Blend(BlendFactor f) {
                                         VK_BLEND_FACTOR_SRC_ALPHA_SATURATE};
     return values[unsigned(f)];
 }
+std::uint64_t ComputeProgramKey(const ComputeProgramDesc& description) {
+    std::uint64_t hash = 1469598103934665603ull;
+    const auto mix = [&](const void* data, std::size_t size) {
+        const auto* bytes = static_cast<const std::uint8_t*>(data);
+        for (std::size_t i = 0; i < size; ++i) {
+            hash ^= bytes[i];
+            hash *= 1099511628211ull;
+        }
+    };
+    mix(description.name.data(), description.name.size());
+    mix(description.module.entry.data(), description.module.entry.size());
+    for (const auto& binding : description.bindings) {
+        const unsigned slot = binding.slot;
+        mix(&slot, sizeof slot);
+        const auto kind = static_cast<unsigned>(binding.kind);
+        mix(&kind, sizeof kind);
+    }
+    mix(description.module.hlsl.data(), description.module.hlsl.size());
+    mix(description.module.spirv.data(), description.module.spirv.size());
+    return hash;
+}
+
 class VulkanDevice final : public Device {
 public:
     void* library = nullptr;
@@ -205,8 +233,20 @@ public:
     }
     VkDevice native = VK_NULL_HANDLE;
     VkQueue queue = VK_NULL_HANDLE;
+    VkQueue computeQueue = VK_NULL_HANDLE;
+    unsigned computeFamily = 0;
+    std::uint32_t queueFamilyIndices[2] = {0, 0};
+    std::uint32_t queueFamilyIndexCount = 1;
+    bool asyncComputeSupported = false;
+    VkCommandPool asyncPool = VK_NULL_HANDLE;
+    VkCommandBuffer asyncCommand = VK_NULL_HANDLE;
+    VkDescriptorPool asyncDescriptorPool = VK_NULL_HANDLE;
+    VkFence asyncFence = VK_NULL_HANDLE;
+    std::uint64_t asyncIssued = 0, asyncCompleted = 0;
     VkDebugUtilsMessengerEXT messenger = VK_NULL_HANDLE;
     VkSemaphore timeline = VK_NULL_HANDLE;
+    VkSemaphore computeTimeline = VK_NULL_HANDLE;
+    ComputeToken computeWait{};
     VkSemaphore testGate = VK_NULL_HANDLE;
     std::uint64_t gateValue = 0;
     bool gateBlocked = false;
@@ -219,6 +259,19 @@ public:
         VkShaderModule vertex = VK_NULL_HANDLE, pixel = VK_NULL_HANDLE;
     };
     std::map<std::string, GenericProgram> genericPrograms;
+    struct ComputeProgramBinding {
+        unsigned slot = 0;
+        ShaderBindingKind kind = ShaderBindingKind::StorageBuffer;
+    };
+    struct ComputeProgram {
+        VkShaderModule module = VK_NULL_HANDLE;
+        VkDescriptorSetLayout layout = VK_NULL_HANDLE;
+        VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
+        VkPipeline pipeline = VK_NULL_HANDLE;
+        std::vector<ComputeProgramBinding> bindings;
+    };
+    std::map<std::uint64_t, ComputeProgram> computePrograms;
+    VkDescriptorPool computePool = VK_NULL_HANDLE;
     ShaderPipeline genericPipeline;
     ShaderResourceBindings genericBindings;
     bool genericReady = false, genericBound = false;
@@ -272,6 +325,22 @@ public:
     }
     const char* ShaderDiagnostic() const override { return genericError.c_str(); }
     bool PrepareShaderPipeline(const ShaderPipeline&) override;
+    bool PrepareComputeProgram(const ComputeProgramDesc&) override;
+    bool DispatchCompute(const ComputeProgramDesc&, const ComputeBinding*, std::size_t,
+                         const ComputeTextureBinding*, std::size_t,
+                         const ComputeStorageTextureBinding*, std::size_t,
+                         const ComputeSamplerBinding*, std::size_t, std::uint32_t, std::uint32_t,
+                         std::uint32_t) override;
+    ComputeToken DispatchComputeAsync(const ComputeProgramDesc&, const ComputeBinding*, std::size_t,
+                                      const ComputeTextureBinding*, std::size_t,
+                                      const ComputeStorageTextureBinding*, std::size_t,
+                                      const ComputeSamplerBinding*, std::size_t, std::uint32_t,
+                                      std::uint32_t, std::uint32_t, CompletionToken) override;
+    CompletionState PollCompute(ComputeToken) override;
+    bool WaitCompute(ComputeToken, std::uint32_t) override;
+    void SetComputeWait(ComputeToken) override;
+    bool ReadTexture(Handle, void*, std::size_t, std::size_t) override;
+    bool ReadBuffer(Handle, void*, std::size_t) override;
     bool SetShaderPipeline(const ShaderPipeline&) override;
     bool BindShaderResources(const ShaderResourceBindings& values) override {
         genericBound = false;
@@ -374,7 +443,9 @@ public:
     }
     bool Live() const { return native && !lost && !pending && !retired; }
     Backend BackendType() const override { return Backend::Vulkan; }
-    Capabilities Features() const override { return {true, false, true, true, true}; }
+    Capabilities Features() const override {
+        return {true, true, true, true, true, asyncComputeSupported};
+    }
     RenderTargetLimits TargetLimits() const override {
         return {(std::min)({16384u, properties.limits.maxImageDimension2D,
                             properties.limits.maxFramebufferWidth}),
@@ -460,6 +531,24 @@ public:
                 vkDestroyShaderModule(native, p.second.vertex, nullptr);
                 vkDestroyShaderModule(native, p.second.pixel, nullptr);
             }
+            for (const auto& p : computePrograms) {
+                if (p.second.pipeline)
+                    vkDestroyPipeline(native, p.second.pipeline, nullptr);
+                if (p.second.pipelineLayout)
+                    vkDestroyPipelineLayout(native, p.second.pipelineLayout, nullptr);
+                if (p.second.layout)
+                    vkDestroyDescriptorSetLayout(native, p.second.layout, nullptr);
+                if (p.second.module)
+                    vkDestroyShaderModule(native, p.second.module, nullptr);
+            }
+            if (computePool)
+                vkDestroyDescriptorPool(native, computePool, nullptr);
+            if (asyncDescriptorPool)
+                vkDestroyDescriptorPool(native, asyncDescriptorPool, nullptr);
+            if (asyncFence)
+                vkDestroyFence(native, asyncFence, nullptr);
+            if (asyncPool)
+                vkDestroyCommandPool(native, asyncPool, nullptr);
             for (auto s : samplers)
                 vkDestroySampler(native, s.second, nullptr);
             for (auto module : {modelVs, modelUvVs, colorVs, modelPs, shadowVs, shadowUvVs,
@@ -476,6 +565,8 @@ public:
                 vkDestroyDescriptorSetLayout(native, genericDescriptorLayout, nullptr);
             if (transferPool)
                 vkDestroyCommandPool(native, transferPool, nullptr);
+            if (computeTimeline)
+                vkDestroySemaphore(native, computeTimeline, nullptr);
             if (timeline)
                 vkDestroySemaphore(native, timeline, nullptr);
             if (testGate)
@@ -537,7 +628,10 @@ public:
         VkBufferCreateInfo b{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
         b.size = size;
         b.usage = usage;
-        b.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        b.sharingMode =
+            queueFamilyIndexCount > 1 ? VK_SHARING_MODE_CONCURRENT : VK_SHARING_MODE_EXCLUSIVE;
+        b.queueFamilyIndexCount = queueFamilyIndexCount;
+        b.pQueueFamilyIndices = queueFamilyIndexCount > 1 ? queueFamilyIndices : nullptr;
         if (!Check(vkCreateBuffer(native, &b, nullptr, &out.native)))
             return false;
         VkMemoryRequirements requirements;
@@ -580,7 +674,8 @@ public:
                        VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT
                  : 0) |
             ((usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) ? VK_FORMAT_FEATURE_TRANSFER_SRC_BIT : 0) |
-            ((usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT) ? VK_FORMAT_FEATURE_TRANSFER_DST_BIT : 0);
+            ((usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT) ? VK_FORMAT_FEATURE_TRANSFER_DST_BIT : 0) |
+            ((usage & VK_IMAGE_USAGE_STORAGE_BIT) ? VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT : 0);
         if ((support.optimalTilingFeatures & required) != required)
             return false;
         out.format = format;
@@ -594,7 +689,10 @@ public:
         info.samples = static_cast<VkSampleCountFlagBits>(samples);
         info.tiling = VK_IMAGE_TILING_OPTIMAL;
         info.usage = usage;
-        info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        info.sharingMode =
+            queueFamilyIndexCount > 1 ? VK_SHARING_MODE_CONCURRENT : VK_SHARING_MODE_EXCLUSIVE;
+        info.queueFamilyIndexCount = queueFamilyIndexCount;
+        info.pQueueFamilyIndices = queueFamilyIndexCount > 1 ? queueFamilyIndices : nullptr;
         if (!Check(vkCreateImage(native, &info, nullptr, &out.image)))
             return false;
         VkMemoryRequirements requirements;
@@ -730,7 +828,7 @@ public:
         return WaitCompletion({identity, issued}, 5000);
     }
     bool Submit(VkCommandBuffer command, VkSemaphore waitBinary = VK_NULL_HANDLE,
-                VkSemaphore signalBinary = VK_NULL_HANDLE) {
+                VkSemaphore signalBinary = VK_NULL_HANDLE, ComputeToken computeWaitArg = {}) {
         if (!Check(vkEndCommandBuffer(command))) {
             pending = true;
             return false;
@@ -751,12 +849,24 @@ public:
         signals[1].stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
         submit.signalSemaphoreInfoCount = signalBinary ? 2 : 1;
         submit.pSignalSemaphoreInfos = signals;
-        VkSemaphoreSubmitInfo wait{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
-        wait.semaphore = waitBinary;
-        wait.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        VkSemaphoreSubmitInfo waits[2]{};
+        unsigned waitCount = 0;
         if (waitBinary) {
-            submit.waitSemaphoreInfoCount = 1;
-            submit.pWaitSemaphoreInfos = &wait;
+            waits[waitCount].sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
+            waits[waitCount].semaphore = waitBinary;
+            waits[waitCount].stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+            ++waitCount;
+        }
+        if (computeWaitArg && computeWaitArg.device == identity && computeTimeline) {
+            waits[waitCount].sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
+            waits[waitCount].semaphore = computeTimeline;
+            waits[waitCount].value = computeWaitArg.value;
+            waits[waitCount].stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+            ++waitCount;
+        }
+        if (waitCount) {
+            submit.waitSemaphoreInfoCount = waitCount;
+            submit.pWaitSemaphoreInfos = waits;
         }
         if (!Check(vkQueueSubmit2(queue, 1, &submit, VK_NULL_HANDLE))) {
             pending = true;
@@ -818,15 +928,17 @@ public:
     Handle CreateBuffer(BufferDesc d, const void* initial) override {
         if (!Live() || inFrame || !d.size || d.size > UINT32_MAX ||
             (d.usage != BufferUsage::Vertex && d.usage != BufferUsage::Index &&
-             d.usage != BufferUsage::Uniform) ||
+             d.usage != BufferUsage::Uniform && d.usage != BufferUsage::Storage) ||
             (d.usage == BufferUsage::Index && d.indexFormat != IndexFormat::UInt16 &&
              d.indexFormat != IndexFormat::UInt32))
             return {};
         Resource r;
         r.description = d;
-        const auto usage = d.usage == BufferUsage::Vertex  ? VK_BUFFER_USAGE_VERTEX_BUFFER_BIT
-                           : d.usage == BufferUsage::Index ? VK_BUFFER_USAGE_INDEX_BUFFER_BIT
-                                                           : VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
+        const auto usage = d.usage == BufferUsage::Vertex    ? VK_BUFFER_USAGE_VERTEX_BUFFER_BIT
+                           : d.usage == BufferUsage::Index   ? VK_BUFFER_USAGE_INDEX_BUFFER_BIT
+                           : d.usage == BufferUsage::Storage ? VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                                                                   VK_BUFFER_USAGE_TRANSFER_SRC_BIT
+                                                             : VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
         if (!AllocateBuffer(d.size, usage, r.buffer))
             return {};
         if (initial) {
@@ -943,7 +1055,9 @@ public:
         Resource r;
         r.texture = d;
         if (!AllocateImage(d.width, d.height, VK_FORMAT_R8G8B8A8_UNORM, 1,
-                           VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, r))
+                           VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                               (d.storage ? VK_IMAGE_USAGE_STORAGE_BIT : 0),
+                           r))
             return {};
         return Insert(std::move(r));
     }
@@ -1236,6 +1350,11 @@ public:
         legacyInitialized = true;
         return true;
     }
+    bool MarkTargetInitialized(Handle h) override {
+        if (!Live() || inFrame || !Find(h))
+            return false;
+        return passes.MarkInitialized(h);
+    }
     bool BeginRenderPass(const RenderPassDesc& pass) override {
         if (!Live() || !inFrame ||
             ColorAttachments(pass).size() > ShaderFeatures().maxColorAttachments ||
@@ -1317,8 +1436,11 @@ public:
         if (frame.timing)
             vkCmdWriteTimestamp2(frame.commands, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, frame.timing,
                                  1);
-        if (!Submit(frame.commands, presentationOutput ? frame.acquired : VK_NULL_HANDLE,
-                    presentationOutput ? readyToPresent[activeImage] : VK_NULL_HANDLE))
+        const auto submitted =
+            Submit(frame.commands, presentationOutput ? frame.acquired : VK_NULL_HANDLE,
+                   presentationOutput ? readyToPresent[activeImage] : VK_NULL_HANDLE, computeWait);
+        computeWait = {};
+        if (!submitted)
             return false;
         presentable = presentationOutput;
         frames[frameIndex].completion = issued;
@@ -2121,11 +2243,45 @@ bool VulkanDevice::Initialize(unsigned w, unsigned h, VulkanDriver driver, Vulka
         return false;
     }
     vkGetPhysicalDeviceMemoryProperties(physical, &memoryProperties);
-    float priority = 1;
-    VkDeviceQueueCreateInfo q{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
-    q.queueFamilyIndex = family;
-    q.queueCount = 1;
-    q.pQueuePriorities = &priority;
+    unsigned familyCount = 0;
+    vkGetPhysicalDeviceQueueFamilyProperties(physical, &familyCount, nullptr);
+    std::vector<VkQueueFamilyProperties> familyProperties(familyCount);
+    vkGetPhysicalDeviceQueueFamilyProperties(physical, &familyCount, familyProperties.data());
+    unsigned graphicsQueueCount = 1;
+    unsigned computeQueueIndex = 0;
+    computeFamily = family;
+    if (family < familyProperties.size() &&
+        (familyProperties[family].queueFlags & VK_QUEUE_COMPUTE_BIT) &&
+        familyProperties[family].queueCount >= 2) {
+        graphicsQueueCount = 2;
+        computeQueueIndex = 1;
+    } else {
+        for (unsigned i = 0; i < familyCount; ++i) {
+            if (i == family || !(familyProperties[i].queueFlags & VK_QUEUE_COMPUTE_BIT) ||
+                !familyProperties[i].queueCount)
+                continue;
+            computeFamily = i;
+            computeQueueIndex = 0;
+            break;
+        }
+    }
+    queueFamilyIndices[0] = family;
+    queueFamilyIndices[1] = computeFamily;
+    queueFamilyIndexCount = computeFamily != family ? 2 : 1;
+    float priorities[2] = {1, 1};
+    VkDeviceQueueCreateInfo queueInfos[2]{};
+    queueInfos[0].sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
+    queueInfos[0].queueFamilyIndex = family;
+    queueInfos[0].queueCount = graphicsQueueCount;
+    queueInfos[0].pQueuePriorities = priorities;
+    unsigned queueInfoCount = 1;
+    if (computeFamily != family) {
+        queueInfos[1].sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
+        queueInfos[1].queueFamilyIndex = computeFamily;
+        queueInfos[1].queueCount = 1;
+        queueInfos[1].pQueuePriorities = priorities;
+        queueInfoCount = 2;
+    }
     VkPhysicalDeviceVulkan13Features f13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
     f13.dynamicRendering = f13.synchronization2 = f13.shaderDemoteToHelperInvocation = VK_TRUE;
     VkPhysicalDeviceVulkan12Features f12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
@@ -2136,8 +2292,8 @@ bool VulkanDevice::Initialize(unsigned w, unsigned h, VulkanDriver driver, Vulka
     features.fillModeNonSolid = wireframeSupported;
     VkDeviceCreateInfo device{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
     device.pNext = &f12;
-    device.queueCreateInfoCount = 1;
-    device.pQueueCreateInfos = &q;
+    device.queueCreateInfoCount = queueInfoCount;
+    device.pQueueCreateInfos = queueInfos;
     device.pEnabledFeatures = &features;
     unsigned deviceExtensionCount = 0;
     if (!Check(vkEnumerateDeviceExtensionProperties(physical, nullptr, &deviceExtensionCount,
@@ -2188,6 +2344,10 @@ bool VulkanDevice::Initialize(unsigned w, unsigned h, VulkanDriver driver, Vulka
     }
 #undef LOAD_DEVICE
     vkGetDeviceQueue(native, family, 0, &queue);
+    if (computeFamily != family || graphicsQueueCount >= 2) {
+        vkGetDeviceQueue(native, computeFamily, computeQueueIndex, &computeQueue);
+        asyncComputeSupported = computeQueue != VK_NULL_HANDLE;
+    }
     reason = "timeline_creation_failed";
     VkSemaphoreTypeCreateInfo type{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
     type.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
@@ -2195,6 +2355,15 @@ bool VulkanDevice::Initialize(unsigned w, unsigned h, VulkanDriver driver, Vulka
     sem.pNext = &type;
     if (!Check(vkCreateSemaphore(native, &sem, nullptr, &timeline)))
         return false;
+    if (asyncComputeSupported) {
+        VkSemaphoreTypeCreateInfo computeType{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
+        computeType.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
+        VkSemaphoreCreateInfo computeSem{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+        computeSem.pNext = &computeType;
+        if (!Check(vkCreateSemaphore(native, &computeSem, nullptr, &computeTimeline))) {
+            asyncComputeSupported = false;
+        }
+    }
     reason = "descriptor_layout_creation_failed";
     VkDescriptorSetLayoutBinding bindings[] = {
         {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr},
@@ -2231,6 +2400,28 @@ bool VulkanDevice::Initialize(unsigned w, unsigned h, VulkanDriver driver, Vulka
     stats.gpuTimingSupported = profiling && timestampBits && properties.limits.timestampPeriod > 0;
     if (!commands(transferPool, transfer))
         return false;
+    if (asyncComputeSupported) {
+        VkCommandPoolCreateInfo ci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+        ci.queueFamilyIndex = computeFamily;
+        ci.flags =
+            VK_COMMAND_POOL_CREATE_TRANSIENT_BIT | VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+        if (!Check(vkCreateCommandPool(native, &ci, nullptr, &asyncPool))) {
+            asyncComputeSupported = false;
+        } else {
+            VkCommandBufferAllocateInfo a{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+            a.commandPool = asyncPool;
+            a.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+            a.commandBufferCount = 1;
+            VkFenceCreateInfo fence{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+            if (!Check(vkAllocateCommandBuffers(native, &a, &asyncCommand)) ||
+                !Check(vkCreateFence(native, &fence, nullptr, &asyncFence))) {
+                vkDestroyCommandPool(native, asyncPool, nullptr);
+                asyncPool = VK_NULL_HANDLE;
+                asyncCommand = VK_NULL_HANDLE;
+                asyncComputeSupported = false;
+            }
+        }
+    }
     for (auto& frame : frames) {
         if (stats.gpuTimingSupported) {
             VkQueryPoolCreateInfo info{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
@@ -2553,6 +2744,696 @@ bool VulkanDevice::PrepareShaderPipeline(const ShaderPipeline& p) {
     genericError.clear();
     return true;
 }
+bool VulkanDevice::PrepareComputeProgram(const ComputeProgramDesc& description) {
+    if (!Live() || description.module.stage != ShaderStage::Compute ||
+        description.module.entry.empty()) {
+        genericError = "invalid_compute_program";
+        return false;
+    }
+    const auto key = ComputeProgramKey(description);
+    if (computePrograms.count(key))
+        return true;
+    SnapshotBytes spirv;
+    if (!detail::CompileSpirv(description.module, spirv, genericError))
+        return false;
+    if (spirv.size() < 20 || spirv.size() % 4) {
+        genericError = "invalid_spirv_size";
+        return false;
+    }
+    ComputeProgram program;
+    std::vector<unsigned> slots;
+    for (const auto& binding : description.bindings) {
+        if ((binding.kind != ShaderBindingKind::StorageBuffer &&
+             binding.kind != ShaderBindingKind::Constants &&
+             binding.kind != ShaderBindingKind::Texture &&
+             binding.kind != ShaderBindingKind::StorageTexture &&
+             binding.kind != ShaderBindingKind::Sampler) ||
+            binding.slot >= 8) {
+            genericError = "invalid_compute_binding";
+            return false;
+        }
+        if (std::find(slots.begin(), slots.end(), binding.slot) != slots.end()) {
+            genericError = "duplicate_compute_binding";
+            return false;
+        }
+        slots.push_back(binding.slot);
+        program.bindings.push_back({binding.slot, binding.kind});
+    }
+    std::vector<std::uint32_t> words(spirv.size() / 4);
+    std::memcpy(words.data(), spirv.data(), spirv.size());
+    VkShaderModuleCreateInfo module{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    module.codeSize = spirv.size();
+    module.pCode = words.data();
+    if (!Check(vkCreateShaderModule(native, &module, nullptr, &program.module))) {
+        genericError = "compute_shader_module_failed";
+        return false;
+    }
+    std::vector<VkDescriptorSetLayoutBinding> bindings;
+    for (const auto& binding : program.bindings) {
+        const auto type =
+            binding.kind == ShaderBindingKind::Constants        ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
+            : binding.kind == ShaderBindingKind::StorageBuffer  ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
+            : binding.kind == ShaderBindingKind::Texture        ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE
+            : binding.kind == ShaderBindingKind::StorageTexture ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE
+                                                                : VK_DESCRIPTOR_TYPE_SAMPLER;
+        bindings.push_back({binding.slot, type, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr});
+    }
+    VkDescriptorSetLayoutCreateInfo layout{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    layout.bindingCount = unsigned(bindings.size());
+    layout.pBindings = bindings.data();
+    if (!Check(vkCreateDescriptorSetLayout(native, &layout, nullptr, &program.layout))) {
+        vkDestroyShaderModule(native, program.module, nullptr);
+        genericError = "compute_descriptor_layout_failed";
+        return false;
+    }
+    VkPipelineLayoutCreateInfo pipelineLayout{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    pipelineLayout.setLayoutCount = 1;
+    pipelineLayout.pSetLayouts = &program.layout;
+    if (!Check(vkCreatePipelineLayout(native, &pipelineLayout, nullptr, &program.pipelineLayout))) {
+        vkDestroyDescriptorSetLayout(native, program.layout, nullptr);
+        vkDestroyShaderModule(native, program.module, nullptr);
+        genericError = "compute_pipeline_layout_failed";
+        return false;
+    }
+    VkComputePipelineCreateInfo pipeline{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+    pipeline.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    pipeline.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+    pipeline.stage.module = program.module;
+    pipeline.stage.pName = description.module.entry.c_str();
+    pipeline.layout = program.pipelineLayout;
+    if (!Check(vkCreateComputePipelines(native, VK_NULL_HANDLE, 1, &pipeline, nullptr,
+                                        &program.pipeline))) {
+        vkDestroyPipelineLayout(native, program.pipelineLayout, nullptr);
+        vkDestroyDescriptorSetLayout(native, program.layout, nullptr);
+        vkDestroyShaderModule(native, program.module, nullptr);
+        genericError = "compute_pipeline_failed";
+        return false;
+    }
+    computePrograms.emplace(key, std::move(program));
+    genericError.clear();
+    return true;
+}
+
+bool VulkanDevice::DispatchCompute(const ComputeProgramDesc& description,
+                                   const ComputeBinding* bindings, std::size_t bindingCount,
+                                   const ComputeTextureBinding* textures, std::size_t textureCount,
+                                   const ComputeStorageTextureBinding* storageTextures,
+                                   std::size_t storageTextureCount,
+                                   const ComputeSamplerBinding* samplers, std::size_t samplerCount,
+                                   std::uint32_t groupsX, std::uint32_t groupsY,
+                                   std::uint32_t groupsZ) {
+    const auto key = ComputeProgramKey(description);
+    const auto found = computePrograms.find(key);
+    if (found == computePrograms.end() || inFrame || !Live() || !groupsX || !groupsY || !groupsZ) {
+        genericError = "compute_dispatch_not_supported";
+        return false;
+    }
+    auto& program = found->second;
+    std::size_t expectedBuffers = 0, expectedTextures = 0, expectedStorageTextures = 0,
+                expectedSamplers = 0;
+    for (const auto& binding : program.bindings) {
+        if (binding.kind == ShaderBindingKind::Constants ||
+            binding.kind == ShaderBindingKind::StorageBuffer)
+            ++expectedBuffers;
+        else if (binding.kind == ShaderBindingKind::Texture)
+            ++expectedTextures;
+        else if (binding.kind == ShaderBindingKind::StorageTexture)
+            ++expectedStorageTextures;
+        else if (binding.kind == ShaderBindingKind::Sampler)
+            ++expectedSamplers;
+    }
+    if (bindingCount != expectedBuffers || textureCount != expectedTextures ||
+        storageTextureCount != expectedStorageTextures || samplerCount != expectedSamplers ||
+        (expectedBuffers && !bindings) || (expectedTextures && !textures) ||
+        (expectedStorageTextures && !storageTextures) || (expectedSamplers && !samplers)) {
+        genericError = "compute_binding_count_mismatch";
+        return false;
+    }
+
+    const auto findBuffer = [&](unsigned slot) -> const ComputeBinding* {
+        for (std::size_t i = 0; i < bindingCount; ++i)
+            if (bindings[i].slot == slot)
+                return &bindings[i];
+        return nullptr;
+    };
+    const auto findTexture = [&](unsigned slot) -> const ComputeTextureBinding* {
+        for (std::size_t i = 0; i < textureCount; ++i)
+            if (textures[i].slot == slot)
+                return &textures[i];
+        return nullptr;
+    };
+    const auto findStorageTexture = [&](unsigned slot) -> const ComputeStorageTextureBinding* {
+        for (std::size_t i = 0; i < storageTextureCount; ++i)
+            if (storageTextures[i].slot == slot)
+                return &storageTextures[i];
+        return nullptr;
+    };
+    const auto findSampler = [&](unsigned slot) -> const ComputeSamplerBinding* {
+        for (std::size_t i = 0; i < samplerCount; ++i)
+            if (samplers[i].slot == slot)
+                return &samplers[i];
+        return nullptr;
+    };
+
+    for (const auto& binding : program.bindings) {
+        if (binding.kind == ShaderBindingKind::Constants) {
+            const auto* value = findBuffer(binding.slot);
+            auto* resource = value ? Find(value->buffer) : nullptr;
+            if (!resource || !resource->buffer.native ||
+                resource->description.usage != BufferUsage::Uniform) {
+                genericError = "compute_constant_buffer_required";
+                return false;
+            }
+        } else if (binding.kind == ShaderBindingKind::StorageBuffer) {
+            const auto* value = findBuffer(binding.slot);
+            auto* resource = value ? Find(value->buffer) : nullptr;
+            if (!resource || !resource->buffer.native ||
+                resource->description.usage != BufferUsage::Storage) {
+                genericError = "compute_storage_buffer_required";
+                return false;
+            }
+        } else if (binding.kind == ShaderBindingKind::Texture) {
+            const auto* value = findTexture(binding.slot);
+            auto* resource = value ? Find(value->texture) : nullptr;
+            if (!resource || !resource->image || !resource->uploaded) {
+                genericError = "compute_sampled_texture_required";
+                return false;
+            }
+        } else if (binding.kind == ShaderBindingKind::StorageTexture) {
+            const auto* value = findStorageTexture(binding.slot);
+            auto* resource = value ? Find(value->texture) : nullptr;
+            if (!resource || !resource->image || !resource->texture.storage) {
+                genericError = "compute_storage_texture_required";
+                return false;
+            }
+        } else if (binding.kind == ShaderBindingKind::Sampler) {
+            if (!findSampler(binding.slot)) {
+                genericError = "compute_sampler_required";
+                return false;
+            }
+        }
+    }
+
+    if (!computePool) {
+        VkDescriptorPoolSize sizes[5] = {{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 64},
+                                         {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 64},
+                                         {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 64},
+                                         {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 64},
+                                         {VK_DESCRIPTOR_TYPE_SAMPLER, 64}};
+        VkDescriptorPoolCreateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+        info.maxSets = 64;
+        info.poolSizeCount = 5;
+        info.pPoolSizes = sizes;
+        if (!Check(vkCreateDescriptorPool(native, &info, nullptr, &computePool))) {
+            genericError = "compute_descriptor_pool_failed";
+            return false;
+        }
+    }
+    VkDescriptorSetAllocateInfo allocate{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    allocate.descriptorPool = computePool;
+    allocate.descriptorSetCount = 1;
+    allocate.pSetLayouts = &program.layout;
+    VkDescriptorSet set = VK_NULL_HANDLE;
+    if (!Check(vkAllocateDescriptorSets(native, &allocate, &set))) {
+        genericError = "compute_descriptor_set_failed";
+        return false;
+    }
+
+    std::vector<VkDescriptorBufferInfo> bufferInfos(program.bindings.size());
+    std::vector<VkDescriptorImageInfo> imageInfos(textureCount);
+    std::vector<VkDescriptorImageInfo> storageImageInfos(storageTextureCount);
+    std::vector<VkDescriptorImageInfo> samplerInfos(samplerCount);
+    std::vector<VkWriteDescriptorSet> writes(program.bindings.size());
+    std::size_t imageIndex = 0, storageImageIndex = 0, samplerIndex = 0;
+    for (std::size_t i = 0; i < program.bindings.size(); ++i) {
+        const auto& binding = program.bindings[i];
+        auto& write = writes[i];
+        write = VkWriteDescriptorSet{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        write.dstSet = set;
+        write.dstBinding = binding.slot;
+        write.descriptorCount = 1;
+        if (binding.kind == ShaderBindingKind::Constants ||
+            binding.kind == ShaderBindingKind::StorageBuffer) {
+            const auto* value = findBuffer(binding.slot);
+            auto* resource = Find(value->buffer);
+            bufferInfos[i] = {resource->buffer.native, 0, VK_WHOLE_SIZE};
+            write.descriptorType = binding.kind == ShaderBindingKind::Constants
+                                       ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
+                                       : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            write.pBufferInfo = &bufferInfos[i];
+        } else if (binding.kind == ShaderBindingKind::Texture) {
+            const auto* value = findTexture(binding.slot);
+            auto* resource = Find(value->texture);
+            imageInfos[imageIndex] = {VK_NULL_HANDLE, resource->view,
+                                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+            write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+            write.pImageInfo = &imageInfos[imageIndex];
+            ++imageIndex;
+        } else if (binding.kind == ShaderBindingKind::StorageTexture) {
+            const auto* value = findStorageTexture(binding.slot);
+            auto* resource = Find(value->texture);
+            storageImageInfos[storageImageIndex] = {VK_NULL_HANDLE, resource->view,
+                                                    VK_IMAGE_LAYOUT_GENERAL};
+            write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+            write.pImageInfo = &storageImageInfos[storageImageIndex];
+            ++storageImageIndex;
+        } else {
+            const auto* value = findSampler(binding.slot);
+            samplerInfos[samplerIndex] = {Sampler(value->sampler), VK_NULL_HANDLE,
+                                          VK_IMAGE_LAYOUT_UNDEFINED};
+            write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;
+            write.pImageInfo = &samplerInfos[samplerIndex];
+            ++samplerIndex;
+        }
+    }
+    if (!writes.empty())
+        vkUpdateDescriptorSets(native, unsigned(writes.size()), writes.data(), 0, nullptr);
+
+    if (!BeginTransfer()) {
+        genericError = "compute_command_begin_failed";
+        return false;
+    }
+    for (std::size_t i = 0; i < textureCount; ++i) {
+        auto* resource = Find(textures[i].texture);
+        Barrier(transfer, *resource, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    }
+    for (std::size_t i = 0; i < storageTextureCount; ++i) {
+        auto* resource = Find(storageTextures[i].texture);
+        Barrier(transfer, *resource, VK_IMAGE_LAYOUT_GENERAL,
+                VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
+    }
+    vkCmdBindPipeline(transfer, VK_PIPELINE_BIND_POINT_COMPUTE, program.pipeline);
+    if (!program.bindings.empty())
+        vkCmdBindDescriptorSets(transfer, VK_PIPELINE_BIND_POINT_COMPUTE, program.pipelineLayout, 0,
+                                1, &set, 0, nullptr);
+    vkCmdDispatch(transfer, groupsX, groupsY, groupsZ);
+    std::vector<VkBufferMemoryBarrier2> barriers;
+    for (const auto& binding : program.bindings) {
+        if (binding.kind != ShaderBindingKind::StorageBuffer)
+            continue;
+        const auto* value = findBuffer(binding.slot);
+        auto* resource = Find(value->buffer);
+        VkBufferMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
+        barrier.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        barrier.srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT;
+        barrier.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
+        barrier.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
+        barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.buffer = resource->buffer.native;
+        barrier.offset = 0;
+        barrier.size = VK_WHOLE_SIZE;
+        barriers.push_back(barrier);
+    }
+    VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    dependency.bufferMemoryBarrierCount = unsigned(barriers.size());
+    dependency.pBufferMemoryBarriers = barriers.data();
+    vkCmdPipelineBarrier2(transfer, &dependency);
+    if (!FinishTransfer()) {
+        genericError = "compute_dispatch_failed";
+        return false;
+    }
+    if (computePool)
+        vkResetDescriptorPool(native, computePool, 0);
+    genericError.clear();
+    return true;
+}
+
+ComputeToken VulkanDevice::DispatchComputeAsync(
+    const ComputeProgramDesc& description, const ComputeBinding* bindings, std::size_t bindingCount,
+    const ComputeTextureBinding* textures, std::size_t textureCount,
+    const ComputeStorageTextureBinding* storageTextures, std::size_t storageTextureCount,
+    const ComputeSamplerBinding* samplers, std::size_t samplerCount, std::uint32_t groupsX,
+    std::uint32_t groupsY, std::uint32_t groupsZ, CompletionToken waitFor) {
+    const auto key = ComputeProgramKey(description);
+    const auto found = computePrograms.find(key);
+    if (found == computePrograms.end() || inFrame || !Live() || !asyncComputeSupported ||
+        !computeQueue || !asyncCommand || !asyncFence || !groupsX || !groupsY || !groupsZ) {
+        genericError = "async_compute_not_supported";
+        return {};
+    }
+    if (asyncCompleted < asyncIssued) {
+        const auto status = vkGetFenceStatus(native, asyncFence);
+        if (status == VK_SUCCESS)
+            asyncCompleted = asyncIssued;
+        else if (status == VK_NOT_READY) {
+            genericError = "compute_async_busy";
+            return {};
+        } else if (!Check(status)) {
+            genericError = "compute_async_fence_failed";
+            return {};
+        }
+    }
+    if (asyncCompleted >= asyncIssued && asyncDescriptorPool)
+        vkResetDescriptorPool(native, asyncDescriptorPool, 0);
+    auto& program = found->second;
+    std::size_t expectedBuffers = 0, expectedTextures = 0, expectedStorageTextures = 0,
+                expectedSamplers = 0;
+    for (const auto& binding : program.bindings) {
+        if (binding.kind == ShaderBindingKind::Constants ||
+            binding.kind == ShaderBindingKind::StorageBuffer)
+            ++expectedBuffers;
+        else if (binding.kind == ShaderBindingKind::Texture)
+            ++expectedTextures;
+        else if (binding.kind == ShaderBindingKind::StorageTexture)
+            ++expectedStorageTextures;
+        else if (binding.kind == ShaderBindingKind::Sampler)
+            ++expectedSamplers;
+    }
+    if (bindingCount != expectedBuffers || textureCount != expectedTextures ||
+        storageTextureCount != expectedStorageTextures || samplerCount != expectedSamplers ||
+        (expectedBuffers && !bindings) || (expectedTextures && !textures) ||
+        (expectedStorageTextures && !storageTextures) || (expectedSamplers && !samplers)) {
+        genericError = "compute_binding_count_mismatch";
+        return {};
+    }
+
+    const auto findBuffer = [&](unsigned slot) -> const ComputeBinding* {
+        for (std::size_t i = 0; i < bindingCount; ++i)
+            if (bindings[i].slot == slot)
+                return &bindings[i];
+        return nullptr;
+    };
+    const auto findTexture = [&](unsigned slot) -> const ComputeTextureBinding* {
+        for (std::size_t i = 0; i < textureCount; ++i)
+            if (textures[i].slot == slot)
+                return &textures[i];
+        return nullptr;
+    };
+    const auto findStorageTexture = [&](unsigned slot) -> const ComputeStorageTextureBinding* {
+        for (std::size_t i = 0; i < storageTextureCount; ++i)
+            if (storageTextures[i].slot == slot)
+                return &storageTextures[i];
+        return nullptr;
+    };
+    const auto findSampler = [&](unsigned slot) -> const ComputeSamplerBinding* {
+        for (std::size_t i = 0; i < samplerCount; ++i)
+            if (samplers[i].slot == slot)
+                return &samplers[i];
+        return nullptr;
+    };
+
+    for (const auto& binding : program.bindings) {
+        if (binding.kind == ShaderBindingKind::Constants) {
+            const auto* value = findBuffer(binding.slot);
+            auto* resource = value ? Find(value->buffer) : nullptr;
+            if (!resource || !resource->buffer.native ||
+                resource->description.usage != BufferUsage::Uniform) {
+                genericError = "compute_constant_buffer_required";
+                return {};
+            }
+        } else if (binding.kind == ShaderBindingKind::StorageBuffer) {
+            const auto* value = findBuffer(binding.slot);
+            auto* resource = value ? Find(value->buffer) : nullptr;
+            if (!resource || !resource->buffer.native ||
+                resource->description.usage != BufferUsage::Storage) {
+                genericError = "compute_storage_buffer_required";
+                return {};
+            }
+        } else if (binding.kind == ShaderBindingKind::Texture) {
+            const auto* value = findTexture(binding.slot);
+            auto* resource = value ? Find(value->texture) : nullptr;
+            if (!resource || !resource->image || !resource->uploaded) {
+                genericError = "compute_sampled_texture_required";
+                return {};
+            }
+        } else if (binding.kind == ShaderBindingKind::StorageTexture) {
+            const auto* value = findStorageTexture(binding.slot);
+            auto* resource = value ? Find(value->texture) : nullptr;
+            if (!resource || !resource->image || !resource->texture.storage) {
+                genericError = "compute_storage_texture_required";
+                return {};
+            }
+        } else if (binding.kind == ShaderBindingKind::Sampler) {
+            if (!findSampler(binding.slot)) {
+                genericError = "compute_sampler_required";
+                return {};
+            }
+        }
+    }
+
+    if (!asyncDescriptorPool) {
+        VkDescriptorPoolSize sizes[5] = {{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 64},
+                                         {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 64},
+                                         {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 64},
+                                         {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 64},
+                                         {VK_DESCRIPTOR_TYPE_SAMPLER, 64}};
+        VkDescriptorPoolCreateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+        info.maxSets = 64;
+        info.poolSizeCount = 5;
+        info.pPoolSizes = sizes;
+        if (!Check(vkCreateDescriptorPool(native, &info, nullptr, &asyncDescriptorPool))) {
+            genericError = "compute_descriptor_pool_failed";
+            return {};
+        }
+    }
+    VkDescriptorSetAllocateInfo allocate{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    allocate.descriptorPool = asyncDescriptorPool;
+    allocate.descriptorSetCount = 1;
+    allocate.pSetLayouts = &program.layout;
+    VkDescriptorSet set = VK_NULL_HANDLE;
+    if (!Check(vkAllocateDescriptorSets(native, &allocate, &set))) {
+        genericError = "compute_descriptor_set_failed";
+        return {};
+    }
+
+    std::vector<VkDescriptorBufferInfo> bufferInfos(program.bindings.size());
+    std::vector<VkDescriptorImageInfo> imageInfos(textureCount);
+    std::vector<VkDescriptorImageInfo> storageImageInfos(storageTextureCount);
+    std::vector<VkDescriptorImageInfo> samplerInfos(samplerCount);
+    std::vector<VkWriteDescriptorSet> writes(program.bindings.size());
+    std::size_t imageIndex = 0, storageImageIndex = 0, samplerIndex = 0;
+    for (std::size_t i = 0; i < program.bindings.size(); ++i) {
+        const auto& binding = program.bindings[i];
+        auto& write = writes[i];
+        write = VkWriteDescriptorSet{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        write.dstSet = set;
+        write.dstBinding = binding.slot;
+        write.descriptorCount = 1;
+        if (binding.kind == ShaderBindingKind::Constants ||
+            binding.kind == ShaderBindingKind::StorageBuffer) {
+            const auto* value = findBuffer(binding.slot);
+            auto* resource = Find(value->buffer);
+            bufferInfos[i] = {resource->buffer.native, 0, VK_WHOLE_SIZE};
+            write.descriptorType = binding.kind == ShaderBindingKind::Constants
+                                       ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
+                                       : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            write.pBufferInfo = &bufferInfos[i];
+        } else if (binding.kind == ShaderBindingKind::Texture) {
+            const auto* value = findTexture(binding.slot);
+            auto* resource = Find(value->texture);
+            imageInfos[imageIndex] = {VK_NULL_HANDLE, resource->view,
+                                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+            write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+            write.pImageInfo = &imageInfos[imageIndex];
+            ++imageIndex;
+        } else if (binding.kind == ShaderBindingKind::StorageTexture) {
+            const auto* value = findStorageTexture(binding.slot);
+            auto* resource = Find(value->texture);
+            storageImageInfos[storageImageIndex] = {VK_NULL_HANDLE, resource->view,
+                                                    VK_IMAGE_LAYOUT_GENERAL};
+            write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+            write.pImageInfo = &storageImageInfos[storageImageIndex];
+            ++storageImageIndex;
+        } else {
+            const auto* value = findSampler(binding.slot);
+            samplerInfos[samplerIndex] = {Sampler(value->sampler), VK_NULL_HANDLE,
+                                          VK_IMAGE_LAYOUT_UNDEFINED};
+            write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;
+            write.pImageInfo = &samplerInfos[samplerIndex];
+            ++samplerIndex;
+        }
+    }
+    if (!writes.empty())
+        vkUpdateDescriptorSets(native, unsigned(writes.size()), writes.data(), 0, nullptr);
+
+    if (!Check(vkResetCommandPool(native, asyncPool, 0))) {
+        genericError = "compute_async_pool_reset_failed";
+        return {};
+    }
+    VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    if (!Check(vkBeginCommandBuffer(asyncCommand, &begin))) {
+        genericError = "compute_async_command_begin_failed";
+        return {};
+    }
+    for (std::size_t i = 0; i < textureCount; ++i) {
+        auto* resource = Find(textures[i].texture);
+        Barrier(asyncCommand, *resource, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    }
+    for (std::size_t i = 0; i < storageTextureCount; ++i) {
+        auto* resource = Find(storageTextures[i].texture);
+        Barrier(asyncCommand, *resource, VK_IMAGE_LAYOUT_GENERAL,
+                VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
+    }
+    vkCmdBindPipeline(asyncCommand, VK_PIPELINE_BIND_POINT_COMPUTE, program.pipeline);
+    if (!program.bindings.empty())
+        vkCmdBindDescriptorSets(asyncCommand, VK_PIPELINE_BIND_POINT_COMPUTE,
+                                program.pipelineLayout, 0, 1, &set, 0, nullptr);
+    vkCmdDispatch(asyncCommand, groupsX, groupsY, groupsZ);
+    std::vector<VkBufferMemoryBarrier2> barriers;
+    for (const auto& binding : program.bindings) {
+        if (binding.kind != ShaderBindingKind::StorageBuffer)
+            continue;
+        const auto* value = findBuffer(binding.slot);
+        auto* resource = Find(value->buffer);
+        VkBufferMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
+        barrier.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        barrier.srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT;
+        barrier.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
+        barrier.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
+        barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.buffer = resource->buffer.native;
+        barrier.offset = 0;
+        barrier.size = VK_WHOLE_SIZE;
+        barriers.push_back(barrier);
+    }
+    VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    dependency.bufferMemoryBarrierCount = unsigned(barriers.size());
+    dependency.pBufferMemoryBarriers = barriers.data();
+    vkCmdPipelineBarrier2(asyncCommand, &dependency);
+    if (!Check(vkEndCommandBuffer(asyncCommand))) {
+        genericError = "compute_async_command_end_failed";
+        return {};
+    }
+    VkCommandBufferSubmitInfo command{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
+    command.commandBuffer = asyncCommand;
+    VkSemaphoreSubmitInfo waits[2]{};
+    unsigned waitCount = 0;
+    if (waitFor) {
+        if (waitFor.device != identity) {
+            genericError = "compute_wait_device_mismatch";
+            return {};
+        }
+        waits[waitCount].sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
+        waits[waitCount].semaphore = timeline;
+        waits[waitCount].value = waitFor.value;
+        waits[waitCount].stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        ++waitCount;
+    }
+    const auto nextValue = asyncIssued + 1;
+    VkSemaphoreSubmitInfo signal{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
+    signal.semaphore = computeTimeline;
+    signal.value = nextValue;
+    signal.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    VkSubmitInfo2 submit{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
+    submit.commandBufferInfoCount = 1;
+    submit.pCommandBufferInfos = &command;
+    submit.signalSemaphoreInfoCount = computeTimeline ? 1 : 0;
+    submit.pSignalSemaphoreInfos = computeTimeline ? &signal : nullptr;
+    if (waitCount) {
+        submit.waitSemaphoreInfoCount = waitCount;
+        submit.pWaitSemaphoreInfos = waits;
+    }
+    if (!Check(vkResetFences(native, 1, &asyncFence)) ||
+        !Check(vkQueueSubmit2(computeQueue, 1, &submit, asyncFence))) {
+        genericError = "compute_async_submit_failed";
+        return {};
+    }
+    asyncIssued = nextValue;
+    genericError.clear();
+    return {identity, asyncIssued};
+}
+
+void VulkanDevice::SetComputeWait(ComputeToken token) {
+    computeWait =
+        token && token.device == identity && token.value <= asyncIssued ? token : ComputeToken{};
+}
+
+CompletionState VulkanDevice::PollCompute(ComputeToken token) {
+    if (token.device != identity || !token.value || token.value > asyncIssued || !asyncFence)
+        return CompletionState::Invalid;
+    if (lost)
+        return CompletionState::DeviceLost;
+    if (token.value <= asyncCompleted)
+        return CompletionState::Complete;
+    const auto status = vkGetFenceStatus(native, asyncFence);
+    if (status == VK_SUCCESS) {
+        asyncCompleted = asyncIssued;
+        return CompletionState::Complete;
+    }
+    if (status == VK_NOT_READY)
+        return CompletionState::Pending;
+    return lost ? CompletionState::DeviceLost : CompletionState::Invalid;
+}
+
+bool VulkanDevice::WaitCompute(ComputeToken token, std::uint32_t timeout) {
+    if (token.device != identity || !token.value || token.value > asyncIssued || !asyncFence ||
+        lost)
+        return false;
+    if (token.value <= asyncCompleted)
+        return true;
+    VkFence fences[1] = {asyncFence};
+    const auto result =
+        vkWaitForFences(native, 1, fences, VK_TRUE, std::uint64_t(timeout) * 1000000);
+    if (!Check(result))
+        return false;
+    asyncCompleted = asyncIssued;
+    return true;
+}
+
+bool VulkanDevice::ReadBuffer(Handle handle, void* output, std::size_t bytes) {
+    auto* resource = Find(handle);
+    if (!resource || !output || !bytes || bytes > resource->description.size ||
+        resource->description.usage != BufferUsage::Storage || !resource->buffer.mapped)
+        return false;
+    std::memcpy(output, resource->buffer.mapped, bytes);
+    return true;
+}
+
+bool VulkanDevice::ReadTexture(Handle handle, void* output, std::size_t rowPitch,
+                               std::size_t bytes) {
+    auto* resource = Find(handle);
+    if (!resource || !resource->image || !resource->texture.storage || !output ||
+        !resource->texture.width || !resource->texture.height ||
+        rowPitch < std::size_t(resource->texture.width) * 4 ||
+        rowPitch > SIZE_MAX / resource->texture.height ||
+        bytes <
+            rowPitch * (resource->texture.height - 1) + std::size_t(resource->texture.width) * 4)
+        return false;
+    Buffer staging;
+    if (!AllocateBuffer(rowPitch * resource->texture.height, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                        staging))
+        return false;
+    if (!BeginTransfer()) {
+        Release(staging);
+        return false;
+    }
+    Barrier(transfer, *resource, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_PIPELINE_STAGE_2_COPY_BIT,
+            VK_ACCESS_2_TRANSFER_READ_BIT);
+    VkBufferImageCopy copy{};
+    copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    copy.imageExtent = {resource->texture.width, resource->texture.height, 1};
+    vkCmdCopyImageToBuffer(transfer, resource->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                           staging.native, 1, &copy);
+    VkBufferMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
+    barrier.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+    barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+    barrier.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
+    barrier.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
+    barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.buffer = staging.native;
+    barrier.offset = 0;
+    barrier.size = VK_WHOLE_SIZE;
+    VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    dependency.bufferMemoryBarrierCount = 1;
+    dependency.pBufferMemoryBarriers = &barrier;
+    vkCmdPipelineBarrier2(transfer, &dependency);
+    if (!FinishTransfer()) {
+        Release(staging);
+        return false;
+    }
+    for (unsigned y = 0; y < resource->texture.height; ++y)
+        std::memcpy(static_cast<std::uint8_t*>(output) + std::size_t(y) * rowPitch,
+                    static_cast<const std::uint8_t*>(staging.mapped) + std::size_t(y) * rowPitch,
+                    std::size_t(resource->texture.width) * 4);
+    Release(staging);
+    return true;
+}
+
 bool VulkanDevice::SetShaderPipeline(const ShaderPipeline& p) {
     genericReady = genericBound = modelReady = false;
     const auto result = ValidateShaderTargetSupport(*this, p);

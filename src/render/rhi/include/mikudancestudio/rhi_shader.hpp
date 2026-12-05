@@ -7,12 +7,15 @@
 namespace mikudancestudio::rhi {
 enum class ShaderStage : unsigned {
     Vertex = 1,
-    Pixel = 2
+    Pixel = 2,
+    Compute = 4
 };
 enum class ShaderBindingKind {
     Constants,
     Texture,
-    Sampler
+    Sampler,
+    StorageBuffer,
+    StorageTexture
 };
 enum class ShaderValueType {
     Float,
@@ -63,6 +66,32 @@ struct ShaderProgramDesc {
     // Number of float components written to each dense SV_TargetN output.
     std::vector<unsigned> colorOutputs{4};
 };
+
+// Compute program contract. Constants (uniform buffers), storage buffers,
+// sampled textures, storage textures and samplers are supported by the Vulkan
+// compute backend.
+struct ComputeProgramDesc {
+    std::string name;
+    ShaderModule module{ShaderStage::Compute};
+    std::vector<ShaderBinding> bindings;
+};
+struct ComputeBinding {
+    unsigned slot = 0;
+    Handle buffer;
+};
+struct ComputeTextureBinding {
+    unsigned slot = 0;
+    Handle texture;
+};
+struct ComputeStorageTextureBinding {
+    unsigned slot = 0;
+    Handle texture;
+};
+struct ComputeSamplerBinding {
+    unsigned slot = 0;
+    SamplerDesc sampler;
+};
+
 // Immutable CPU description. Native program caches belong to each Device;
 // replacement recompiles/recreates from this snapshot, never native pointers.
 class ShaderProgram {

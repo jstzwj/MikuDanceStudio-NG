@@ -19,6 +19,8 @@ Backend DefaultBackend() {
 }
 bool BackendAvailable(Backend backend) {
     switch (backend) {
+    case Backend::Null:
+        return true;
 #ifdef MIKUDANCESTUDIO_RHI_METAL
     case Backend::Metal:
         return true;
@@ -52,6 +54,10 @@ BackendDevice CreateBackendDevice(const SwapchainDesc& desc, const BackendOption
         return result;
     }
     switch (options.backend) {
+    case Backend::Null:
+        result.device = CreateNullDevice();
+        result.adapter = "Null";
+        break;
 #ifdef MIKUDANCESTUDIO_RHI_METAL
     case Backend::Metal:
         result = CreateMetalDevice(desc, options);
@@ -120,6 +126,10 @@ OffscreenBackendDevice CreateOffscreenBackendDevice(std::uint32_t width, std::ui
         return result;
     }
     switch (options.backend) {
+    case Backend::Null:
+        result.device = CreateNullDevice();
+        result.adapter = "Null";
+        break;
 #ifdef MIKUDANCESTUDIO_RHI_METAL
     case Backend::Metal:
         return CreateMetalOffscreenDevice(width, height, options);

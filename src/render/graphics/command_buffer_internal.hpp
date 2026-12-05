@@ -40,6 +40,8 @@ struct RecordedCommand {
     int pass = -1;
     std::uint32_t slot = 0;
     TextureHandle texture{};
+    RenderTextureHandle textureTarget{};
+    bool textureIsTarget = false;
     ByteView constants{};
     std::vector<std::uint8_t> constantsStorage;
     MeshHandle mesh{};
@@ -75,6 +77,7 @@ struct FrameCommandStream {
     // Targets referenced by replay programs but not attached in any pass
     // (shadow/history products) must still be declared for validation.
     std::vector<rhi::FrameTarget> declaredTargets;
+    bool shadowOnly = false;
 };
 
 class CommandBufferAccess {
@@ -88,6 +91,11 @@ public:
     static std::uint64_t CompiledLogicalScene(const CommandBuffer& buffer);
     static std::uint64_t CompiledRenderScene(const CommandBuffer& buffer);
     static RenderTextureHandle CompiledTarget(const CommandBuffer& buffer);
+    static void SetComputeFences(CommandBuffer& buffer, std::vector<ComputeFence> fences);
+    // Append already-recorded commands (used to replay a SceneFrame inside a
+    // class-based RenderGraph pass).
+    static void Append(CommandBuffer& target, const CommandBuffer& source);
+    static const std::vector<ComputeFence>& ComputeFences(const CommandBuffer& buffer);
 };
 
 } // namespace mikudancestudio::graphics::detail

@@ -27,6 +27,10 @@ struct SceneRenderSettings {
     // Optional camera override for standalone model scenes without a PMM
     // session (for example a VMD camera track applied by a host).
     std::optional<format::PmmEvaluatedCamera> camera;
+    // Optional externally produced shadow target (ShadowGraph). When set, the
+    // full scene skips its own self-shadow cast and samples target 3 instead.
+    std::uint64_t externalShadowTarget = 0;
+    std::uint32_t externalShadowWidth = 0, externalShadowHeight = 0;
 };
 bool SceneViewInputs(const runtime::SceneRuntime&, const SceneRenderSettings&, ModelFrameInputs&,
                      std::string&);
@@ -51,6 +55,10 @@ public:
                         const rhi::AssetSource&, std::string& reason);
     bool Build(const runtime::SceneRuntime&, const SceneRenderSettings&, rhi::RenderFrame&,
                std::string& reason);
+    // Shadow-only frame: the self-shadow cast pass and its color/depth targets,
+    // suitable for a ShadowGraph producer. Forces self-shadow on for this build.
+    bool BuildShadow(const runtime::SceneRuntime&, const SceneRenderSettings&, rhi::RenderFrame&,
+                     std::string& reason, bool forceShadow = true);
     // Advance screen.bmp and stock-effect state only after successful submission.
     // True invalidates a cached frame whose inherited material state changed.
     bool Commit();
