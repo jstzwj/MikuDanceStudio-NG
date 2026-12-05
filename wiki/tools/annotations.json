@@ -72,7 +72,7 @@
       ]
     },
     "rhi::Capabilities": {
-      "summary": "设备级能力集合，只在已实现的操作上为 `true`；`copyTexture` 表示精确 RGBA8 纹理到 RenderTarget 的拷贝已实现，不等同于原生 API 的全部能力。"
+      "summary": "后端能力：着色器、compute、异步 compute、纹理渲染目标、设备丢失和纹理复制。"
     },
     "rhi::CompletionState": {
       "summary": "`PollCompletion` 的返回状态：`Invalid`、`Pending`、`Complete` 或 `DeviceLost`。"
@@ -114,7 +114,7 @@
       "summary": "创建缓冲区的描述：用途、字节数、动态标记和索引格式。"
     },
     "rhi::BufferUsage": {
-      "summary": "缓冲区用途：顶点、索引或常量。"
+      "summary": "缓冲区用途：顶点、索引、常量或 storage（结构化）缓冲区。"
     },
     "rhi::ClearColor": {
       "summary": "RGBA 浮点清屏颜色，默认不透明黑。"
@@ -180,7 +180,7 @@
       "summary": "一次绘制的提交身份：设备 identity 与 epoch。与当前 `DeviceStatus` 不一致时，绘制必须在提交前被拒绝。"
     },
     "rhi::TextureDesc": {
-      "summary": "纹理创建描述：宽高、格式和 mip 策略。",
+      "summary": "创建纹理的描述：宽高、格式、mip 策略和 storage/UAV 标记。",
       "examples": [
         {
           "title": "创建并上传 RGBA8 纹理",
@@ -258,18 +258,23 @@
       "summary": "一个有序渲染通道：颜色/深度附件、采样目标、绘制列表、MRT 颜色附件、显式 mip 生成或纹理拷贝操作。"
     },
     "rhi::FrameTarget": {
-      "summary": "帧图中的渲染目标：id、`RenderTextureDesc` 和可选跨帧历史清屏色。"
+      "summary": "帧图中的渲染目标：id、RenderTextureDesc、可选跨帧历史清屏色和外部初始化标记。"
     },
     "rhi::PassAttachment": {
       "summary": "原生 Pass 附件：纹理句柄、load/store、清屏值、resolve 目标。"
     },
     "rhi::RenderFrame": {
-      "summary": "一帧的不可变 CPU 描述：目标、资源版本、Pass 和可选最终颜色。交给 `SceneRenderer` 前必须通过 `ValidateRenderFrame`。",
+      "summary": "后端渲染帧：targets/resources/passes/finalColor，并支持 shadowOnly 无 RGBA8 最终颜色的阴影输出。",
       "examples": [
         {
           "title": "构造一个最小帧",
           "code": "using namespace mikudancestudio::rhi;\n\nRenderFrame frame;\nframe.finalColor = 1; // 可选：最终颜色输出目标\nframe.targets = {{1, {1280, 720, TextureFormat::Rgba8,\n                       TextureAccess::ColorAttachment | TextureAccess::CopySource}}};\n\nconst float vertices[][8] = {\n    {-1, -1, .5f, 0, 0, -1, 0, 0},\n    { 3, -1, .5f, 0, 0, -1, 0, 0},\n    {-1,  3, .5f, 0, 0, -1, 0, 0}};\nModelReplayResource geometry;\ngeometry.key = {1, 1};\ngeometry.bytes.resize(sizeof(vertices));\nstd::memcpy(geometry.bytes.data(), vertices, sizeof(vertices));\nframe.resources = {geometry};\n\nModelReplayDraw draw;\ndraw.indexed = false;\ndraw.vertices = geometry.key;\ndraw.drawVertexCount = 3;\n\nFramePass pass;\npass.color = FrameAttachment{1};\npass.draws = {draw};\nframe.passes = {pass};\n\nif (!ValidateRenderFrame(frame))\n    return false;"
         }
+      ],
+      "notes": [
+        "shadowOnly=true 时允许没有 RGBA8 finalColor，输出 R32Float/depth shadow target。",
+        "普通颜色帧的 finalColor 必须是 RGBA8；shadow target 不能直接作为 finalColor。",
+        "FramePass 的附件、采样目标和资源版本必须显式声明，ValidateRenderFrame 会拒绝未声明引用。"
       ]
     },
     "rhi::RenderPassDesc": {
@@ -438,7 +443,7 @@
       "summary": "着色器资源绑定声明：种类、槽位、阶段掩码、字节数、常量成员和 sRGB。"
     },
     "rhi::ShaderBindingKind": {
-      "summary": "绑定种类：常量、纹理或采样器。"
+      "summary": "着色器资源绑定种类：常量、纹理、采样器、storage buffer 或 storage texture。"
     },
     "rhi::ShaderConstantBinding": {
       "summary": "运行时常量绑定：槽位和 `SnapshotBytes`。"
@@ -474,7 +479,7 @@
       "summary": "运行时采样器绑定：槽位、采样器描述和 FX9 显式采样器标记。"
     },
     "rhi::ShaderStage": {
-      "summary": "着色器阶段位：`Vertex = 1`、`Pixel = 2`，用于绑定阶段掩码。"
+      "summary": "着色器阶段：顶点、像素或计算。"
     },
     "rhi::ShaderStencilState": {
       "summary": "通用着色器模板状态：掩码、比较和失败/深度失败/通过操作。"
@@ -927,7 +932,22 @@
       "summary": "场景加载描述：scenePath/modelPath/modelPaths/modelSlots、cameraMotionPath/modelMotionPath、assetsDirectory、尺寸与 enforcePlaybackRange（加载时恢复 PMM 裁剪为强制约束）。"
     },
     "graphics::GraphicsScene": {
-      "summary": "场景层便捷入口：加载 PMX 或 PMM + 资产 + 可选 VMD，按帧 Seek/Advance/AdvanceTime 生成不可变 SceneFrame；提供相机覆盖/清除/keys 清除、播放范围/循环/时钟/帧数上限、物理/FPS 设置与 PMM SaveScene，析构时自动 UnloadScene。"
+      "summary": "公共场景封装：加载 PMX/PMM、播放/相机、Build（self-shadow 有效时走 ShadowGraph，否则 legacy）、BuildLegacy、BuildWithShadowGraph、BuildCommandBuffer 和 BuildShadowFrame。",
+      "examples": [
+        {
+          "title": "构建 Legacy 与 ShadowGraph 两个 A/B 帧",
+          "code": "SceneFrame legacy, mainFrame, shadowFrame;\nscene->BuildLegacy(legacy, reason);\nscene->BuildWithShadowGraph(mainFrame, shadowFrame, reason, true);\nmainFrame.AttachShadowFrame(std::move(shadowFrame));\nhost->SubmitFrame(mainFrame, &fence, reason);"
+        }
+      ],
+      "notes": [
+        "Build 在 self-shadow 有效时走 ShadowGraph producer，关闭自阴影或编辑器暂停帧回退 legacy。",
+        "BuildWithShadowGraph 的主/阴影帧共享 SceneRenderer namespace，必须按 producer → consumer 顺序提交。",
+        "AttachShadowFrame 后 SubmitFrame 会自动等待 shadow producer 完成，再提交主帧。"
+      ],
+      "seeAlso": [
+        "graphics::GraphicsSceneDesc",
+        "graphics::SceneFrame"
+      ]
     },
     "graphics::GraphicsModelSlot": {
       "summary": "PMM 显式模型槽：slot 为 PMM 槽号，path 为该槽模型文件；优先于按位置排列的 modelPaths。"
@@ -958,6 +978,263 @@
     },
     "rhi::FrameCopy": {
       "summary": "一帧内的精确纹理拷贝：从不可变 RGBA8 纹理资源复制第 0 层到同尺寸、单采样、RGBA8 的颜色 RenderTarget；目标在拷贝后视为已初始化。"
+    },
+    "rhi::ComputeBinding": {
+      "summary": "计算 dispatch 的 buffer 绑定：槽位与 RHI buffer 句柄。"
+    },
+    "rhi::ComputeTextureBinding": {
+      "summary": "计算 dispatch 的 sampled texture 绑定：槽位与 RHI 纹理句柄。"
+    },
+    "rhi::ComputeSamplerBinding": {
+      "summary": "计算 dispatch 的 sampler 绑定：槽位与采样状态。"
+    },
+    "rhi::ComputeProgramDesc": {
+      "summary": "计算程序描述：名称、入口、HLSL/SPIR-V 模块以及常量、storage buffer、采样纹理、storage texture 和 sampler 绑定。"
+    },
+    "graphics::ProgramHandle": {
+      "summary": "公共图形程序句柄；由 `Graphics::CreateProgram` 创建，销毁后不可再用。"
+    },
+    "graphics::ComputeProgramHandle": {
+      "summary": "公共计算程序句柄；由 `Graphics::CreateComputeProgram` 创建。"
+    },
+    "graphics::ShaderStage": {
+      "summary": "公共着色器阶段：Vertex、Pixel、Compute。"
+    },
+    "graphics::ShaderBindingKind": {
+      "summary": "公共着色器绑定种类：Constants、Texture、Sampler、StorageBuffer、StorageTexture。"
+    },
+    "graphics::ShaderValueType": {
+      "summary": "公共着色器常量成员类型（float/int/uint/bool 及其向量/矩阵）。"
+    },
+    "graphics::ShaderVertexFormat": {
+      "summary": "公共顶点输入格式。"
+    },
+    "graphics::ShaderConstantMember": {
+      "summary": "公共常量成员反射：名称、类型、偏移、数组数量和步长。"
+    },
+    "graphics::ShaderBinding": {
+      "summary": "公共着色器绑定声明：种类、槽位、阶段掩码、字节数、成员和 sRGB。"
+    },
+    "graphics::ShaderVertexInput": {
+      "summary": "公共顶点输入声明：语义、格式、槽位和偏移。"
+    },
+    "graphics::ShaderModule": {
+      "summary": "公共着色器模块：阶段、入口、HLSL 源码、SPIR-V 字节和旧版 HLSL 标记。"
+    },
+    "graphics::ProgramDesc": {
+      "summary": "公共图形程序描述：名称、VS/PS 模块、绑定、顶点输入和颜色输出数量。"
+    },
+    "graphics::ComputeProgramDesc": {
+      "summary": "公共计算程序描述：名称、入口、HLSL/SPIR-V 以及常量、storage buffer、采样纹理、storage texture 和 sampler 绑定。"
+    },
+    "graphics::ComputeBufferBinding": {
+      "summary": "公共计算 buffer 绑定：槽位与 `GraphicsBufferHandle`。"
+    },
+    "graphics::ComputeTextureBinding": {
+      "summary": "公共计算纹理绑定：槽位与 `TextureHandle`。"
+    },
+    "graphics::ComputeSamplerBinding": {
+      "summary": "公共计算采样器绑定：槽位、线性/最近点过滤和 clamp/wrap 寻址。"
+    },
+    "graphics::ComputeBindings": {
+      "summary": "公共计算绑定集合：buffer、采样纹理、storage texture 和 sampler 列表。"
+    },
+    "graphics::RenderGraphOptions": {
+      "summary": "公共 RenderGraph 选项：Pass 裁剪、相邻/native Pass 合并、Store 裁剪、MSAA、transient 别名和 owned buffer 回收。"
+    },
+    "graphics::RenderGraphStats": {
+      "summary": "公共 RenderGraph 统计：声明/编译/裁剪 Pass、native 批次、barrier、异步 compute、导入/transient/reused buffer、持久/导入纹理和别名诊断。"
+    },
+    "graphics::RenderGraphRenderFunc": {
+      "summary": "公共 RenderGraph 录制回调：在 Pass 内通过 `RenderGraphContext` 录制命令。"
+    },
+    "graphics::RenderGraph": {
+      "summary": "公共 RenderGraph 对象：Begin/End、导入/创建/持久导出纹理、graph buffer、共享 Scene namespace、AddPass、SetFinalOutput、Compile/Execute 和统计。",
+      "examples": [
+        {
+          "title": "编译并提交一个类式 Pass 图",
+          "code": "RenderGraph graph;\nif (!graph.Begin(reason))\n    return false;\n\nauto target = graph.CreatePersistentTexture(desc);\ngraph.AddPass<ClearPass>(\"clear\", target);\ngraph.SetFinalOutput(target);\n\nif (!graph.End(reason))\n    return false;\n\nCommandBuffer commands;\nRenderTextureHandle finalTarget;\nif (!graph.Compile(commands, finalTarget, reason))\n    return false;\nhost.SubmitCommandBuffer(commands, &fence, reason);"
+        }
+      ],
+      "notes": [
+        "Graph 每帧重建；Begin 后创建的 handle 只在当前图生命周期内有效。",
+        "导入纹理由调用方持有，必须保持到提交完成；持久纹理由图析构时释放。",
+        "AddPass<T> 和 AddPass(name) 共用同一套 lowering、culling 和 barrier 规划。"
+      ],
+      "seeAlso": [
+        "graphics::RenderGraphPass",
+        "graphics::RenderGraphSequence",
+        "graphics::RenderGraphOptions"
+      ]
+    },
+    "graphics::RenderGraphContext": {
+      "summary": "公共 RenderGraph 回调上下文：命令缓冲、RenderTarget 解析和采样视图。"
+    },
+    "graphics::RenderGraphPassBuilder": {
+      "summary": "公共 RenderGraph Pass 构建器：声明颜色/深度附件、读取、写入和录制回调，以及同步 compute dispatch。"
+    },
+    "graphics::RenderGraphTextureHandle": {
+      "summary": "公共 RenderGraph 纹理句柄；只在 Begin/Compile 生命周期内有效。"
+    },
+    "rhi::ComputeStorageTextureBinding": {
+      "summary": "计算 dispatch 的 storage texture/UAV 绑定：槽位与 RHI 纹理句柄。"
+    },
+    "graphics::ComputeTextureHandle": {
+      "summary": "公共 compute storage texture 句柄；由 `Graphics::CreateComputeTexture` 创建。"
+    },
+    "graphics::ComputeTextureDesc": {
+      "summary": "公共 compute storage texture 描述：宽高和格式（当前仅 Rgba8Unorm）。"
+    },
+    "graphics::ComputeStorageTextureBinding": {
+      "summary": "公共 compute storage texture 绑定：槽位与 `ComputeTextureHandle`。"
+    },
+    "rhi::ComputeToken": {
+      "summary": "异步 compute 的完成令牌：设备 identity 与单调值，用于 PollCompute/WaitCompute。"
+    },
+    "graphics::ComputeFence": {
+      "summary": "公共异步 compute fence：IsValid/IsComplete/Wait，映射到后端 compute 完成令牌。"
+    },
+    "graphics::RenderGraphComputeFence": {
+      "summary": "RenderGraph 异步 compute Pass 的完成 fence：Pass 名称与 `ComputeFence`。"
+    },
+    "graphics::RenderGraphBufferHandle": {
+      "summary": "公共 RenderGraph buffer 句柄；通过 `ImportBuffer` 导入，仅在图生命周期内有效。"
+    },
+    "graphics::RenderGraphBufferBinding": {
+      "summary": "RenderGraph compute buffer 绑定：槽位与图 buffer 句柄。"
+    },
+    "graphics::RenderGraphComputeBindings": {
+      "summary": "RenderGraph compute 绑定集合：图 buffer、采样纹理、storage texture 和 sampler。"
+    },
+    "graphics::RenderGraphComputeTextureBinding": {
+      "summary": "RenderGraph compute storage texture 绑定：槽位与通过 `ImportComputeTexture` 导入的 texture 句柄。"
+    },
+    "graphics::RenderGraphSampledTextureBinding": {
+      "summary": "RenderGraph compute 采样纹理绑定：槽位与通过 `ImportTexture(TextureHandle)` 导入的采样纹理。"
+    },
+    "graphics::RenderGraphSequence": {
+      "summary": "多图调度器：从各图 Produced/Imported 纹理推导依赖，稳定拓扑排序后编译、提交并等待每个 RenderGraph。"
+    },
+    "graphics::RenderGraphPass": {
+      "summary": "类式 RenderGraph Pass 基类：Setup 声明资源和读写，Execute 只记录绘制/拷贝命令；附件与 render pass 生命周期由图持有。",
+      "examples": [
+        {
+          "title": "用类式 Pass 清空目标",
+          "code": "class ClearPass : public RenderGraphPass {\npublic:\n    explicit ClearPass(RenderGraphTextureHandle target) : target_(target) {}\n    void Setup(RenderGraphPassBuilder& builder) override {\n        builder.UseColorBuffer(target_, 0, LoadOp::Clear, StoreOp::Store,\n                               Color{0, 1, 0, 1});\n    }\n    void Execute(RenderGraphContext&) override {}\nprivate:\n    RenderGraphTextureHandle target_;\n};\n\ngraph.AddPass<ClearPass>(\"class_clear\", target);"
+        },
+        {
+          "title": "在类式 Pass 中读取上一步结果",
+          "code": "class EffectPass : public RenderGraphPass {\npublic:\n    EffectPass(RenderGraphTextureHandle source, RenderGraphTextureHandle target)\n        : source_(source), target_(target) {}\n\n    void Setup(RenderGraphPassBuilder& builder) override {\n        builder.ReadTexture(source_);\n        builder.UseColorBuffer(target_, 0, LoadOp::Clear, StoreOp::Store);\n    }\n\n    void Execute(RenderGraphContext& ctx) override {\n        ctx.Commands().SetTexture(0, ctx.ResolveSampled(source_));\n        ctx.Commands().DrawMesh(mesh_, Matrix4x4{}, material_);\n    }\nprivate:\n    RenderGraphTextureHandle source_, target_;\n    MeshHandle mesh_;\n    MaterialHandle material_;\n};"
+        }
+      ],
+      "notes": [
+        "AddPass<T> 会立即调用 Setup，再把 Execute 作为 render function 保存到 Compile 阶段。",
+        "Execute 中不要调用 SetRenderTarget 或 BeginRenderPass；附件由 UseColorBuffer/UseDepthBuffer 声明，Graph 负责绑定。",
+        "RenderGraphPassBuilder 只在 Setup 调用期间有效，不能保存到 Pass 对象中。"
+      ],
+      "seeAlso": [
+        "graphics::RenderGraph",
+        "graphics::RenderGraphPassBuilder",
+        "graphics::RenderGraphContext"
+      ]
+    },
+    "graphics::SceneRenderTargets": {
+      "summary": "SceneRenderGraph 的 color/depth 图内目标句柄。"
+    },
+    "graphics::SceneDrawItem": {
+      "summary": "场景绘制项：public mesh/material、世界变换和 opaque 队列标记。"
+    },
+    "graphics::SceneDrawList": {
+      "summary": "SceneRenderGraph 的绘制列表；由 DrawSceneObjectPass 按 opaque/transparent 消费。",
+      "examples": [
+        {
+          "title": "填充场景绘制列表",
+          "code": "SceneDrawList draws;\ndraws.Add({mesh, material, Matrix4x4{}, true});\ndraws.Add({blendMesh, blendMaterial, Matrix4x4{}, false});"
+        }
+      ],
+      "notes": [
+        "列表不拥有 mesh/material，调用方必须保证它们活到提交完成。",
+        "opaque=true 进入 SceneOpaque，false 进入 SceneTransparent。"
+      ],
+      "seeAlso": [
+        "graphics::SceneDrawItem",
+        "graphics::DrawSceneObjectPass"
+      ]
+    },
+    "graphics::ConfigureSceneRTPass": {
+      "summary": "声明并清空 SceneRenderGraph 的 color/depth 附件。"
+    },
+    "graphics::DrawSceneObjectPass": {
+      "summary": "按 opaque/transparent 队列记录 SceneDrawList 中的 mesh/material 绘制；附件由 SceneRTPass 声明。",
+      "examples": [
+        {
+          "title": "Opaque / transparent 两个类式 Pass",
+          "code": "auto opaque = graph.AddPass<DrawSceneObjectPass>(\n    \"SceneOpaque\", targets, &draws, true);\nauto transparent = graph.AddPass<DrawSceneObjectPass>(\n    \"SceneTransparent\", targets, &draws, false);"
+        }
+      ],
+      "notes": [
+        "SceneDrawItem::opaque 决定由哪个 Pass 消费；Execute 只调用 DrawMesh。",
+        "深度附件由 Setup 声明，opaque 和 transparent Pass 共用同一个 depth target。",
+        "当前只消费 public MeshHandle/MaterialHandle，不直接消费 MMD ModelReplayDraw。"
+      ],
+      "seeAlso": [
+        "graphics::SceneDrawList",
+        "graphics::SceneDrawItem",
+        "graphics::SceneRenderGraph"
+      ]
+    },
+    "graphics::SceneRenderGraph": {
+      "summary": "Scene 级类式 RenderGraph：BeginScene 创建 color/depth 并收集 Configure/Opaque/Transparent，或 BeginSceneFrame 将完整 SceneFrame 作为类 Pass 重放。",
+      "examples": [
+        {
+          "title": "标准场景图（public draw list）",
+          "code": "SceneRenderGraph graph;\nif (!graph.BeginScene(colorDesc, depthDesc, reason))\n    return false;\n\nSceneDrawList draws;\ndraws.Add({mesh, material, Matrix4x4{}, true});\ngraph.SetDrawList(&draws);\ngraph.CollectPasses({0, 0, 0, 1});\nif (!graph.End(reason))\n    return false;"
+        },
+        {
+          "title": "完整 MMD SceneFrame 桥接",
+          "code": "SceneRenderGraph graph;\nif (!graph.BeginSceneFrame(fullMainFrame, reason))\n    return false;\ngraph.CollectPasses();\nif (!graph.End(reason))\n    return false;"
+        }
+      ],
+      "notes": [
+        "BeginScene 创建的 color/depth 是 Graph 持久目标，Targets() 在 CollectPasses 前后都可读取。",
+        "BeginSceneFrame 当前是迁移桥：按 SceneFrame target 边界拆成 SceneFrameCommandPass，重放已编译 command stream，不是原生 DrawRenderers。",
+        "完整场景 bridge 与直接 SceneFrame 提交做过 A/B；存在极小像素差，不应当作逐字节等价。"
+      ],
+      "seeAlso": [
+        "graphics::RenderGraphPass",
+        "graphics::SceneFramePass",
+        "graphics::SceneFrameCommandPass",
+        "graphics::DrawSceneObjectPass"
+      ]
+    },
+    "graphics::SceneFramePass": {
+      "summary": "完整 SceneFrame 的类式 Graph Pass bridge：Setup 声明最终目标，Compile 时合并已编译的 SceneFrame command stream。",
+      "examples": [
+        {
+          "title": "完整 SceneFrame 作为一个 Pass",
+          "code": "graph.AddPass<SceneFramePass>(\"FullScene\", frame, finalTarget);"
+        }
+      ],
+      "notes": [
+        "Bridge Pass：Compile 时合并 SceneFrame 已编译 command stream 和 registry。",
+        "用于迁移期；MMD 原生 draw list 迁移完成后应替换为 DrawSceneObjectPass。"
+      ],
+      "seeAlso": [
+        "graphics::SceneRenderGraph",
+        "graphics::SceneFrameCommandPass"
+      ]
+    },
+    "graphics::SceneFrameCommandPass": {
+      "summary": "按 SceneFrame 编译流中的 target 边界拆分的类式 Graph Pass；每个分组以 SetTargets 开始，保留 depth/color 附件。",
+      "notes": [
+        "SceneFrame 编译流按 SetTargets 边界拆分；每个分组保留自己的 color/depth 附件。",
+        "SceneRenderGraph 的 BeginSceneFrame 路径会为每个分组创建一个类 Pass。",
+        "分组是 command stream 重放，不是对象级 draw list。"
+      ],
+      "seeAlso": [
+        "graphics::SceneFramePass",
+        "graphics::SceneRenderGraph"
+      ]
     }
   },
   "functions": {

@@ -19,9 +19,9 @@ RenderFrame 是不可变 CPU 帧快照：目标、资源版本和有序 Pass 都
 | [`FrameGraphPlan`](#type-rhi-framegraphplan) | 结构体 | 编译后的帧图计划：调度后的 `RenderFrame`、每个输出 Pass 的输入索引、依赖边、目标生命周期和统计 |
 | [`FrameGraphStats`](#type-rhi-framegraphstats) | 结构体 | 一次帧图编译的统计：输入/输出 Pass 数、删除/合并/重排数、依赖边数、最大同时存活目标数、别名候选和 Store 裁剪数 |
 | [`FramePass`](#type-rhi-framepass) | 结构体 | 一个有序渲染通道：颜色/深度附件、采样目标、绘制列表、MRT 颜色附件、显式 mip 生成或纹理拷贝操作 |
-| [`FrameTarget`](#type-rhi-frametarget) | 结构体 | 帧图中的渲染目标：id、`RenderTextureDesc` 和可选跨帧历史清屏色 |
+| [`FrameTarget`](#type-rhi-frametarget) | 结构体 | 帧图中的渲染目标：id、RenderTextureDesc、可选跨帧历史清屏色和外部初始化标记 |
 | [`PassAttachment`](#type-rhi-passattachment) | 结构体 | 原生 Pass 附件：纹理句柄、load/store、清屏值、resolve 目标 |
-| [`RenderFrame`](#type-rhi-renderframe) | 结构体 | 一帧的不可变 CPU 描述：目标、资源版本、Pass 和可选最终颜色 |
+| [`RenderFrame`](#type-rhi-renderframe) | 结构体 | 后端渲染帧：targets/resources/passes/finalColor，并支持 shadowOnly 无 RGBA8 最终颜色的阴影输出 |
 | [`RenderPassDesc`](#type-rhi-renderpassdesc) | 结构体 | 原生显式渲染通道描述：单颜色/深度、采样纹理和 MRT 颜色列表 |
 | [`RenderPassState`](#type-rhi-renderpassstate) | 类 | 后端共享的 Pass 状态跟踪器：注册渲染纹理、校验 Pass、mip 生成、采样/读取权限、初始化状态和拷贝后的目标初始化标记 |
 | [`RenderTextureDesc`](#type-rhi-rendertexturedesc) | 结构体 | 离屏渲染纹理描述：尺寸、格式、访问位、mip/层/样本数 |
@@ -97,7 +97,7 @@ enum class AttachmentStore
 struct FrameAttachment
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp:13`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp#L13)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp:16`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp#L16)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -123,7 +123,7 @@ struct FrameAttachment
 struct FrameCopy
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp:25`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp#L25)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp:28`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp#L28)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -259,7 +259,7 @@ struct FrameGraphStats
 struct FramePass
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp:29`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp#L29)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp:32`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp#L32)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -278,7 +278,7 @@ struct FramePass
 
 ### FrameTarget <sub>结构体</sub>
 
-帧图中的渲染目标：id、`RenderTextureDesc` 和可选跨帧历史清屏色。
+帧图中的渲染目标：id、RenderTextureDesc、可选跨帧历史清屏色和外部初始化标记。
 
 ```cpp
 struct FrameTarget
@@ -291,6 +291,7 @@ struct FrameTarget
 | `id` | `std::uint64_t` | `0` | - |
 | `description` | `RenderTextureDesc` | - | - |
 | `history` | `std::optional<ClearColor>` | - | Explicit cross-frame RGBA8 history. Initialized to this color after allocation/reset/replacement; ordinary targets remain frame-local. |
+| `initialized` | `bool` | `false` | The target already contains valid contents at frame entry. Used by imported/persistent targets shared between render graphs. |
 
 ---
 
@@ -322,7 +323,7 @@ struct PassAttachment
 
 ### RenderFrame <sub>结构体</sub>
 
-一帧的不可变 CPU 描述：目标、资源版本、Pass 和可选最终颜色。交给 `SceneRenderer` 前必须通过 `ValidateRenderFrame`。
+后端渲染帧：targets/resources/passes/finalColor，并支持 shadowOnly 无 RGBA8 最终颜色的阴影输出。
 
 > One CPU snapshot per immutable resource ID. Target IDs are a separate scene namespace and name mutable render products, never immutable upload versions.
 
@@ -330,7 +331,7 @@ struct PassAttachment
 struct RenderFrame
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp:43`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp#L43)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp:46`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp#L46)
 
 **构造一个最小帧**
 
@@ -366,6 +367,12 @@ if (!ValidateRenderFrame(frame))
     return false;
 ```
 
+**注意**
+
+- shadowOnly=true 时允许没有 RGBA8 finalColor，输出 R32Float/depth shadow target。
+- 普通颜色帧的 finalColor 必须是 RGBA8；shadow target 不能直接作为 finalColor。
+- FramePass 的附件、采样目标和资源版本必须显式声明，ValidateRenderFrame 会拒绝未声明引用。
+
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
 | `source` | `HistoryIdentity` | - | - |
@@ -373,6 +380,7 @@ if (!ValidateRenderFrame(frame))
 | `resources` | `std::vector<ModelReplayResource>` | - | - |
 | `passes` | `std::vector<FramePass>` | - | - |
 | `finalColor` | `std::uint64_t` | `0` | Optional final RGBA8 render product. Copied to the selected output after all passes; no CPU readback or implicit scaling. Zero preserves legacy use. |
+| `shadowOnly` | `bool` | `false` | Shadow-only frames may omit an RGBA8 final color; their outputs are declared shadow targets such as R32Float + depth. |
 
 ---
 
@@ -814,7 +822,7 @@ ModelReplayResult ApplyFrameMultisampling(RenderFrame&, unsigned samples)
 auto result = ApplyFrameMultisampling(renderFrame, samples);
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp:57`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp#L57)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp:63`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp#L63)
 
 ---
 
@@ -952,7 +960,7 @@ ModelReplayStream FlattenRenderFrame(const RenderFrame&)
 auto result = FlattenRenderFrame(renderFrame);
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp:60`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp#L60)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp:66`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp#L66)
 
 ---
 
@@ -1064,7 +1072,7 @@ ModelReplayResult ValidateRenderFrame(const RenderFrame&)
 auto result = ValidateRenderFrame(renderFrame);
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp:52`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp#L52)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp:58`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp#L58)
 
 ---
 

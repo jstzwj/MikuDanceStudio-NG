@@ -9,11 +9,16 @@
 | 类型 | 种类 | 说明 |
 | --- | --- | --- |
 | [`BuiltinShadowConstants`](#builtinshadowconstants) | 结构体 | 内置阴影 HLSL 常量布局，共 448 字节 |
+| [`ComputeBinding`](#computebinding) | 结构体 | 计算 dispatch 的 buffer 绑定：槽位与 RHI buffer 句柄 |
+| [`ComputeProgramDesc`](#computeprogramdesc) | 结构体 | 计算程序描述：名称、入口、HLSL/SPIR-V 模块以及常量、storage buffer、采样纹理、storage texture 和 sampler 绑定 |
+| [`ComputeSamplerBinding`](#computesamplerbinding) | 结构体 | 计算 dispatch 的 sampler 绑定：槽位与采样状态 |
+| [`ComputeStorageTextureBinding`](#computestoragetexturebinding) | 结构体 | 计算 dispatch 的 storage texture/UAV 绑定：槽位与 RHI 纹理句柄 |
+| [`ComputeTextureBinding`](#computetexturebinding) | 结构体 | 计算 dispatch 的 sampled texture 绑定：槽位与 RHI 纹理句柄 |
 | [`ModelCompatibilityConstants`](#modelcompatibilityconstants) | 结构体 | 模型 DX9 兼容 HLSL 常量布局（b1），共 128 字节 |
 | [`ModelVertexConstants`](#modelvertexconstants) | 结构体 | 模型顶点/像素 HLSL 常量布局（b0），共 1152 字节 |
 | [`ShaderAlphaBlend`](#shaderalphablend) | 结构体 | 通用着色器 alpha 混合：源/目标因子和混合运算 |
 | [`ShaderBinding`](#shaderbinding) | 结构体 | 着色器资源绑定声明：种类、槽位、阶段掩码、字节数、常量成员和 sRGB |
-| [`ShaderBindingKind`](#shaderbindingkind) | 枚举 | 绑定种类：常量、纹理或采样器 |
+| [`ShaderBindingKind`](#shaderbindingkind) | 枚举 | 着色器资源绑定种类：常量、纹理、采样器、storage buffer 或 storage texture |
 | [`ShaderConstantBinding`](#shaderconstantbinding) | 结构体 | 运行时常量绑定：槽位和 `SnapshotBytes` |
 | [`ShaderConstantMember`](#shaderconstantmember) | 结构体 | 常量成员反射：名称、类型、偏移、数组数量和显式 16 字节步长 |
 | [`ShaderModule`](#shadermodule) | 结构体 | 单个着色器阶段模块：阶段、入口点、HLSL 源码、SPIR-V 字节和旧版 HLSL 标记 |
@@ -23,7 +28,7 @@
 | [`ShaderResourceBindings`](#shaderresourcebindings) | 结构体 | 一次绘制的通用着色器绑定集合：常量、纹理和采样器 |
 | [`ShaderResult`](#shaderresult) | 结构体 | 着色器验证结果：`supported` + `reason`，可直接转 `bool` |
 | [`ShaderSamplerBinding`](#shadersamplerbinding) | 结构体 | 运行时采样器绑定：槽位、采样器描述和 FX9 显式采样器标记 |
-| [`ShaderStage`](#shaderstage) | 枚举 | 着色器阶段位：`Vertex = 1`、`Pixel = 2`，用于绑定阶段掩码 |
+| [`ShaderStage`](#shaderstage) | 枚举 | 着色器阶段：顶点、像素或计算 |
 | [`ShaderStencilState`](#shaderstencilstate) | 结构体 | 通用着色器模板状态：掩码、比较和失败/深度失败/通过操作 |
 | [`ShaderTextureBinding`](#shadertexturebinding) | 结构体 | 运行时纹理绑定：槽位和句柄 |
 | [`ShaderTextureInfo`](#shadertextureinfo) | 结构体 | 纹理绑定查询结果：有效、已初始化、可采样、sRGB 和格式 |
@@ -61,6 +66,104 @@ struct BuiltinShadowConstants
 | `sphereAdd` | `std::array<float, 4>` | - | - |
 | `lightingWorld` | `std::array<float, 16>` | - | - |
 | `diffuse` | `std::array<float, 4>` | - | - |
+
+---
+
+### ComputeBinding
+
+*结构体*
+
+计算 dispatch 的 buffer 绑定：槽位与 RHI buffer 句柄。
+
+```cpp
+struct ComputeBinding
+```
+
+来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:78`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L78)
+
+| 成员 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `slot` | `unsigned` | `0` | - |
+| `buffer` | `Handle` | - | - |
+
+---
+
+### ComputeProgramDesc
+
+*结构体*
+
+计算程序描述：名称、入口、HLSL/SPIR-V 模块以及常量、storage buffer、采样纹理、storage texture 和 sampler 绑定。
+
+> Compute program contract. Constants (uniform buffers), storage buffers, sampled textures, storage textures and samplers are supported by the Vulkan compute backend.
+
+```cpp
+struct ComputeProgramDesc
+```
+
+来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:73`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L73)
+
+| 成员 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `name` | `std::string` | - | - |
+| `module` | `ShaderModule` | `{ShaderStage::Compute}` | - |
+| `bindings` | `std::vector<ShaderBinding>` | - | - |
+
+---
+
+### ComputeSamplerBinding
+
+*结构体*
+
+计算 dispatch 的 sampler 绑定：槽位与采样状态。
+
+```cpp
+struct ComputeSamplerBinding
+```
+
+来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:90`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L90)
+
+| 成员 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `slot` | `unsigned` | `0` | - |
+| `sampler` | `SamplerDesc` | - | - |
+
+---
+
+### ComputeStorageTextureBinding
+
+*结构体*
+
+计算 dispatch 的 storage texture/UAV 绑定：槽位与 RHI 纹理句柄。
+
+```cpp
+struct ComputeStorageTextureBinding
+```
+
+来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:86`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L86)
+
+| 成员 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `slot` | `unsigned` | `0` | - |
+| `texture` | `Handle` | - | - |
+
+---
+
+### ComputeTextureBinding
+
+*结构体*
+
+计算 dispatch 的 sampled texture 绑定：槽位与 RHI 纹理句柄。
+
+```cpp
+struct ComputeTextureBinding
+```
+
+来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:82`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L82)
+
+| 成员 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `slot` | `unsigned` | `0` | - |
+| `texture` | `Handle` | - | - |
 
 ---
 
@@ -132,7 +235,7 @@ struct ModelVertexConstants
 struct ShaderAlphaBlend
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:80`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L80)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:109`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L109)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -152,7 +255,7 @@ struct ShaderAlphaBlend
 struct ShaderBinding
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:40`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L40)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:43`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L43)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -169,19 +272,21 @@ struct ShaderBinding
 
 *枚举*
 
-绑定种类：常量、纹理或采样器。
+着色器资源绑定种类：常量、纹理、采样器、storage buffer 或 storage texture。
 
 ```cpp
 enum class ShaderBindingKind
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:12`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L12)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:13`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L13)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
 | `Constants` | `0` | - |
 | `Texture` | `1` | - |
 | `Sampler` | `2` | - |
+| `StorageBuffer` | `3` | - |
+| `StorageTexture` | `4` | - |
 
 ---
 
@@ -195,7 +300,7 @@ enum class ShaderBindingKind
 struct ShaderConstantBinding
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:95`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L95)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:124`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L124)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -214,7 +319,7 @@ struct ShaderConstantBinding
 struct ShaderConstantMember
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:32`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L32)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:35`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L35)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -235,7 +340,7 @@ struct ShaderConstantMember
 struct ShaderModule
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:51`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L51)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:54`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L54)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -257,7 +362,7 @@ struct ShaderModule
 struct ShaderPipeline
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:84`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L84)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:113`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L113)
 
 **创建并验证着色器管线**
 
@@ -310,7 +415,7 @@ if (!validation)
 class ShaderProgram
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:68`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L68)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:97`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L97)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -343,7 +448,7 @@ ShaderProgram instance(shaderProgramDesc);
 struct ShaderProgramDesc
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:58`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L58)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:61`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L61)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -366,7 +471,7 @@ struct ShaderProgramDesc
 struct ShaderResourceBindings
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:109`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L109)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:138`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L138)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -386,7 +491,7 @@ struct ShaderResourceBindings
 struct ShaderResult
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:114`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L114)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:143`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L143)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -411,7 +516,7 @@ struct ShaderResult
 struct ShaderSamplerBinding
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:103`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L103)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:132`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L132)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -425,7 +530,7 @@ struct ShaderSamplerBinding
 
 *枚举*
 
-着色器阶段位：`Vertex = 1`、`Pixel = 2`，用于绑定阶段掩码。
+着色器阶段：顶点、像素或计算。
 
 ```cpp
 enum class ShaderStage : unsigned
@@ -439,6 +544,7 @@ enum class ShaderStage : unsigned
 | --- | --- | --- |
 | `Vertex` | `1` | - |
 | `Pixel` | `2` | - |
+| `Compute` | `4` | - |
 
 ---
 
@@ -452,7 +558,7 @@ enum class ShaderStage : unsigned
 struct ShaderStencilState
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:74`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L74)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:103`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L103)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -476,7 +582,7 @@ struct ShaderStencilState
 struct ShaderTextureBinding
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:99`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L99)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:128`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L128)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -495,7 +601,7 @@ struct ShaderTextureBinding
 struct ShaderTextureInfo
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:119`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L119)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:148`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L148)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -517,7 +623,7 @@ struct ShaderTextureInfo
 enum class ShaderValueType
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:17`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L17)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:20`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L20)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -541,7 +647,7 @@ enum class ShaderValueType
 enum class ShaderVertexFormat
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:26`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L26)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:29`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L29)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -562,7 +668,7 @@ enum class ShaderVertexFormat
 struct ShaderVertexInput
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:46`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L46)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:49`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L49)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -595,7 +701,7 @@ ShaderCapabilities GraphicsShaderProfile(bool hlsl, bool spirv)
 auto result = GraphicsShaderProfile(hlsl, spirv);
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:123`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L123)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:152`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L152)
 
 ---
 
@@ -681,7 +787,7 @@ ShaderResult QueryShaderTextureSupport(const Device&, const RenderTextureDesc&)
 auto result = QueryShaderTextureSupport(device, renderTextureDesc);
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:133`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L133)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:162`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L162)
 
 ---
 
@@ -704,7 +810,7 @@ std::uint64_t ShaderConstantBytes(const ShaderPipeline&, ShaderCapabilities)
 auto result = ShaderConstantBytes(shaderPipeline, shaderCapabilities);
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:129`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L129)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:158`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L158)
 
 ---
 
@@ -726,7 +832,7 @@ ModelPipeline ShaderRasterAdapter(const ShaderPipeline&)
 auto result = ShaderRasterAdapter(shaderPipeline);
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:137`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L137)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:166`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L166)
 
 ---
 
@@ -748,7 +854,7 @@ std::vector<ShaderVertexInput> StandardShaderInputs(VertexLayout)
 auto result = StandardShaderInputs(vertexLayout);
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:134`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L134)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:163`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L163)
 
 ---
 
@@ -771,7 +877,7 @@ ShaderResult ValidateShaderAttachments(const ShaderPipeline&, const std::vector<
 auto result = ValidateShaderAttachments(shaderPipeline, textureFormat);
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:128`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L128)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:157`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L157)
 
 ---
 
@@ -795,7 +901,7 @@ ShaderResult ValidateShaderBindings(const ShaderPipeline&, const ShaderResourceB
 auto result = ValidateShaderBindings(shaderPipeline, shaderResourceBindings, callback);
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:130`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L130)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:159`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L159)
 
 ---
 
@@ -818,7 +924,7 @@ ShaderResult ValidateShaderPipeline(const ShaderPipeline&, ShaderCapabilities)
 auto result = ValidateShaderPipeline(shaderPipeline, shaderCapabilities);
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:124`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L124)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:153`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L153)
 
 ---
 
@@ -841,7 +947,7 @@ ShaderResult ValidateShaderTargetSupport(const Device&, const ShaderPipeline&)
 auto result = ValidateShaderTargetSupport(device, shaderPipeline);
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:127`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L127)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:156`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L156)
 
 ---
 
@@ -863,6 +969,6 @@ ShaderResult ValidateSpirvProgram(const ShaderProgramDesc&)
 auto result = ValidateSpirvProgram(shaderProgramDesc);
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:126`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L126)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_shader.hpp:155`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L155)
 
 ---

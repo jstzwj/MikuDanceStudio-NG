@@ -64,7 +64,7 @@ python3 -m http.server 8080 --directory wiki
 - `include/mikudancestudio/vulkan_surface.hpp`（Vulkan 表面源）；
 - `include/mikudancestudio/screen_capture.hpp`（RHI 屏幕纹理使用的捕获类型）。
 
-当前收录 **195 个公开类型、4 个嵌套类型、904 个成员、275 个枚举值、149 个自由函数和 2 个常量**，分布在 11 个模块中。
+当前收录 **307 个公开类型、4 个嵌套类型、1457 个成员、375 个枚举值、154 个自由函数和 2 个常量**，分布在 12 个模块中。
 
 有意不包括：
 
@@ -76,7 +76,7 @@ python3 -m http.server 8080 --directory wiki
 
 ## 网站怎么读
 
-- **左侧**：11 个模块。点击模块名展开/收起类型列表；每组底部的 `FN 函数与常量` 打开该模块的自由函数页。
+- **左侧**：12 个模块。点击模块名展开/收起类型列表；每组底部的 `FN 函数与常量` 打开该模块的自由函数页。
 - **右侧**：当前类型的摘要、声明、枚举值、成员变量、函数与方法、嵌套类型、相关类型和源码位置。函数行可展开查看参数表和调用形式。
 - **搜索**：顶部搜索框支持类型、成员、函数和常量；`/` 或 `Ctrl/Cmd + K` 聚焦。回车打开第一条结果，方向键选择。
 - **URL**：可直接分享，例如 `#/type/rhi::Device`、`#/fn/rhi::ValidateRenderFrame`、`#/group/frame`。搜索结果会定位到具体成员并自动展开。
@@ -208,6 +208,36 @@ python3 wiki/tools/gen_rhi_docs.py --check --strict --require-annotations
 | `assets` | 资产、图像与字节 | 资产、解码、mip、`SnapshotBytes` |
 | `backend` | 平台后端 | D3D9/11/12、Vulkan、Metal 工厂与诊断 |
 | `diagnostics` | 诊断与回放 | 历史审计、DX9 快照、真实批次捕获 |
+
+## 公共 RenderGraph 类式 Pass
+
+自渲染图类式接口落地后，`graphics/render_graph.hpp` 也纳入 `graphics` 模块，重点页面：
+
+- [`RenderGraph`](reference/graphics.md#rendergraph)：图生命周期、导入/持久目标、`AddPass`、`Compile`；
+- [`RenderGraphPass`](reference/graphics.md#rendergraphpass)：`Setup` 声明资源、`Execute` 只记录绘制/拷贝；
+- [`SceneRenderGraph`](reference/graphics.md#scenerendergraph)：`BeginScene` / `BeginSceneFrame`、`CollectPasses`；
+- [`SceneFramePass`](reference/graphics.md#sceneframepass) 与 `SceneFrameCommandPass`：完整 MMD `SceneFrame` 的迁移桥。
+
+```cpp
+class ClearPass : public RenderGraphPass {
+public:
+    explicit ClearPass(RenderGraphTextureHandle target) : target_(target) {}
+    void Setup(RenderGraphPassBuilder& builder) override {
+        builder.UseColorBuffer(target_, 0, LoadOp::Clear, StoreOp::Store,
+                               Color{0, 1, 0, 1});
+    }
+    void Execute(RenderGraphContext&) override {}
+private:
+    RenderGraphTextureHandle target_;
+};
+
+graph.AddPass<ClearPass>("class_clear", target);
+```
+
+`Setup` 会在 `AddPass` 时立即执行；`Execute` 不应调用 `SetRenderTarget` 或
+`BeginRenderPass`，附件绑定由 Graph 负责。完整 MMD 场景当前通过
+`SceneFrameCommandPass` 按 target 边界拆分重放，A/B 与直接 `SceneFrame`
+提交的平均像素差为 `0.055`，不是逐字节等价。
 
 ## GitHub Wiki
 
