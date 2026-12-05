@@ -1492,9 +1492,9 @@ public:
         Barrier(transfer, r, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_PIPELINE_STAGE_2_COPY_BIT,
                 VK_ACCESS_2_TRANSFER_READ_BIT);
         VkBufferImageCopy region{};
-        region.imageSubresource = {IsDepthStencil(r.texture.format) ? VK_IMAGE_ASPECT_DEPTH_BIT
-                                                                    : VK_IMAGE_ASPECT_COLOR_BIT,
-                                   0, 0, 1};
+        const auto aspect = IsDepthStencil(r.texture.format) ? VK_IMAGE_ASPECT_DEPTH_BIT
+                                                             : VK_IMAGE_ASPECT_COLOR_BIT;
+        region.imageSubresource = {aspect, 0, 0, 1};
         region.imageExtent = {r.texture.width, r.texture.height, 1};
         vkCmdCopyImageToBuffer(transfer, r.image, r.layout, staging.native, 1, &region);
         VkBufferMemoryBarrier2 b{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
