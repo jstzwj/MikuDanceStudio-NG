@@ -13910,7 +13910,7 @@
         },
         {
           "anchor": "member-BuildWithShadowGraph",
-          "call": "auto result = graphicsScene.BuildWithShadowGraph(mainFrame, shadowFrame, reason, forceShadow);",
+          "call": "auto result = graphicsScene.BuildWithShadowGraph(mainFrame, shadowFrame, reason, forceShadow, depthOnly);",
           "callable": true,
           "default": "",
           "doc": "Build a shadow-only ShadowGraph frame and the full scene frame using that shadow target. Both frames share a SceneRenderer namespace and must be submitted in shadow -> main order.",
@@ -13939,12 +13939,17 @@
               "default": "false",
               "name": "forceShadow",
               "type": "bool"
+            },
+            {
+              "default": "true",
+              "name": "depthOnly",
+              "type": "bool"
             }
           ],
           "pure": false,
           "qualifiers": "const",
           "returnType": "bool",
-          "signature": "bool BuildWithShadowGraph(SceneFrame& mainFrame, SceneFrame& shadowFrame, std::string& reason, bool forceShadow = false) const",
+          "signature": "bool BuildWithShadowGraph(SceneFrame& mainFrame, SceneFrame& shadowFrame, std::string& reason, bool forceShadow = false, bool depthOnly = true) const",
           "sourceUrl": "https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/graphics_scene.hpp#L97",
           "static": false,
           "template": "",
@@ -14549,9 +14554,9 @@
       "namespace": "mikudancestudio::graphics",
       "nested": [],
       "notes": [
-        "Build 在 self-shadow 有效时走 ShadowGraph producer，关闭自阴影或编辑器暂停帧回退 legacy。",
-        "BuildWithShadowGraph 的主/阴影帧共享 SceneRenderer namespace，必须按 producer → consumer 顺序提交。",
-        "AttachShadowFrame 后 SubmitFrame 会自动等待 shadow producer 完成，再提交主帧。"
+        "BuildWithShadowGraph 默认 depthOnly=true；显式传 false 可生成旧 R32Float shadow map。",
+        "主/阴影帧共享 SceneRenderer namespace，AttachShadowFrame 后 SubmitFrame 会自动先提交 producer。",
+        "depth-only Vulkan 路径已验证；D3D11/D3D12/Metal 的 depth-only shader 尚未迁移。"
       ],
       "parent": "",
       "parentName": "",
@@ -14562,7 +14567,7 @@
       ],
       "slug": "type-graphics-graphicsscene",
       "sourceUrl": "https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/graphics_scene.hpp#L67",
-      "summary": "公共场景封装：加载 PMX/PMM、播放/相机、Build（self-shadow 有效时走 ShadowGraph，否则 legacy）、BuildLegacy、BuildWithShadowGraph、BuildCommandBuffer 和 BuildShadowFrame。",
+      "summary": "公共场景封装：加载 PMX/PMM、播放/相机、Build（self-shadow 有效时走 depth-only ShadowGraph，否则 legacy）、BuildLegacy、BuildWithShadowGraph、BuildCommandBuffer 和 BuildShadowFrame。",
       "template": "",
       "underlying": "",
       "usage": [
@@ -24397,7 +24402,7 @@
       "seeAlso": [],
       "slug": "type-rhi-attachmentreadback",
       "sourceUrl": "https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp#L73",
-      "summary": "附件回读：目标描述和紧密排列的原生值字节。",
+      "summary": "附件回读：目标描述和紧密排列的原生值字节；depth 读取返回深度 aspect 的 4 字节 D32/D24 值。",
       "template": "",
       "underlying": "",
       "usage": [],
@@ -43556,7 +43561,7 @@
       "namespace": "mikudancestudio::rhi",
       "nested": [],
       "notes": [
-        "shadowOnly=true 时允许没有 RGBA8 finalColor，输出 R32Float/depth shadow target。",
+        "shadowOnly=true 时允许没有 RGBA8 finalColor；depth-only shadow producer 使用 DepthStencil + Sampled 目标。",
         "普通颜色帧的 finalColor 必须是 RGBA8；shadow target 不能直接作为 finalColor。",
         "FramePass 的附件、采样目标和资源版本必须显式声明，ValidateRenderFrame 会拒绝未声明引用。"
       ],

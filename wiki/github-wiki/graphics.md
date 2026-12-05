@@ -46,7 +46,7 @@ CommandBuffer / Graphics / SystemInfo / CommandBufferPool：应用层录制、�
 | [`GraphicsModelMotion`](#graphicsmodelmotion) | 结构体 | 按模型槽的 VMD 动作描述：slot 为槽号，path 为动作文件；独立模型走 MotionClip，PMM 场景通过 session 轨道替换 |
 | [`GraphicsModelSlot`](#graphicsmodelslot) | 结构体 | PMM 显式模型槽：slot 为 PMM 槽号，path 为该槽模型文件；优先于按位置排列的 modelPaths |
 | [`GraphicsResult`](#graphicsresult) | 结构体 | 执行/创建结果：success 加可读 reason；失败不产生半帧 |
-| [`GraphicsScene`](#graphicsscene) | 类 | 公共场景封装：加载 PMX/PMM、播放/相机、Build（self-shadow 有效时走 ShadowGraph，否则 legacy）、BuildLegacy、BuildWithShadowGraph、BuildCommandBuffer 和 BuildShadowFrame |
+| [`GraphicsScene`](#graphicsscene) | 类 | 公共场景封装：加载 PMX/PMM、播放/相机、Build（self-shadow 有效时走 depth-only ShadowGraph，否则 legacy）、BuildLegacy、BuildWithShadowGraph、BuildCommandBuffer 和 BuildShadowFrame |
 | [`GraphicsSceneDesc`](#graphicsscenedesc) | 结构体 | 场景加载描述：scenePath/modelPath/modelPaths/modelSlots、cameraMotionPath/modelMotionPath、assetsDirectory、尺寸与 enforcePlaybackRange（加载时恢复 PMM 裁剪为强制约束） |
 | [`GraphicsStats`](#graphicsstats) | 结构体 | 应用层执行统计：执行次数、编译帧数、校验失败、命令/Pass 数与池字节 |
 | [`GraphicsWindowDesc`](#graphicswindowdesc) | 结构体 | 窗口宿主创建参数：系统、原生窗口句柄、XCB/Wayland display 指针和初始客户区尺寸；句柄生命周期由宿主保证 |
@@ -2253,7 +2253,7 @@ struct GraphicsResult
 
 *类*
 
-公共场景封装：加载 PMX/PMM、播放/相机、Build（self-shadow 有效时走 ShadowGraph，否则 legacy）、BuildLegacy、BuildWithShadowGraph、BuildCommandBuffer 和 BuildShadowFrame。
+公共场景封装：加载 PMX/PMM、播放/相机、Build（self-shadow 有效时走 depth-only ShadowGraph，否则 legacy）、BuildLegacy、BuildWithShadowGraph、BuildCommandBuffer 和 BuildShadowFrame。
 
 > Scene-layer convenience above Graphics: loads one PMX model and produces immutable SceneFrames. It owns CPU scene state, never a Device or Swapchain.
 
@@ -2275,9 +2275,9 @@ host->SubmitFrame(mainFrame, &fence, reason);
 
 **注意**
 
-- Build 在 self-shadow 有效时走 ShadowGraph producer，关闭自阴影或编辑器暂停帧回退 legacy。
-- BuildWithShadowGraph 的主/阴影帧共享 SceneRenderer namespace，必须按 producer → consumer 顺序提交。
-- AttachShadowFrame 后 SubmitFrame 会自动等待 shadow producer 完成，再提交主帧。
+- BuildWithShadowGraph 默认 depthOnly=true；显式传 false 可生成旧 R32Float shadow map。
+- 主/阴影帧共享 SceneRenderer namespace，AttachShadowFrame 后 SubmitFrame 会自动先提交 producer。
+- depth-only Vulkan 路径已验证；D3D11/D3D12/Metal 的 depth-only shader 尚未迁移。
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -2458,7 +2458,7 @@ auto result = graphicsScene.BuildShadowFrame(frame, shadowTarget, reason);
 
 </details>
 
-<details><summary><code>bool BuildWithShadowGraph(SceneFrame& mainFrame, SceneFrame& shadowFrame, std::string& reason, bool forceShadow = false) const</code></summary>
+<details><summary><code>bool BuildWithShadowGraph(SceneFrame& mainFrame, SceneFrame& shadowFrame, std::string& reason, bool forceShadow = false, bool depthOnly = true) const</code></summary>
 
 Build a shadow-only ShadowGraph frame and the full scene frame using that shadow target. Both frames share a SceneRenderer namespace and must be submitted in shadow -> main order.
 
@@ -2468,9 +2468,10 @@ Build a shadow-only ShadowGraph frame and the full scene frame using that shadow
 | `shadowFrame` | `SceneFrame&` | - |
 | `reason` | `std::string&` | - |
 | `forceShadow` | `bool` | `false` |
+| `depthOnly` | `bool` | `true` |
 
 ```cpp
-auto result = graphicsScene.BuildWithShadowGraph(mainFrame, shadowFrame, reason, forceShadow);
+auto result = graphicsScene.BuildWithShadowGraph(mainFrame, shadowFrame, reason, forceShadow, depthOnly);
 ```
 
 </details>

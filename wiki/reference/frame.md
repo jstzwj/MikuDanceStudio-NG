@@ -9,7 +9,7 @@ RenderFrame 是不可变 CPU 帧快照：目标、资源版本和有序 Pass 都
 | 类型 | 种类 | 说明 |
 | --- | --- | --- |
 | [`AttachmentLoad`](#type-rhi-attachmentload) | 枚举 | 附件载入操作：`Load`、`Clear` 或 `Discard` |
-| [`AttachmentReadback`](#type-rhi-attachmentreadback) | 结构体 | 附件回读：目标描述和紧密排列的原生值字节 |
+| [`AttachmentReadback`](#type-rhi-attachmentreadback) | 结构体 | 附件回读：目标描述和紧密排列的原生值字节；depth 读取返回深度 aspect 的 4 字节 D32/D24 值 |
 | [`AttachmentStore`](#type-rhi-attachmentstore) | 枚举 | 附件存储操作：`Store` 或 `Discard` |
 | [`FrameAttachment`](#type-rhi-frameattachment) | 结构体 | 帧图中的附件引用：目标 id、load/store、清屏值和 resolve 目标 |
 | [`FrameCopy`](#type-rhi-framecopy) | 结构体 | 一帧内的精确纹理拷贝：从不可变 RGBA8 纹理资源复制第 0 层到同尺寸、单采样、RGBA8 的颜色 RenderTarget；目标在拷贝后视为已初始化 |
@@ -53,7 +53,7 @@ enum class AttachmentLoad
 
 ### AttachmentReadback <sub>结构体</sub>
 
-附件回读：目标描述和紧密排列的原生值字节。
+附件回读：目标描述和紧密排列的原生值字节；depth 读取返回深度 aspect 的 4 字节 D32/D24 值。
 
 ```cpp
 struct AttachmentReadback
@@ -369,7 +369,7 @@ if (!ValidateRenderFrame(frame))
 
 **注意**
 
-- shadowOnly=true 时允许没有 RGBA8 finalColor，输出 R32Float/depth shadow target。
+- shadowOnly=true 时允许没有 RGBA8 finalColor；depth-only shadow producer 使用 DepthStencil + Sampled 目标。
 - 普通颜色帧的 finalColor 必须是 RGBA8；shadow target 不能直接作为 finalColor。
 - FramePass 的附件、采样目标和资源版本必须显式声明，ValidateRenderFrame 会拒绝未声明引用。
 
