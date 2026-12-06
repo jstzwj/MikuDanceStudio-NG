@@ -477,6 +477,18 @@ void EditorSession::SetPhysicsBodiesVisible(bool value) {
         ++appearanceRevision_;
     }
 }
+void EditorSession::SetRenderPath(SceneRenderPath path) {
+    if (display_.renderPath != path) {
+        display_.renderPath = path;
+        ++appearanceRevision_;
+    }
+}
+void EditorSession::SetRayConfigPath(std::string path) {
+    if (display_.rayConfigPath != path) {
+        display_.rayConfigPath = std::move(path);
+        ++appearanceRevision_;
+    }
+}
 void EditorSession::SetPhysicsFloor(bool enabled) {
     runtime_->SetPhysicsFloor(enabled);
 }

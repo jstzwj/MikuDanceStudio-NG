@@ -56,6 +56,13 @@ public:
     // in DX9; a structural/preparation failure preserves the current set.
     bool ReloadTextures(const runtime::SceneRuntime&, const SceneRenderSources&,
                         const rhi::AssetSource&, std::string& reason);
+    // Build the legacy MMD v9.32 fixed-function toon RenderFrame.
+    // The default rendering path (SceneRenderPath::RayDefault) upgrades this
+    // geometry/material snapshot through mikudancestudio::ray::BuildRaySceneFrame.
+    bool BuildLegacy(const runtime::SceneRuntime& scene, const SceneRenderSettings& settings,
+                     rhi::RenderFrame& frame, std::string& reason) {
+        return Build(scene, settings, frame, reason);
+    }
     bool Build(const runtime::SceneRuntime&, const SceneRenderSettings&, rhi::RenderFrame&,
                std::string& reason);
     // Shadow-only frame: the self-shadow cast pass and its color/depth targets,

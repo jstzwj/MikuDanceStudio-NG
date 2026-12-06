@@ -64,7 +64,7 @@ python3 -m http.server 8080 --directory wiki
 - `include/mikudancestudio/vulkan_surface.hpp`（Vulkan 表面源）；
 - `include/mikudancestudio/screen_capture.hpp`（RHI 屏幕纹理使用的捕获类型）。
 
-当前收录 **307 个公开类型、4 个嵌套类型、1457 个成员、375 个枚举值、154 个自由函数和 2 个常量**，分布在 12 个模块中。
+当前收录 **308 个公开类型、4 个嵌套类型、1466 个成员、387 个枚举值、154 个自由函数和 2 个常量**，分布在 12 个模块中。
 
 有意不包括：
 
@@ -156,6 +156,15 @@ python3 -m http.server 8080 --directory wiki
 ```
 
 `#2` 表示同名重载的第二个，按头文件中的出现顺序计数。没有手写说明时，生成器会回退到头文件中紧邻声明的注释。
+
+枚举值的说明使用 `types.<key>.values`，按枚举值名字覆盖（同样在没有手写说明时回退到头文件注释）：
+
+```json
+{
+  "Keep": "保留当前模板值，不写入（默认值）。",
+  "Zero": "把模板值写为 0。"
+}
+```
 
 ## 生成器
 

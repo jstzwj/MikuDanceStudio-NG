@@ -227,6 +227,11 @@ ModelReplayResult ValidateRenderFrame(const RenderFrame& f) {
                                     std::optional<PassAttachment>& out) {
             if (!a)
                 return true;
+            if (!a->target) {
+                // Sparse color slot: keep the index, bind no texture.
+                out = PassAttachment{};
+                return true;
+            }
             const auto i = handles.find(a->target);
             if (i == handles.end())
                 return false;

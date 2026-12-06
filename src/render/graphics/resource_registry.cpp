@@ -12,6 +12,10 @@ rhi::TextureFormat MapTextureFormat(GraphicsFormat format) {
         return rhi::TextureFormat::Rgba8;
     case GraphicsFormat::R8Unorm:
         return rhi::TextureFormat::R8Unorm;
+    case GraphicsFormat::Rg8Unorm:
+        return rhi::TextureFormat::Rg8Unorm;
+    case GraphicsFormat::R16Float:
+        return rhi::TextureFormat::R16Float;
     case GraphicsFormat::R32Float:
         return rhi::TextureFormat::R32Float;
     case GraphicsFormat::Rgba16Float:
@@ -155,20 +159,50 @@ const MeshRecord* ResourceRegistry::FindMesh(MeshHandle handle) const {
     return found == meshes_.end() ? nullptr : &found->second;
 }
 
+bool ResourceRegistry::AddExternalMesh(MeshHandle handle, const rhi::ModelReplayDraw& draw,
+                                       std::shared_ptr<const rhi::ModelReplayResource> vertices,
+                                       std::shared_ptr<const rhi::ModelReplayResource> indices,
+                                       std::string& reason) {
+    if (handle.value == 0 || !vertices) {
+        reason = "invalid_external_mesh";
+        return false;
+    }
+    if (draw.indexed && !indices) {
+        reason = "missing_external_mesh_indices";
+        return false;
+    }
+    if (meshes_.count(handle.value)) {
+        reason = "duplicate_mesh_handle";
+        return false;
+    }
+    MeshRecord record;
+    record.externalReplay = true;
+    record.externalDraw = draw;
+    record.externalVertices = std::move(vertices);
+    record.externalIndices = std::move(indices);
+    meshes_.emplace(handle.value, std::move(record));
+    reason.clear();
+    return true;
+}
+
 bool ResourceRegistry::RemoveMesh(MeshHandle handle) {
     return meshes_.erase(handle.value) != 0;
 }
 
 bool ResourceRegistry::AddTexture(TextureHandle handle, const TextureDesc& description,
                                   ByteView pixels, std::string& reason) {
-    if (handle.value == 0 || !description.width || !description.height ||
-        (description.format != GraphicsFormat::Rgba8Unorm &&
-         description.format != GraphicsFormat::Rgba8Srgb) ||
-        !pixels.data || !pixels.size) {
+    const auto mapped = MapTextureFormat(description.format);
+    const auto pixelBytes = rhi::TexturePixelBytes(mapped);
+    const bool rgba8 = description.format == GraphicsFormat::Rgba8Unorm ||
+                       description.format == GraphicsFormat::Rgba8Srgb;
+    if (handle.value == 0 || !description.width || !description.height || !pixelBytes ||
+        rhi::IsDepthStencil(mapped) ||
+        (!rgba8 && description.mips != TextureMipPolicy::SingleLevel) || !pixels.data ||
+        !pixels.size) {
         reason = "invalid_texture_description";
         return false;
     }
-    const std::size_t expected = std::size_t(description.width) * description.height * 4;
+    const std::size_t expected = std::size_t(description.width) * description.height * pixelBytes;
     if (pixels.size != expected) {
         reason = "invalid_texture_bytes";
         return false;
@@ -238,6 +272,32 @@ bool ResourceRegistry::AddTexture(TextureHandle handle, const TextureDesc& descr
 const TextureRecord* ResourceRegistry::FindTexture(TextureHandle handle) const {
     const auto found = textures_.find(handle.value);
     return found == textures_.end() ? nullptr : &found->second;
+}
+
+bool ResourceRegistry::AddExternalTexture(TextureHandle handle,
+                                          std::shared_ptr<const rhi::ModelReplayResource> texture,
+                                          std::string& reason) {
+    if (handle.value == 0 || !texture || texture->kind != rhi::ReplayResourceKind::Texture) {
+        reason = "invalid_external_texture";
+        return false;
+    }
+    if (textures_.count(handle.value)) {
+        reason = "duplicate_texture_handle";
+        return false;
+    }
+    TextureRecord record;
+    record.externalReplay = true;
+    record.srgb = texture->texture.srgb;
+    if (!texture->texture.levels.empty()) {
+        record.description.width = texture->texture.levels[0].width;
+        record.description.height = texture->texture.levels[0].height;
+        record.description.format =
+            texture->texture.srgb ? GraphicsFormat::Rgba8Srgb : GraphicsFormat::Rgba8Unorm;
+    }
+    record.externalTexture = std::move(texture);
+    textures_.emplace(handle.value, std::move(record));
+    reason.clear();
+    return true;
 }
 
 bool ResourceRegistry::RemoveTexture(TextureHandle handle) {

@@ -8,6 +8,10 @@ inline DXGI_FORMAT DxgiFormat(TextureFormat f) {
         return DXGI_FORMAT_R8G8B8A8_UNORM;
     case TextureFormat::R8Unorm:
         return DXGI_FORMAT_R8_UNORM;
+    case TextureFormat::Rg8Unorm:
+        return DXGI_FORMAT_R8G8_UNORM;
+    case TextureFormat::R16Float:
+        return DXGI_FORMAT_R16_FLOAT;
     case TextureFormat::R32Float:
         return DXGI_FORMAT_R32_FLOAT;
     case TextureFormat::Rgba16Float:

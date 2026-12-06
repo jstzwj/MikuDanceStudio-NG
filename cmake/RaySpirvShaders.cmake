@@ -1,0 +1,78 @@
+# Build-time compilation and SPIR-V validation of portable Ray-MMD shaders
+# for the user-layer mikudancestudio_ray_passes library.
+# Uses the generic shader descriptor shifts (b=0, t=4, s=20) expected by
+# mikudancestudio::graphics::ProgramDesc and rhi::ReflectSpirv.
+
+set(MDS_RAY_SPIRV_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/ray_spirv")
+file(MAKE_DIRECTORY "${MDS_RAY_SPIRV_DIR}")
+set(MDS_RAY_SPIRV_MODULES)
+set(MDS_RAY_SPIRV_FILES)
+
+function(mds_ray_spirv name entry profile)
+    set(output "${MDS_RAY_SPIRV_DIR}/${name}.spv")
+    add_custom_command(OUTPUT "${output}"
+        COMMAND "${MDS_DXC}" -spirv -fspv-target-env=vulkan1.3 -fvk-use-dx-layout
+            -fvk-stage-io-order=decl -fvk-b-shift 0 0 -fvk-t-shift 4 0 -fvk-s-shift 20 0
+            -T ${profile} -E ${entry} -Ges -Gis -Fo "${output}"
+            "${PROJECT_SOURCE_DIR}/src/render/shaders/ray_passes.hlsl"
+        COMMAND "${MDS_SPIRV_VAL}" --target-env vulkan1.3 --relax-block-layout "${output}"
+        DEPENDS "${PROJECT_SOURCE_DIR}/src/render/shaders/ray_passes.hlsl" VERBATIM)
+    set(MDS_RAY_SPIRV_MODULES ${MDS_RAY_SPIRV_MODULES} "${name}=${output}" PARENT_SCOPE)
+    set(MDS_RAY_SPIRV_FILES ${MDS_RAY_SPIRV_FILES} "${output}" PARENT_SCOPE)
+endfunction()
+
+# Vertex shaders
+mds_ray_spirv(ray_fullscreen_vs FullscreenVS vs_6_0)
+mds_ray_spirv(ray_mesh_vs MeshVS vs_6_0)
+mds_ray_spirv(ray_outline_vs OutlineVS vs_6_0)
+
+# Stage 1 Pixel Shaders
+mds_ray_spirv(ray_forward_sky_ps ForwardSkyPS ps_6_0)
+mds_ray_spirv(ray_forward_mesh_ps ForwardMeshPS ps_6_0)
+mds_ray_spirv(ray_gbuffer_opaque_ps GBufferOpaquePS ps_6_0)
+mds_ray_spirv(ray_gbuffer_alpha_ps GBufferAlphaPS ps_6_0)
+mds_ray_spirv(ray_pssm_cascade_ps PSSMCascadePS ps_6_0)
+mds_ray_spirv(ray_ssao_visibility_ps SSAOVisibilityPS ps_6_0)
+mds_ray_spirv(ray_ibl_probe_ps IBLProbeSinglePS ps_6_0)
+mds_ray_spirv(ray_multi_light_opaque_ps MultiLightOpaquePS ps_6_0)
+mds_ray_spirv(ray_multi_light_alpha_ps MultiLightAlphaPS ps_6_0)
+mds_ray_spirv(ray_volumetric_fog_ps VolumetricFogPS ps_6_0)
+mds_ray_spirv(ray_outline_ps OutlinePS ps_6_0)
+
+# Stage 2 Pixel Shaders
+mds_ray_spirv(ray_sun_shadow_gen_ps SunShadowGenPS ps_6_0)
+mds_ray_spirv(ray_shadow_blur_ps ShadowBilateralBlurPS ps_6_0)
+mds_ray_spirv(ray_ssdo_ps SSDOPassPS ps_6_0)
+mds_ray_spirv(ray_ssdo_blur_ps SSDOBilateralBlurPS ps_6_0)
+mds_ray_spirv(ray_deferred_opaque_ps DeferredOpaquePS ps_6_0)
+mds_ray_spirv(ray_ssss_stencil_ps SSSSStencilTestPS ps_6_0)
+mds_ray_spirv(ray_ssss_blur_ps SSSSBlurPS ps_6_0)
+mds_ray_spirv(ray_ssss_albedo_ps SSSSAlbedoModulatePS ps_6_0)
+mds_ray_spirv(ray_ssss_spec_add_ps SSSSSpecularAddPS ps_6_0)
+mds_ray_spirv(ray_deferred_transparent_ps DeferredTransparentPS ps_6_0)
+mds_ray_spirv(ray_outline_composite_ps OutlineCompositePS ps_6_0)
+mds_ray_spirv(ray_ssr_trace_ps SSRConeTracePS ps_6_0)
+mds_ray_spirv(ray_gaussian_blur_ps GaussianBlurPS ps_6_0)
+mds_ray_spirv(ray_ssr_combine_ps SSRCombinePS ps_6_0)
+
+# Stage 3 Pixel Shaders
+mds_ray_spirv(ray_bokeh_coc_ps BokehCoCPS ps_6_0)
+mds_ray_spirv(ray_bokeh_hex_blur1_ps BokehHexBlur1PS ps_6_0)
+mds_ray_spirv(ray_bokeh_hex_gather_ps BokehHexGatherPS ps_6_0)
+mds_ray_spirv(ray_eye_log_lum_ps EyeLogLumPS ps_6_0)
+mds_ray_spirv(ray_eye_adapt_ps EyeAdaptPS ps_6_0)
+mds_ray_spirv(ray_glare_detect_ps GlareDetectionPS ps_6_0)
+mds_ray_spirv(ray_star_streak_ps StarStreakPS ps_6_0)
+mds_ray_spirv(ray_ghost_glare_comp_ps GhostGlareCompPS ps_6_0)
+mds_ray_spirv(ray_hdr_tonemap_ps HDRTonemappingPS ps_6_0)
+mds_ray_spirv(ray_aa_ps AntiAliasingPS ps_6_0)
+mds_ray_spirv(ray_smaa_edge_ps SMAAEdgeDetectionPS ps_6_0)
+mds_ray_spirv(ray_smaa_weight_ps SMAABlendingWeightPS ps_6_0)
+mds_ray_spirv(ray_smaa_blend_ps SMAANeighborhoodBlendPS ps_6_0)
+mds_ray_spirv(ray_copy_ps CopyPS ps_6_0)
+
+set(MDS_RAY_SPIRV_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/ray_builtin_spirv.hpp")
+add_custom_command(OUTPUT "${MDS_RAY_SPIRV_HEADER}"
+    COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/embed_spirv.py"
+        --output "${MDS_RAY_SPIRV_HEADER}" ${MDS_RAY_SPIRV_MODULES}
+    DEPENDS ${MDS_RAY_SPIRV_FILES} "${PROJECT_SOURCE_DIR}/tools/embed_spirv.py" VERBATIM)

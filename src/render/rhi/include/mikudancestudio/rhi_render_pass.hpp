@@ -1,6 +1,7 @@
 #pragma once
 #include "rhi.hpp"
 #include <map>
+#include <type_traits>
 #include <string>
 #include <tuple>
 
@@ -64,11 +65,25 @@ template <class Pass> auto ColorAttachments(const Pass& p) {
         result.insert(result.begin(), *p.color);
     return result;
 }
-template <class Pass> const auto* PrimaryAttachment(const Pass& p) {
-    return p.color             ? &*p.color
-           : !p.colors.empty() ? &p.colors.front()
-           : p.depthStencil    ? &*p.depthStencil
-                               : nullptr;
+template <class Pass>
+auto PrimaryAttachment(const Pass& p) -> const typename decltype(p.colors)::value_type* {
+    if (p.color)
+        return &*p.color;
+    for (const auto& attachment : p.colors) {
+        // A sparse color slot keeps its index but binds nothing. PassAttachment
+        // and FrameAttachment spell the bound resource differently.
+        if constexpr (std::is_same_v<std::decay_t<decltype(attachment)>, PassAttachment>) {
+            if (!attachment.texture)
+                continue;
+        } else {
+            if (!attachment.target)
+                continue;
+        }
+        return &attachment;
+    }
+    if (p.depthStencil)
+        return &*p.depthStencil;
+    return nullptr;
 }
 struct AttachmentReadback {
     RenderTextureDesc description;

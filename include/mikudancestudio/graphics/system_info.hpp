@@ -17,8 +17,10 @@ struct SystemInfoSnapshot {
     bool usesLoadStoreActions = true;
     bool graphicsUvStartsAtTop = true;
 
-    // Indexed by GraphicsFormat; filled by the context capability probe.
-    std::array<FormatSupport, 7> formats{};
+    // Indexed by GraphicsFormat; filled by the context capability probe. The
+    // size is derived from the last enumerator so a new format cannot silently
+    // fall outside the probe.
+    std::array<FormatSupport, static_cast<std::size_t>(GraphicsFormat::R16Float) + 1> formats{};
 
     FormatSupport QueryFormat(GraphicsFormat format, FormatUsage usage) const;
     std::uint32_t QueryMsaaSamples(GraphicsFormat format) const;

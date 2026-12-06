@@ -39,7 +39,7 @@ RenderFrame 是不可变 CPU 帧快照：目标、资源版本和有序 Pass 都
 enum class AttachmentLoad
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp:31`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp#L31)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp:32`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp#L32)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -59,7 +59,7 @@ enum class AttachmentLoad
 struct AttachmentReadback
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp:73`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp#L73)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp:88`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp#L88)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -78,7 +78,7 @@ struct AttachmentReadback
 enum class AttachmentStore
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp:36`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp#L36)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp:37`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp#L37)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -305,7 +305,7 @@ struct FrameTarget
 struct PassAttachment
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp:40`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp#L40)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp:41`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp#L41)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -394,7 +394,7 @@ if (!ValidateRenderFrame(frame))
 struct RenderPassDesc
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp:51`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp#L51)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp:52`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp#L52)
 
 **直接使用 Device 记录一个空 Pass**
 
@@ -434,7 +434,7 @@ return device.EndFrame() && recorded;
 class RenderPassState
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp:82`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp#L82)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp:97`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp#L97)
 
 **方法**
 
@@ -617,7 +617,7 @@ renderPassState.InvalidateContents();
 struct RenderTextureDesc
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp:20`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp#L20)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp:21`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp#L21)
 
 **创建可采样颜色目标**
 
@@ -761,7 +761,7 @@ struct SharedTargetLease
 enum class TextureAccess : std::uint32_t
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp:8`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp#L8)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp:9`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp#L9)
 
 继承/实现：`std`, `::`, `uint32_t`
 
@@ -867,7 +867,7 @@ auto ColorAttachments(const Pass& p)
 auto result = ColorAttachments(p);
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp:61`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp#L61)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp:62`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp#L62)
 
 ---
 
@@ -938,7 +938,7 @@ bool EqualRenderTextureDesc(const RenderTextureDesc&, const RenderTextureDesc&)
 auto result = EqualRenderTextureDesc(renderTextureDesc, renderTextureDesc2);
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp:30`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp#L30)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp:31`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp#L31)
 
 ---
 
@@ -983,7 +983,7 @@ constexpr std::uint32_t operator|(TextureAccess a, TextureAccess b)
 auto result = operator|(a, b);
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp:14`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp#L14)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp:15`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp#L15)
 
 ---
 
@@ -1006,7 +1006,7 @@ constexpr std::uint32_t operator|(std::uint32_t a, TextureAccess b)
 auto result = operator|(a, b);
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp:17`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp#L17)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp:18`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp#L18)
 
 ---
 
@@ -1015,20 +1015,20 @@ auto result = operator|(a, b);
 返回 Pass 的主附件（颜色优先，其次深度）。
 
 ```cpp
-const auto* PrimaryAttachment(const Pass& p)
+auto PrimaryAttachment(const Pass& p) -> const typename decltype(p.colors)::value_type*
 ```
 
 | 参数 | 类型 | 默认值 |
 | --- | --- | --- |
 | `p` | `const Pass&` | - |
 
-返回：`const auto*`
+返回：`auto`
 
 ```cpp
 auto result = PrimaryAttachment(p);
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp:67`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp#L67)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp:69`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp#L69)
 
 ---
 
@@ -1094,7 +1094,7 @@ bool ValidRenderTextureDesc(const RenderTextureDesc&)
 auto result = ValidRenderTextureDesc(renderTextureDesc);
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp:29`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp#L29)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp:30`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp#L30)
 
 ---
 

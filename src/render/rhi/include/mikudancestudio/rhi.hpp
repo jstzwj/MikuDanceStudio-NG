@@ -123,7 +123,12 @@ enum class TextureFormat {
     // D24_UNORM_S8 or D32_FLOAT_S8; no packed representation, sampling or
     // readback is promised. Depth24Stencil8 retains its exact format contract.
     DepthStencil,
-    R8Unorm
+    R8Unorm,
+    // Two-channel 8-bit (D3D9 A8L8 / DXGI R8G8_UNORM) and single half-float
+    // channel (R16F / VK_FORMAT_R16_SFLOAT). Both are color attachment,
+    // sampled and readback capable; neither has a depth or sRGB variant.
+    Rg8Unorm,
+    R16Float
 };
 inline bool IsDepthStencil(TextureFormat f) {
     return f == TextureFormat::Depth24Stencil8 || f == TextureFormat::DepthStencil;

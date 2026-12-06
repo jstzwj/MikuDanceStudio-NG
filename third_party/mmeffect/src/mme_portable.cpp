@@ -333,6 +333,9 @@ bool DescribeLegacyScene(const mme::EffectOwnerManager::BindingKey& key,
         out.targets.push_back(std::move(target));
     }
     for (const auto& v : out.legacy->variables) {
+        // FX9 statics are shader-private text, not host parameters.
+        if (v.immutable)
+            continue;
         D3DXPARAMETER_DESC desc{};
         MmePortableParameter parameter;
         auto handle = binding.effect->GetParameterByName(nullptr, v.name.c_str());
@@ -418,6 +421,9 @@ bool DescribeLegacy(const mme::EffectOwnerManager::BindingKey& key, mme::Materia
     out.clockReady = mme::g_timeInitialized != 0;
     out.counts = {-1, key.model->materialCount()}; // CPU producer supplies vertex count.
     for (const auto& v : out.legacy->variables) {
+        // FX9 statics are shader-private text, not host parameters.
+        if (v.immutable)
+            continue;
         MmeStandardBinding standard;
         if (!MmeStandardClassify(v, standard, reason))
             return false;

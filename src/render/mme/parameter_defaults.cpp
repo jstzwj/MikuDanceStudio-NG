@@ -339,10 +339,31 @@ bool EvaluateDefaults(const EffectDefinition& def, std::map<std::string, Paramet
         if (def.metadata.variables.size() > 256)
             Fail("parameter_budget");
         for (const auto& v : def.metadata.variables) {
-            // A shader-private static can depend on current draw parameters.
-            // Its initializer belongs in the shader, outside the host pool.
-            if (v.immutable && !v.constant)
+            // Shader-private statics never join the host pool. A CPU-resolvable
+            // static const is still published for later default expressions;
+            // matrix and other shader-only shapes keep their authored text.
+            if (v.immutable) {
+                if (v.constant) {
+                    unsigned count = 0;
+                    ParameterValue::Type kind = ParameterValue::Type::Float;
+                    if (Parser::Type(v.type, kind, count) && !v.array && v.elements == 1) {
+                        try {
+                            Values values(count);
+                            if (!v.initializer.empty()) {
+                                Parser parser(v.initializer, constants);
+                                values = parser.Expression();
+                                if (!parser.token.empty() || values.size() != count)
+                                    throw std::runtime_error("default_initializer_shape");
+                            }
+                            Parser::Convert(values, kind);
+                            constants.emplace(v.name, std::move(values));
+                        } catch (const std::exception&) {
+                            // Shader-only constant: the compiler owns it.
+                        }
+                    }
+                }
                 continue;
+            }
             name = v.name;
             ParameterValue value;
             value.rows = v.rows;
@@ -368,11 +389,8 @@ bool EvaluateDefaults(const EffectDefinition& def, std::map<std::string, Paramet
                         if (!parser.token.empty())
                             Fail("default_unsupported_expression");
                     } catch (const std::runtime_error&) {
-                        // An FX9 static const can depend on live shader inputs.
-                        // Keep CPU-resolvable constants for later host defaults.
-                        // The shader compiler validates the remaining expressions.
-                        if (v.immutable)
-                            continue;
+                        // FX9 host defaults must be CPU-resolvable; shader-only
+                        // initializers stay with the shader compiler.
                         throw;
                     }
                     if (values.size() == 1 && v.elements == 1)
@@ -381,8 +399,6 @@ bool EvaluateDefaults(const EffectDefinition& def, std::map<std::string, Paramet
                         Fail("default_initializer_shape");
                 }
                 Parser::Convert(values, value.type);
-                if (v.immutable && v.constant)
-                    constants.emplace(name, values);
                 for (const auto& n : values) {
                     std::uint32_t word;
                     if (value.type == ParameterValue::Type::Float) {

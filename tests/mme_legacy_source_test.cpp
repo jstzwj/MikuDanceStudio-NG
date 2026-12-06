@@ -56,10 +56,10 @@ int main() try {
         text.replace(at, std::string(from).size(), to);
         return text;
     };
-    const auto sine = replace(
-        "return color;",
-        "color.xy += sin(f.uv); color.r += sin(dot(f.uv, float2(34.483,89.637)));"
-        "color.b += sin(sin(f.n.z)) + sin(12345.0) + sin(Exposure); return color;");
+    const auto sine =
+        replace("return color;",
+                "color.xy += sin(f.uv); color.r += sin(dot(f.uv, float2(34.483,89.637)));"
+                "color.b += sin(sin(f.n.z)) + sin(12345.0) + sin(Exposure); return color;");
     CHECK(MmeLegacyImport(sine, program, reason));
     CHECK(MmeLegacyShader(program, program.passes[0], hlsl, inputs, reason));
     CHECK(hlsl.find("mdsLegacySin ( f . uv )") != hlsl.npos &&
@@ -120,7 +120,11 @@ int main() try {
     rejects("float F(float n = 1, float m) { return n; }\n" + source,
             "MME_legacy_default_argument");
     rejects("float F(float n =) { return n; }\n" + source, "MME_legacy_default_argument");
-    rejects(replace("AddressV=WRAP", "AddressV=BORDER"), "MME_legacy_sampler_address");
+    // FX9 BORDER addressing has a representable equivalent on DX9 and every RHI
+    // backend; a non-zero border color still has no portable mapping.
+    CHECK(MmeLegacyImport(replace("AddressV=WRAP", "AddressV=BORDER"), program, reason));
+    rejects(replace("AddressV=WRAP", "AddressV=BORDER; BorderColor=0.5"),
+            "MME_legacy_sampler_border_color");
     rejects(replace("MipFilter=LINEAR", "MipFilter=NONE"), "MME_legacy_sampler_filter");
     rejects(replace("sampler2D ColorSampler", "samplerCUBE ColorSampler"),
             "MME_legacy_parameter_type");

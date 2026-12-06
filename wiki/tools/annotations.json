@@ -189,7 +189,11 @@
       ]
     },
     "rhi::TextureFormat": {
-      "summary": "纹理格式：`Rgba8`、`Depth24Stencil8`、`R32Float`、`Rgba16Float`、附件专用 `DepthStencil` 和 `R8Unorm`。"
+      "summary": "纹理格式：`Rgba8`、`Depth24Stencil8`、`R32Float`、`Rgba16Float`、附件专用 `DepthStencil`、`R8Unorm`，以及双通道 8 位的 `Rg8Unorm` 和单通道半浮点的 `R16Float`。",
+      "values": {
+        "Rg8Unorm": "双通道 8 位（`A8L8` / DXGI `R8G8_UNORM` / `VK_FORMAT_R8G8_UNORM`）；可渲染、可采样、可回读，没有深度或 sRGB 变体。",
+        "R16Float": "单通道半浮点（`R16F` / `VK_FORMAT_R16_SFLOAT`）；可渲染、可采样、可回读，没有深度或 sRGB 变体。"
+      }
     },
     "rhi::TextureFormatCapabilities": {
       "summary": "某纹理格式的能力：渲染、采样、混合、回读、渲染 mip，以及支持的附件样本数位集。样本标志描述单样本能力。"
@@ -779,7 +783,11 @@
       "summary": "应用层可见的后端类别，用于诊断与能力查询；不携带原生设备或句柄。"
     },
     "graphics::GraphicsFormat": {
-      "summary": "公共纹理/渲染目标格式；由 Graphics 层映射到 RHI 内部格式，sRGB 与线性 UNORM 分开表达。"
+      "summary": "公共纹理/渲染目标格式；由 Graphics 层映射到 RHI 内部格式，sRGB 与线性 UNORM 分开表达。",
+      "values": {
+        "Rg8Unorm": "双通道 8 位格式（D3D9 `A8L8` / DXGI `R8G8_UNORM`），用于 SMAA 的边沿图等两通道目标（`EdgeEdge` / `EdgeEdgeMap`）。",
+        "R16Float": "单通道半浮点格式（`R16F`），用于曝光/对焦等单通道反馈目标（`EyeLumMap` / `AutoFocalMap`）。"
+      }
     },
     "graphics::FormatUsage": {
       "summary": "格式能力查询的用途维度：渲染、采样、混合或回读。"
@@ -911,7 +919,18 @@
       "summary": "能力快照入口：Current 返回当前上下文快照，Refresh 在设备重建后重新查询；未知能力保持保守值。"
     },
     "graphics::RasterState": {
-      "summary": "公共光栅状态：深度测试/写入、比较函数、混合因子、剔除与线框；与 RHI 的 BatchRasterState 对应。"
+      "summary": "公共光栅状态：深度测试/写入、比较函数、混合因子、剔除、线框，以及模板测试与颜色写入掩码；与 RHI 的 BatchRasterState 对应。",
+      "members": {
+        "stencilEnable": "是否开启模板测试，默认关闭；Ray-MMD 的 SSSS 链会打开它并同时把颜色写入关掉。",
+        "stencilCompare": "模板比较函数：把 `stencilRef & stencilReadMask` 与当前模板值比较，默认 `Always`（总是通过）。",
+        "stencilFail": "模板测试失败时对模板缓冲的操作，默认 `Keep`。",
+        "stencilDepthFail": "模板测试通过、但深度测试失败时的模板操作，默认 `Keep`。",
+        "stencilPass": "模板测试与深度测试都通过时的模板操作，默认 `Keep`。",
+        "stencilRef": "模板参考值：参与比较，也在 `Replace` 时被写入；默认 0。",
+        "stencilReadMask": "读取模板值时与参考值一起参与比较的 8 位掩码，默认 `0xFF`（比较全部位）。",
+        "stencilWriteMask": "允许写回模板缓冲的 8 位掩码，默认 0，即不写模板。",
+        "colorWriteMask": "颜色写入掩码：bit i 对应 SV_Target i，0 表示只写深度/模板；默认 `0xF`。"
+      }
     },
     "graphics::GraphicsHost": {
       "summary": "宿主生命周期边界：离屏或窗口上下文、帧提交/回读/释放、LiveFrameCount/PendingFrameCount/MemoryStats；普通应用不接触 Device/Swapchain。"
@@ -1009,11 +1028,17 @@
     "graphics::ShaderVertexFormat": {
       "summary": "公共顶点输入格式。"
     },
+    "graphics::SamplerFilterMode": {
+      "summary": "公共着色器采样器过滤模式：Point（最近邻）或 Linear（双线性）。"
+    },
+    "graphics::SamplerAddressMode": {
+      "summary": "公共着色器采样器寻址模式：Clamp（边界钳制）或 Wrap（平铺重复）。"
+    },
     "graphics::ShaderConstantMember": {
       "summary": "公共常量成员反射：名称、类型、偏移、数组数量和步长。"
     },
     "graphics::ShaderBinding": {
-      "summary": "公共着色器绑定声明：种类、槽位、阶段掩码、字节数、成员和 sRGB。"
+      "summary": "公共着色器绑定声明：种类、槽位、阶段掩码、字节数、成员、sRGB 与采样器过滤/寻址状态。"
     },
     "graphics::ShaderVertexInput": {
       "summary": "公共顶点输入声明：语义、格式、槽位和偏移。"
@@ -1234,6 +1259,39 @@
       "seeAlso": [
         "graphics::SceneFramePass",
         "graphics::SceneRenderGraph"
+      ]
+    },
+    "graphics::OfflineRenderGraphCompiler": {
+      "summary": "系统层离线 RenderGraph 编译器：允许上层场景桥接在不依赖 GraphicsHost 单例的前提下，通过零拷贝导入外部几何/纹理并直接将用户层 RenderGraph 编译为可验证的 rhi::RenderFrame。",
+      "notes": [
+        "通过 Activate() RAII 作用域临时绑定离线 GraphicsRuntime，离开作用域自动恢复原运行时。",
+        "ImportExternalMesh / ImportExternalTexture 保留源 ReplayResourceKey 版本，复用 GPU 缓冲与纹理缓存。",
+        "CompileToRenderFrame 将图的最终输出与主深度重映射到调用方指定的目标 ID，便于编辑器叠加层合成。"
+      ],
+      "seeAlso": [
+        "graphics::RenderGraph",
+        "graphics::RenderGraphPass",
+        "graphics::GraphicsHost"
+      ]
+    },
+    "graphics::OfflineRenderGraphCompiler::Scope": {
+      "summary": "OfflineRenderGraphCompiler 的 RAII 运行时激活作用域，在作用域内将离线编译器上下文绑定为当前活动的 GraphicsRuntime。"
+    },
+    "graphics::StencilOp": {
+      "summary": "模板操作：在模板测试失败、深度测试失败或两者都通过时，决定如何改写模板缓冲中的当前值。分别用于 `graphics::RasterState` 的 `stencilFail` / `stencilDepthFail` / `stencilPass`；取值与 RHI 及 D3D/Vulkan 后端枚举一一对应（从 `Keep = 1` 起连续编号），转换时不需要查表。",
+      "values": {
+        "Keep": "保留当前模板值，不写入（默认值）。",
+        "Zero": "把模板值写为 0。",
+        "Replace": "用参考值 `stencilRef` 替换当前模板值。",
+        "IncrementSaturate": "模板值加 1，达到上限 255 后保持饱和，不再增长。",
+        "DecrementSaturate": "模板值减 1，减到 0 后保持饱和，不再下降。",
+        "Invert": "对模板值按位取反（只在 8 位模板位内翻转）。",
+        "IncrementWrap": "模板值加 1，超过 255 时回绕到 0。",
+        "DecrementWrap": "模板值减 1，小于 0 时回绕到 255。"
+      },
+      "notes": [
+        "模板比较使用 `stencilRef & stencilReadMask`，写入受 `stencilWriteMask` 掩码限制；两者都是 8 位。",
+        "`Replace` 写入的是完整的 `stencilRef`（仍受 `stencilWriteMask` 限制），常用于把通过测试的像素标记成新的模板值。"
       ]
     }
   },

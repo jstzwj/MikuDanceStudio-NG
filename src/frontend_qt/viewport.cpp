@@ -1,5 +1,6 @@
 #include "viewport.hpp"
 #include "mikudancestudio/background_placement.hpp"
+#include "mikudancestudio/ray_scene_frame.hpp"
 #include "mikudancestudio/rhi_vulkan.hpp"
 #include <QPlatformSurfaceEvent>
 #include <QMouseEvent>
@@ -441,14 +442,34 @@ bool Viewport::PrepareFrame(unsigned w, unsigned h, std::string& reason) {
         cachedToolOperation_ != toolOperation_ ||
         cachedAppearanceRevision_ != session_.AppearanceRevision()) {
         frameCached_ = false;
-        if (!producer_.Build(session_.Runtime(), settings, cachedFrame_, reason))
-            return false;
-        rhi::RenderFrame effected;
-        if (!effects_.Build(session_.Effects(), session_.EffectRevision(), session_.Runtime(),
-                            EditorRenderSources(assets), settings, options_, cachedFrame_, effected,
-                            reason))
-            return false;
-        cachedFrame_ = std::move(effected);
+        const bool useRayDefault =
+            ray::ResolveSceneRenderPath(settings.display) == SceneRenderPath::RayDefault &&
+            session_.Effects().assignments.empty() && !settings.display.wireframe &&
+            !settings.display.transparentModels && !settings.video && !assets.picture &&
+            device && device->BackendType() != rhi::Backend::Null &&
+            device->FormatFeatures(rhi::TextureFormat::Rgba16Float).render;
+        if (useRayDefault) {
+            rhi::RenderFrame legacyFrame;
+            if (!producer_.BuildLegacy(session_.Runtime(), settings, legacyFrame, reason))
+                return false;
+            std::filesystem::path hintPath;
+            if (!assets.modelPaths.empty())
+                hintPath = assets.modelPaths.begin()->second;
+            auto rayCfg = ray::ResolveRayConfig(settings.display, hintPath);
+            if (!settings.display.antialiasing)
+                rayCfg.aaMode = ray::RayAntiAliasingMode::Off;
+            if (!ray::BuildRaySceneFrame(legacyFrame, rayCfg, w, h, cachedFrame_, reason))
+                return false;
+        } else {
+            if (!producer_.BuildLegacy(session_.Runtime(), settings, cachedFrame_, reason))
+                return false;
+            rhi::RenderFrame effected;
+            if (!effects_.Build(session_.Effects(), session_.EffectRevision(), session_.Runtime(),
+                                EditorRenderSources(assets), settings, options_, cachedFrame_,
+                                effected, reason))
+                return false;
+            cachedFrame_ = std::move(effected);
+        }
         cpuTimings_.scene = elapsed();
         render::ViewportTools tools;
         tools.physicsEdit = physics;
@@ -461,7 +482,8 @@ bool Viewport::PrepareFrame(unsigned w, unsigned h, std::string& reason) {
         if (!overlay_.Append(session_.Runtime(), settings, session_.Selected().bones,
                              session_.Playing(), cachedFrame_, reason, &tools))
             return false;
-        const auto multisampled = rhi::ApplyFrameMultisampling(cachedFrame_, samples);
+        const auto multisampled =
+            rhi::ApplyFrameMultisampling(cachedFrame_, useRayDefault ? 1u : samples);
         if (!multisampled) {
             reason = multisampled.reason;
             return false;
@@ -1015,19 +1037,59 @@ bool RenderImage(const runtime::SceneRuntime& scene, const editor::EditorAssets&
         settings.video = decoded.image;
     }
     rhi::RenderFrame frame;
-    if (!producer.Build(scene, settings, frame, reason))
+    if (!producer.BuildLegacy(scene, settings, frame, reason))
         return false;
-    render::SceneEffects effects;
-    rhi::RenderFrame effected;
-    if (!effects.Build(effectDocument, 1, scene, EditorRenderSources(assets), settings, options,
-                       frame, effected, reason))
-        return false;
-    frame = std::move(effected);
-    const auto multisampled = rhi::ApplyFrameMultisampling(
-        frame, display.antialiasing ? SceneAntialiasSamples(*backend.device) : 1);
-    if (!multisampled) {
-        reason = multisampled.reason;
-        return false;
+    const bool useRayDefault =
+        ray::ResolveSceneRenderPath(settings.display) == SceneRenderPath::RayDefault &&
+        effectDocument.assignments.empty() && !settings.display.wireframe &&
+        !settings.display.transparentModels && !settings.video && !assets.picture &&
+        backend.device->BackendType() != rhi::Backend::Null &&
+        backend.device->FormatFeatures(rhi::TextureFormat::Rgba16Float).render;
+    if (useRayDefault) {
+        std::filesystem::path hintPath;
+        if (!assets.modelPaths.empty())
+            hintPath = assets.modelPaths.begin()->second;
+        auto rayCfg = ray::ResolveRayConfig(settings.display, hintPath);
+        if (!settings.display.antialiasing)
+            rayCfg.aaMode = ray::RayAntiAliasingMode::Off;
+        rhi::RenderFrame rayFrame;
+        if (!ray::BuildRaySceneFrame(frame, rayCfg, width, height, rayFrame, reason))
+            return false;
+        frame = std::move(rayFrame);
+    } else {
+        render::SceneEffects effects;
+        rhi::RenderFrame effected;
+        if (!effects.Build(effectDocument, 1, scene, EditorRenderSources(assets), settings, options,
+                           frame, effected, reason))
+            return false;
+        frame = std::move(effected);
+        const auto multisampled = rhi::ApplyFrameMultisampling(
+            frame, display.antialiasing ? SceneAntialiasSamples(*backend.device) : 1);
+        if (!multisampled) {
+            reason = multisampled.reason;
+            return false;
+        }
+        rhi::SceneRenderer renderer(*backend.device);
+        rhi::PreparedModelFrame prepared;
+        rhi::CompletionToken token;
+        auto result = renderer.Prepare(1, frame, prepared);
+        if (result)
+            result = renderer.Submit(prepared, token);
+        if (!result) {
+            reason = result.reason;
+            return false;
+        }
+        if (!effects.Commit(reason))
+            return false;
+        rhi::AttachmentReadback pixels;
+        if (!renderer.ReadTarget(1, frame.finalColor, pixels)) {
+            reason = "export-readback-failed";
+            return false;
+        }
+        image = QImage(pixels.bytes.data(), int(width), int(height), int(width * 4),
+                       QImage::Format_RGBA8888)
+                    .copy();
+        return !image.isNull();
     }
     rhi::SceneRenderer renderer(*backend.device);
     rhi::PreparedModelFrame prepared;
@@ -1039,8 +1101,6 @@ bool RenderImage(const runtime::SceneRuntime& scene, const editor::EditorAssets&
         reason = result.reason;
         return false;
     }
-    if (!effects.Commit(reason))
-        return false;
     rhi::AttachmentReadback pixels;
     if (!renderer.ReadTarget(1, frame.finalColor, pixels)) {
         reason = "export-readback-failed";

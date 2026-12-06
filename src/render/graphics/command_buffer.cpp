@@ -66,6 +66,7 @@ struct CommandBuffer::Impl {
         RenderTextureHandle textureTarget{};
         bool textureIsTarget = false;
         ByteView constants{};
+        std::vector<std::uint8_t> constantsStorage;
         MeshHandle mesh{};
         Matrix4x4 world{};
         std::uint32_t submesh = 0;
@@ -223,6 +224,11 @@ void CommandBuffer::SetConstantBuffer(std::uint32_t slot, ByteView bytes) {
     auto& command = impl_->Push(Impl::Type::Constants);
     command.slot = slot;
     command.constants = bytes;
+    if (bytes.data && bytes.size) {
+        const auto* src = static_cast<const std::uint8_t*>(bytes.data);
+        command.constantsStorage.assign(src, src + bytes.size);
+        command.constants = {command.constantsStorage.data(), command.constantsStorage.size()};
+    }
     impl_->constantBytes += bytes.size;
 }
 
@@ -687,7 +693,11 @@ CommandBufferSnapshot CommandBufferAccess::Capture(const CommandBuffer& buffer) 
             recorded.vector[i] = command.vector[i];
         recorded.fence = command.fence;
         recorded.sample = command.sample;
-        if (command.constants.size && command.constants.data) {
+        if (!command.constantsStorage.empty()) {
+            recorded.constantsStorage = command.constantsStorage;
+            recorded.constants = {recorded.constantsStorage.data(),
+                                  recorded.constantsStorage.size()};
+        } else if (command.constants.size && command.constants.data) {
             const auto* bytes = static_cast<const std::uint8_t*>(command.constants.data);
             recorded.constantsStorage.assign(bytes, bytes + command.constants.size);
             recorded.constants = {recorded.constantsStorage.data(),

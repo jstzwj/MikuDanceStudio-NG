@@ -145,6 +145,7 @@ add_library(mikudancestudio_graphics STATIC
     src/render/graphics/graphics_runtime.cpp
     src/render/graphics/graphics_host.cpp
     src/render/graphics/render_graph.cpp
+    src/render/graphics/graph_frame_compiler.cpp
     src/render/graphics/scene_frame.cpp)
 target_link_libraries(mikudancestudio_graphics PRIVATE mikudancestudio_rhi)
 target_include_directories(mikudancestudio_graphics PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
@@ -157,6 +158,26 @@ foreach(path IN LISTS mikudancestudio_graphics_public_includes)
     endif()
 endforeach()
 target_compile_features(mikudancestudio_graphics PUBLIC cxx_std_17)
+# User-layer Ray scene passes (AGENTS.md "RenderGraph 分层约束"): they inherit
+# RenderGraphPass, depend only on public graphics headers, and are deliberately
+# not part of mikudancestudio_graphics. Apps/tools compile and link this target.
+add_library(mikudancestudio_ray_scene_passes STATIC
+    src/render/scene_passes/ray_script_ir.cpp
+    src/render/scene_passes/ray_bloom_slice.cpp
+    src/render/scene_passes/ray/ray_config.cpp
+    src/render/scene_passes/ray/ray_texture_io.cpp
+    src/render/scene_passes/ray/ray_programs.cpp
+    src/render/scene_passes/ray/ray_passes_stage1.cpp
+    src/render/scene_passes/ray/ray_passes_stage2.cpp
+    src/render/scene_passes/ray/ray_passes_stage3.cpp
+    src/render/scene_passes/ray/ray_scene_bridge.cpp)
+target_link_libraries(mikudancestudio_ray_scene_passes PUBLIC mikudancestudio_graphics
+    PRIVATE mikudancestudio_rhi)
+target_include_directories(mikudancestudio_ray_scene_passes PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/render/scene_passes)
+target_include_directories(mikudancestudio_ray_scene_passes PRIVATE
+    ${CMAKE_CURRENT_BINARY_DIR}/generated)
+target_compile_features(mikudancestudio_ray_scene_passes PUBLIC cxx_std_17)
 if(MIKUDANCESTUDIO_RHI_VULKAN)
     target_compile_definitions(mikudancestudio_graphics PRIVATE MIKUDANCESTUDIO_RHI_VULKAN=1)
 endif()
@@ -192,6 +213,8 @@ option(MIKUDANCESTUDIO_RHI_VULKAN "Build the optional Vulkan 1.3 offscreen adapt
 option(MIKUDANCESTUDIO_RHI_METAL "Build the native macOS Metal adapter" OFF)
 if(MIKUDANCESTUDIO_RHI_VULKAN OR MIKUDANCESTUDIO_RHI_METAL)
     include(cmake/SpirvShaders.cmake)
+    include(cmake/RaySpirvShaders.cmake)
+    target_sources(mikudancestudio_ray_scene_passes PRIVATE "${MDS_RAY_SPIRV_HEADER}")
 endif()
 if(MIKUDANCESTUDIO_RHI_VULKAN)
     include(cmake/VulkanShaders.cmake)
@@ -240,6 +263,60 @@ if(BUILD_TESTING)
     target_link_libraries(graphics_render_graph_test PRIVATE mikudancestudio_graphics)
     add_test(NAME graphics_render_graph COMMAND graphics_render_graph_test)
     set_tests_properties(graphics_render_graph PROPERTIES LABELS "headless;portable;graphics;graph"
+        SKIP_RETURN_CODE 77)
+    add_executable(graphics_stencil_state_test tests/graphics_stencil_state_test.cpp)
+    target_link_libraries(graphics_stencil_state_test PRIVATE mikudancestudio_graphics)
+    add_test(NAME graphics_stencil_state COMMAND graphics_stencil_state_test)
+    set_tests_properties(graphics_stencil_state PROPERTIES LABELS "headless;portable;graphics;state"
+        SKIP_RETURN_CODE 77)
+    add_executable(graphics_sparse_mrt_test tests/graphics_sparse_mrt_test.cpp)
+    target_link_libraries(graphics_sparse_mrt_test PRIVATE mikudancestudio_graphics)
+    add_test(NAME graphics_sparse_mrt COMMAND graphics_sparse_mrt_test)
+    set_tests_properties(graphics_sparse_mrt PROPERTIES LABELS "headless;portable;graphics;graph"
+        SKIP_RETURN_CODE 77)
+    add_executable(rhi_format_extension_test tests/rhi_format_extension_test.cpp)
+    target_link_libraries(rhi_format_extension_test PRIVATE mikudancestudio_graphics)
+    add_test(NAME rhi_format_extension COMMAND rhi_format_extension_test)
+    set_tests_properties(rhi_format_extension PROPERTIES LABELS "headless;portable;rhi;formats"
+        SKIP_RETURN_CODE 77)
+    add_executable(ray_structure_bloom_test tests/ray_structure_bloom_test.cpp)
+    target_link_libraries(ray_structure_bloom_test PRIVATE mikudancestudio_ray_scene_passes)
+    add_test(NAME ray_structure_bloom COMMAND ray_structure_bloom_test)
+    set_tests_properties(ray_structure_bloom PROPERTIES LABELS "headless;portable;graphics;graph")
+    add_executable(ray_bloom_program_test tests/ray_bloom_program_test.cpp)
+    target_link_libraries(ray_bloom_program_test PRIVATE mikudancestudio_ray_scene_passes
+        mikudancestudio_mme_render mikudancestudio_mme_runtime mikudancestudio_mme_frontend
+        mikudancestudio_formats mikudancestudio_cpu_math)
+    target_compile_definitions(ray_bloom_program_test PRIVATE
+        MDS_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME ray_bloom_program COMMAND ray_bloom_program_test)
+    set_tests_properties(ray_bloom_program PROPERTIES LABELS "graphics;gpu;ray"
+        SKIP_RETURN_CODE 77)
+    add_executable(ray_bloom_pixel_test tests/ray_bloom_pixel_test.cpp)
+    target_link_libraries(ray_bloom_pixel_test PRIVATE mikudancestudio_ray_scene_passes)
+    add_test(NAME ray_bloom_pixel COMMAND ray_bloom_pixel_test)
+    set_tests_properties(ray_bloom_pixel PROPERTIES LABELS "graphics;gpu;ray"
+        SKIP_RETURN_CODE 77)
+    add_executable(ray_stage1_passes_test tests/ray_stage1_passes_test.cpp)
+    target_link_libraries(ray_stage1_passes_test PRIVATE mikudancestudio_ray_scene_passes)
+    target_compile_definitions(ray_stage1_passes_test PRIVATE
+        MDS_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME ray_stage1_passes COMMAND ray_stage1_passes_test)
+    set_tests_properties(ray_stage1_passes PROPERTIES LABELS "graphics;gpu;ray;ab"
+        SKIP_RETURN_CODE 77)
+    add_executable(ray_stage2_passes_test tests/ray_stage2_passes_test.cpp)
+    target_link_libraries(ray_stage2_passes_test PRIVATE mikudancestudio_ray_scene_passes)
+    target_compile_definitions(ray_stage2_passes_test PRIVATE
+        MDS_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME ray_stage2_passes COMMAND ray_stage2_passes_test)
+    set_tests_properties(ray_stage2_passes PROPERTIES LABELS "graphics;gpu;ray;ab"
+        SKIP_RETURN_CODE 77)
+    add_executable(ray_stage3_passes_test tests/ray_stage3_passes_test.cpp)
+    target_link_libraries(ray_stage3_passes_test PRIVATE mikudancestudio_ray_scene_passes)
+    target_compile_definitions(ray_stage3_passes_test PRIVATE
+        MDS_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME ray_stage3_passes COMMAND ray_stage3_passes_test)
+    set_tests_properties(ray_stage3_passes PROPERTIES LABELS "graphics;gpu;ray;ab"
         SKIP_RETURN_CODE 77)
     add_executable(graphics_compute_test tests/graphics_compute_test.cpp)
     target_link_libraries(graphics_compute_test PRIVATE mikudancestudio_graphics)
@@ -855,6 +932,20 @@ if(BUILD_TESTING)
     include(cmake/MmeTests.cmake)
     mds_add_mme_tests()
     include(cmake/MmeRenderTests.cmake)
+    include(cmake/RayPassTests.cmake)
+    mds_add_ray_test(ray_pass_fixture_self KIND structure
+        SOURCES tests/ray_pass_fixture_self_test.cpp
+        LIBS mikudancestudio_graphics)
+    # Same assertions on a real device; skips (77) where Vulkan is unavailable.
+    mds_add_ray_test(ray_pass_fixture_self_vulkan KIND pixel
+        SOURCES tests/ray_pass_fixture_self_test.cpp
+        LIBS mikudancestudio_graphics
+        ENVIRONMENT "MDS_RAY_TEST_DEVICE=vulkan")
+    # Placeholder A/B that exercises the KIND ab registration path; the real
+    # pass-level A/B replaces its clear passes, not its shape.
+    mds_add_ray_test(ray_ab_skeleton KIND ab
+        SOURCES tests/ray_ab_skeleton_test.cpp
+        LIBS mikudancestudio_graphics)
     add_executable(rhi_shader_contract_test tests/rhi_shader_contract_test.cpp)
     target_link_libraries(rhi_shader_contract_test PRIVATE mikudancestudio_rhi)
     add_test(NAME rhi_shader_contract COMMAND rhi_shader_contract_test)

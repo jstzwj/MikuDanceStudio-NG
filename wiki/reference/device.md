@@ -147,7 +147,7 @@ auto& device = *native.device;
 struct Capabilities
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:298`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L298)
+来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:303`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L303)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -170,7 +170,7 @@ struct Capabilities
 enum class CompletionState
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:487`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L487)
+来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:492`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L492)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -193,7 +193,7 @@ enum class CompletionState
 struct CompletionToken
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:479`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L479)
+来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:484`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L484)
 
 **等待 GPU 完成**
 
@@ -231,7 +231,7 @@ return device.PollCompletion(token) == CompletionState::Complete;
 class Device
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:506`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L506)
+来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:511`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L511)
 
 **方法**
 
@@ -954,7 +954,7 @@ auto result = device.RestoreAfterReset();
 enum class DeviceState
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:327`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L327)
+来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:332`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L332)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -975,7 +975,7 @@ enum class DeviceState
 struct DeviceStatus
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:333`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L333)
+来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:338`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L338)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -1040,7 +1040,7 @@ struct RasterCapabilities
 struct RenderTargetLimits
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:308`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L308)
+来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:313`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L313)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -1059,7 +1059,7 @@ struct RenderTargetLimits
 struct ResourceLifecycleCapabilities
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:337`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L337)
+来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:342`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L342)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -1081,7 +1081,7 @@ struct ResourceLifecycleCapabilities
 struct ShaderCapabilities
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:313`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L313)
+来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:318`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L318)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -1160,7 +1160,7 @@ std::unique_ptr<Device> CreateNullDevice()
 auto result = CreateNullDevice();
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:628`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L628)
+来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:633`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L633)
 
 ---
 
@@ -1243,7 +1243,7 @@ inline bool IsCurrentSubmission(DeviceStatus status, SubmissionIdentity submissi
 auto result = IsCurrentSubmission(status, submission);
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:349`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L349)
+来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:354`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L354)
 
 ---
 

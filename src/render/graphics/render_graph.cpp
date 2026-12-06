@@ -33,6 +33,10 @@ GraphicsFormat MapFrameFormat(rhi::TextureFormat format) {
         return GraphicsFormat::Rgba16Float;
     case rhi::TextureFormat::R8Unorm:
         return GraphicsFormat::R8Unorm;
+    case rhi::TextureFormat::Rg8Unorm:
+        return GraphicsFormat::Rg8Unorm;
+    case rhi::TextureFormat::R16Float:
+        return GraphicsFormat::R16Float;
     }
     return GraphicsFormat::Rgba8Unorm;
 }
@@ -580,14 +584,19 @@ RenderGraphTextureHandle RenderGraphPassBuilder::UseColorBuffer(RenderGraphTextu
         return {};
     }
     auto* pass = graph_->impl_->Pass(pass_);
-    if (!pass || index >= 4 || !graph_->impl_->FindTexture(texture)) {
+    if (!pass || !texture || index >= 4 || !graph_->impl_->FindTexture(texture)) {
         graph_->impl_->Fail("invalid_render_graph_color_buffer");
         return {};
     }
-    if (index != pass->colors.size()) {
-        graph_->impl_->Fail("non_contiguous_color_attachments");
+    if (index < pass->colors.size()) {
+        graph_->impl_->Fail("duplicate_render_graph_color_buffer");
         return {};
     }
+    // Sparse MRT: a higher slot may be used while lower slots stay unbound (ray
+    // binds RT1..RT3 with RT0 empty). Pad the gap with holes so the slot index
+    // the shader writes (SV_TargetN) is preserved; a hole has no texture.
+    while (pass->colors.size() < index)
+        pass->colors.push_back(GraphAttachment{});
     pass->colors.push_back(GraphAttachment{texture, load, store, clear, clearDepth, clearStencil});
     pass->writes.push_back(texture);
     return texture;
@@ -920,11 +929,14 @@ bool RenderGraph::Compile(CommandBuffer& commands, RenderTextureHandle& finalTar
             reason = "render_graph_pass_without_work";
             return false;
         }
-        for (const auto& color : pass.colors)
+        for (const auto& color : pass.colors) {
+            if (!color.texture)
+                continue; // sparse slot
             if (!impl_->FindTexture(color.texture)) {
                 reason = "unknown_render_graph_color_texture";
                 return false;
             }
+        }
         if (pass.depth && !impl_->FindTexture(pass.depth->texture)) {
             reason = "unknown_render_graph_depth_texture";
             return false;
@@ -979,7 +991,7 @@ bool RenderGraph::Compile(CommandBuffer& commands, RenderTextureHandle& finalTar
                 for (const auto read : passes[i].reads)
                     wanted.insert(read.value);
                 for (const auto& color : passes[i].colors)
-                    if (color.load == LoadOp::Load)
+                    if (color.texture && color.load == LoadOp::Load)
                         wanted.insert(color.texture.value);
                 if (passes[i].depth && passes[i].depth->load == LoadOp::Load)
                     wanted.insert(passes[i].depth->texture.value);
@@ -1144,6 +1156,12 @@ bool RenderGraph::Compile(CommandBuffer& commands, RenderTextureHandle& finalTar
         if (!pass.colors.empty() || pass.depth) {
             RenderTargetBinding colors[4]{};
             for (std::size_t c = 0; c < pass.colors.size(); ++c) {
+                if (!pass.colors[c].texture) {
+                    // Sparse slot: keep the index, bind no texture.
+                    colors[c].load = LoadOp::Load;
+                    colors[c].store = StoreOp::Discard;
+                    continue;
+                }
                 const auto found = resolved.targets.find(pass.colors[c].texture.value);
                 if (found == resolved.targets.end()) {
                     reason = "render_graph_unresolved_color_attachment";
@@ -1173,7 +1191,9 @@ bool RenderGraph::Compile(CommandBuffer& commands, RenderTextureHandle& finalTar
                 depthPtr = &depth;
             }
             recorded.SetRenderTargets(colors, pass.colors.size(), depthPtr);
-            impl_->stats.colorAttachments += static_cast<std::uint32_t>(pass.colors.size());
+            for (const auto& color : pass.colors)
+                if (color.texture)
+                    ++impl_->stats.colorAttachments;
         }
 
         if (pass.function) {

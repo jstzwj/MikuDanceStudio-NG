@@ -563,6 +563,11 @@ ModelReplayResult SceneRenderer::PrepareImpl(std::uint64_t id, const ModelReplay
             const auto attachment = [&](const std::optional<FrameAttachment>& a,
                                         std::optional<PassAttachment>& out) {
                 if (a) {
+                    if (!a->target) {
+                        // Sparse color slot: keep the index, bind no texture.
+                        out = PassAttachment{};
+                        return;
+                    }
                     out = PassAttachment{scene.targets.at(a->target).handle,
                                          a->load,
                                          a->store,

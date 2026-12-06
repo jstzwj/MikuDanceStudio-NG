@@ -1,0 +1,797 @@
+#pragma once
+
+#include "mikudancestudio/graphics/graphics.hpp"
+#include "mikudancestudio/graphics/program.hpp"
+#include "mikudancestudio/graphics/render_graph.hpp"
+#include "mikudancestudio/graphics/types.hpp"
+#include "mikudancestudio/ray_config.hpp"
+
+#include <array>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace mikudancestudio::ray {
+
+// Shared 624-byte constant buffer layout mirroring `cbuffer RayConstants : register(b0)`
+// in `src/render/shaders/ray_passes.hlsl`.
+struct alignas(16) RayPassConstants {
+    graphics::Matrix4x4 matWorld{};
+    graphics::Matrix4x4 matView{};
+    graphics::Matrix4x4 matProj{};
+    graphics::Matrix4x4 matAux0{};
+    graphics::Matrix4x4 matAux1{};
+    graphics::Matrix4x4 matAux2{};
+    graphics::Matrix4x4 matAux3{};
+    graphics::Matrix4x4 matAux4{};
+    float viewportParams[4]{};
+    float param0[4]{};
+    float param1[4]{};
+    float param2[4]{};
+    float param3[4]{};
+    float param4[4]{};
+    float param5[4]{};
+};
+static_assert(sizeof(RayPassConstants) == 624, "RayPassConstants must match HLSL b0 layout");
+
+// Per-draw PBR material parameters consumed by Ray G-Buffer, PSSM, SSAO, and Outline passes.
+struct RayMaterialParams {
+    std::array<float, 4> albedo{1.0f, 1.0f, 1.0f, 1.0f}; // sRGB rgb + alpha
+    float smoothness = 0.5f;
+    float metalness = 0.0f;
+    float customDataA = 0.0f; // skin/SSS strength, clearcoat, glass IOR scale, etc.
+    RayShadingModel shadingModel = RayShadingModel::Default;
+    std::array<float, 3> specularF0{0.04f, 0.04f, 0.04f};
+    float emissiveIntensity = 0.0f;
+    float ssaoVisibility = 1.0f;
+    std::array<float, 3> customDataB{0.0f, 0.0f, 0.0f}; // SSS tint, cloth fuzz, emissive color
+    float matcapIntensity = 0.0f;
+    bool castShadow = true;
+    bool drawOutline = false;
+    bool doubleSided = false;
+    std::array<float, 3> outlineColor{0.12f, 0.08f, 0.10f};
+    float outlineWidth = 0.025f;
+    float outlineOpacity = 0.85f;
+    float normalScale = 1.0f;
+    float parallaxScale = 0.0f;
+};
+
+struct RayMeshDraw {
+    graphics::MeshHandle mesh{};
+    graphics::Matrix4x4 world{};
+    graphics::TextureHandle albedoTexture{};    // Falls back to white texture when unset
+    graphics::TextureHandle matcapTexture{};    // Falls back to checker texture when unset
+    graphics::TextureHandle normalTexture{};    // Optional tangent-space normal map
+    graphics::TextureHandle roughnessTexture{}; // Optional roughness map (1 - smoothness)
+    graphics::TextureHandle metallicTexture{};  // Optional metalness map
+    graphics::TextureHandle aoTexture{};        // Optional ambient occlusion map
+    graphics::TextureHandle emissiveTexture{};  // Optional emissive map
+    graphics::TextureHandle heightTexture{};    // Optional parallax occlusion height map
+    RayMaterialParams material{};
+    bool transparent = false;
+};
+
+struct RayCameraParams {
+    graphics::Matrix4x4 view{};
+    graphics::Matrix4x4 viewInverse{};
+    graphics::Matrix4x4 proj{};
+    float tanHalfFovX = 0.35726f;
+    float tanHalfFovY = 0.26795f;
+    float nearZ = 0.5f;
+    float farZ = 200.0f;
+};
+
+struct RaySceneInputs {
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    RayCameraParams camera{};
+    RayConfig config{};
+    std::vector<RayMeshDraw> draws;
+    // Optional pre-computed 4-cascade light view/proj matrices. When
+    // useCustomCascades is false, cascades are derived automatically from
+    // config.sunDirection and config.cascadeExtents.
+    bool useCustomCascades = false;
+    graphics::Matrix4x4 lightView{};
+    std::array<graphics::Matrix4x4, 4> cascadeProj{};
+    std::array<graphics::Matrix4x4, 4> cascadeViewProj{};
+    float shadowNearZ = 1.0f;
+    float shadowFarZ = 60.0f;
+    // Optional explicit analytic light list (overrides config.lights when non-empty).
+    std::vector<RayAnalyticLight> extraLights;
+    // Optional camera jitter offset for TAA (in UV units).
+    std::array<float, 2> taaJitterUv{0.0f, 0.0f};
+    // Optional equirectangular RGBM HDR environment map texture + maxRange (> 0 enables HDR skybox/IBL).
+    graphics::TextureHandle skyboxTexture{};
+    float skyboxMaxRange = 0.0f;
+    // Optional per-light IES angular profile LUT textures (indexed parallel to config.lights[0..3]).
+    std::array<graphics::TextureHandle, 4> lightIesTextures{};
+    std::uint32_t lightShadowMapSize = 512;
+};
+
+// User-layer program/material/utility cache owning compiled SPIR-V+HLSL Ray-MMD
+// shader programs, fullscreen triangle mesh, and default white/checker textures.
+class RayProgramLibrary {
+public:
+    RayProgramLibrary() = default;
+    ~RayProgramLibrary();
+    RayProgramLibrary(const RayProgramLibrary&) = delete;
+    RayProgramLibrary& operator=(const RayProgramLibrary&) = delete;
+
+    bool Initialize(std::string& reason);
+    void Shutdown();
+    bool Ready() const { return ready_; }
+
+    graphics::MeshHandle FullscreenMesh() const { return fullscreenMesh_; }
+    graphics::TextureHandle WhiteTexture() const { return whiteTex_; }
+    graphics::TextureHandle CheckerTexture() const { return checkerTex_; }
+    graphics::TextureHandle FlatNormalTexture() const { return flatNormalTex_; }
+    graphics::TextureHandle SmaaAreaTexture() const { return smaaAreaTex_; }
+    graphics::TextureHandle SmaaSearchTexture() const { return smaaSearchTex_; }
+
+    // Materials indexed by logical pass pipeline state
+    graphics::MaterialHandle ForwardSkyMat() const { return matForwardSky_; }
+    graphics::MaterialHandle ForwardMeshMat(bool doubleSided = false) const {
+        return doubleSided ? matForwardMeshDouble_ : matForwardMesh_;
+    }
+    graphics::MaterialHandle GBufferOpaqueMat(bool doubleSided = false) const {
+        return doubleSided ? matGBufferOpaqueDouble_ : matGBufferOpaque_;
+    }
+    graphics::MaterialHandle GBufferAlphaMat(bool doubleSided = false) const {
+        return doubleSided ? matGBufferAlphaDouble_ : matGBufferAlpha_;
+    }
+    graphics::MaterialHandle PSSMCascadeMat() const { return matPSSM_; }
+    graphics::MaterialHandle SSAOVisibilityMat() const { return matSSAOVis_; }
+    graphics::MaterialHandle IBLProbeMat() const { return matIBL_; }
+    graphics::MaterialHandle MultiLightOpaqueMat() const { return matMultiLightOpaque_; }
+    graphics::MaterialHandle MultiLightAlphaMat() const { return matMultiLightAlpha_; }
+    graphics::MaterialHandle VolumetricFogMat() const { return matFog_; }
+    graphics::MaterialHandle OutlineMat() const { return matOutline_; }
+
+    graphics::MaterialHandle SunShadowGenMat() const { return matSunShadowGen_; }
+    graphics::MaterialHandle ShadowBlurMat() const { return matShadowBlur_; }
+    graphics::MaterialHandle SSDOMat() const { return matSSDO_; }
+    graphics::MaterialHandle SSDOBlurMat() const { return matSSDOBlur_; }
+    graphics::MaterialHandle DeferredOpaqueMat() const { return matDeferredOpaque_; }
+    graphics::MaterialHandle SSSSStencilMat() const { return matSSSSStencil_; }
+    graphics::MaterialHandle SSSSBlurMat() const { return matSSSSBlur_; }
+    graphics::MaterialHandle SSSSAlbedoMat() const { return matSSSSAlbedo_; }
+    graphics::MaterialHandle SSSSSpecAddMat() const { return matSSSSSpecAdd_; }
+    graphics::MaterialHandle DeferredTransparentMat() const { return matDeferredTransparent_; }
+    graphics::MaterialHandle OutlineCompositeMat() const { return matOutlineComposite_; }
+    graphics::MaterialHandle SSRTraceMat() const { return matSSRTrace_; }
+    graphics::MaterialHandle GaussianBlurMat() const { return matGaussianBlur_; }
+    graphics::MaterialHandle SSRCombineMat() const { return matSSRCombine_; }
+
+    graphics::MaterialHandle BokehCoCMat() const { return matBokehCoC_; }
+    graphics::MaterialHandle BokehHexBlur1Mat() const { return matBokehHexBlur1_; }
+    graphics::MaterialHandle BokehHexGatherMat() const { return matBokehHexGather_; }
+    graphics::MaterialHandle EyeLogLumMat() const { return matEyeLogLum_; }
+    graphics::MaterialHandle EyeAdaptMat() const { return matEyeAdapt_; }
+    graphics::MaterialHandle GlareDetectMat() const { return matGlareDetect_; }
+    graphics::MaterialHandle StarStreakMat() const { return matStarStreak_; }
+    graphics::MaterialHandle GhostGlareCompMat() const { return matGhostGlareComp_; }
+    graphics::MaterialHandle HDRTonemapMat() const { return matHDRTonemap_; }
+    graphics::MaterialHandle AntiAliasingMat() const { return matAA_; }
+    graphics::MaterialHandle SmaaEdgeMat() const { return matSmaaEdge_; }
+    graphics::MaterialHandle SmaaWeightMat() const { return matSmaaWeight_; }
+    graphics::MaterialHandle SmaaBlendMat() const { return matSmaaBlend_; }
+    graphics::MaterialHandle CopyMat() const { return matCopy_; }
+
+private:
+    bool ready_ = false;
+    graphics::MeshHandle fullscreenMesh_{};
+    graphics::TextureHandle whiteTex_{};
+    graphics::TextureHandle checkerTex_{};
+    graphics::TextureHandle flatNormalTex_{};
+    graphics::TextureHandle smaaAreaTex_{};
+    graphics::TextureHandle smaaSearchTex_{};
+    std::vector<graphics::ProgramHandle> programs_;
+    std::vector<graphics::MaterialHandle> materials_;
+
+    graphics::MaterialHandle matForwardSky_{};
+    graphics::MaterialHandle matForwardMesh_{};
+    graphics::MaterialHandle matForwardMeshDouble_{};
+    graphics::MaterialHandle matGBufferOpaque_{};
+    graphics::MaterialHandle matGBufferOpaqueDouble_{};
+    graphics::MaterialHandle matGBufferAlpha_{};
+    graphics::MaterialHandle matGBufferAlphaDouble_{};
+    graphics::MaterialHandle matPSSM_{};
+    graphics::MaterialHandle matSSAOVis_{};
+    graphics::MaterialHandle matIBL_{};
+    graphics::MaterialHandle matMultiLightOpaque_{};
+    graphics::MaterialHandle matMultiLightAlpha_{};
+    graphics::MaterialHandle matFog_{};
+    graphics::MaterialHandle matOutline_{};
+
+    graphics::MaterialHandle matSunShadowGen_{};
+    graphics::MaterialHandle matShadowBlur_{};
+    graphics::MaterialHandle matSSDO_{};
+    graphics::MaterialHandle matSSDOBlur_{};
+    graphics::MaterialHandle matDeferredOpaque_{};
+    graphics::MaterialHandle matSSSSStencil_{};
+    graphics::MaterialHandle matSSSSBlur_{};
+    graphics::MaterialHandle matSSSSAlbedo_{};
+    graphics::MaterialHandle matSSSSSpecAdd_{};
+    graphics::MaterialHandle matDeferredTransparent_{};
+    graphics::MaterialHandle matOutlineComposite_{};
+    graphics::MaterialHandle matSSRTrace_{};
+    graphics::MaterialHandle matGaussianBlur_{};
+    graphics::MaterialHandle matSSRCombine_{};
+
+    graphics::MaterialHandle matBokehCoC_{};
+    graphics::MaterialHandle matBokehHexBlur1_{};
+    graphics::MaterialHandle matBokehHexGather_{};
+    graphics::MaterialHandle matEyeLogLum_{};
+    graphics::MaterialHandle matEyeAdapt_{};
+    graphics::MaterialHandle matGlareDetect_{};
+    graphics::MaterialHandle matStarStreak_{};
+    graphics::MaterialHandle matGhostGlareComp_{};
+    graphics::MaterialHandle matHDRTonemap_{};
+    graphics::MaterialHandle matAA_{};
+    graphics::MaterialHandle matSmaaEdge_{};
+    graphics::MaterialHandle matSmaaWeight_{};
+    graphics::MaterialHandle matSmaaBlend_{};
+    graphics::MaterialHandle matCopy_{};
+};
+
+// Shared blackboard of RenderGraph texture handles flowing across all 19 Ray-MMD passes.
+struct RayGraphHandles {
+    graphics::RenderGraphTextureHandle depthMain{};
+    graphics::RenderGraphTextureHandle scnMap{};
+    std::array<graphics::RenderGraphTextureHandle, 4> gbufferOpaque{}; // GB1..4
+    std::array<graphics::RenderGraphTextureHandle, 4> gbufferAlpha{};  // GB5..8
+    std::array<graphics::RenderGraphTextureHandle, 4> pssm{};          // PSSM1..4
+    graphics::RenderGraphTextureHandle shadowDepth{};
+    graphics::RenderGraphTextureHandle lightShadowMap{};
+    graphics::RenderGraphTextureHandle ssaoVisibility{};
+    graphics::RenderGraphTextureHandle envLight{};
+    graphics::RenderGraphTextureHandle envLightAlpha{};
+    graphics::RenderGraphTextureHandle lightDiff{};
+    graphics::RenderGraphTextureHandle lightSpec{};
+    graphics::RenderGraphTextureHandle lightAlpha{};
+    graphics::RenderGraphTextureHandle fogMap{};
+    graphics::RenderGraphTextureHandle outlineMap{};
+    graphics::RenderGraphTextureHandle shadowMap{};
+    graphics::RenderGraphTextureHandle ssdoMap{};
+    graphics::RenderGraphTextureHandle shadingTemp{};
+    graphics::RenderGraphTextureHandle shadingSpec{};
+    graphics::RenderGraphTextureHandle shadingMap{};
+    graphics::RenderGraphTextureHandle shadingAfterTransparent{};
+    graphics::RenderGraphTextureHandle shadingAfterSSR{};
+    graphics::RenderGraphTextureHandle bokehOut{};
+    graphics::RenderGraphTextureHandle eyeAdapt{};
+    graphics::RenderGraphTextureHandle eyePrev{};
+    graphics::RenderGraphTextureHandle bloomComp{};
+    graphics::RenderGraphTextureHandle tonemapLdr{};
+    graphics::RenderGraphTextureHandle smaaEdges{};
+    graphics::RenderGraphTextureHandle smaaWeights{};
+    graphics::RenderGraphTextureHandle finalAa{};
+    graphics::RenderGraphTextureHandle aaHistory{};
+};
+
+// Math helpers shared by Stage 1/2/3 passes and tests (row-major, LH).
+graphics::Matrix4x4 RayIdentityMatrix();
+graphics::Matrix4x4 RayMultiplyMatrix(const graphics::Matrix4x4& a, const graphics::Matrix4x4& b);
+graphics::Matrix4x4 RayLookAtLH(const std::array<float, 3>& eye, const std::array<float, 3>& at,
+                                const std::array<float, 3>& up);
+graphics::Matrix4x4 RayPerspectiveFovLH(float fovYRadians, float aspect, float zn, float zf);
+graphics::Matrix4x4 RayOrthoLH(float width, float height, float zn, float zf);
+graphics::Matrix4x4 RayOrthoOffCenterLH(float left, float right, float bottom, float top,
+                                        float zn, float zf);
+graphics::Matrix4x4 RayInverseRigid(const graphics::Matrix4x4& m);
+std::array<float, 2> RayHaltonJitterUv(std::uint32_t frameIndex, std::uint32_t width,
+                                       std::uint32_t height);
+graphics::Matrix4x4 RayApplyProjectionJitter(const graphics::Matrix4x4& proj,
+                                             const std::array<float, 2>& jitterUv);
+bool RayComputeAnalyticLightShadowMatrix(const RayAnalyticLight& light,
+                                         graphics::Matrix4x4& outView,
+                                         graphics::Matrix4x4& outProj,
+                                         graphics::Matrix4x4& outViewProj);
+void RayComputeSunCascades(const RaySceneInputs& scene, graphics::Matrix4x4& outLightView,
+                           std::array<graphics::Matrix4x4, 4>& outProj,
+                           std::array<graphics::Matrix4x4, 4>& outViewProj);
+std::array<float, 3> RayNormalize3(const std::array<float, 3>& v);
+std::array<float, 3> RayTransformDir(const std::array<float, 3>& dir, const graphics::Matrix4x4& m);
+std::array<float, 3> RayTransformPoint(const std::array<float, 3>& p, const graphics::Matrix4x4& m);
+
+// ============================================================================
+// STAGE 1 RenderGraphPass Classes (Passes 1 - 8)
+// ============================================================================
+
+// Pass 1: Sky dome + forward base matcap meshes -> ScnMap (RGBA16F) + DepthMain
+class RayForwardBasePass final : public graphics::RenderGraphPass {
+public:
+    RayForwardBasePass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
+                       RayGraphHandles& handles,
+                       graphics::RenderGraphTextureHandle outputScnMap = {});
+    void Setup(graphics::RenderGraphPassBuilder& builder) override;
+    void Execute(graphics::RenderGraphContext& context) override;
+
+private:
+    const RayProgramLibrary& lib_;
+    const RaySceneInputs& scene_;
+    RayGraphHandles& handles_;
+    graphics::RenderGraphTextureHandle outputScnMap_{};
+};
+
+// Pass 2: Dual 4-MRT G-Buffer (Opaque GB1..4 + Transparent GB5..8)
+class RayGBufferOpaquePass final : public graphics::RenderGraphPass {
+public:
+    RayGBufferOpaquePass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
+                         RayGraphHandles& handles,
+                         std::array<graphics::RenderGraphTextureHandle, 4> outputs = {});
+    void Setup(graphics::RenderGraphPassBuilder& builder) override;
+    void Execute(graphics::RenderGraphContext& context) override;
+
+private:
+    const RayProgramLibrary& lib_;
+    const RaySceneInputs& scene_;
+    RayGraphHandles& handles_;
+    std::array<graphics::RenderGraphTextureHandle, 4> outputs_{};
+};
+
+class RayGBufferAlphaPass final : public graphics::RenderGraphPass {
+public:
+    RayGBufferAlphaPass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
+                        RayGraphHandles& handles,
+                        std::array<graphics::RenderGraphTextureHandle, 4> outputs = {});
+    void Setup(graphics::RenderGraphPassBuilder& builder) override;
+    void Execute(graphics::RenderGraphContext& context) override;
+
+private:
+    const RayProgramLibrary& lib_;
+    const RaySceneInputs& scene_;
+    RayGraphHandles& handles_;
+    std::array<graphics::RenderGraphTextureHandle, 4> outputs_{};
+};
+
+// Convenience wrapper that adds both RayGBufferOpaquePass and RayGBufferAlphaPass.
+void AddRayGBufferPasses(graphics::RenderGraph& graph, const RayProgramLibrary& lib,
+                         const RaySceneInputs& scene, RayGraphHandles& handles,
+                         std::array<graphics::RenderGraphTextureHandle, 4> opaqueOutputs = {},
+                         std::array<graphics::RenderGraphTextureHandle, 4> alphaOutputs = {});
+
+// Pass 3: Single PSSM Cascade Depth Map (R32F) — instantiate for cascade 0..3
+class RayPSSMCascadePass final : public graphics::RenderGraphPass {
+public:
+    RayPSSMCascadePass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
+                       RayGraphHandles& handles, std::uint32_t cascadeIndex,
+                       graphics::RenderGraphTextureHandle outputTarget = {});
+    void Setup(graphics::RenderGraphPassBuilder& builder) override;
+    void Execute(graphics::RenderGraphContext& context) override;
+
+private:
+    const RayProgramLibrary& lib_;
+    const RaySceneInputs& scene_;
+    RayGraphHandles& handles_;
+    std::uint32_t cascadeIndex_ = 0;
+    graphics::RenderGraphTextureHandle outputTarget_{};
+};
+
+// Pass 4: SSAO per-material visibility mask (R8Unorm)
+class RaySSAOVisibilityPass final : public graphics::RenderGraphPass {
+public:
+    RaySSAOVisibilityPass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
+                          RayGraphHandles& handles,
+                          graphics::RenderGraphTextureHandle outputTarget = {});
+    void Setup(graphics::RenderGraphPassBuilder& builder) override;
+    void Execute(graphics::RenderGraphContext& context) override;
+
+private:
+    const RayProgramLibrary& lib_;
+    const RaySceneInputs& scene_;
+    RayGraphHandles& handles_;
+    graphics::RenderGraphTextureHandle outputTarget_{};
+};
+
+// Pass 5: IBL Sky Lighting Probe (Checkerboard YCbCr EnvLightMap or EnvLightAlphaMap)
+class RayIBLProbePass final : public graphics::RenderGraphPass {
+public:
+    RayIBLProbePass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
+                    RayGraphHandles& handles, bool alphaLayer = false,
+                    graphics::RenderGraphTextureHandle outputTarget = {});
+    void Setup(graphics::RenderGraphPassBuilder& builder) override;
+    void Execute(graphics::RenderGraphContext& context) override;
+
+private:
+    const RayProgramLibrary& lib_;
+    const RaySceneInputs& scene_;
+    RayGraphHandles& handles_;
+    bool alphaLayer_ = false;
+    graphics::RenderGraphTextureHandle outputTarget_{};
+};
+
+// Pass 6: Multi-Light Analytic & Area Light Accumulation (Opaque Diff+Spec or Alpha)
+class RayMultiLightPass final : public graphics::RenderGraphPass {
+public:
+    RayMultiLightPass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
+                      RayGraphHandles& handles, bool alphaLayer = false,
+                      graphics::RenderGraphTextureHandle outputDiffOrAlpha = {},
+                      graphics::RenderGraphTextureHandle outputSpec = {});
+    void Setup(graphics::RenderGraphPassBuilder& builder) override;
+    void Execute(graphics::RenderGraphContext& context) override;
+
+private:
+    const RayProgramLibrary& lib_;
+    const RaySceneInputs& scene_;
+    RayGraphHandles& handles_;
+    bool alphaLayer_ = false;
+    graphics::RenderGraphTextureHandle outputDiffOrAlpha_{};
+    graphics::RenderGraphTextureHandle outputSpec_{};
+};
+
+// Pass 7: Volumetric & Atmospheric Height Fog (FogMap RGBA16F)
+class RayVolumetricFogPass final : public graphics::RenderGraphPass {
+public:
+    RayVolumetricFogPass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
+                         RayGraphHandles& handles,
+                         graphics::RenderGraphTextureHandle outputTarget = {});
+    void Setup(graphics::RenderGraphPassBuilder& builder) override;
+    void Execute(graphics::RenderGraphContext& context) override;
+
+private:
+    const RayProgramLibrary& lib_;
+    const RaySceneInputs& scene_;
+    RayGraphHandles& handles_;
+    graphics::RenderGraphTextureHandle outputTarget_{};
+};
+
+// Pass 8: Backface Extruded Silhouette Outline (OutlineMap RGBA8)
+class RayOutlinePass final : public graphics::RenderGraphPass {
+public:
+    RayOutlinePass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
+                   RayGraphHandles& handles,
+                   graphics::RenderGraphTextureHandle outputTarget = {});
+    void Setup(graphics::RenderGraphPassBuilder& builder) override;
+    void Execute(graphics::RenderGraphContext& context) override;
+
+private:
+    const RayProgramLibrary& lib_;
+    const RaySceneInputs& scene_;
+    RayGraphHandles& handles_;
+    graphics::RenderGraphTextureHandle outputTarget_{};
+};
+
+// ============================================================================
+// STAGE 2 RenderGraphPass Classes (Passes 9 - 14)
+// ============================================================================
+
+// Pass 9: Sun Shadow Reconstruction (4-cascade PCF + contact shadow + bilateral blur)
+class RaySunShadowPass final : public graphics::RenderGraphPass {
+public:
+    enum class SubStage { Generate, BlurX, BlurY };
+    RaySunShadowPass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
+                     RayGraphHandles& handles, SubStage stage,
+                     graphics::RenderGraphTextureHandle inputTex = {},
+                     graphics::RenderGraphTextureHandle outputTarget = {});
+    void Setup(graphics::RenderGraphPassBuilder& builder) override;
+    void Execute(graphics::RenderGraphContext& context) override;
+
+private:
+    const RayProgramLibrary& lib_;
+    const RaySceneInputs& scene_;
+    RayGraphHandles& handles_;
+    SubStage stage_ = SubStage::Generate;
+    graphics::RenderGraphTextureHandle inputTex_{};
+    graphics::RenderGraphTextureHandle outputTarget_{};
+};
+
+void AddRaySunShadowPasses(graphics::RenderGraph& graph, const RayProgramLibrary& lib,
+                           const RaySceneInputs& scene, RayGraphHandles& handles,
+                           graphics::RenderGraphTextureHandle outputShadowMap = {});
+
+// Pass 10: SSDO Horizon Occlusion & Bent Normal + Bilateral Blur
+class RaySSDOPass final : public graphics::RenderGraphPass {
+public:
+    enum class SubStage { Compute, BlurX, BlurY };
+    RaySSDOPass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
+                RayGraphHandles& handles, SubStage stage,
+                graphics::RenderGraphTextureHandle inputTex = {},
+                graphics::RenderGraphTextureHandle outputTarget = {});
+    void Setup(graphics::RenderGraphPassBuilder& builder) override;
+    void Execute(graphics::RenderGraphContext& context) override;
+
+private:
+    const RayProgramLibrary& lib_;
+    const RaySceneInputs& scene_;
+    RayGraphHandles& handles_;
+    SubStage stage_ = SubStage::Compute;
+    graphics::RenderGraphTextureHandle inputTex_{};
+    graphics::RenderGraphTextureHandle outputTarget_{};
+};
+
+void AddRaySSDOPasses(graphics::RenderGraph& graph, const RayProgramLibrary& lib,
+                      const RaySceneInputs& scene, RayGraphHandles& handles,
+                      graphics::RenderGraphTextureHandle outputSSDO = {});
+
+// Pass 11: Deferred Opaque Multi-Model PBR Shading
+class RayDeferredOpaquePass final : public graphics::RenderGraphPass {
+public:
+    RayDeferredOpaquePass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
+                          RayGraphHandles& handles,
+                          graphics::RenderGraphTextureHandle outputDiff = {},
+                          graphics::RenderGraphTextureHandle outputSpec = {});
+    void Setup(graphics::RenderGraphPassBuilder& builder) override;
+    void Execute(graphics::RenderGraphContext& context) override;
+
+private:
+    const RayProgramLibrary& lib_;
+    const RaySceneInputs& scene_;
+    RayGraphHandles& handles_;
+    graphics::RenderGraphTextureHandle outputDiff_{};
+    graphics::RenderGraphTextureHandle outputSpec_{};
+};
+
+// Pass 12: Screen-Space Subsurface Scattering (Stencil + Jimenez Blur + Albedo Mod + Spec Add)
+class RaySSSSPass final : public graphics::RenderGraphPass {
+public:
+    enum class SubStage { StencilMark, BlurX, BlurY, AlbedoModulate, SpecularAdd };
+    RaySSSSPass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
+                RayGraphHandles& handles, SubStage stage,
+                graphics::RenderGraphTextureHandle inputTex = {},
+                graphics::RenderGraphTextureHandle outputTarget = {});
+    void Setup(graphics::RenderGraphPassBuilder& builder) override;
+    void Execute(graphics::RenderGraphContext& context) override;
+
+private:
+    const RayProgramLibrary& lib_;
+    const RaySceneInputs& scene_;
+    RayGraphHandles& handles_;
+    SubStage stage_ = SubStage::StencilMark;
+    graphics::RenderGraphTextureHandle inputTex_{};
+    graphics::RenderGraphTextureHandle outputTarget_{};
+};
+
+void AddRaySSSSPasses(graphics::RenderGraph& graph, const RayProgramLibrary& lib,
+                      const RaySceneInputs& scene, RayGraphHandles& handles,
+                      graphics::RenderGraphTextureHandle outputOut = {});
+
+// Pass 13: Deferred Transparent + Glass Refraction + Fog + Emissive + Outline Composite
+class RayDeferredTransparentPass final : public graphics::RenderGraphPass {
+public:
+    RayDeferredTransparentPass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
+                               RayGraphHandles& handles, bool outlineCompositeStage = false,
+                               graphics::RenderGraphTextureHandle inputShading = {},
+                               graphics::RenderGraphTextureHandle outputTarget = {});
+    void Setup(graphics::RenderGraphPassBuilder& builder) override;
+    void Execute(graphics::RenderGraphContext& context) override;
+
+private:
+    const RayProgramLibrary& lib_;
+    const RaySceneInputs& scene_;
+    RayGraphHandles& handles_;
+    bool outlineCompositeStage_ = false;
+    graphics::RenderGraphTextureHandle inputShading_{};
+    graphics::RenderGraphTextureHandle outputTarget_{};
+};
+
+void AddRayDeferredTransparentPasses(graphics::RenderGraph& graph, const RayProgramLibrary& lib,
+                                     const RaySceneInputs& scene, RayGraphHandles& handles,
+                                     graphics::RenderGraphTextureHandle outputTarget = {});
+
+// Pass 14: Screen-Space Reflections (Cone Trace + Half-Res Blur + Combine)
+class RaySSRPass final : public graphics::RenderGraphPass {
+public:
+    enum class SubStage { ConeTrace, BlurX, BlurY, Combine };
+    RaySSRPass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
+               RayGraphHandles& handles, SubStage stage,
+               graphics::RenderGraphTextureHandle inputA = {},
+               graphics::RenderGraphTextureHandle inputB = {},
+               graphics::RenderGraphTextureHandle outputTarget = {});
+    void Setup(graphics::RenderGraphPassBuilder& builder) override;
+    void Execute(graphics::RenderGraphContext& context) override;
+
+private:
+    const RayProgramLibrary& lib_;
+    const RaySceneInputs& scene_;
+    RayGraphHandles& handles_;
+    SubStage stage_ = SubStage::ConeTrace;
+    graphics::RenderGraphTextureHandle inputA_{};
+    graphics::RenderGraphTextureHandle inputB_{};
+    graphics::RenderGraphTextureHandle outputTarget_{};
+};
+
+void AddRaySSRPasses(graphics::RenderGraph& graph, const RayProgramLibrary& lib,
+                     const RaySceneInputs& scene, RayGraphHandles& handles,
+                     graphics::RenderGraphTextureHandle outputTarget = {});
+
+// ============================================================================
+// STAGE 3 RenderGraphPass Classes (Passes 15 - 19)
+// ============================================================================
+
+// Pass 15: Hexagonal Bokeh Depth of Field (CoC + Dual-Axis Blur + Hex Gather)
+class RayBokehDOFPass final : public graphics::RenderGraphPass {
+public:
+    enum class SubStage { CoC, HexBlur1, HexGather };
+    RayBokehDOFPass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
+                    RayGraphHandles& handles, SubStage stage,
+                    graphics::RenderGraphTextureHandle inputA = {},
+                    graphics::RenderGraphTextureHandle inputB = {},
+                    graphics::RenderGraphTextureHandle inputC = {},
+                    graphics::RenderGraphTextureHandle outputTarget = {});
+    void Setup(graphics::RenderGraphPassBuilder& builder) override;
+    void Execute(graphics::RenderGraphContext& context) override;
+
+private:
+    const RayProgramLibrary& lib_;
+    const RaySceneInputs& scene_;
+    RayGraphHandles& handles_;
+    SubStage stage_ = SubStage::CoC;
+    graphics::RenderGraphTextureHandle inputA_{};
+    graphics::RenderGraphTextureHandle inputB_{};
+    graphics::RenderGraphTextureHandle inputC_{};
+    graphics::RenderGraphTextureHandle outputTarget_{};
+};
+
+void AddRayBokehDOFPasses(graphics::RenderGraph& graph, const RayProgramLibrary& lib,
+                          const RaySceneInputs& scene, RayGraphHandles& handles,
+                          graphics::RenderGraphTextureHandle outputTarget = {});
+
+// Pass 16: Eye Adaptation / Auto Exposure (16x16 LogLum + 1x1 Temporal Adapt)
+class RayEyeAdaptationPass final : public graphics::RenderGraphPass {
+public:
+    enum class SubStage { LogLuminance, Adapt };
+    RayEyeAdaptationPass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
+                         RayGraphHandles& handles, SubStage stage,
+                         graphics::RenderGraphTextureHandle inputA = {},
+                         graphics::RenderGraphTextureHandle outputTarget = {});
+    void Setup(graphics::RenderGraphPassBuilder& builder) override;
+    void Execute(graphics::RenderGraphContext& context) override;
+
+private:
+    const RayProgramLibrary& lib_;
+    const RaySceneInputs& scene_;
+    RayGraphHandles& handles_;
+    SubStage stage_ = SubStage::LogLuminance;
+    graphics::RenderGraphTextureHandle inputA_{};
+    graphics::RenderGraphTextureHandle outputTarget_{};
+};
+
+void AddRayEyeAdaptationPasses(graphics::RenderGraph& graph, const RayProgramLibrary& lib,
+                               const RaySceneInputs& scene, RayGraphHandles& handles,
+                               graphics::RenderGraphTextureHandle prevAdapt = {},
+                               graphics::RenderGraphTextureHandle outputTarget = {});
+
+// Pass 17: HDR Glare, 3-Level Bloom Pyramid, Star Streaks & Lens Ghost
+class RayBloomGlarePass final : public graphics::RenderGraphPass {
+public:
+    enum class SubStage {
+        GlareDetect,
+        Blur1X,
+        Blur1Y,
+        Blur2X,
+        Blur2Y,
+        Blur3X,
+        Blur3Y,
+        StarStreak,
+        GhostGlareComp
+    };
+    RayBloomGlarePass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
+                      RayGraphHandles& handles, SubStage stage,
+                      std::array<graphics::RenderGraphTextureHandle, 4> inputs = {},
+                      graphics::RenderGraphTextureHandle outputTarget = {});
+    void Setup(graphics::RenderGraphPassBuilder& builder) override;
+    void Execute(graphics::RenderGraphContext& context) override;
+
+private:
+    const RayProgramLibrary& lib_;
+    const RaySceneInputs& scene_;
+    RayGraphHandles& handles_;
+    SubStage stage_ = SubStage::GlareDetect;
+    std::array<graphics::RenderGraphTextureHandle, 4> inputs_{};
+    graphics::RenderGraphTextureHandle outputTarget_{};
+};
+
+void AddRayBloomGlarePasses(graphics::RenderGraph& graph, const RayProgramLibrary& lib,
+                            const RaySceneInputs& scene, RayGraphHandles& handles,
+                            graphics::RenderGraphTextureHandle outputTarget = {});
+
+// Pass 18: Chromatic Dispersion, Color Grading & 7 Filmic Tonemappers
+class RayTonemapColorGradingPass final : public graphics::RenderGraphPass {
+public:
+    RayTonemapColorGradingPass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
+                               RayGraphHandles& handles,
+                               graphics::RenderGraphTextureHandle outputTarget = {});
+    void Setup(graphics::RenderGraphPassBuilder& builder) override;
+    void Execute(graphics::RenderGraphContext& context) override;
+
+private:
+    const RayProgramLibrary& lib_;
+    const RaySceneInputs& scene_;
+    RayGraphHandles& handles_;
+    graphics::RenderGraphTextureHandle outputTarget_{};
+};
+
+// Optional per-light shadow map pass for shadow-casting analytic spot/point lights
+class RayLightShadowPass final : public graphics::RenderGraphPass {
+public:
+    RayLightShadowPass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
+                       RayGraphHandles& handles, const RayAnalyticLight& light,
+                       graphics::RenderGraphTextureHandle outputTarget = {});
+    void Setup(graphics::RenderGraphPassBuilder& builder) override;
+    void Execute(graphics::RenderGraphContext& context) override;
+
+private:
+    const RayProgramLibrary& lib_;
+    const RaySceneInputs& scene_;
+    RayGraphHandles& handles_;
+    RayAnalyticLight light_;
+    graphics::RenderGraphTextureHandle outputTarget_{};
+};
+
+// Pass 19: Post Anti-Aliasing (Off / FXAA / TAA) + True 3-Pass LUT SMAA
+class RayAntiAliasingPass final : public graphics::RenderGraphPass {
+public:
+    RayAntiAliasingPass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
+                        RayGraphHandles& handles,
+                        graphics::RenderGraphTextureHandle historyTex = {},
+                        graphics::RenderGraphTextureHandle outputTarget = {});
+    void Setup(graphics::RenderGraphPassBuilder& builder) override;
+    void Execute(graphics::RenderGraphContext& context) override;
+
+private:
+    const RayProgramLibrary& lib_;
+    const RaySceneInputs& scene_;
+    RayGraphHandles& handles_;
+    graphics::RenderGraphTextureHandle historyTex_{};
+    graphics::RenderGraphTextureHandle outputTarget_{};
+};
+
+// True 3-Pass LUT-based SMAA (EdgeDetection -> BlendingWeightCalculation -> NeighborhoodBlending)
+class RaySMAAPass final : public graphics::RenderGraphPass {
+public:
+    enum class SubStage : std::uint8_t { EdgeDetect = 0, BlendWeight = 1, NeighborhoodBlend = 2 };
+    RaySMAAPass(const RayProgramLibrary& lib, const RaySceneInputs& scene, RayGraphHandles& handles,
+                SubStage stage, graphics::RenderGraphTextureHandle outputTarget = {});
+    void Setup(graphics::RenderGraphPassBuilder& builder) override;
+    void Execute(graphics::RenderGraphContext& context) override;
+
+private:
+    const RayProgramLibrary& lib_;
+    const RaySceneInputs& scene_;
+    RayGraphHandles& handles_;
+    SubStage stage_ = SubStage::EdgeDetect;
+    graphics::RenderGraphTextureHandle outputTarget_{};
+};
+
+void AddRaySMAAPasses(graphics::RenderGraph& graph, const RayProgramLibrary& lib,
+                      const RaySceneInputs& scene, RayGraphHandles& handles,
+                      graphics::RenderGraphTextureHandle outputTarget = {});
+
+// Optional per-pass imported targets so unit / A-B harnesses can ReadTarget()
+// any intermediate or final pass output from a full RayPipelineRenderGraph run.
+struct RayPipelineImports {
+    graphics::RenderTextureHandle mainDepth{};
+    graphics::RenderTextureHandle scnMap{};
+    std::array<graphics::RenderTextureHandle, 4> gbufferOpaque{};
+    std::array<graphics::RenderTextureHandle, 4> gbufferAlpha{};
+    std::array<graphics::RenderTextureHandle, 4> pssm{};
+    graphics::RenderTextureHandle ssaoVisibility{};
+    graphics::RenderTextureHandle envLight{};
+    graphics::RenderTextureHandle lightDiff{};
+    graphics::RenderTextureHandle lightSpec{};
+    graphics::RenderTextureHandle fogMap{};
+    graphics::RenderTextureHandle outlineMap{};
+    graphics::RenderTextureHandle shadowMap{};
+    graphics::RenderTextureHandle ssdoMap{};
+    graphics::RenderTextureHandle shadingTemp{};
+    graphics::RenderTextureHandle shadingSpec{};
+    graphics::RenderTextureHandle ssssOut{};
+    graphics::RenderTextureHandle deferredTransparentOut{};
+    graphics::RenderTextureHandle ssrOut{};
+    graphics::RenderTextureHandle bokehOut{};
+    graphics::RenderTextureHandle eyeAdaptPrev{};
+    graphics::RenderTextureHandle eyeAdaptOut{};
+    graphics::RenderTextureHandle bloomComp{};
+    graphics::RenderTextureHandle tonemapLdr{};
+    graphics::RenderTextureHandle aaHistory{};
+    graphics::RenderTextureHandle finalOutput{};
+};
+
+// Builds the complete 19-pass Ray-MMD RenderGraph (Stages 1 -> 2 -> 3) into `graph`,
+// setting `graph.SetFinalOutput(...)` to the final anti-aliased RGBA8 target.
+bool BuildRayPipelineGraph(graphics::RenderGraph& graph, const RayProgramLibrary& lib,
+                           const RaySceneInputs& scene, RayGraphHandles& handles,
+                           const RayPipelineImports& imports = {});
+
+} // namespace mikudancestudio::ray

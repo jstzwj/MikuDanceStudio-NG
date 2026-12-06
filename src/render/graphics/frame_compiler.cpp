@@ -174,6 +174,13 @@ bool ApplySetTargets(CompileState& state, const RecordedCommand& command,
     pass.name = "graphics_target";
     for (std::uint32_t i = 0; i < command.colorCount; ++i) {
         const auto& binding = command.colors[i];
+        if (!binding.texture) {
+            // Sparse color slot: keep the index, attach nothing. The shader may
+            // still write this SV_TargetN; the write is discarded.
+            pass.colors.push_back(rhi::FrameAttachment{});
+            state.colors[i] = 0;
+            continue;
+        }
         if (!state.EnsureHandle(binding.texture, registry))
             return false;
         rhi::FrameAttachment attachment;
@@ -206,12 +213,14 @@ bool ApplySetTargets(CompileState& state, const RecordedCommand& command,
         pass.depthStencil = attachment;
         state.depth = binding.texture.value;
     }
-    if (!pass.colors.empty()) {
-        const auto& last = pass.colors.back();
+    for (auto attachment = pass.colors.rbegin(); attachment != pass.colors.rend(); ++attachment) {
+        if (!attachment->target)
+            continue; // sparse slot
         // A resolved multisample attachment produces the single-sample final
         // product; the multisample target itself is not CopySource.
         if (!state.frame.shadowOnly)
-            state.frame.finalColor = last.resolve ? last.resolve : last.target;
+            state.frame.finalColor = attachment->resolve ? attachment->resolve : attachment->target;
+        break;
     }
     return state.StartPass(pass);
 }
@@ -307,6 +316,13 @@ bool AddResource(rhi::RenderFrame& frame, rhi::ModelReplayResource resource, std
         frame.resources.begin(), frame.resources.end(),
         [&](const rhi::ModelReplayResource& current) { return current.key.id == resource.key.id; });
     if (existing != frame.resources.end()) {
+        if (existing->key.id == resource.key.id && existing->key.version == resource.key.version &&
+            existing->kind == resource.kind && existing->vertexLayout == resource.vertexLayout &&
+            existing->indexFormat == resource.indexFormat &&
+            existing->bytes.data() == resource.bytes.data() &&
+            existing->bytes.size() == resource.bytes.size()) {
+            return true;
+        }
         if (existing->kind != resource.kind || existing->vertexLayout != resource.vertexLayout ||
             existing->indexFormat != resource.indexFormat || existing->bytes != resource.bytes) {
             reason = "resource_key_conflict";
@@ -333,18 +349,23 @@ bool ApplyShaderDraw(CompileState& state, const RecordedCommand& command,
         state.reason = "unknown_mesh";
         return false;
     }
-    const auto layout = MapVertexLayout(mesh->layout);
-    const auto stride = rhi::ModelVertexStride(layout);
-    if (!stride || mesh->vertices.size() % stride != 0) {
-        state.reason = "invalid_mesh_vertex_bytes";
-        return false;
-    }
-    const std::uint32_t vertexCount = static_cast<std::uint32_t>(mesh->vertices.size() / stride);
-    const std::uint32_t indexWidth = mesh->indexFormat == IndexFormat::UInt16 ? 2u : 4u;
-    const std::uint32_t indexCount = static_cast<std::uint32_t>(mesh->indices.size() / indexWidth);
-    if (mesh->indices.size() % indexWidth) {
-        state.reason = "invalid_mesh_index_bytes";
-        return false;
+    const auto layout =
+        mesh->externalReplay ? mesh->externalDraw.pipeline.vertexLayout : MapVertexLayout(mesh->layout);
+    std::uint32_t vertexCount = 0;
+    std::uint32_t indexCount = 0;
+    if (!mesh->externalReplay) {
+        const auto stride = rhi::ModelVertexStride(layout);
+        if (!stride || mesh->vertices.size() % stride != 0) {
+            state.reason = "invalid_mesh_vertex_bytes";
+            return false;
+        }
+        vertexCount = static_cast<std::uint32_t>(mesh->vertices.size() / stride);
+        const std::uint32_t indexWidth = mesh->indexFormat == IndexFormat::UInt16 ? 2u : 4u;
+        indexCount = static_cast<std::uint32_t>(mesh->indices.size() / indexWidth);
+        if (mesh->indices.size() % indexWidth) {
+            state.reason = "invalid_mesh_index_bytes";
+            return false;
+        }
     }
 
     rhi::ShaderPipeline pipeline;
@@ -352,7 +373,19 @@ bool ApplyShaderDraw(CompileState& state, const RecordedCommand& command,
     pipeline.vertexLayout = layout;
     pipeline.topology = rhi::PrimitiveTopology::TriangleList;
     pipeline.raster = MapRaster(material.description.raster);
-    pipeline.colorWriteMask = 15;
+    pipeline.colorWriteMask = material.description.raster.colorWriteMask;
+    if (material.description.raster.stencilEnable) {
+        rhi::ShaderStencilState stencil;
+        stencil.reference = material.description.raster.stencilRef;
+        stencil.readMask = material.description.raster.stencilReadMask;
+        stencil.writeMask = material.description.raster.stencilWriteMask;
+        stencil.compare = MapCompare(material.description.raster.stencilCompare);
+        stencil.fail = static_cast<rhi::ModelStencilOp>(material.description.raster.stencilFail);
+        stencil.depthFail =
+            static_cast<rhi::ModelStencilOp>(material.description.raster.stencilDepthFail);
+        stencil.pass = static_cast<rhi::ModelStencilOp>(material.description.raster.stencilPass);
+        pipeline.stencil = stencil;
+    }
     pipeline.colorFormats.clear();
     for (std::uint32_t i = 0; i < state.colorCount; ++i) {
         const auto* target = FindTarget(state.frame, state.colors[i]);
@@ -364,13 +397,37 @@ bool ApplyShaderDraw(CompileState& state, const RecordedCommand& command,
     }
     if (state.hasViewport) {
         pipeline.viewport = MapViewport(state.viewport);
-    } else if (const auto* first = FindTarget(state.frame, state.colors[0])) {
-        pipeline.viewport =
-            rhi::ModelViewport{0, 0, first->description.width, first->description.height, 0, 1};
+    } else if (state.colorCount && state.colors[0]) {
+        if (const auto* first = FindTarget(state.frame, state.colors[0])) {
+            pipeline.viewport =
+                rhi::ModelViewport{0, 0, first->description.width, first->description.height, 0, 1};
+        }
+    } else if (state.depth) {
+        if (const auto* depth = FindTarget(state.frame, state.depth)) {
+            pipeline.viewport =
+                rhi::ModelViewport{0, 0, depth->description.width, depth->description.height, 0, 1};
+        }
     }
     if (material.description.raster.alphaBlend) {
+        const auto toAlphaFactor = [](rhi::BlendFactor factor) {
+            switch (factor) {
+            case rhi::BlendFactor::SourceColor:
+                return rhi::BlendFactor::SourceAlpha;
+            case rhi::BlendFactor::InvSourceColor:
+                return rhi::BlendFactor::InvSourceAlpha;
+            case rhi::BlendFactor::DestinationColor:
+                return rhi::BlendFactor::DestinationAlpha;
+            case rhi::BlendFactor::InvDestinationColor:
+                return rhi::BlendFactor::InvDestinationAlpha;
+            case rhi::BlendFactor::SourceAlphaSaturate:
+                return rhi::BlendFactor::One;
+            default:
+                return factor;
+            }
+        };
         pipeline.alphaBlend =
-            rhi::ShaderAlphaBlend{rhi::BlendFactor::SourceAlpha, rhi::BlendFactor::InvSourceAlpha,
+            rhi::ShaderAlphaBlend{toAlphaFactor(MapBlend(material.description.raster.sourceBlend)),
+                                  toAlphaFactor(MapBlend(material.description.raster.destinationBlend)),
                                   rhi::ModelBlendOp::Add};
     }
     const auto attachmentCheck = rhi::ValidateShaderAttachments(pipeline, pipeline.colorFormats);
@@ -424,26 +481,32 @@ bool ApplyShaderDraw(CompileState& state, const RecordedCommand& command,
                     state.reason = "unknown_texture";
                     return false;
                 }
-                rhi::ModelReplayResource resource;
-                resource.key = {found->second.texture.value | kTextureResourceBit, 1};
-                resource.kind = rhi::ReplayResourceKind::Texture;
-                std::uint32_t levelWidth = texture->description.width;
-                std::uint32_t levelHeight = texture->description.height;
-                for (const auto& level : texture->levels) {
-                    rhi::RgbaImage image;
-                    image.width = levelWidth;
-                    image.height = levelHeight;
-                    image.pixels = rhi::SnapshotBytes::CopySealed(level.data(), level.size());
-                    resource.texture.levels.push_back(std::move(image));
-                    levelWidth = (std::max)(1u, levelWidth / 2);
-                    levelHeight = (std::max)(1u, levelHeight / 2);
+                if (texture->externalReplay && texture->externalTexture) {
+                    if (!AddResource(state.frame, *texture->externalTexture, state.reason))
+                        return false;
+                    shader.textures.push_back({binding.slot, texture->externalTexture->key, {}});
+                } else {
+                    rhi::ModelReplayResource resource;
+                    resource.key = {found->second.texture.value | kTextureResourceBit, 1};
+                    resource.kind = rhi::ReplayResourceKind::Texture;
+                    std::uint32_t levelWidth = texture->description.width;
+                    std::uint32_t levelHeight = texture->description.height;
+                    for (const auto& level : texture->levels) {
+                        rhi::RgbaImage image;
+                        image.width = levelWidth;
+                        image.height = levelHeight;
+                        image.pixels = rhi::SnapshotBytes::CopySealed(level.data(), level.size());
+                        resource.texture.levels.push_back(std::move(image));
+                        levelWidth = (std::max)(1u, levelWidth / 2);
+                        levelHeight = (std::max)(1u, levelHeight / 2);
+                    }
+                    resource.texture.generateMips = false;
+                    resource.texture.srgb = texture->srgb;
+                    if (!AddResource(state.frame, std::move(resource), state.reason))
+                        return false;
+                    shader.textures.push_back(
+                        {binding.slot, {found->second.texture.value | kTextureResourceBit, 1}, {}});
                 }
-                resource.texture.generateMips = false;
-                resource.texture.srgb = texture->srgb;
-                if (!AddResource(state.frame, std::move(resource), state.reason))
-                    return false;
-                shader.textures.push_back(
-                    {binding.slot, {found->second.texture.value | kTextureResourceBit, 1}, {}});
             }
             continue;
         }
@@ -452,39 +515,72 @@ bool ApplyShaderDraw(CompileState& state, const RecordedCommand& command,
             sampler.min = sampler.mag = sampler.mip = rhi::SamplerFilter::Linear;
             sampler.u = sampler.v = rhi::SamplerAddress::Clamp;
             sampler.maxAnisotropy = 1;
+            for (const auto& pub : program.publicDescription.bindings) {
+                if (pub.kind == ShaderBindingKind::Sampler && pub.slot == binding.slot) {
+                    const auto filt = pub.filter == SamplerFilterMode::Point
+                                          ? rhi::SamplerFilter::Point
+                                          : rhi::SamplerFilter::Linear;
+                    const auto addr = pub.address == SamplerAddressMode::Wrap
+                                          ? rhi::SamplerAddress::Wrap
+                                          : rhi::SamplerAddress::Clamp;
+                    sampler.min = sampler.mag = sampler.mip = filt;
+                    sampler.u = sampler.v = addr;
+                    sampler.maxAnisotropy = pub.maxAnisotropy ? pub.maxAnisotropy : 1u;
+                    break;
+                }
+            }
             shader.samplers.push_back({binding.slot, sampler});
         }
     }
 
-    rhi::ModelReplayResource vertices;
-    vertices.key = {command.mesh.value, 1};
-    vertices.kind = rhi::ReplayResourceKind::Vertices;
-    vertices.vertexLayout = layout;
-    vertices.bytes = rhi::SnapshotBytes::CopySealed(mesh->vertices.data(), mesh->vertices.size());
-    if (!AddResource(state.frame, std::move(vertices), state.reason))
-        return false;
-    if (indexCount) {
-        rhi::ModelReplayResource indices;
-        indices.key = {command.mesh.value | kIndexResourceBit, 1};
-        indices.kind = rhi::ReplayResourceKind::Indices;
-        indices.vertexLayout = layout;
-        indices.indexFormat = MapIndexFormat(mesh->indexFormat);
-        indices.bytes = rhi::SnapshotBytes::CopySealed(mesh->indices.data(), mesh->indices.size());
-        if (!AddResource(state.frame, std::move(indices), state.reason))
-            return false;
-    }
-
     rhi::ModelReplayDraw draw;
     draw.shader = std::move(shader);
-    draw.vertices = {command.mesh.value, 1};
-    draw.indexed = indexCount != 0;
-    if (draw.indexed) {
-        draw.indices = {command.mesh.value | kIndexResourceBit, 1};
-        draw.indexCount = indexCount;
-        draw.vertexCount = vertexCount;
+    if (mesh->externalReplay) {
+        if (!AddResource(state.frame, *mesh->externalVertices, state.reason))
+            return false;
+        if (mesh->externalDraw.indexed && mesh->externalIndices) {
+            if (!AddResource(state.frame, *mesh->externalIndices, state.reason))
+                return false;
+        }
+        draw.vertices = mesh->externalDraw.vertices;
+        draw.indices = mesh->externalDraw.indices;
+        draw.indexed = mesh->externalDraw.indexed;
+        draw.firstIndex = mesh->externalDraw.firstIndex;
+        draw.indexCount = mesh->externalDraw.indexCount;
+        draw.vertexCount = mesh->externalDraw.vertexCount;
+        draw.firstVertex = mesh->externalDraw.firstVertex;
+        draw.drawVertexCount = mesh->externalDraw.drawVertexCount;
+        draw.pipeline.vertexLayout = layout;
+        draw.pipeline.topology = rhi::PrimitiveTopology::TriangleList;
     } else {
-        draw.firstVertex = 0;
-        draw.drawVertexCount = vertexCount;
+        rhi::ModelReplayResource vertices;
+        vertices.key = {command.mesh.value, 1};
+        vertices.kind = rhi::ReplayResourceKind::Vertices;
+        vertices.vertexLayout = layout;
+        vertices.bytes = rhi::SnapshotBytes::CopySealed(mesh->vertices.data(), mesh->vertices.size());
+        if (!AddResource(state.frame, std::move(vertices), state.reason))
+            return false;
+        if (indexCount) {
+            rhi::ModelReplayResource indices;
+            indices.key = {command.mesh.value | kIndexResourceBit, 1};
+            indices.kind = rhi::ReplayResourceKind::Indices;
+            indices.vertexLayout = layout;
+            indices.indexFormat = MapIndexFormat(mesh->indexFormat);
+            indices.bytes =
+                rhi::SnapshotBytes::CopySealed(mesh->indices.data(), mesh->indices.size());
+            if (!AddResource(state.frame, std::move(indices), state.reason))
+                return false;
+        }
+        draw.vertices = {command.mesh.value, 1};
+        draw.indexed = indexCount != 0;
+        if (draw.indexed) {
+            draw.indices = {command.mesh.value | kIndexResourceBit, 1};
+            draw.indexCount = indexCount;
+            draw.vertexCount = vertexCount;
+        } else {
+            draw.firstVertex = 0;
+            draw.drawVertexCount = vertexCount;
+        }
     }
     auto& pass = state.frame.passes[*state.pass];
     pass.draws.push_back(std::move(draw));
@@ -571,18 +667,23 @@ bool ApplyDraw(CompileState& state, const RecordedCommand& command,
         state.reason = "draw_requires_depth_target";
         return false;
     }
-    const auto layout = MapVertexLayout(mesh->layout);
-    const auto stride = rhi::ModelVertexStride(layout);
-    if (!stride || mesh->vertices.size() % stride != 0) {
-        state.reason = "invalid_mesh_vertex_bytes";
-        return false;
-    }
-    const std::uint32_t vertexCount = static_cast<std::uint32_t>(mesh->vertices.size() / stride);
-    const std::uint32_t indexWidth = mesh->indexFormat == IndexFormat::UInt16 ? 2u : 4u;
-    const std::uint32_t indexCount = static_cast<std::uint32_t>(mesh->indices.size() / indexWidth);
-    if (mesh->indices.size() % indexWidth) {
-        state.reason = "invalid_mesh_index_bytes";
-        return false;
+    const auto layout =
+        mesh->externalReplay ? mesh->externalDraw.pipeline.vertexLayout : MapVertexLayout(mesh->layout);
+    std::uint32_t vertexCount = 0;
+    std::uint32_t indexCount = 0;
+    if (!mesh->externalReplay) {
+        const auto stride = rhi::ModelVertexStride(layout);
+        if (!stride || mesh->vertices.size() % stride != 0) {
+            state.reason = "invalid_mesh_vertex_bytes";
+            return false;
+        }
+        vertexCount = static_cast<std::uint32_t>(mesh->vertices.size() / stride);
+        const std::uint32_t indexWidth = mesh->indexFormat == IndexFormat::UInt16 ? 2u : 4u;
+        indexCount = static_cast<std::uint32_t>(mesh->indices.size() / indexWidth);
+        if (mesh->indices.size() % indexWidth) {
+            state.reason = "invalid_mesh_index_bytes";
+            return false;
+        }
     }
 
     rhi::ModelReplayResource vertices;
@@ -607,6 +708,20 @@ bool ApplyDraw(CompileState& state, const RecordedCommand& command,
     rhi::ModelPipeline pipeline;
     pipeline.vertexLayout = layout;
     pipeline.raster = MapRaster(material->description.raster);
+    pipeline.colorWriteMask = material->description.raster.colorWriteMask;
+    if (material->description.raster.stencilEnable) {
+        pipeline.stencil = true;
+        pipeline.stencilReference = material->description.raster.stencilRef;
+        pipeline.stencilReadMask = material->description.raster.stencilReadMask;
+        pipeline.stencilWriteMask = material->description.raster.stencilWriteMask;
+        pipeline.stencilCompare = MapCompare(material->description.raster.stencilCompare);
+        pipeline.stencilFail =
+            static_cast<rhi::ModelStencilOp>(material->description.raster.stencilFail);
+        pipeline.stencilDepthFail =
+            static_cast<rhi::ModelStencilOp>(material->description.raster.stencilDepthFail);
+        pipeline.stencilPass =
+            static_cast<rhi::ModelStencilOp>(material->description.raster.stencilPass);
+    }
     pipeline.viewport =
         state.hasViewport
             ? MapViewport(state.viewport)

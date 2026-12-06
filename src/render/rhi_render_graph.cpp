@@ -27,6 +27,8 @@ Access ReadAccess(const FramePass& pass) {
     if (pass.copy)
         AppendUnique(access.writes, pass.copy->destination);
     const auto append = [&](const FrameAttachment& attachment, bool read) {
+        if (!attachment.target)
+            return; // sparse color slot
         AppendUnique(access.writes, attachment.target);
         if (read)
             AppendUnique(access.reads, attachment.target);

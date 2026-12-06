@@ -47,6 +47,18 @@ function(mds_add_mme_tests)
         target_link_libraries(mme_source_test PRIVATE mikudancestudio_mme_frontend)
         add_test(NAME mme_source COMMAND mme_source_test "${MDS_DXC}" "${CMAKE_CURRENT_BINARY_DIR}/mme-source")
         set_tests_properties(mme_source PROPERTIES LABELS "p5;headless;portable" TIMEOUT 90)
+        # Strict import must keep FX9 const/static declarations: host-writable
+        # consts join the constant block, statics stay private shader text.
+        add_executable(mme_legacy_const_test tests/mme_legacy_const_test.cpp)
+        target_link_libraries(mme_legacy_const_test PRIVATE mikudancestudio_mme_runtime)
+        add_test(NAME mme_legacy_const COMMAND mme_legacy_const_test "${MDS_DXC}"
+            "${CMAKE_CURRENT_BINARY_DIR}/mme-legacy-const")
+        set_tests_properties(mme_legacy_const PROPERTIES LABELS "p5;headless;portable" TIMEOUT 120)
+        add_executable(mme_legacy_walls_test tests/mme_legacy_walls_test.cpp)
+        target_link_libraries(mme_legacy_walls_test PRIVATE mikudancestudio_mme_frontend)
+        add_test(NAME mme_legacy_walls COMMAND mme_legacy_walls_test "${MDS_DXC}"
+            "${CMAKE_CURRENT_BINARY_DIR}/mme-legacy-walls")
+        set_tests_properties(mme_legacy_walls PROPERTIES LABELS "p5;headless;portable" TIMEOUT 120)
         # Microsoft shipped this independent FX9 metadata oracle only for x86/x64.
         # ARM64 still executes the portable frontend/semantic gates below.
         if(WIN32 AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|arm64|aarch64)$"

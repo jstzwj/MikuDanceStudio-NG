@@ -36,6 +36,10 @@ rhi::TextureFormat MapFormat(GraphicsFormat format) {
         return rhi::TextureFormat::Rgba8;
     case GraphicsFormat::R8Unorm:
         return rhi::TextureFormat::R8Unorm;
+    case GraphicsFormat::Rg8Unorm:
+        return rhi::TextureFormat::Rg8Unorm;
+    case GraphicsFormat::R16Float:
+        return rhi::TextureFormat::R16Float;
     case GraphicsFormat::R32Float:
         return rhi::TextureFormat::R32Float;
     case GraphicsFormat::Rgba16Float:

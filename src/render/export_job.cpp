@@ -1,4 +1,5 @@
 #include "mikudancestudio/export_job.hpp"
+#include "mikudancestudio/ray_scene_frame.hpp"
 #include "mikudancestudio/rhi_scene_renderer.hpp"
 #include "mikudancestudio/rhi_backend.hpp"
 #include <cmath>
@@ -147,11 +148,28 @@ bool RunExport(const ExportSnapshot& snapshot, const std::filesystem::path& buil
             settings.video = decoded.image;
         }
         rhi::RenderFrame base, frame;
-        if (!producer.Build(scene, settings, base, reason) ||
-            !effects.Build(snapshot.effects, snapshot.effectRevision, scene, sources, settings,
-                           options, base, frame, reason))
+        if (!producer.BuildLegacy(scene, settings, base, reason))
             return false;
-        auto result = rhi::ApplyFrameMultisampling(frame, samples);
+        const bool useRayDefault =
+            ray::ResolveSceneRenderPath(settings.display) == SceneRenderPath::RayDefault &&
+            snapshot.effects.assignments.empty() && !settings.display.wireframe &&
+            !settings.display.transparentModels && !settings.video && !snapshot.assets.picture &&
+            backend.device->BackendType() != rhi::Backend::Null &&
+            backend.device->FormatFeatures(rhi::TextureFormat::Rgba16Float).render;
+        if (useRayDefault) {
+            std::filesystem::path hintPath;
+            if (!snapshot.assets.modelPaths.empty())
+                hintPath = snapshot.assets.modelPaths.begin()->second;
+            auto rayCfg = ray::ResolveRayConfig(settings.display, hintPath);
+            if (!settings.display.antialiasing)
+                rayCfg.aaMode = ray::RayAntiAliasingMode::Off;
+            if (!ray::BuildRaySceneFrame(base, rayCfg, spec.width, spec.height, frame, reason))
+                return false;
+        } else if (!effects.Build(snapshot.effects, snapshot.effectRevision, scene, sources,
+                                  settings, options, base, frame, reason)) {
+            return false;
+        }
+        auto result = rhi::ApplyFrameMultisampling(frame, useRayDefault ? 1u : samples);
         if (result)
             result = renderer.Prepare(1, frame, prepared);
         if (result)

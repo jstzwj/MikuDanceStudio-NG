@@ -472,11 +472,11 @@ public:
         const auto colors = ColorAttachments(p);
         std::vector<ID3D11RenderTargetView*> rt;
         for (const auto& a : colors)
-            rt.push_back(Find(a.texture)->renderView.Get());
+            rt.push_back(a.texture ? Find(a.texture)->renderView.Get() : nullptr);
         auto* ds = ActiveDepth();
         context->OMSetRenderTargets(UINT(rt.size()), rt.data(), ds);
         for (std::size_t i = 0; i < colors.size(); ++i)
-            if (colors[i].load == AttachmentLoad::Clear) {
+            if (colors[i].texture && colors[i].load == AttachmentLoad::Clear) {
                 const auto& c = colors[i].clear;
                 const float clear[] = {c.red, c.green, c.blue, c.alpha};
                 context->ClearRenderTargetView(rt[i], clear);

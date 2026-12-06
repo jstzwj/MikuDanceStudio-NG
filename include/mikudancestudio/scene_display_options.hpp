@@ -1,9 +1,22 @@
 #pragma once
 #include <cstdint>
 #include <array>
+#include <string>
 namespace mikudancestudio {
+// Primary scene rendering pipeline selector.
+// RayDefault runs the complete 19-pass Ray-MMD PBR RenderGraph pipeline by
+// default (configured via plain-text ray.txt). Legacy retains the original
+// MMD v9.32 fixed-function toon pipeline.
+enum class SceneRenderPath : std::uint8_t {
+    RayDefault = 0,
+    Legacy = 1
+};
 // Live display switches, separate from PMM tracks and undoable document state.
 struct SceneDisplayOptions {
+    SceneRenderPath renderPath = SceneRenderPath::RayDefault;
+    // Optional explicit path to a plain-text Ray-MMD parameter file (.txt).
+    // Empty searches `<scene>.ray.txt`, `<sceneDir>/ray.txt`, `./ray.txt`.
+    std::string rayConfigPath;
     bool transparentModels = false;
     bool hideModels = false;
     bool mipmaps = true;

@@ -23,7 +23,12 @@ enum class GraphicsFormat {
     R32Float,
     Rgba16Float,
     Depth24Stencil8,
-    Depth32FloatStencil8
+    Depth32FloatStencil8,
+    // Ray-MMD target formats: A8L8 is two-channel 8-bit (SMAA edge / EdgeEdge,
+    // EdgeEdgeMap) and R16F is a single half-float channel (EyeLumMap,
+    // AutoFocalMap). Appended so existing enum values stay stable.
+    Rg8Unorm,
+    R16Float
 };
 enum class FormatUsage {
     Render,
@@ -67,6 +72,18 @@ enum class CompareOp {
     NotEqual,
     GreaterEqual,
     Always
+};
+// Stencil operation for fail / depth-fail / pass. Values match the RHI and
+// backend enumerations (Keep = 1) so the public state maps without a table.
+enum class StencilOp {
+    Keep = 1,
+    Zero,
+    Replace,
+    IncrementSaturate,
+    DecrementSaturate,
+    Invert,
+    IncrementWrap,
+    DecrementWrap
 };
 enum class BlendFactor {
     Zero,
@@ -154,6 +171,16 @@ struct RasterState {
     BlendFactor destinationBlend = BlendFactor::InvSourceAlpha;
     CullMode cull = CullMode::CounterClockwise;
     bool wireframe = false;
+    // Stencil test. Ray's SSSS chain enables it with color writes off, so the
+    // per-pass color write mask is part of the same state.
+    bool stencilEnable = false;
+    CompareOp stencilCompare = CompareOp::Always;
+    StencilOp stencilFail = StencilOp::Keep;
+    StencilOp stencilDepthFail = StencilOp::Keep;
+    StencilOp stencilPass = StencilOp::Keep;
+    std::uint8_t stencilRef = 0, stencilReadMask = 0xFF, stencilWriteMask = 0;
+    // Bit i enables SV_Target i. 0 renders stencil/depth only.
+    std::uint8_t colorWriteMask = 0xF;
 };
 
 struct MeshHandle {

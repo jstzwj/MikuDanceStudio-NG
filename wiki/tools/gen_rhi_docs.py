@@ -143,6 +143,7 @@ HEADER_GROUP = {
     "graphics/system_info.hpp": "graphics",
     "graphics_host.hpp": "graphics",
     "graphics_scene.hpp": "graphics",
+    "graphics_frame_compiler.hpp": "graphics",
     "rhi_backend.hpp": "device",
     "rhi_swapchain.hpp": "surface",
     "rhi_surface.hpp": "surface",
@@ -304,6 +305,7 @@ HEADER_ORDER = [
     "graphics/system_info.hpp",
     "graphics_host.hpp",
     "graphics_scene.hpp",
+    "graphics_frame_compiler.hpp",
 ]
 
 KIND_LABELS = {
@@ -589,11 +591,12 @@ class Builder:
             }
             members.append(record)
 
+        value_docs = annotation.get("values", {})
         values = [
             {
                 "name": value.name,
                 "value": value.value,
-                "doc": value.doc,
+                "doc": value_docs.get(value.name) or value.doc,
                 "line": value.line,
             }
             for value in declaration.values

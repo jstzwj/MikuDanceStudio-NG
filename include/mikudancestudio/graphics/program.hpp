@@ -36,6 +36,16 @@ enum class ShaderVertexFormat {
     Float4,
     Rgba8
 };
+// Texture sampling filter mode for public generic shader sampler bindings.
+enum class SamplerFilterMode {
+    Point,
+    Linear
+};
+// Texture coordinate addressing mode for public generic shader sampler bindings.
+enum class SamplerAddressMode {
+    Clamp,
+    Wrap
+};
 
 struct ShaderConstantMember {
     std::string name;
@@ -53,6 +63,9 @@ struct ShaderBinding {
     std::uint32_t bytes = 0;
     std::vector<ShaderConstantMember> members;
     bool srgb = false;
+    SamplerFilterMode filter = SamplerFilterMode::Linear;
+    SamplerAddressMode address = SamplerAddressMode::Clamp;
+    std::uint32_t maxAnisotropy = 1;
 };
 
 struct ShaderVertexInput {

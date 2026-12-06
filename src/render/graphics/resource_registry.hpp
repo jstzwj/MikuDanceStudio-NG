@@ -24,6 +24,12 @@ struct MeshRecord {
     IndexFormat indexFormat = IndexFormat::UInt16;
     std::vector<std::uint8_t> vertices;
     std::vector<std::uint8_t> indices;
+    // Optional zero-copy external replay geometry (used when bridging live
+    // scene frames through RenderGraph without duplicating skinned vertices).
+    bool externalReplay = false;
+    rhi::ModelReplayDraw externalDraw;
+    std::shared_ptr<const rhi::ModelReplayResource> externalVertices;
+    std::shared_ptr<const rhi::ModelReplayResource> externalIndices;
 };
 
 struct TextureRecord {
@@ -31,6 +37,9 @@ struct TextureRecord {
     std::vector<std::uint8_t> pixels;
     std::vector<std::vector<std::uint8_t>> levels;
     bool srgb = false;
+    // Optional zero-copy external replay texture resource.
+    bool externalReplay = false;
+    std::shared_ptr<const rhi::ModelReplayResource> externalTexture;
 };
 
 struct MaterialRecord {
@@ -59,11 +68,18 @@ public:
     bool RemoveRenderTexture(RenderTextureHandle handle);
 
     bool AddMesh(MeshHandle handle, const MeshDesc& description, std::string& reason);
+    bool AddExternalMesh(MeshHandle handle, const rhi::ModelReplayDraw& draw,
+                         std::shared_ptr<const rhi::ModelReplayResource> vertices,
+                         std::shared_ptr<const rhi::ModelReplayResource> indices,
+                         std::string& reason);
     const MeshRecord* FindMesh(MeshHandle handle) const;
     bool RemoveMesh(MeshHandle handle);
 
     bool AddTexture(TextureHandle handle, const TextureDesc& description, ByteView pixels,
                     std::string& reason);
+    bool AddExternalTexture(TextureHandle handle,
+                            std::shared_ptr<const rhi::ModelReplayResource> texture,
+                            std::string& reason);
     const TextureRecord* FindTexture(TextureHandle handle) const;
     bool RemoveTexture(TextureHandle handle);
 

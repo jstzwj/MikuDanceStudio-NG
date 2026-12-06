@@ -11,9 +11,11 @@ bool Has(const RenderTextureDesc& d, TextureAccess a) {
 bool ValidColor(ClearColor c, TextureFormat format) {
     for (float v : {c.red, c.green, c.blue, c.alpha})
         if (!std::isfinite(v) ||
-            ((format == TextureFormat::Rgba8 || format == TextureFormat::R8Unorm) &&
+            ((format == TextureFormat::Rgba8 || format == TextureFormat::R8Unorm ||
+              format == TextureFormat::Rg8Unorm) &&
              (v < 0 || v > 1)) ||
-            (format == TextureFormat::Rgba16Float && std::abs(v) > 65504))
+            ((format == TextureFormat::Rgba16Float || format == TextureFormat::R16Float) &&
+             std::abs(v) > 65504))
             return false;
     return true;
 }
@@ -22,6 +24,9 @@ unsigned TexturePixelBytes(TextureFormat f) {
     switch (f) {
     case TextureFormat::R8Unorm:
         return 1;
+    case TextureFormat::Rg8Unorm:
+    case TextureFormat::R16Float:
+        return 2;
     case TextureFormat::Rgba16Float:
         return 8;
     case TextureFormat::Rgba8:
@@ -91,11 +96,14 @@ bool RenderPassState::Begin(const RenderPassDesc& p) {
         attachments.push_back(*p.depthStencil);
     for (std::size_t n = 0; n < attachments.size(); ++n) {
         const auto* a = &attachments[n];
+        const bool depthSlot = n == colorCount;
+        if (!depthSlot && !a->texture)
+            continue; // sparse color slot: index preserved, nothing bound
         const auto i = entries_.find(key(a->texture));
         if (i == entries_.end())
             return fail("invalid_attachment_handle");
         const auto& d = i->second.desc;
-        const bool depth = n == colorCount;
+        const bool depth = depthSlot;
         if (!Has(d, depth ? TextureAccess::DepthStencilAttachment : TextureAccess::ColorAttachment))
             return fail("attachment_usage_mismatch");
         if (!writes.insert(i->first).second)
@@ -160,6 +168,8 @@ bool RenderPassState::End() {
     if (current_.depthStencil)
         attachments.push_back(*current_.depthStencil);
     for (const auto& a : attachments) {
+        if (!a.texture)
+            continue; // sparse color slot
         entries_.at(key(a.texture)).initialized = a.store == AttachmentStore::Store;
         entries_.at(key(a.texture)).mipsReady = false;
         if (a.resolve) {
@@ -185,8 +195,12 @@ bool RenderPassState::MarkInitialized(Handle h) {
 
 std::vector<TextureFormat> RenderPassState::ColorFormats() const {
     std::vector<TextureFormat> result;
-    for (const auto& a : ColorAttachments(current_))
-        result.push_back(Description(a.texture)->format);
+    for (const auto& a : ColorAttachments(current_)) {
+        const auto* description = a.texture ? Description(a.texture) : nullptr;
+        // A sparse slot still occupies a pipeline color-attachment index; RGBA8
+        // is the portable placeholder because no writes land there.
+        result.push_back(description ? description->format : TextureFormat::Rgba8);
+    }
     return result;
 }
 bool RenderPassState::CanSample(Handle h) const {

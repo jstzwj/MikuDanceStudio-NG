@@ -31,6 +31,7 @@ bool WaitForComputeFence(std::uint64_t value, std::uint32_t timeoutMs, std::stri
 bool UnloadSceneGroup(std::uint64_t logicalScene, std::string& reason);
 
 GraphicsRuntime* ActiveRuntime();
+void SwapActiveRuntime(std::unique_ptr<GraphicsRuntime>& slot);
 bool CreateActiveRuntime(GraphicsDeviceType deviceType, std::uint32_t width, std::uint32_t height,
                          std::string& reason);
 bool CreateWindowRuntime(const rhi::SwapchainDesc& description, const rhi::BackendOptions& options,

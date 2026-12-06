@@ -38,6 +38,15 @@ GraphicsRuntime* ActiveRuntime() {
     return RuntimeStorage().get();
 }
 
+void SwapActiveRuntime(std::unique_ptr<GraphicsRuntime>& slot) {
+    std::swap(RuntimeStorage(), slot);
+    if (auto* active = RuntimeStorage().get(); active && active->context) {
+        InstallSystemInfoSnapshot(active->context->Info());
+    } else {
+        InstallSystemInfoSnapshot(SystemInfoSnapshot{});
+    }
+}
+
 bool CreateActiveRuntime(GraphicsDeviceType deviceType, std::uint32_t width, std::uint32_t height,
                          std::string& reason) {
     if (RuntimeStorage()) {

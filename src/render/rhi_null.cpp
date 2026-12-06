@@ -230,12 +230,31 @@ public:
             attachments.push_back(*p.depthStencil);
         for (const auto& attachment : attachments) {
             const auto* a = &attachment;
+            if (!a->texture)
+                continue; // sparse color slot
             if (a->load != AttachmentLoad::Clear)
                 continue;
             const auto& d = *passes_.Description(a->texture);
             if (d.format == TextureFormat::R8Unorm) {
                 auto& bytes = Find(a->texture)->bytes;
                 std::fill(bytes.begin(), bytes.end(), std::uint8_t(std::round(a->clear.red * 255)));
+                continue;
+            }
+            if (d.format == TextureFormat::Rg8Unorm) {
+                auto& bytes = Find(a->texture)->bytes;
+                const auto r = std::uint8_t(std::round(a->clear.red * 255));
+                const auto g = std::uint8_t(std::round(a->clear.green * 255));
+                for (std::size_t n = 0; n + 1 < bytes.size(); n += 2) {
+                    bytes[n] = r;
+                    bytes[n + 1] = g;
+                }
+                continue;
+            }
+            if (d.format == TextureFormat::R16Float) {
+                auto& bytes = Find(a->texture)->bytes;
+                const auto half = FloatToHalf(a->clear.red);
+                for (std::size_t n = 0; n + 1 < bytes.size(); n += 2)
+                    std::memcpy(bytes.data() + n, &half, 2);
                 continue;
             }
             if (d.format == TextureFormat::Rgba16Float) {
@@ -272,7 +291,7 @@ public:
         // Null has no rasterizer; every sample of its clear-only image is the
         // same value. Resolve transfers that image, preserving initialization.
         for (const auto& a : ColorAttachments(passes_.Current()))
-            if (a.resolve)
+            if (a.resolve && a.texture)
                 Find(a.resolve)->bytes = Find(a.texture)->bytes;
         if (!passes_.End())
             return false;

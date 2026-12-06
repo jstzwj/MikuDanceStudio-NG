@@ -19,6 +19,7 @@ public:
     static std::unique_ptr<GraphicsContext> CreateWindow(const rhi::SwapchainDesc& description,
                                                          const rhi::BackendOptions& options,
                                                          std::string& reason);
+    static std::unique_ptr<GraphicsContext> CreateCompilerOnly();
     ~GraphicsContext();
     GraphicsContext(const GraphicsContext&) = delete;
     GraphicsContext& operator=(const GraphicsContext&) = delete;
@@ -35,8 +36,14 @@ public:
                                             std::string& reason);
     bool DestroyRenderTexture(RenderTextureHandle handle);
     MeshHandle CreateMesh(const MeshDesc& description, std::string& reason);
+    MeshHandle ImportExternalMesh(const rhi::ModelReplayDraw& draw,
+                                  std::shared_ptr<const rhi::ModelReplayResource> vertices,
+                                  std::shared_ptr<const rhi::ModelReplayResource> indices,
+                                  std::string& reason);
     TextureHandle CreateTexture(const TextureDesc& description, ByteView pixels,
                                 std::string& reason);
+    TextureHandle ImportExternalTexture(std::shared_ptr<const rhi::ModelReplayResource> texture,
+                                        std::string& reason);
     MaterialHandle CreateMaterial(const MaterialDesc& description, std::string& reason);
     ProgramHandle CreateProgram(const ProgramDesc& description, std::string& reason);
     ComputeProgramHandle CreateComputeProgram(const ComputeProgramDesc& description,
@@ -96,6 +103,7 @@ private:
     rhi::BackendDevice windowBackend_;
     rhi::SwapchainDesc windowDescription_;
     bool windowMode_ = false;
+    bool compilerOnly_ = false;
     std::unique_ptr<rhi::SceneRenderer> renderer_;
     ResourceRegistry registry_;
     std::unordered_map<std::uint64_t, rhi::ComputeProgramDesc> computePrograms_;

@@ -25,6 +25,10 @@ GraphicsFormat MapFrameFormat(rhi::TextureFormat format) {
         return GraphicsFormat::Rgba16Float;
     case rhi::TextureFormat::R8Unorm:
         return GraphicsFormat::R8Unorm;
+    case rhi::TextureFormat::Rg8Unorm:
+        return GraphicsFormat::Rg8Unorm;
+    case rhi::TextureFormat::R16Float:
+        return GraphicsFormat::R16Float;
     }
     return GraphicsFormat::Rgba8Unorm;
 }
@@ -50,6 +54,10 @@ GraphicsFormat MapReadbackFormat(rhi::TextureFormat format) {
         return GraphicsFormat::Rgba8Unorm;
     case rhi::TextureFormat::R8Unorm:
         return GraphicsFormat::R8Unorm;
+    case rhi::TextureFormat::Rg8Unorm:
+        return GraphicsFormat::Rg8Unorm;
+    case rhi::TextureFormat::R16Float:
+        return GraphicsFormat::R16Float;
     case rhi::TextureFormat::R32Float:
         return GraphicsFormat::R32Float;
     case rhi::TextureFormat::Rgba16Float:

@@ -49,6 +49,33 @@ GraphicsContext::CreateWindow(const rhi::SwapchainDesc& description,
     return context;
 }
 
+std::unique_ptr<GraphicsContext> GraphicsContext::CreateCompilerOnly() {
+    auto context = std::unique_ptr<GraphicsContext>(new GraphicsContext());
+    context->backendType_ = rhi::Backend::Vulkan;
+    context->compilerOnly_ = true;
+    context->nextHandle_ = 0x10000000ull;
+    context->info_.deviceType = GraphicsDeviceType::Vulkan;
+    context->info_.limits.maxTextureSize = 8192;
+    context->info_.limits.maxColorAttachments = 4;
+    auto markAll = [&](GraphicsFormat fmt) {
+        const auto idx = static_cast<std::size_t>(fmt);
+        if (idx < context->info_.formats.size()) {
+            auto& f = context->info_.formats[idx];
+            f.known = f.render = f.sample = f.blend = f.readback = true;
+            f.sampleCounts = 1u;
+        }
+    };
+    markAll(GraphicsFormat::Rgba8Unorm);
+    markAll(GraphicsFormat::Rgba8Srgb);
+    markAll(GraphicsFormat::R8Unorm);
+    markAll(GraphicsFormat::Rg8Unorm);
+    markAll(GraphicsFormat::R16Float);
+    markAll(GraphicsFormat::R32Float);
+    markAll(GraphicsFormat::Rgba16Float);
+    markAll(GraphicsFormat::Depth32FloatStencil8);
+    return context;
+}
+
 rhi::Device& GraphicsContext::Device() {
     return windowMode_ ? *windowBackend_.device : *backend_.device;
 }
@@ -78,10 +105,29 @@ MeshHandle GraphicsContext::CreateMesh(const MeshDesc& description, std::string&
     return handle;
 }
 
+MeshHandle GraphicsContext::ImportExternalMesh(
+    const rhi::ModelReplayDraw& draw, std::shared_ptr<const rhi::ModelReplayResource> vertices,
+    std::shared_ptr<const rhi::ModelReplayResource> indices, std::string& reason) {
+    const MeshHandle handle{nextHandle_};
+    if (!registry_.AddExternalMesh(handle, draw, std::move(vertices), std::move(indices), reason))
+        return {};
+    ++nextHandle_;
+    return handle;
+}
+
 TextureHandle GraphicsContext::CreateTexture(const TextureDesc& description, ByteView pixels,
                                              std::string& reason) {
     const TextureHandle handle{nextHandle_};
     if (!registry_.AddTexture(handle, description, pixels, reason))
+        return {};
+    ++nextHandle_;
+    return handle;
+}
+
+TextureHandle GraphicsContext::ImportExternalTexture(
+    std::shared_ptr<const rhi::ModelReplayResource> texture, std::string& reason) {
+    const TextureHandle handle{nextHandle_};
+    if (!registry_.AddExternalTexture(handle, std::move(texture), reason))
         return {};
     ++nextHandle_;
     return handle;
@@ -513,23 +559,25 @@ ProgramHandle GraphicsContext::CreateProgram(const ProgramDesc& description, std
     }
     auto native = detail::MapShaderProgramDesc(description);
     auto program = std::make_shared<const rhi::ShaderProgram>(std::move(native));
-    rhi::ShaderPipeline pipeline;
-    pipeline.program = program;
-    // Creation validates linkage and backend compilation with a representative
-    // attachment layout. The actual draw revalidates the real color formats.
-    pipeline.colorFormats.clear();
-    for (const auto components : description.colorOutputs)
-        pipeline.colorFormats.push_back(components == 1 ? rhi::TextureFormat::R32Float
-                                                        : rhi::TextureFormat::Rgba8);
-    pipeline.vertexLayout = rhi::VertexLayout::PositionNormalUv;
-    const auto validation = rhi::ValidateShaderPipeline(pipeline, Device().ShaderFeatures());
-    if (!validation) {
-        reason = validation.reason;
-        return {};
-    }
-    if (!Device().PrepareShaderPipeline(pipeline)) {
-        reason = Device().ShaderDiagnostic();
-        return {};
+    if (!compilerOnly_) {
+        rhi::ShaderPipeline pipeline;
+        pipeline.program = program;
+        // Creation validates linkage and backend compilation with a representative
+        // attachment layout. The actual draw revalidates the real color formats.
+        pipeline.colorFormats.clear();
+        for (const auto components : description.colorOutputs)
+            pipeline.colorFormats.push_back(components == 1 ? rhi::TextureFormat::R32Float
+                                                            : rhi::TextureFormat::Rgba8);
+        pipeline.vertexLayout = rhi::VertexLayout::PositionNormalUv;
+        const auto validation = rhi::ValidateShaderPipeline(pipeline, Device().ShaderFeatures());
+        if (!validation) {
+            reason = validation.reason;
+            return {};
+        }
+        if (!Device().PrepareShaderPipeline(pipeline)) {
+            reason = Device().ShaderDiagnostic();
+            return {};
+        }
     }
     const ProgramHandle handle{nextHandle_};
     if (!registry_.AddShaderProgram(handle, description, program, reason))

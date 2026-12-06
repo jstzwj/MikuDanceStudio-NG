@@ -349,7 +349,10 @@ public:
         const auto filter = [&](const char* name, bool& linear, bool& anisotropic, bool mip) {
             const auto v = states[name];
             states.erase(name);
-            if (v == "NONE" && (mip || portable)) {
+            // FX9 "None" filtering has no direct modern equivalent on min/mag:
+            // the portable profile already lowers it to point sampling, so the
+            // strict profile uses the same mapping; mip None keeps its meaning.
+            if (v == "NONE") {
                 sampler.mipNone = mip;
                 linear = false;
                 return true;
@@ -370,7 +373,7 @@ public:
             const auto& v = it->second;
             if (v.empty() || v.size() > 2 ||
                 !std::all_of(v.begin(), v.end(), [](unsigned char c) { return std::isdigit(c); }) ||
-                std::stoul(v) < (portable && !anisotropic ? 0u : 1u) || std::stoul(v) > 16)
+                std::stoul(v) < (!anisotropic ? 0u : 1u) || std::stoul(v) > 16)
                 return "sampler_anisotropy";
             sampler.maxAnisotropy = std::max(1u, unsigned(std::stoul(v)));
             states.erase(it);
@@ -379,7 +382,7 @@ public:
             const auto v = states[name];
             states.erase(name);
             clamp = v == "CLAMP";
-            border = portable && v == "BORDER";
+            border = v == "BORDER";
             return clamp || border || v == "WRAP";
         };
         if (!address("ADDRESSU", sampler.clampU, sampler.borderU) ||
@@ -524,7 +527,7 @@ public:
                         Fail("duplicate_state");
                     entry = Name();
                     Need("(");
-                    if (describe && Peek() != ")") {
+                    if (Peek() != ")") {
                         auto& arguments =
                             state == "VERTEXSHADER" ? pass.vertexArguments : pass.pixelArguments;
                         do {
@@ -575,7 +578,7 @@ public:
             bool hasDefault = false;
             if (!Eat(")")) {
                 do {
-                    const bool uniform = describe && Eat("uniform");
+                    const bool uniform = Eat("uniform");
                     std::string direction = "in";
                     if (Peek() == "in" || Peek() == "out" || Peek() == "inout")
                         direction = Take();
@@ -617,15 +620,16 @@ public:
                 Fail("array_extent");
             Need("]");
         }
-        if (!describe && (isStatic || isConst)) {
-            if (!isConst && Peek() != "=")
-                Fail("static_initializer");
-            Initializer();
-            // The strict subset treats FX constants and private statics as
-            // shader declarations, outside the per-instance parameter block.
-            code += (isStatic ? "" : "static ") + Join(t, begin, p);
-            return;
-        }
+        // FX9 consts are host-writable instance values (the qualifier only
+        // protects them from shader writes), so they join the parameter block.
+        // Static declarations stay shader-private text. Matrix shapes that
+        // cannot occupy a host binding (anything but float4x4) stay text too.
+        bool privateDeclaration = isStatic;
+        if (!describe && isConst && type != "float4x4" && type.size() == 8 &&
+            type.compare(0, 5, "float") == 0 && type[6] == 'x')
+            privateDeclaration = true;
+        if (!describe && isStatic && !isConst && Peek() != "=")
+            Fail("static_initializer");
         const auto semantic = Semantic();
         std::map<std::string, std::string> annotations;
         Annotations(annotations);
@@ -654,8 +658,9 @@ public:
                 Fail("texture_semantic");
             if (!describe && target && !annotations.empty()) {
                 static const std::set<std::string> supported = {
-                    "FORMAT",     "MIPLEVELS", "LEVELS", "DEFAULTEFFECT", "CLEARCOLOR",
-                    "CLEARDEPTH", "WIDTH",     "HEIGHT", "VIEWPORTRATIO"};
+                    "FORMAT",      "MIPLEVELS",  "LEVELS",     "DEFAULTEFFECT", "CLEARCOLOR",
+                    "CLEARDEPTH",  "WIDTH",      "HEIGHT",     "VIEWPORTRATIO", "DESCRIPTION",
+                    "DIMENSIONS",  "ANTIALIAS"};
                 for (const auto& a : annotations)
                     if (!supported.count(a.first))
                         Fail("scene_target_annotations");
@@ -703,8 +708,6 @@ public:
                 Fail("sampler_state");
             s.states = std::move(states);
             result.samplers.push_back(std::move(s));
-            if (!describe && result.samplers.size() > 16)
-                Fail("sampler_budget");
             return;
         }
         MmeLegacyVariable v;
@@ -714,12 +717,12 @@ public:
         v.elements = elements;
         v.array = array;
         v.shared = shared;
-        v.immutable = isStatic;
+        v.immutable = privateDeclaration;
         v.constant = isConst;
         v.annotations = annotations;
         if (type == "float4x4") {
             v.rows = v.columns = 4;
-        } else if (isStatic && type.size() == 8 && type.compare(0, 5, "float") == 0 &&
+        } else if (privateDeclaration && type.size() == 8 && type.compare(0, 5, "float") == 0 &&
                    type[6] == 'x' && type[5] >= '2' && type[5] <= '4' &&
                    type[7] >= '2' && type[7] <= '4') {
             // Shader-local matrices keep their HLSL type and do not occupy effect bindings.
@@ -758,11 +761,17 @@ public:
             }
         }
         v.initializer = Initializer();
-        constants +=
-            (v.rows == 4 ? "row_major " : "") + (type == "bool" ? "uint" : type) + " " + name;
-        if (array)
-            constants += "[" + std::to_string(elements) + "]";
-        constants += ";\n";
+        // Private declarations keep their authored text (the shader compiler
+        // validates it); host-writable values feed the constant block.
+        if (v.immutable)
+            code += (isStatic ? "" : "static ") + Join(t, begin, p);
+        else {
+            constants +=
+                (v.rows == 4 ? "row_major " : "") + (type == "bool" ? "uint" : type) + " " + name;
+            if (array)
+                constants += "[" + std::to_string(elements) + "]";
+            constants += ";\n";
+        }
         result.variables.push_back(v);
         if (result.variables.size() > 256)
             Fail("parameter_budget");
@@ -838,6 +847,12 @@ public:
         return Join(tokens, 0, tokens.size());
     }
     void Finish() {
+        // FX9 shader model 3 exposes 16 sampler slots per shader, not per
+        // effect library: passes may share a larger declared inventory.
+        if (!explicitLayout)
+            for (const auto& pass : result.passes)
+                if (MmeLegacySamplers(result, pass).size() > 16)
+                    Fail("sampler_budget");
         for (auto& s : result.samplers) {
             if (!textures.count(s.texture))
                 Fail("sampler_texture");
@@ -902,6 +917,44 @@ public:
         }
         const auto tokens = Lex(explicitLayout ? prototypes + code + definitions
                                                : code + prototypes + definitions);
+        // A legacy entry may take its sampler from the pass compile arguments
+        // (ps_3_0 Blur(ShadowMapSamp, ...)). Per-pass specialization lowers the
+        // parameter to a slot value; the shared legacy module keeps the authored
+        // name and leaves the binding to MmeLegacyGeneratePass.
+        std::set<std::string> deferredSamplers;
+        if (!explicitLayout) {
+            // Only a pass whose compile arguments bind a declared sampler can
+            // supply a sampler parameter at run time. Without that binding an
+            // unresolved sampler stays an error instead of a silent deferral.
+            bool passLocalBinding = false;
+            for (const auto& pass : result.passes)
+                for (const auto* entry : {&pass.vertex, &pass.pixel}) {
+                    const auto function = result.functions.find(*entry);
+                    if (function == result.functions.end())
+                        continue;
+                    const auto& arguments = entry == &pass.vertex ? pass.vertexArguments
+                                                                  : pass.pixelArguments;
+                    unsigned index = 0;
+                    for (const auto& field : function->second.parameters) {
+                        if (!field.uniform)
+                            continue;
+                        if (index < arguments.size() &&
+                            (field.type == "sampler" || field.type == "sampler2D")) {
+                            const auto tokens = Lex(arguments[index]);
+                            if (tokens.size() == 1 &&
+                                std::any_of(result.samplers.begin(), result.samplers.end(),
+                                            [&](const auto& s) { return s.name == tokens[0]; }))
+                                passLocalBinding = true;
+                        }
+                        ++index;
+                    }
+                }
+            if (passLocalBinding)
+                for (const auto& [name, function] : result.functions)
+                    for (const auto& field : function.parameters)
+                        if (field.type == "sampler" || field.type == "sampler2D")
+                            deferredSamplers.insert(field.name);
+        }
         code.clear();
         // Shader model 3 RSQ takes the magnitude of its source. D3DX also
         // emits RSQ followed by RCP for a varying sqrt. Preserve this in
@@ -941,8 +994,13 @@ public:
                 }
                 const auto s = std::find_if(result.samplers.begin(), result.samplers.end(),
                                             [&](const auto& s) { return s.name == tokens[i + 2]; });
-                if (s == result.samplers.end())
+                if (s == result.samplers.end()) {
+                    if (deferredSamplers.count(tokens[i + 2])) {
+                        code += token + " ";
+                        continue;
+                    }
                     Fail("texture_intrinsic");
+                }
                 code += "mdsLegacySample" + std::to_string(s - result.samplers.begin()) +
                         token.substr(5) + " ( ";
                 i += 3;

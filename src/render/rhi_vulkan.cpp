@@ -167,6 +167,10 @@ VkFormat ExactFormat(TextureFormat f) {
         return VK_FORMAT_R16G16B16A16_SFLOAT;
     if (f == TextureFormat::R8Unorm)
         return VK_FORMAT_R8_UNORM;
+    if (f == TextureFormat::Rg8Unorm)
+        return VK_FORMAT_R8G8_UNORM;
+    if (f == TextureFormat::R16Float)
+        return VK_FORMAT_R16_SFLOAT;
     return f == TextureFormat::Rgba8      ? VK_FORMAT_R8G8B8A8_UNORM
            : f == TextureFormat::R32Float ? VK_FORMAT_R32_SFLOAT
                                           : VK_FORMAT_D24_UNORM_S8_UINT;
@@ -1363,6 +1367,15 @@ public:
         return passes.MarkInitialized(h);
     }
     bool BeginRenderPass(const RenderPassDesc& pass) override {
+        // Dynamic rendering has no portable way to skip a color slot: the
+        // attachment array is dense, so a hole would either shift later slots or
+        // need a throwaway attachment. Reject instead of binding the wrong
+        // target; D3D11 (null RTV) and Null accept sparse slots.
+        for (const auto& attachment : ColorAttachments(pass))
+            if (!attachment.texture) {
+                genericError = "sparse_color_attachment_not_supported";
+                return false;
+            }
         if (!Live() || !inFrame ||
             ColorAttachments(pass).size() > ShaderFeatures().maxColorAttachments ||
             !passes.Begin(pass))
@@ -3404,12 +3417,13 @@ bool VulkanDevice::ReadBuffer(Handle handle, void* output, std::size_t bytes) {
 bool VulkanDevice::ReadTexture(Handle handle, void* output, std::size_t rowPitch,
                                std::size_t bytes) {
     auto* resource = Find(handle);
-    if (!resource || !resource->image || !resource->texture.storage || !output ||
+    const auto pixelBytes = resource ? std::size_t(TexturePixelBytes(resource->texture.format)) : 0;
+    if (!resource || !resource->image || !resource->texture.storage || !output || !pixelBytes ||
         !resource->texture.width || !resource->texture.height ||
-        rowPitch < std::size_t(resource->texture.width) * 4 ||
+        rowPitch < std::size_t(resource->texture.width) * pixelBytes ||
         rowPitch > SIZE_MAX / resource->texture.height ||
-        bytes <
-            rowPitch * (resource->texture.height - 1) + std::size_t(resource->texture.width) * 4)
+        bytes < rowPitch * (resource->texture.height - 1) +
+                    std::size_t(resource->texture.width) * pixelBytes)
         return false;
     Buffer staging;
     if (!AllocateBuffer(rowPitch * resource->texture.height, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
