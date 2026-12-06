@@ -1,0 +1,11 @@
+# 03_cornell_box -- red/green Cornell box with glass teapot
+camera eye=0,0,0 target=0,0,0 distance=-12.5 fov=38
+accessory file=cornell.x pos=0,0,0 scale=0.1
+accessory file=light_panel.x pos=0,7.85,0 scale=0.1
+accessory file=pedestal_a.x pos=-2.2,2.0,2.4 scale=0.1
+accessory file=pedestal_b.x pos=2.1,1.0,1.9 scale=0.1
+accessory file=glass_cyan.x pos=-2.2,4.6,2.4 scale=0.055
+accessory file=teapot.x pos=2.1,2.55,1.9 scale=0.11
+accessory file=teapot_lid.x pos=2.1,3.5,1.9 scale=0.09
+accessory file=glass_green.x pos=-3.4,1.0,-0.2 scale=0.095
+accessory file=glass_rod.x pos=0.9,0.35,0.6 rot=90,0,55 scale=0.09

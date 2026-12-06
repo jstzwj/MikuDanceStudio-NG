@@ -1,0 +1,88 @@
+# Ray tracing examples
+
+Three PMM scenes reproducing the reference stills of
+[`Timroo/RayTracing-unity`](https://github.com/Timroo/RayTracing-unity):
+
+| Scene | Reference | Contents |
+|---|---|---|
+| `01_sphere_grid.pmm` | `OpaqueTest.unity` | stepped checker room, 5x3 sphere grid, smoothness columns, metallic mirrors |
+| `02_glass_orbs.pmm` | `GlassTest.unity` | frosted / IOR-sweep glass rows, colored glass orbs over emissive pads, RGB slabs |
+| `03_cornell_box.pmm` | `CornellBox.unity` | red/green Cornell box, ceiling light panel, glass teapot, glass spheres and rod |
+
+Each `.pmm` references the `.x` accessories in this same directory by bare file
+name, so the whole folder is relocatable. Open any `.pmm` in the editor to
+preview it, or render it with the offline path tracer:
+
+```
+out/build/mds_rt_render Example/RayTracing/01_sphere_grid.pmm out.png \
+    --width 960 --height 540 --samples 256
+```
+
+The rendered stills `01_sphere_grid.png`, `02_glass_orbs.png` and
+`03_cornell_box.png` are checked in for comparison.
+
+## Source of truth
+
+`tools/gen_rt_examples.py` generates every `.x`, `checker.png`, `.rtscene`
+manifest and `.ray.txt` sidecar here. `mds_rt_examples` turns a `.rtscene`
+manifest into the `.pmm`:
+
+```
+python tools/gen_rt_examples.py
+out/build/mds_rt_examples Example/RayTracing/01_sphere_grid.rtscene \
+    Example/RayTracing/01_sphere_grid.pmm
+```
+
+The teapot mesh is derived from the public-domain Utah teapot OBJ
+(`alecjacobson/common-3d-test-models`), tessellated into the text X format.
+
+## Material conventions
+
+MMD `.x` materials have no PBR roughness/metallic/IOR channels, so the generator
+uses a small, documented encoding that `mds_rt_render` decodes:
+
+| `.x` field | Meaning for the path tracer |
+|---|---|
+| `faceColor` | albedo, alpha < 0.99 marks a dielectric |
+| `power` | `smoothness * 128` (glass: `1 - roughness * 512`) |
+| `specular.rgb` (opaque) | metallic amount (replicated across RGB) |
+| `specular.g` (glass) | `(ior - 1) / 1.8` |
+
+The raster Ray-MMD preview ignores these PBR meanings (it uses them as ordinary
+MMD specular values), so the editor preview is brighter/flatter than the path
+traced still. The path-traced still is the intended result.
+
+## GPU rendering
+
+`mds_rt_render --gpu` renders the same converted scene through the
+VK_KHR_ray_query compute path tracer (`ray_pt_passes.hpp`). Add
+`--gpu-software` to require Mesa Lavapipe:
+
+```
+out/build/mds_rt_render Example/RayTracing/03_cornell_box.pmm out.png \
+    --gpu-software --width 640 --height 360 --samples 64
+```
+
+The GPU pass currently samples checkerboards procedurally and has no texture or
+normal-map sampling, so textured walls show a checker approximation instead of
+the PNG texture.
+
+> **Validation status:** the GPU pass is experimental. It runs on Mesa Lavapipe,
+> but the driver intermittently returns empty TLAS traversals for this pass, so
+> the checked-in stills above are rendered with the CPU path tracer (the
+> verified reference implementation).
+
+## Scene manifests
+
+`.rtscene` is a line-oriented text manifest:
+
+```
+camera eye=0,0,0 target=0,0,0 distance=-22 fov=40
+accessory file=room_checker.x pos=0,0,0 scale=0.1
+```
+
+`scale = 0.1` makes one `.x` unit equal one MMD world unit (accessories are
+scaled by 10 internally). `.ray.txt` holds the path tracer environment
+(`sun_*`, `sky_*`, `ibl_intensity`, `exposure`) plus the explicit still camera
+(`rt_camera_eye`, `rt_camera_target`, `rt_camera_fov`); the PMM camera itself
+keeps the editor preview.

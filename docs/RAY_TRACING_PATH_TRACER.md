@@ -1,0 +1,162 @@
+# Ray tracing path tracer
+
+This document describes the portable Monte-Carlo path tracer added for the
+RayTracing-unity scene reproductions, and records how the reference
+implementation works so the GPU implementation can stay faithful.
+
+## Reference implementation
+
+`D:/RayTracing-unity` (`Timroo/RayTracing-unity`, `main@64149ab`) is a Unity DXR
+demo. The whole renderer is four small files:
+
+| File | Role |
+|---|---|
+| `Assets/Shaders/_RayGenerator.raytrace` | `MainRayGenShader` + `MissShader`. One jittered ray per pixel, iterative `TraceRay` loop, progressive accumulation. |
+| `Assets/Shaders/_PathTracingStandard.shader` | Opaque closest-hit: probabilistic diffuse/specular selection, Fresnel-weighted specular chance, emissive term. |
+| `Assets/Shaders/_PathTracingStandardGlass.shader` | Dielectric closest-hit: Fresnel reflect/refract choice, Beer-Lambert absorption on the back face, optional micro-surface roughness. |
+| `Scripts/_PathTracingDemo.cs` | Builds the TLAS, sets globals (`g_BounceCountOpaque`, `g_BounceCountTransparent`, `g_Zoom`, `g_ConvergenceStep`), dispatches and blits. |
+
+Algorithm (per path):
+
+1. `throughput = 1`, `radiance = 0`, opaque/transparent bounce counters.
+2. Trace; add `payload.emission * throughput`.
+3. `throughput *= payload.albedo / payload.k` where `k` is the probability of
+   the sampled lobe.
+4. Russian roulette on `max(throughput)`.
+5. Repeat while both bounce budgets allow (opaque default 5, transparent 8).
+6. Accumulate with `lerp(previous, radiance, 1 / (step + 1))`.
+
+Opaque shading picks specular with probability
+`lerp(metallic, 1, fresnel * smoothness)`, mixes the specular direction toward
+the diffuse direction by `smoothness`, and uses `k = specularChance` or
+`1 - specularChance` accordingly. Glass picks refraction with probability
+`1 - fresnel(transparent)` and attenuates by
+`exp(-(1 - color) * distance * extinction)` when leaving the medium.
+
+## Implementation in this project
+
+`include/mikudancestudio/rt_scene.hpp` and `src/render/rt/rt_scene.cpp` implement
+the same model on the CPU so it runs on machines without a ray-tracing GPU:
+
+* BVH over world-space triangles (median split, 4 triangles per leaf).
+* Per-vertex normals and barycentric interpolation; per-material base textures
+  with bilinear repeat sampling.
+* The opaque/glass sampling above, with equivalent Russian roulette and bounce
+  budgets.
+* Next-event estimation for the explicit directional sun and rectangular area
+  lights, so emissive panels and a studio key light stay low noise. Emissive
+  geometry is still added on the primary hit.
+* Progressive accumulation over `samples` jittered paths per pixel, ACES
+  tonemapping and sRGB output.
+
+`tools/rt_render.cpp` converts a PMM scene through the shared editor pipeline:
+
+```
+PMM -> EditorSession -> SceneFrameProducer::BuildLegacy -> rhi::RenderFrame
+    -> world-space triangles + materials/textures + camera -> rt::RenderRtScene
+```
+
+The converter maps MMD material data to the path-tracer material:
+
+| Source | Path-tracer field |
+|---|---|
+| accessory `materialAmbient` (or model `nativeDiffuse`) | albedo |
+| `emissive` (scaled) | emission |
+| `shininess / 64` | smoothness |
+| accessory `materialSpecular * 10` | metallic |
+| `nativeDiffuse.a < 0.99` | dielectric, `transmission = 1` |
+| accessory dielectric `specular.g * 1.8 + 1` | IOR |
+| `1 - shininess / 128` | dielectric roughness |
+
+The example assets follow a small authoring convention so a single text `.x`
+file carries the full material: `power = smoothness * 128`, `specular.rgb` is
+the metallic value for opaque surfaces, and for glass `specular.g` encodes
+`(ior - 1) / 1.8`. This is documented in `Example/RayTracing/README.md`.
+
+## Camera
+
+MMD camera keys store the orbit target in `eye`, the orientation in `target`
+(PMM v1 layout), and the eye offset in `distance`. Offline stills therefore use
+an explicit `rt_camera_eye` / `rt_camera_target` / `rt_camera_fov` block in the
+scene `.ray.txt`; the PMM camera still drives the editor preview.
+
+## Commands
+
+```
+python tools/gen_rt_examples.py
+out/build/mds_rt_examples Example/RayTracing/01_sphere_grid.rtscene Example/RayTracing/01_sphere_grid.pmm
+out/build/mds_rt_render Example/RayTracing/01_sphere_grid.pmm Example/RayTracing/01_sphere_grid.png \
+    --width 960 --height 540 --samples 256
+```
+
+`mds_rt_render` options: `--width`, `--height`, `--samples`, `--seed`,
+`--threads`, `--bounces`, `--exposure`, `--gpu`, `--gpu-software`.
+`--gpu` renders the same converted scene through the VK_KHR_ray_query path
+tracer (add `--gpu-software` to require a software device such as Lavapipe).
+
+Sidecar keys read by the offline renderer (in addition to the shared
+`RayConfig` keys):
+
+| Key | Effect |
+|---|---|
+| `rt_camera_eye` | still camera position |
+| `rt_camera_target` | still camera look-at point |
+| `rt_camera_up` | still camera up vector (default `0,1,0`) |
+| `rt_camera_fov` | vertical field of view in degrees |
+| `rt_emission_scale` | multiplier applied to every emissive material |
+
+The checked-in stills are `Example/RayTracing/*.png` (800x450, 128 spp,
+`--bounces 6`). Tests: `ctest -R "rt_"` runs `rt_path_tracer` (unit, portable)
+and `rt_render_example` (Windows end-to-end PMM -> PNG).
+
+## GPU path tracer (VK_KHR_ray_query)
+
+The same shading model is available on the GPU for RT-capable hardware and
+Mesa Lavapipe:
+
+| File | Role |
+|---|---|
+| `include/mikudancestudio/ray_pt_passes.hpp` | public mesh/material/camera/sky/light types, `RayPTSceneResources`, `RayTracedPathTracePass` |
+| `src/render/scene_passes/ray/ray_pt_pass.cpp` | merged BLAS/TLAS, geometry and material SSBOs, parameter UBO, compute program, RenderGraph import |
+| `src/render/shaders/ray_pt_passes.hlsl` | `RayTracedPathTraceCS`: inline `RayQuery` path tracer with the Unity lobe sampling, glass, Russian roulette, sun and 4 area lights |
+
+Descriptor layout (set 0): `0` TLAS, `1` RGBA8 output storage image, `2` params
+UBO, `3` positions, `4` normals, `5` uvs, `6` indices, `7` per-triangle material,
+`8` material table (4 `float4` per material). All triangles live in one merged
+BLAS, so `PrimitiveIndex()` addresses the global triangle/material tables
+directly.
+
+`RayPTSceneResources::UpdateParams` takes `samplesPerPixel`; the shader runs the
+whole sample loop inside one dispatch and writes the tonemapped RGBA8 result, so
+no accumulation target or multi-frame state is needed.
+
+Verification without RT hardware uses Mesa Lavapipe:
+
+```
+set VK_DRIVER_FILES=<mesa>\x64\lvp_icd.x86_64.json
+out/build/graphics_pm_rt_path_test
+```
+
+The test builds a checker room with diffuse/mirror/glass spheres and an emissive
+ceiling panel, traces through `RayTracedPathTracePass`, and checks image range,
+glass tint, determinism, CPU-reference parity and the ray-tracing pass
+statistics. It skips with exit code 77 when no ray-query device is available.
+
+**Validation status:** the shader compiles and validates, and the pass runs on
+Mesa Lavapipe, but Lavapipe intermittently returns empty TLAS traversals for
+this pass (the same scene hits or misses across separate processes with
+identical inputs). The test is therefore gated behind
+`MDS_RUN_GPU_RT_TEST=1` until the synchronization issue is resolved. The CPU
+path tracer is the verified reference renderer.
+
+## Status and limitations
+
+* The GPU path tracer accepts merged meshes and checkerboards only: no base
+  colour textures, no normal maps, no texture emission, max 4 area lights.
+* The CPU path tracer remains the reference implementation and the only path
+  wired to PMM scenes (`mds_rt_render`); the GPU pass has an analytic-scene test
+  and is ready for scene wiring.
+* No next-event estimation for environment lighting (sky is sampled only when a
+  path escapes), no depth of field.
+* Glass caustics are path-traced by brute force and stay noisy at low sample
+  counts.

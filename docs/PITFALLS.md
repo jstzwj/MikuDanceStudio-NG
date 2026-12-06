@@ -257,3 +257,43 @@ MikuMikuDance 原生完全等价，仍需独立的实机 A/B。
 | 手动诊断工具 | [tools/README.md](../tools/README.md) |
 
 维护规则：新增踩坑条目必须能给出复现条件、判断依据和适用范围；一次性失败留在阶段记录或 Git 历史，不把单次环境异常写成通用结论。
+
+## 7. Lavapipe ray query: the same scene randomly misses all geometry
+
+**Symptom**
+
+The multi-bounce path tracer (RayTracedPathTracePass) sometimes renders the
+expected scene and sometimes only the sky for identical inputs. A two-triangle
+emissive quad already reproduces it: about half of the runs are black (no hit)
+and half are white (hit). The existing RayTracedScenePass on the same Lavapipe
+device is deterministic.
+
+**Ruled out**
+
+Camera and parameter UBO (verified by encoding eye/forward into the output),
+mesh data (bounds, finite positions, index range), BLAS/TLAS ordering, two- or
+many-instance TLAS, host WaitForPending before dispatch, double-building the
+resources and resubmitting the command buffer.
+
+**Handling**
+
+* The GPU path tracer is marked experimental; graphics_pm_rt_path_test only
+  runs with MDS_RUN_GPU_RT_TEST=1.
+* Checked-in stills and mds_rt_render output use the CPU path tracer
+  (
+t::RenderRtScene), which is deterministic and covered by
+  
+t_path_tracer / 
+t_render_example.
+* mds_rt_render --gpu is available for experiments on RT-capable hardware.
+
+**Evidence**
+
+out/tmp/ diagnostics from the full, probe and minimal-quad runs: identical
+inputs, alternating hit/miss across processes on Mesa 26.3.1 lavapipe
+(LLVM 23.1.6, Vulkan 1.4.363).
+
+**Scope**
+
+Lavapipe software Vulkan; unknown on hardware RT GPUs. Revisit when wiring the
+GPU pass into the editor viewport.

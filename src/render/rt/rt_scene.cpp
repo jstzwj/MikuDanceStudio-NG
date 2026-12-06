@@ -1,0 +1,856 @@
+#include "mikudancestudio/rt_scene.hpp"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <limits>
+#include <thread>
+
+namespace mikudancestudio::rt {
+namespace {
+
+constexpr float kPi = 3.14159265358979323846f;
+constexpr float kRayBias = 0.0015f;
+constexpr float kMaxDistance = 1.0e30f;
+
+inline Float3 Add(const Float3& a, const Float3& b) {
+    return {a[0] + b[0], a[1] + b[1], a[2] + b[2]};
+}
+inline Float3 Sub(const Float3& a, const Float3& b) {
+    return {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
+}
+inline Float3 Mul(const Float3& a, float s) {
+    return {a[0] * s, a[1] * s, a[2] * s};
+}
+inline Float3 Mul(const Float3& a, const Float3& b) {
+    return {a[0] * b[0], a[1] * b[1], a[2] * b[2]};
+}
+inline Float3 Div(const Float3& a, float s) {
+    const float inv = 1.0f / s;
+    return {a[0] * inv, a[1] * inv, a[2] * inv};
+}
+inline float Dot(const Float3& a, const Float3& b) {
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+inline Float3 Cross(const Float3& a, const Float3& b) {
+    return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+}
+inline float Length(const Float3& a) {
+    return std::sqrt(Dot(a, a));
+}
+inline Float3 Normalize(const Float3& a) {
+    const float len = Length(a);
+    return len > 1e-20f ? Div(a, len) : Float3{0.0f, 0.0f, 0.0f};
+}
+inline Float3 Lerp(const Float3& a, const Float3& b, float t) {
+    return {a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t};
+}
+inline float MaxComponent(const Float3& a) {
+    return (std::max)(a[0], (std::max)(a[1], a[2]));
+}
+inline float Clamp01(float v) {
+    return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
+}
+inline float Saturate(float v) {
+    return Clamp01(v);
+}
+
+// Wang hash / random unit vector, identical to the reference _Utils.hlsl.
+inline std::uint32_t WangHash(std::uint32_t& seed) {
+    seed = (seed ^ 61u) ^ (seed >> 16);
+    seed *= 9u;
+    seed ^= seed >> 4;
+    seed *= 0x27d4eb2du;
+    seed ^= seed >> 15;
+    return seed;
+}
+inline float Random01(std::uint32_t& seed) {
+    return float(WangHash(seed)) / float(0xFFFFFFFFu);
+}
+inline Float3 RandomUnitVector(std::uint32_t& seed) {
+    const float z = Random01(seed) * 2.0f - 1.0f;
+    const float a = Random01(seed) * 2.0f * kPi;
+    const float r = std::sqrt((std::max)(0.0f, 1.0f - z * z));
+    return {r * std::cos(a), r * std::sin(a), z};
+}
+
+inline float FresnelSchlick(float n1, float n2, const Float3& incident, const Float3& normal) {
+    float r0 = (n1 - n2) / (n1 + n2);
+    r0 *= r0;
+    const float cosX = -Dot(normal, incident);
+    const float x = 1.0f - Saturate(cosX);
+    const float xx = x * x;
+    return r0 + (1.0f - r0) * xx * xx * x;
+}
+
+// Schlick with total internal reflection (Unity FresnelReflectAmountTransparent).
+inline float FresnelDielectric(float n1, float n2, const Float3& incident, const Float3& normal) {
+    float r0 = (n1 - n2) / (n1 + n2);
+    r0 *= r0;
+    float cosX = -Dot(normal, incident);
+    if (n1 > n2) {
+        const float n = n1 / n2;
+        const float sinT2 = n * n * (1.0f - cosX * cosX);
+        if (sinT2 >= 1.0f)
+            return 1.0f;
+        cosX = std::sqrt(1.0f - sinT2);
+    }
+    const float x = 1.0f - Saturate(cosX);
+    const float xx = x * x;
+    return r0 + (1.0f - r0) * xx * xx * x;
+}
+
+inline Float3 Reflect(const Float3& incident, const Float3& normal) {
+    return Sub(incident, Mul(normal, 2.0f * Dot(incident, normal)));
+}
+inline Float3 Refract(const Float3& incident, const Float3& normal, float eta) {
+    const float cosI = -Dot(normal, incident);
+    const float sinT2 = eta * eta * (1.0f - cosI * cosI);
+    if (sinT2 >= 1.0f)
+        return {0.0f, 0.0f, 0.0f};
+    return Add(Mul(incident, eta), Mul(normal, eta * cosI - std::sqrt(1.0f - sinT2)));
+}
+
+struct Ray {
+    Float3 origin;
+    Float3 direction;
+};
+
+struct Hit {
+    float t = kMaxDistance;
+    std::uint32_t triangle = 0;
+    float u = 0.0f, v = 0.0f;
+};
+
+struct BvhNode {
+    Float3 boundsMin{};
+    Float3 boundsMax{};
+    std::uint32_t left = 0;
+    std::uint32_t right = 0;
+    std::uint32_t start = 0;
+    std::uint32_t count = 0;
+};
+
+class Bvh {
+public:
+    void Build(const std::vector<RtTriangle>& triangles) {
+        triangles_ = &triangles;
+        order_.resize(triangles.size());
+        for (std::uint32_t i = 0; i < order_.size(); ++i)
+            order_[i] = i;
+        centroids_.resize(triangles.size());
+        boundsMin_.resize(triangles.size());
+        boundsMax_.resize(triangles.size());
+        for (std::size_t i = 0; i < triangles.size(); ++i) {
+            const auto& t = triangles[i];
+            Float3 lo = t.position[0], hi = t.position[0];
+            for (int k = 1; k < 3; ++k)
+                for (int c = 0; c < 3; ++c) {
+                    lo[c] = (std::min)(lo[c], t.position[k][c]);
+                    hi[c] = (std::max)(hi[c], t.position[k][c]);
+                }
+            boundsMin_[i] = lo;
+            boundsMax_[i] = hi;
+            centroids_[i] = Mul(Add(lo, hi), 0.5f);
+        }
+        nodes_.clear();
+        nodes_.reserve(triangles.size() * 2 + 1);
+        if (!triangles.empty())
+            BuildNode(0, std::uint32_t(triangles.size()));
+    }
+
+    bool Empty() const { return triangles_ == nullptr || triangles_->empty(); }
+
+    bool Intersect(const Ray& ray, Hit& hit) const {
+        if (nodes_.empty())
+            return false;
+        float best = hit.t;
+        std::uint32_t stack[96];
+        int top = 0;
+        stack[top++] = 0;
+        const Float3 inv{
+            ray.direction[0] != 0.0f ? 1.0f / ray.direction[0] : 1e30f,
+            ray.direction[1] != 0.0f ? 1.0f / ray.direction[1] : 1e30f,
+            ray.direction[2] != 0.0f ? 1.0f / ray.direction[2] : 1e30f,
+        };
+        bool any = false;
+        while (top > 0) {
+            const BvhNode& node = nodes_[stack[--top]];
+            if (!SlabTest(node, ray, inv, best))
+                continue;
+            if (node.count == 0) {
+                if (top + 2 <= 96) {
+                    stack[top++] = node.left;
+                    stack[top++] = node.right;
+                }
+                continue;
+            }
+            for (std::uint32_t i = 0; i < node.count; ++i) {
+                const std::uint32_t index = order_[node.start + i];
+                float t = 0.0f, u = 0.0f, v = 0.0f;
+                if (TriangleIntersect(ray, (*triangles_)[index], t, u, v) && t > 1e-5f &&
+                    t < best) {
+                    best = t;
+                    hit.t = t;
+                    hit.triangle = index;
+                    hit.u = u;
+                    hit.v = v;
+                    any = true;
+                }
+            }
+        }
+        return any;
+    }
+
+    bool Occluded(const Ray& ray, float maxT) const {
+        if (nodes_.empty())
+            return false;
+        Hit hit;
+        hit.t = maxT;
+        return Intersect(ray, hit);
+    }
+
+private:
+    static bool SlabTest(const BvhNode& node, const Ray& ray, const Float3& inv, float maxT) {
+        float tmin = 0.0f, tmax = maxT;
+        for (int c = 0; c < 3; ++c) {
+            float t0 = (node.boundsMin[c] - ray.origin[c]) * inv[c];
+            float t1 = (node.boundsMax[c] - ray.origin[c]) * inv[c];
+            if (t0 > t1)
+                std::swap(t0, t1);
+            tmin = (std::max)(tmin, t0);
+            tmax = (std::min)(tmax, t1);
+            if (tmax < tmin)
+                return false;
+        }
+        return true;
+    }
+
+    static bool TriangleIntersect(const Ray& ray, const RtTriangle& tri, float& t, float& u,
+                                  float& v) {
+        const Float3& p0 = tri.position[0];
+        const Float3 e1 = Sub(tri.position[1], p0);
+        const Float3 e2 = Sub(tri.position[2], p0);
+        const Float3 pvec = Cross(ray.direction, e2);
+        const float det = Dot(e1, pvec);
+        if (std::abs(det) < 1e-12f)
+            return false;
+        const float invDet = 1.0f / det;
+        const Float3 tvec = Sub(ray.origin, p0);
+        u = Dot(tvec, pvec) * invDet;
+        if (u < -1e-6f || u > 1.0f + 1e-6f)
+            return false;
+        const Float3 qvec = Cross(tvec, e1);
+        v = Dot(ray.direction, qvec) * invDet;
+        if (v < -1e-6f || u + v > 1.0f + 1e-6f)
+            return false;
+        t = Dot(e2, qvec) * invDet;
+        return true;
+    }
+
+    std::uint32_t BuildNode(std::uint32_t start, std::uint32_t count) {
+        const std::uint32_t index = std::uint32_t(nodes_.size());
+        nodes_.emplace_back();
+        Float3 lo{std::numeric_limits<float>::max(), std::numeric_limits<float>::max(),
+                  std::numeric_limits<float>::max()};
+        Float3 hi{-std::numeric_limits<float>::max(), -std::numeric_limits<float>::max(),
+                  -std::numeric_limits<float>::max()};
+        for (std::uint32_t i = 0; i < count; ++i) {
+            const std::uint32_t tri = order_[start + i];
+            for (int c = 0; c < 3; ++c) {
+                lo[c] = (std::min)(lo[c], boundsMin_[tri][c]);
+                hi[c] = (std::max)(hi[c], boundsMax_[tri][c]);
+            }
+        }
+        nodes_[index].boundsMin = lo;
+        nodes_[index].boundsMax = hi;
+        if (count <= 4) {
+            nodes_[index].start = start;
+            nodes_[index].count = count;
+            return index;
+        }
+        Float3 cmin{std::numeric_limits<float>::max(), std::numeric_limits<float>::max(),
+                    std::numeric_limits<float>::max()};
+        Float3 cmax{-std::numeric_limits<float>::max(), -std::numeric_limits<float>::max(),
+                    -std::numeric_limits<float>::max()};
+        for (std::uint32_t i = 0; i < count; ++i) {
+            const Float3& c = centroids_[order_[start + i]];
+            for (int k = 0; k < 3; ++k) {
+                cmin[k] = (std::min)(cmin[k], c[k]);
+                cmax[k] = (std::max)(cmax[k], c[k]);
+            }
+        }
+        int axis = 0;
+        if (cmax[1] - cmin[1] > cmax[axis] - cmin[axis])
+            axis = 1;
+        if (cmax[2] - cmin[2] > cmax[axis] - cmin[axis])
+            axis = 2;
+        const std::uint32_t mid = count / 2;
+        std::nth_element(order_.begin() + start, order_.begin() + start + mid,
+                         order_.begin() + start + count, [&](std::uint32_t a, std::uint32_t b) {
+                             return centroids_[a][axis] < centroids_[b][axis];
+                         });
+        const std::uint32_t left = BuildNode(start, mid);
+        const std::uint32_t right = BuildNode(start + mid, count - mid);
+        nodes_[index].left = left;
+        nodes_[index].right = right;
+        nodes_[index].count = 0;
+        return index;
+    }
+
+    const std::vector<RtTriangle>* triangles_ = nullptr;
+    std::vector<std::uint32_t> order_;
+    std::vector<Float3> centroids_, boundsMin_, boundsMax_;
+    std::vector<BvhNode> nodes_;
+};
+
+inline float SrgbByteToLinear(std::uint8_t v) {
+    const float c = static_cast<float>(v) / 255.0f;
+    return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+}
+
+inline std::uint8_t LinearToSrgbByte(float v) {
+    const float c = Saturate(v);
+    const float s = c <= 0.0031308f ? c * 12.92f : 1.055f * std::pow(c, 1.0f / 2.4f) - 0.055f;
+    return static_cast<std::uint8_t>(Saturate(s) * 255.0f + 0.5f);
+}
+
+inline Float3 ACESFilmic(const Float3& x) {
+    const float a = 2.51f, b = 0.03f, c = 2.43f, d = 0.59f, e = 0.14f;
+    Float3 out;
+    for (int i = 0; i < 3; ++i) {
+        const float v = (std::max)(0.0f, x[i]);
+        out[i] = Saturate((v * (a * v + b)) / (v * (c * v + d) + e));
+    }
+    return out;
+}
+
+Float3 SampleTexture(const RtScene& scene, int texture, float u, float v) {
+    if (texture < 0 || std::size_t(texture) >= scene.textures.size())
+        return {1.0f, 1.0f, 1.0f};
+    const RtTexture& tex = scene.textures[std::size_t(texture)];
+    if (!tex.width || !tex.height || tex.rgba.size() < std::size_t(tex.width) * tex.height * 4)
+        return {1.0f, 1.0f, 1.0f};
+    // Repeat wrap, bilinear filter. MMD stores V top-down like a normal image.
+    const float fx = u * float(tex.width) - 0.5f;
+    const float fy = v * float(tex.height) - 0.5f;
+    const int x0 = int(std::floor(fx));
+    const int y0 = int(std::floor(fy));
+    const float tx = fx - float(x0);
+    const float ty = fy - float(y0);
+    auto texel = [&](int x, int y) -> Float3 {
+        const int w = int(tex.width), h = int(tex.height);
+        x = ((x % w) + w) % w;
+        y = ((y % h) + h) % h;
+        const std::size_t i = (std::size_t(y) * tex.width + std::size_t(x)) * 4;
+        return {SrgbByteToLinear(tex.rgba[i + 0]), SrgbByteToLinear(tex.rgba[i + 1]),
+                SrgbByteToLinear(tex.rgba[i + 2])};
+    };
+    const Float3 c00 = texel(x0, y0), c10 = texel(x0 + 1, y0), c01 = texel(x0, y0 + 1),
+                 c11 = texel(x0 + 1, y0 + 1);
+    return Lerp(Lerp(c00, c10, tx), Lerp(c01, c11, tx), ty);
+}
+
+Float3 SampleSky(const RtSky& sky, const Float3& direction) {
+    const Float3 d = Normalize(direction);
+    const float up = d[1];
+    Float3 color = up >= 0.0f ? Lerp(sky.horizon, sky.zenith, std::pow(Saturate(up), 0.55f))
+                              : Lerp(sky.horizon, sky.ground, std::pow(Saturate(-up), 0.45f));
+    // Directional sun light is handled by next-event estimation in the path
+    // tracer, so the sky itself stays a pure gradient (no double counting).
+    return Mul(color, sky.intensity);
+}
+
+std::uint32_t HashPixel(std::uint32_t x, std::uint32_t y, std::uint32_t sample,
+                        std::uint32_t seed) {
+    return (x * 1973u + y * 9277u + (sample + seed) * 26699u) | 1u;
+}
+
+struct CameraBasis {
+    Float3 right, up, forward;
+    float tanHalfFovY = 0.0f, aspect = 1.0f;
+};
+
+CameraBasis MakeCamera(const RtCamera& camera, std::uint32_t width, std::uint32_t height) {
+    CameraBasis basis;
+    basis.forward = Normalize(Sub(camera.target, camera.eye));
+    Float3 up = camera.up;
+    if (std::abs(Dot(up, basis.forward)) > 0.999f)
+        up = {0.0f, 0.0f, 1.0f};
+    // Left-handed basis: right = up x forward.
+    basis.right = Normalize(Cross(up, basis.forward));
+    basis.up = Normalize(Cross(basis.forward, basis.right));
+    basis.tanHalfFovY = std::tan(camera.fovYRadians * 0.5f);
+    basis.aspect = height ? float(width) / float(height) : 1.0f;
+    return basis;
+}
+
+Ray CameraRay(const CameraBasis& basis, const RtCamera& camera, float px, float py,
+              std::uint32_t width, std::uint32_t height, std::uint32_t rng) {
+    const float ndcX = (px / float(width)) * 2.0f - 1.0f;
+    const float ndcY = 1.0f - (py / float(height)) * 2.0f;
+    const Float3 dir =
+        Normalize(Add(basis.forward, Add(Mul(basis.right, ndcX * basis.aspect * basis.tanHalfFovY),
+                                         Mul(basis.up, ndcY * basis.tanHalfFovY))));
+    (void)rng;
+    Ray ray;
+    ray.origin = camera.eye;
+    ray.direction = dir;
+    return ray;
+}
+
+// Interpolated shading normal plus geometric normal; both are returned in world
+// space, with `normal` flipped to face the incoming ray.
+struct Surface {
+    Float3 position{};
+    Float3 normal{};
+    Float3 geometricNormal{};
+    float t = 0.0f;
+    std::uint32_t material = 0;
+    bool frontFacing = true;
+};
+
+Surface MakeSurface(const RtScene& scene, const Ray& ray, const Hit& hit) {
+    const RtTriangle& tri = scene.triangles[hit.triangle];
+    const float w = 1.0f - hit.u - hit.v;
+    Surface s;
+    s.position = Add(ray.origin, Mul(ray.direction, hit.t));
+    s.t = hit.t;
+    s.material = tri.material;
+    s.geometricNormal = Normalize(
+        Cross(Sub(tri.position[1], tri.position[0]), Sub(tri.position[2], tri.position[0])));
+    Float3 n =
+        Add(Add(Mul(tri.normal[0], w), Mul(tri.normal[1], hit.u)), Mul(tri.normal[2], hit.v));
+    if (Length(n) < 1e-12f)
+        n = s.geometricNormal;
+    n = Normalize(n);
+    s.frontFacing = Dot(n, ray.direction) < 0.0f;
+    // Stored unflipped: glass needs to distinguish entering from exiting.
+    s.normal = n;
+    return s;
+}
+
+Float3 MaterialAlbedo(const RtScene& scene, const RtMaterial& material, const Surface& surface,
+                      const RtTriangle& tri, float u, float v) {
+    const float w = 1.0f - u - v;
+    const float tu = tri.uv[0][0] * w + tri.uv[1][0] * u + tri.uv[2][0] * v;
+    const float tv = tri.uv[0][1] * w + tri.uv[1][1] * u + tri.uv[2][1] * v;
+    Float3 albedo = material.albedo;
+    if (material.texture >= 0)
+        albedo = Mul(albedo, SampleTexture(scene, material.texture, tu, tv));
+    if (material.checker) {
+        const float scale = (std::max)(0.0001f, material.checkerScale);
+        const int cx = int(std::floor(tu * scale));
+        const int cy = int(std::floor(tv * scale));
+        if (((cx + cy) & 1) != 0)
+            albedo = Mul(albedo, material.checkerColor);
+    }
+    (void)surface;
+    return albedo;
+}
+
+struct PathCounters {
+    std::uint32_t opaque = 0, transparent = 0;
+};
+
+Float3 TraceRadiance(const RtScene& scene, const Bvh& bvh, Ray ray, std::uint32_t& rng,
+                     const RtRenderOptions& options) {
+    Float3 radiance{0.0f, 0.0f, 0.0f};
+    Float3 throughput{1.0f, 1.0f, 1.0f};
+    PathCounters bounces;
+    bool primary = true;
+    const float sunAngleCos = std::cos(scene.sky.sunAngularRadius);
+    (void)sunAngleCos;
+
+    for (int step = 0; step < 1000; ++step) {
+        Hit hit;
+        if (!bvh.Intersect(ray, hit)) {
+            if (scene.useSky)
+                radiance = Add(radiance, Mul(throughput, SampleSky(scene.sky, ray.direction)));
+            else
+                radiance = Add(radiance, Mul(throughput, scene.backgroundColor));
+            break;
+        }
+        const Surface surface = MakeSurface(scene, ray, hit);
+        const RtTriangle& tri = scene.triangles[hit.triangle];
+        const RtMaterial& material = scene.materials[surface.material];
+
+        // Unity accumulates payload.emission * throughput before updating the
+        // path; NEE-based scenes skip secondary emissive hits to avoid double
+        // counting (the light rectangles own their contribution).
+        if (primary || scene.areaLights.empty())
+            radiance =
+                Add(radiance, Mul(throughput, Mul(material.emission, material.emissionScale)));
+
+        const Float3 albedo = MaterialAlbedo(scene, material, surface, tri, hit.u, hit.v);
+
+        // Outward shading normal and the normal facing the incoming ray.
+        const Float3 outward = surface.normal;
+        const Float3 facing = surface.frontFacing ? outward : Mul(outward, -1.0f);
+
+        if (material.transmission > 0.5f) {
+            if (bounces.transparent >= options.maxTransparentBounces)
+                break;
+            // `entering` is true on the outside face of a closed dielectric.
+            const bool entering = Dot(outward, ray.direction) < 0.0f;
+            Float3 n = entering ? outward : Mul(outward, -1.0f);
+            if (material.roughness > 0.0f) {
+                const Float3 perturb = Mul(RandomUnitVector(rng), material.roughness);
+                n = Normalize(Add(n, perturb));
+            }
+            const Float3 reflection = Reflect(ray.direction, n);
+            const float n1 = entering ? 1.0f : material.ior;
+            const float n2 = entering ? material.ior : 1.0f;
+            Float3 refraction = Refract(ray.direction, n, n1 / n2);
+            const bool totalInternalReflection = Length(refraction) < 1e-8f;
+            if (totalInternalReflection)
+                refraction = reflection;
+            const float fresnel = FresnelDielectric(n1, n2, ray.direction, n);
+            const bool doRefraction = !totalInternalReflection && Random01(rng) > fresnel;
+            const Float3 next = doRefraction ? refraction : reflection;
+            Float3 transmittance{1.0f, 1.0f, 1.0f};
+            if (!entering) {
+                // Beer-Lambert absorption through the interior.
+                for (int c = 0; c < 3; ++c) {
+                    const float tint = Saturate(albedo[c]);
+                    transmittance[c] =
+                        std::exp(-(1.0f - tint) * hit.t * (std::max)(0.0f, material.extinction[c]));
+                }
+            }
+            const float k = doRefraction ? (1.0f - fresnel) : fresnel;
+            throughput = Div(Mul(throughput, transmittance), (std::max)(k, 1.0e-3f));
+            ray.origin = Add(surface.position, Mul(n, doRefraction ? -kRayBias : kRayBias));
+            ray.direction = Normalize(next);
+            ++bounces.transparent;
+            primary = false;
+        } else {
+            if (bounces.opaque >= options.maxOpaqueBounces)
+                break;
+            // Direct sun (directional) with a shadow ray. The reference relies on
+            // an environment map for this term; an explicit sun keeps the example
+            // scenes predictable and low noise.
+            if (scene.sky.sunIntensity > 0.0f) {
+                const Float3 L = Normalize(scene.sky.sunDirection);
+                const float nDotL = Dot(facing, L);
+                if (nDotL > 0.0f) {
+                    Ray shadow;
+                    shadow.origin = Add(surface.position, Mul(facing, kRayBias));
+                    shadow.direction = L;
+                    Hit blocker;
+                    blocker.t = kMaxDistance;
+                    if (!bvh.Intersect(shadow, blocker))
+                        radiance = Add(radiance,
+                                       Mul(throughput, Mul(Mul(albedo, scene.sky.sunColor),
+                                                           scene.sky.sunIntensity * nDotL / kPi)));
+                }
+            }
+            // Next-event estimation over the explicit area lights.
+            for (const auto& light : scene.areaLights) {
+                const float su = Random01(rng), sv = Random01(rng);
+                const Float3 lightPoint =
+                    Add(light.corner, Add(Mul(light.edgeU, su), Mul(light.edgeV, sv)));
+                Float3 toLight = Sub(lightPoint, surface.position);
+                const float dist2 = Dot(toLight, toLight);
+                if (dist2 < 1e-8f)
+                    continue;
+                const float dist = std::sqrt(dist2);
+                toLight = Div(toLight, dist);
+                float lightCos = -Dot(toLight, light.normal);
+                if (light.doubleSided)
+                    lightCos = std::abs(lightCos);
+                const float surfaceCos = Dot(facing, toLight);
+                if (lightCos <= 0.0f || surfaceCos <= 0.0f)
+                    continue;
+                Ray shadow;
+                shadow.origin = Add(surface.position, Mul(facing, kRayBias));
+                shadow.direction = toLight;
+                Hit blocker;
+                blocker.t = kMaxDistance;
+                if (bvh.Intersect(shadow, blocker) && blocker.t < dist - 1e-3f)
+                    continue;
+                const float area = Length(Cross(light.edgeU, light.edgeV));
+                const float contribution = area * lightCos * surfaceCos / (dist2 * kPi);
+                radiance =
+                    Add(radiance, Mul(throughput, Mul(Mul(albedo, light.emission), contribution)));
+            }
+
+            const float fresnel = FresnelSchlick(1.0f, material.ior, ray.direction, facing);
+            const float specularChance =
+                material.metallic + (1.0f - material.metallic) * fresnel * material.smoothness;
+            const bool doSpecular = Random01(rng) < specularChance;
+            const Float3 diffuseDirection = Normalize(Add(facing, RandomUnitVector(rng)));
+            Float3 specularDirection = Reflect(ray.direction, facing);
+            specularDirection =
+                Normalize(Lerp(diffuseDirection, specularDirection, material.smoothness));
+            const Float3 nextDirection = doSpecular ? specularDirection : diffuseDirection;
+            const Float3 specularColor =
+                Lerp(Float3{0.04f, 0.04f, 0.04f}, albedo, material.metallic);
+            const Float3 weight = doSpecular ? specularColor : albedo;
+            const float k = doSpecular ? (std::max)(specularChance, 1.0e-3f)
+                                       : (std::max)(1.0f - specularChance, 1.0e-3f);
+            throughput = Div(Mul(throughput, weight), k);
+            ray.origin = Add(surface.position, Mul(facing, kRayBias));
+            ray.direction = nextDirection;
+            ++bounces.opaque;
+            primary = false;
+        }
+
+        // Russian roulette (matches the reference implementation).
+        const float keep = MaxComponent(throughput);
+        if (keep < 1.0f) {
+            if (Random01(rng) > keep)
+                break;
+            throughput = Div(throughput, keep);
+        }
+        if (MaxComponent(throughput) > 1.0e6f)
+            break;
+    }
+    return radiance;
+}
+
+} // namespace
+
+bool RenderRtScene(const RtScene& scene, const RtRenderOptions& options,
+                   std::vector<std::uint8_t>& outRgba, std::string& reason,
+                   const std::function<void(double)>& progress) {
+    if (!options.width || !options.height || !options.samples) {
+        reason = "invalid_render_options";
+        return false;
+    }
+    if (scene.triangles.empty() || scene.materials.empty()) {
+        reason = "empty_scene";
+        return false;
+    }
+    for (const auto& tri : scene.triangles) {
+        if (tri.material >= scene.materials.size()) {
+            reason = "triangle_material_out_of_range";
+            return false;
+        }
+        for (int k = 0; k < 3; ++k) {
+            for (int c = 0; c < 3; ++c) {
+                if (!std::isfinite(tri.position[k][c])) {
+                    reason = "nonfinite_triangle_position";
+                    return false;
+                }
+            }
+        }
+    }
+
+    Bvh bvh;
+    bvh.Build(scene.triangles);
+
+    const std::uint32_t width = options.width, height = options.height;
+    outRgba.assign(std::size_t(width) * height * 4u, 0);
+
+    const CameraBasis basis = MakeCamera(scene.camera, width, height);
+    constexpr std::uint32_t kTile = 16;
+    const std::uint32_t tilesX = (width + kTile - 1) / kTile;
+    const std::uint32_t tilesY = (height + kTile - 1) / kTile;
+    const std::uint32_t tileCount = tilesX * tilesY;
+    std::atomic<std::uint32_t> nextTile{0};
+    std::atomic<std::uint32_t> doneTiles{0};
+
+    std::uint32_t threadCount = options.threads;
+    if (!threadCount) {
+        const auto hardware = std::thread::hardware_concurrency();
+        threadCount = hardware ? hardware : 4u;
+    }
+    threadCount = (std::min)(threadCount, tileCount);
+
+    std::vector<std::thread> workers;
+    workers.reserve(threadCount);
+    for (std::uint32_t t = 0; t < threadCount; ++t) {
+        workers.emplace_back([&]() {
+            for (;;) {
+                const std::uint32_t tile = nextTile.fetch_add(1, std::memory_order_relaxed);
+                if (tile >= tileCount)
+                    break;
+                const std::uint32_t tx = (tile % tilesX) * kTile;
+                const std::uint32_t ty = (tile / tilesX) * kTile;
+                const std::uint32_t xEnd = (std::min)(tx + kTile, width);
+                const std::uint32_t yEnd = (std::min)(ty + kTile, height);
+                for (std::uint32_t y = ty; y < yEnd; ++y) {
+                    for (std::uint32_t x = tx; x < xEnd; ++x) {
+                        Float3 sum{0.0f, 0.0f, 0.0f};
+                        for (std::uint32_t s = 0; s < options.samples; ++s) {
+                            std::uint32_t rng = HashPixel(x, y, s, options.seed);
+                            const float jx = Random01(rng);
+                            const float jy = Random01(rng);
+                            Ray ray = CameraRay(basis, scene.camera, float(x) + jx, float(y) + jy,
+                                                width, height, rng);
+                            sum = Add(sum, TraceRadiance(scene, bvh, ray, rng, options));
+                        }
+                        Float3 color = Div(sum, float(options.samples));
+                        color = Mul(color, options.exposure);
+                        if (options.tonemap)
+                            color = ACESFilmic(color);
+                        const std::size_t index = (std::size_t(y) * width + x) * 4;
+                        outRgba[index + 0] = LinearToSrgbByte(color[0]);
+                        outRgba[index + 1] = LinearToSrgbByte(color[1]);
+                        outRgba[index + 2] = LinearToSrgbByte(color[2]);
+                        outRgba[index + 3] = 255;
+                    }
+                }
+                doneTiles.fetch_add(1, std::memory_order_relaxed);
+            }
+        });
+    }
+
+    if (progress) {
+        auto last = std::chrono::steady_clock::now();
+        for (;;) {
+            const bool alive = doneTiles.load() < tileCount;
+            const auto now = std::chrono::steady_clock::now();
+            if (now - last > std::chrono::milliseconds(150)) {
+                progress(double(doneTiles.load()) / double(tileCount));
+                last = now;
+            }
+            if (!alive)
+                break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+    }
+    for (auto& worker : workers)
+        worker.join();
+    if (progress)
+        progress(1.0);
+    reason.clear();
+    return true;
+}
+
+bool WriteRtPpm(const std::string& path, std::uint32_t width, std::uint32_t height,
+                const std::vector<std::uint8_t>& rgba, std::string& reason) {
+    if (!width || !height || rgba.size() < std::size_t(width) * height * 3u) {
+        reason = "invalid_ppm_input";
+        return false;
+    }
+    std::FILE* file = std::fopen(path.c_str(), "wb");
+    if (!file) {
+        reason = "ppm_open_failed";
+        return false;
+    }
+    std::fprintf(file, "P6\n%u %u\n255\n", width, height);
+    std::vector<std::uint8_t> row(std::size_t(width) * 3u);
+    for (std::uint32_t y = 0; y < height; ++y) {
+        for (std::uint32_t x = 0; x < width; ++x) {
+            const std::size_t src = (std::size_t(y) * width + x) * 4;
+            const std::size_t dst = std::size_t(x) * 3;
+            row[dst + 0] = rgba[src + 0];
+            row[dst + 1] = rgba[src + 1];
+            row[dst + 2] = rgba[src + 2];
+        }
+        if (std::fwrite(row.data(), 1, row.size(), file) != row.size()) {
+            std::fclose(file);
+            reason = "ppm_write_failed";
+            return false;
+        }
+    }
+    std::fclose(file);
+    reason.clear();
+    return true;
+}
+
+bool WriteRtPng(const std::string& path, std::uint32_t width, std::uint32_t height,
+                const std::vector<std::uint8_t>& rgba, std::string& reason) {
+    if (!width || !height || rgba.size() < std::size_t(width) * height * 4u) {
+        reason = "invalid_png_input";
+        return false;
+    }
+    std::uint32_t crcTable[256];
+    for (std::uint32_t n = 0; n < 256; ++n) {
+        std::uint32_t c = n;
+        for (int k = 0; k < 8; ++k)
+            c = (c & 1u) ? (0xEDB88320u ^ (c >> 1)) : (c >> 1);
+        crcTable[n] = c;
+    }
+    auto crc32 = [&](const std::uint8_t* data, std::size_t bytes, std::uint32_t crc) {
+        for (std::size_t i = 0; i < bytes; ++i)
+            crc = crcTable[(crc ^ data[i]) & 0xFFu] ^ (crc >> 8);
+        return crc;
+    };
+
+    std::vector<std::uint8_t> raw;
+    raw.reserve((std::size_t(width) * 4u + 1u) * height);
+    for (std::uint32_t y = 0; y < height; ++y) {
+        raw.push_back(0); // filter: none
+        const std::size_t row = std::size_t(y) * width * 4u;
+        raw.insert(raw.end(), rgba.begin() + std::ptrdiff_t(row),
+                   rgba.begin() + std::ptrdiff_t(row + std::size_t(width) * 4u));
+    }
+    // zlib stream with stored (uncompressed) deflate blocks.
+    std::vector<std::uint8_t> z;
+    z.push_back(0x78);
+    z.push_back(0x01);
+    std::size_t offset = 0;
+    while (offset < raw.size() || raw.empty()) {
+        const std::size_t chunk = (std::min)(std::size_t(65535), raw.size() - offset);
+        const bool final = offset + chunk >= raw.size();
+        z.push_back(final ? 1 : 0);
+        z.push_back(std::uint8_t(chunk & 0xFF));
+        z.push_back(std::uint8_t((chunk >> 8) & 0xFF));
+        z.push_back(std::uint8_t(~chunk & 0xFF));
+        z.push_back(std::uint8_t((~chunk >> 8) & 0xFF));
+        z.insert(z.end(), raw.begin() + std::ptrdiff_t(offset),
+                 raw.begin() + std::ptrdiff_t(offset + chunk));
+        offset += chunk;
+        if (chunk == 0)
+            break;
+    }
+    std::uint32_t a = 1, b = 0;
+    for (std::uint8_t v : raw) {
+        a = (a + v) % 65521u;
+        b = (b + a) % 65521u;
+    }
+    const std::uint32_t adler = (b << 16) | a;
+    z.push_back(std::uint8_t(adler >> 24));
+    z.push_back(std::uint8_t(adler >> 16));
+    z.push_back(std::uint8_t(adler >> 8));
+    z.push_back(std::uint8_t(adler));
+
+    std::FILE* file = std::fopen(path.c_str(), "wb");
+    if (!file) {
+        reason = "png_open_failed";
+        return false;
+    }
+    const std::uint8_t signature[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+    std::fwrite(signature, 1, 8, file);
+    auto writeChunk = [&](const char type[4], const std::uint8_t* data, std::size_t bytes) {
+        std::uint8_t length[4] = {std::uint8_t(bytes >> 24), std::uint8_t(bytes >> 16),
+                                  std::uint8_t(bytes >> 8), std::uint8_t(bytes)};
+        std::fwrite(length, 1, 4, file);
+        std::fwrite(type, 1, 4, file);
+        if (bytes)
+            std::fwrite(data, 1, bytes, file);
+        std::uint32_t crc = 0xFFFFFFFFu;
+        crc = crc32(reinterpret_cast<const std::uint8_t*>(type), 4, crc);
+        if (bytes)
+            crc = crc32(data, bytes, crc);
+        crc ^= 0xFFFFFFFFu;
+        std::uint8_t crcBytes[4] = {std::uint8_t(crc >> 24), std::uint8_t(crc >> 16),
+                                    std::uint8_t(crc >> 8), std::uint8_t(crc)};
+        std::fwrite(crcBytes, 1, 4, file);
+    };
+    std::uint8_t ihdr[13] = {std::uint8_t(width >> 24),
+                             std::uint8_t(width >> 16),
+                             std::uint8_t(width >> 8),
+                             std::uint8_t(width),
+                             std::uint8_t(height >> 24),
+                             std::uint8_t(height >> 16),
+                             std::uint8_t(height >> 8),
+                             std::uint8_t(height),
+                             8,
+                             6,
+                             0,
+                             0,
+                             0};
+    writeChunk("IHDR", ihdr, sizeof(ihdr));
+    writeChunk("IDAT", z.data(), z.size());
+    writeChunk("IEND", nullptr, 0);
+    std::fclose(file);
+    reason.clear();
+    return true;
+}
+
+} // namespace mikudancestudio::rt
