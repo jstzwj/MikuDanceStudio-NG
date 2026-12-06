@@ -66,7 +66,12 @@ public:
                          const ComputeStorageTextureBinding* storageTextures,
                          std::size_t storageTextureCount, const ComputeSamplerBinding* samplers,
                          std::size_t samplerCount, std::uint32_t x, std::uint32_t y,
-                         std::uint32_t z) override {
+                         std::uint32_t z,
+                         const ComputeAccelerationStructureBinding* accelerationStructures = nullptr,
+                         std::size_t accelerationStructureCount = 0) override {
+        (void)accelerationStructures;
+        if (accelerationStructureCount != 0)
+            return false;
         std::size_t expectedBuffers = 0, expectedTextures = 0, expectedStorageTextures = 0,
                     expectedSamplers = 0;
         for (const auto& binding : p.bindings) {
@@ -79,6 +84,8 @@ public:
                 ++expectedStorageTextures;
             else if (binding.kind == ShaderBindingKind::Sampler)
                 ++expectedSamplers;
+            else if (binding.kind == ShaderBindingKind::AccelerationStructure)
+                return false;
         }
         if (resetPending_ || !x || !y || !z || count != expectedBuffers ||
             textureCount != expectedTextures || storageTextureCount != expectedStorageTextures ||
@@ -104,16 +111,17 @@ public:
         }
         return true;
     }
-    ComputeToken DispatchComputeAsync(const ComputeProgramDesc& p, const ComputeBinding* bindings,
-                                      std::size_t count, const ComputeTextureBinding* textures,
-                                      std::size_t textureCount,
-                                      const ComputeStorageTextureBinding* storageTextures,
-                                      std::size_t storageTextureCount,
-                                      const ComputeSamplerBinding* samplers,
-                                      std::size_t samplerCount, std::uint32_t x, std::uint32_t y,
-                                      std::uint32_t z, CompletionToken) override {
+    ComputeToken DispatchComputeAsync(
+        const ComputeProgramDesc& p, const ComputeBinding* bindings, std::size_t count,
+        const ComputeTextureBinding* textures, std::size_t textureCount,
+        const ComputeStorageTextureBinding* storageTextures, std::size_t storageTextureCount,
+        const ComputeSamplerBinding* samplers, std::size_t samplerCount, std::uint32_t x,
+        std::uint32_t y, std::uint32_t z, CompletionToken,
+        const ComputeAccelerationStructureBinding* accelerationStructures = nullptr,
+        std::size_t accelerationStructureCount = 0) override {
         if (!DispatchCompute(p, bindings, count, textures, textureCount, storageTextures,
-                             storageTextureCount, samplers, samplerCount, x, y, z))
+                             storageTextureCount, samplers, samplerCount, x, y, z,
+                             accelerationStructures, accelerationStructureCount))
             return {};
         return {identity_, ++asyncValue};
     }

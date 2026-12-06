@@ -36,9 +36,16 @@ public:
                                                      std::string& reason);
     static ComputeTextureHandle CreateComputeTexture(const ComputeTextureDesc& description,
                                                      std::string& reason);
+    static AccelerationStructureHandle
+    CreateBottomLevelAS(const AccelerationStructureTriangleGeometry* geometries, std::size_t count,
+                        std::string& reason);
+    static AccelerationStructureHandle
+    CreateTopLevelAS(const AccelerationStructureInstance* instances, std::size_t count,
+                     std::string& reason);
     static bool ReadComputeTexture(ComputeTextureHandle texture, void* output, std::size_t rowPitch,
                                    std::size_t bytes, std::string& reason);
     static void Destroy(ComputeTextureHandle texture);
+    static void Destroy(AccelerationStructureHandle handle);
     static GraphicsResult DispatchCompute(ComputeProgramHandle program,
                                           const ComputeBufferBinding* bindings,
                                           std::uint32_t bindingCount, std::uint32_t groupsX,

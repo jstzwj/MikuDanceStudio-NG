@@ -67,6 +67,12 @@ public:
     static std::unique_ptr<GraphicsHost> CreateOffscreen(std::uint32_t width, std::uint32_t height,
                                                          GraphicsDeviceType deviceType,
                                                          std::string& reason);
+    // Explicitly select the backend's CPU/software Vulkan driver (e.g. Mesa Lavapipe)
+    // for deterministic software rasterization and VK_KHR_ray_query ray tracing.
+    static std::unique_ptr<GraphicsHost> CreateOffscreenSoftware(std::uint32_t width,
+                                                                 std::uint32_t height,
+                                                                 GraphicsDeviceType deviceType,
+                                                                 std::string& reason);
     static std::unique_ptr<GraphicsHost> CreateForWindow(const GraphicsWindowDesc& window,
                                                          GraphicsDeviceType deviceType,
                                                          std::string& reason);

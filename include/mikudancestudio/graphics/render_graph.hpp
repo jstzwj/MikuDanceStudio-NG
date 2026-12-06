@@ -26,9 +26,19 @@ struct RenderGraphBufferHandle {
     explicit operator bool() const { return value != 0; }
 };
 
+struct RenderGraphAccelerationStructureHandle {
+    std::uint64_t value = 0;
+    explicit operator bool() const { return value != 0; }
+};
+
 struct RenderGraphBufferBinding {
     std::uint32_t slot = 0;
     RenderGraphBufferHandle buffer{};
+};
+
+struct RenderGraphAccelerationStructureBinding {
+    std::uint32_t slot = 0;
+    RenderGraphAccelerationStructureHandle accelerationStructure{};
 };
 
 struct RenderGraphComputeTextureBinding {
@@ -48,6 +58,7 @@ struct RenderGraphComputeBindings {
     std::vector<RenderGraphComputeTextureBinding> graphStorageTextures;
     std::vector<RenderGraphSampledTextureBinding> graphTextures;
     std::vector<ComputeSamplerBinding> samplers;
+    std::vector<RenderGraphAccelerationStructureBinding> accelerationStructures;
 };
 
 struct RenderGraphOptions {
@@ -90,6 +101,7 @@ struct RenderGraphStats {
     std::uint32_t importedBuffers = 0, transientBuffers = 0, reusedBuffers = 0;
     std::uint32_t importedComputeTextures = 0, importedSampledTextures = 0;
     std::uint32_t persistentTextures = 0;
+    std::uint32_t rayTracingPasses = 0, importedAccelerationStructures = 0;
     // Diagnostics from the internal frame-graph compiler. They describe the
     // dependency/barrier planning work already performed by the backend.
     std::uint32_t dependencyEdges = 0, mergedPasses = 0, trimmedStores = 0;
@@ -188,6 +200,13 @@ public:
     void DispatchComputeAsync(ComputeProgramHandle program,
                               const RenderGraphComputeBindings& bindings, std::uint32_t groupsX,
                               std::uint32_t groupsY, std::uint32_t groupsZ);
+    // Inline ray-tracing dispatch (VK_KHR_ray_query on Lavapipe or RT-capable GPUs).
+    // Validates rayQuery capability and tracks the pass in RenderGraphStats::rayTracingPasses.
+    void DispatchRayQuery(ComputeProgramHandle program, const ComputeBindings& bindings,
+                          std::uint32_t groupsX, std::uint32_t groupsY, std::uint32_t groupsZ);
+    void DispatchRayQuery(ComputeProgramHandle program, const RenderGraphComputeBindings& bindings,
+                          std::uint32_t groupsX, std::uint32_t groupsY, std::uint32_t groupsZ);
+    bool HasComputeWork() const;
 
     // Marks this pass as an explicit execution barrier: it keeps Load/Store
     // attachments and prevents adjacent-pass merging across it. Backend layout
@@ -248,6 +267,11 @@ public:
     // Import an existing compute (sampled or storage) texture. Ownership stays
     // with the caller; only a graph-local handle is created.
     ComputeTextureHandle ImportComputeTexture(ComputeTextureHandle texture);
+    // Import an existing acceleration structure (TLAS) for ray-query passes.
+    RenderGraphAccelerationStructureHandle
+    ImportAccelerationStructure(AccelerationStructureHandle accelerationStructure);
+    AccelerationStructureHandle
+    ResolveAccelerationStructure(RenderGraphAccelerationStructureHandle accelerationStructure) const;
     // Graph-owned transient buffer. Allocated immediately and destroyed with
     // the graph; the caller must keep the graph alive until submitted work
     // completes.
@@ -279,7 +303,8 @@ public:
         auto pass = std::make_shared<Pass>(std::forward<Args>(args)...);
         auto builder = AddPass(std::move(name));
         pass->Setup(builder);
-        builder.SetRenderFunc([pass](RenderGraphContext& context) { pass->Execute(context); });
+        if (!builder.HasComputeWork())
+            builder.SetRenderFunc([pass](RenderGraphContext& context) { pass->Execute(context); });
         return builder;
     }
     // Convenience barrier pass: Load+Store the texture and mark it as a merge

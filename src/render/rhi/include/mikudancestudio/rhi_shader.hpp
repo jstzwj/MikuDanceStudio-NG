@@ -15,7 +15,8 @@ enum class ShaderBindingKind {
     Texture,
     Sampler,
     StorageBuffer,
-    StorageTexture
+    StorageTexture,
+    AccelerationStructure
 };
 enum class ShaderValueType {
     Float,
@@ -90,6 +91,10 @@ struct ComputeStorageTextureBinding {
 struct ComputeSamplerBinding {
     unsigned slot = 0;
     SamplerDesc sampler;
+};
+struct ComputeAccelerationStructureBinding {
+    unsigned slot = 0;
+    Handle accelerationStructure;
 };
 
 // Immutable CPU description. Native program caches belong to each Device;

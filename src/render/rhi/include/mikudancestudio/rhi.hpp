@@ -12,6 +12,7 @@ struct ComputeBinding;
 struct ComputeTextureBinding;
 struct ComputeStorageTextureBinding;
 struct ComputeSamplerBinding;
+struct ComputeAccelerationStructureBinding;
 enum class Backend {
     Null,
     D3D9,
@@ -309,6 +310,11 @@ struct Capabilities {
     // A second compute queue exists and the backend can submit compute work
     // asynchronously with a pollable/waitable token.
     bool asyncCompute = false;
+    // Inline ray tracing (Vulkan VK_KHR_acceleration_structure + VK_KHR_ray_query),
+    // available on both hardware RT GPUs and software Vulkan (Lavapipe).
+    bool rayQuery = false;
+    // Backend selected a CPU/software rasterizer & ray tracer (e.g. Lavapipe).
+    bool softwareDevice = false;
 };
 struct RenderTargetLimits {
     // Zero means unknown/unsupported. Limits do not promise available memory.
@@ -489,6 +495,25 @@ struct ComputeToken {
     std::uint64_t device = 0, value = 0;
     explicit operator bool() const { return device && value; }
 };
+struct AccelerationStructureGeometry {
+    // Tightly or strided packed float3 vertex positions in object space.
+    const float* positions = nullptr;
+    std::uint32_t vertexCount = 0;
+    std::uint32_t vertexStride = 12;
+    // Optional uint32 triangle indices (3 per triangle). When null, vertices
+    // are consumed sequentially as triangles.
+    const std::uint32_t* indices = nullptr;
+    std::uint32_t indexCount = 0;
+    bool opaque = true;
+};
+struct AccelerationStructureInstance {
+    Handle blas;
+    // Row-major 3x4 affine object-to-world transform (identity by default).
+    float transform[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+    std::uint32_t customIndex = 0;
+    std::uint8_t mask = 0xFF;
+    bool forceOpaque = true;
+};
 enum class CompletionState {
     Invalid,
     Pending,
@@ -531,20 +556,25 @@ public:
     // without compute leave these defaults in place and report
     // Capabilities.compute = false.
     virtual bool PrepareComputeProgram(const ComputeProgramDesc&) { return false; }
-    virtual bool DispatchCompute(const ComputeProgramDesc&, const ComputeBinding*, std::size_t,
-                                 const ComputeTextureBinding*, std::size_t,
-                                 const ComputeStorageTextureBinding*, std::size_t,
-                                 const ComputeSamplerBinding*, std::size_t, std::uint32_t,
-                                 std::uint32_t, std::uint32_t) {
+    virtual Handle CreateBottomLevelAS(const AccelerationStructureGeometry*, std::size_t) {
+        return {};
+    }
+    virtual Handle CreateTopLevelAS(const AccelerationStructureInstance*, std::size_t) {
+        return {};
+    }
+    virtual bool DispatchCompute(
+        const ComputeProgramDesc&, const ComputeBinding*, std::size_t,
+        const ComputeTextureBinding*, std::size_t, const ComputeStorageTextureBinding*, std::size_t,
+        const ComputeSamplerBinding*, std::size_t, std::uint32_t, std::uint32_t, std::uint32_t,
+        const ComputeAccelerationStructureBinding* = nullptr, std::size_t = 0) {
         return false;
     }
     virtual bool ReadTexture(Handle, void*, std::size_t, std::size_t) { return false; }
-    virtual ComputeToken DispatchComputeAsync(const ComputeProgramDesc&, const ComputeBinding*,
-                                              std::size_t, const ComputeTextureBinding*,
-                                              std::size_t, const ComputeStorageTextureBinding*,
-                                              std::size_t, const ComputeSamplerBinding*,
-                                              std::size_t, std::uint32_t, std::uint32_t,
-                                              std::uint32_t, CompletionToken) {
+    virtual ComputeToken DispatchComputeAsync(
+        const ComputeProgramDesc&, const ComputeBinding*, std::size_t,
+        const ComputeTextureBinding*, std::size_t, const ComputeStorageTextureBinding*, std::size_t,
+        const ComputeSamplerBinding*, std::size_t, std::uint32_t, std::uint32_t, std::uint32_t,
+        CompletionToken, const ComputeAccelerationStructureBinding* = nullptr, std::size_t = 0) {
         return {};
     }
     virtual CompletionState PollCompute(ComputeToken) { return CompletionState::Invalid; }

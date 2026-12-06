@@ -217,6 +217,33 @@ ComputeTextureHandle Graphics::CreateComputeTexture(const ComputeTextureDesc& de
     return runtime->context->CreateComputeTexture(description, reason);
 }
 
+AccelerationStructureHandle
+Graphics::CreateBottomLevelAS(const AccelerationStructureTriangleGeometry* geometries,
+                              std::size_t count, std::string& reason) {
+    auto* runtime = detail::ActiveRuntime();
+    if (!runtime) {
+        reason = "graphics_not_initialized";
+        return {};
+    }
+    return runtime->context->CreateBottomLevelAS(geometries, count, reason);
+}
+
+AccelerationStructureHandle
+Graphics::CreateTopLevelAS(const AccelerationStructureInstance* instances, std::size_t count,
+                           std::string& reason) {
+    auto* runtime = detail::ActiveRuntime();
+    if (!runtime) {
+        reason = "graphics_not_initialized";
+        return {};
+    }
+    return runtime->context->CreateTopLevelAS(instances, count, reason);
+}
+
+void Graphics::Destroy(AccelerationStructureHandle handle) {
+    if (auto* runtime = detail::ActiveRuntime())
+        runtime->context->Destroy(handle);
+}
+
 bool Graphics::ReadComputeTexture(ComputeTextureHandle texture, void* output, std::size_t rowPitch,
                                   std::size_t bytes, std::string& reason) {
     auto* runtime = detail::ActiveRuntime();

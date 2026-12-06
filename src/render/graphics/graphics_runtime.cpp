@@ -48,12 +48,13 @@ void SwapActiveRuntime(std::unique_ptr<GraphicsRuntime>& slot) {
 }
 
 bool CreateActiveRuntime(GraphicsDeviceType deviceType, std::uint32_t width, std::uint32_t height,
-                         std::string& reason) {
+                         std::string& reason, bool softwareDriver) {
     if (RuntimeStorage()) {
         reason = "graphics_host_already_active";
         return false;
     }
-    auto context = GraphicsContext::CreateOffscreen(MapBackend(deviceType), width, height, reason);
+    auto context = GraphicsContext::CreateOffscreen(MapBackend(deviceType), width, height, reason,
+                                                    softwareDriver);
     if (!context)
         return false;
     auto runtime = std::make_unique<GraphicsRuntime>();

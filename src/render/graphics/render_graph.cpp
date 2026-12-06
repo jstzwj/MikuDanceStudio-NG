@@ -99,6 +99,7 @@ struct PassState {
     ComputePass compute;
     bool hasCompute = false;
     bool asyncCompute = false;
+    bool rayTracing = false;
     bool barrier = false;
     bool allowMerge = true;
     std::vector<GraphAttachment> colors;
@@ -204,9 +205,11 @@ struct RenderGraph::Impl {
     std::unordered_map<std::uint64_t, GraphicsBufferHandle> graphBuffers;
     std::unordered_map<std::uint64_t, ComputeTextureHandle> graphComputeTextures;
     std::unordered_map<std::uint64_t, TextureHandle> graphSampledTextures;
+    std::unordered_map<std::uint64_t, AccelerationStructureHandle> graphAccelerationStructures;
     std::vector<OwnedBuffer> activeOwnedBuffers;
     std::vector<OwnedBuffer> bufferPool;
     std::uint64_t nextOwnedBuffer = (1ull << 63);
+    std::uint64_t nextAccelerationStructure = (1ull << 62);
     std::vector<PassState> passes;
     std::unordered_map<std::uint64_t, std::size_t> textureIndex;
     std::uint64_t nextTexture = 1;
@@ -258,6 +261,7 @@ bool RenderGraph::Begin(std::string& reason) {
     impl_->graphBuffers.clear();
     impl_->graphComputeTextures.clear();
     impl_->graphSampledTextures.clear();
+    impl_->graphAccelerationStructures.clear();
     impl_->textures.clear();
     impl_->passes.clear();
     impl_->textureIndex.clear();
@@ -367,6 +371,32 @@ ComputeTextureHandle RenderGraph::ImportComputeTexture(ComputeTextureHandle text
         ++impl_->stats.importedComputeTextures;
     }
     return texture;
+}
+
+RenderGraphAccelerationStructureHandle
+RenderGraph::ImportAccelerationStructure(AccelerationStructureHandle accelerationStructure) {
+    if (!impl_ || !impl_->recording || impl_->ended) {
+        if (impl_)
+            impl_->Fail("render_graph_not_recording");
+        return {};
+    }
+    if (!accelerationStructure) {
+        impl_->Fail("invalid_render_graph_acceleration_structure");
+        return {};
+    }
+    const RenderGraphAccelerationStructureHandle handle{impl_->nextAccelerationStructure++};
+    impl_->graphAccelerationStructures.emplace(handle.value, accelerationStructure);
+    ++impl_->stats.importedAccelerationStructures;
+    return handle;
+}
+
+AccelerationStructureHandle RenderGraph::ResolveAccelerationStructure(
+    RenderGraphAccelerationStructureHandle accelerationStructure) const {
+    if (!impl_ || !accelerationStructure)
+        return {};
+    const auto found = impl_->graphAccelerationStructures.find(accelerationStructure.value);
+    return found == impl_->graphAccelerationStructures.end() ? AccelerationStructureHandle{}
+                                                             : found->second;
 }
 
 GraphicsBufferHandle RenderGraph::ResolveBuffer(RenderGraphBufferHandle buffer) const {
@@ -680,6 +710,15 @@ void RenderGraphPassBuilder::DispatchCompute(ComputeProgramHandle program,
         resolved.textures.push_back({binding.slot, found->second});
     }
     resolved.samplers = bindings.samplers;
+    for (const auto& binding : bindings.accelerationStructures) {
+        const auto found =
+            graph_->impl_->graphAccelerationStructures.find(binding.accelerationStructure.value);
+        if (found == graph_->impl_->graphAccelerationStructures.end()) {
+            graph_->impl_->Fail("unknown_render_graph_acceleration_structure");
+            return;
+        }
+        resolved.accelerationStructures.push_back({binding.slot, found->second});
+    }
     DispatchCompute(program, resolved, groupsX, groupsY, groupsZ);
 }
 
@@ -713,12 +752,16 @@ void RenderGraphPassBuilder::DispatchCompute(ComputeProgramHandle program,
     }
     auto* pass = graph_->impl_->Pass(pass_);
     if (!pass || !program || !groupsX || !groupsY || !groupsZ ||
-        (bindings.buffers.empty() && bindings.textures.empty() && bindings.samplers.empty())) {
+        (bindings.buffers.empty() && bindings.textures.empty() &&
+         bindings.storageTextures.empty() && bindings.samplers.empty() &&
+         bindings.accelerationStructures.empty())) {
         if (graph_->impl_)
             graph_->impl_->Fail("invalid_render_graph_compute_pass");
         return;
     }
     pass->hasCompute = true;
+    if (!bindings.accelerationStructures.empty())
+        pass->rayTracing = true;
     pass->allowMerge = false;
     pass->compute.program = program;
     pass->compute.bindings = bindings;
@@ -762,7 +805,47 @@ void RenderGraphPassBuilder::DispatchComputeAsync(ComputeProgramHandle program,
         resolved.textures.push_back({binding.slot, found->second});
     }
     resolved.samplers = bindings.samplers;
+    for (const auto& binding : bindings.accelerationStructures) {
+        const auto found =
+            graph_->impl_->graphAccelerationStructures.find(binding.accelerationStructure.value);
+        if (found == graph_->impl_->graphAccelerationStructures.end()) {
+            graph_->impl_->Fail("unknown_render_graph_acceleration_structure");
+            return;
+        }
+        resolved.accelerationStructures.push_back({binding.slot, found->second});
+    }
     DispatchComputeAsync(program, resolved, groupsX, groupsY, groupsZ);
+}
+
+void RenderGraphPassBuilder::DispatchRayQuery(ComputeProgramHandle program,
+                                              const RenderGraphComputeBindings& bindings,
+                                              std::uint32_t groupsX, std::uint32_t groupsY,
+                                              std::uint32_t groupsZ) {
+    if (!graph_ || !graph_->impl_ || pass_ == UINT32_MAX) {
+        return;
+    }
+    DispatchCompute(program, bindings, groupsX, groupsY, groupsZ);
+    if (auto* pass = graph_->impl_->Pass(pass_))
+        pass->rayTracing = true;
+}
+
+void RenderGraphPassBuilder::DispatchRayQuery(ComputeProgramHandle program,
+                                              const ComputeBindings& bindings,
+                                              std::uint32_t groupsX, std::uint32_t groupsY,
+                                              std::uint32_t groupsZ) {
+    if (!graph_ || !graph_->impl_ || pass_ == UINT32_MAX) {
+        return;
+    }
+    DispatchCompute(program, bindings, groupsX, groupsY, groupsZ);
+    if (auto* pass = graph_->impl_->Pass(pass_))
+        pass->rayTracing = true;
+}
+
+bool RenderGraphPassBuilder::HasComputeWork() const {
+    if (!graph_ || !graph_->impl_ || pass_ == UINT32_MAX)
+        return false;
+    const auto* pass = graph_->impl_->Pass(pass_);
+    return pass && pass->hasCompute;
 }
 
 void RenderGraphPassBuilder::MarkBarrier() {
@@ -795,13 +878,16 @@ void RenderGraphPassBuilder::DispatchComputeAsync(ComputeProgramHandle program,
     auto* pass = graph_->impl_->Pass(pass_);
     if (!pass || !program || !groupsX || !groupsY || !groupsZ ||
         (bindings.buffers.empty() && bindings.textures.empty() &&
-         bindings.storageTextures.empty() && bindings.samplers.empty())) {
+         bindings.storageTextures.empty() && bindings.samplers.empty() &&
+         bindings.accelerationStructures.empty())) {
         if (graph_->impl_)
             graph_->impl_->Fail("invalid_render_graph_compute_pass");
         return;
     }
     pass->hasCompute = true;
     pass->asyncCompute = true;
+    if (!bindings.accelerationStructures.empty())
+        pass->rayTracing = true;
     pass->allowMerge = false;
     pass->compute.program = program;
     pass->compute.bindings = bindings;
@@ -1351,6 +1437,10 @@ bool RenderGraph::Compile(CommandBuffer& commands, RenderTextureHandle& finalTar
     for (std::size_t i = 0; i < passes.size(); ++i) {
         if (!needed[i] || !passes[i].hasCompute)
             continue;
+        if (passes[i].rayTracing && !runtime->context->Info().features.rayQuery) {
+            reason = "ray_query_not_supported";
+            return false;
+        }
         const auto& compute = passes[i].compute;
         if (passes[i].asyncCompute) {
             ComputeFence fence;
@@ -1381,6 +1471,8 @@ bool RenderGraph::Compile(CommandBuffer& commands, RenderTextureHandle& finalTar
             }
         }
         ++impl_->stats.computePasses;
+        if (passes[i].rayTracing)
+            ++impl_->stats.rayTracingPasses;
     }
 
     const auto logicalScene = impl_->sceneNamespace ? impl_->sceneNamespace : NextLogicalScene();

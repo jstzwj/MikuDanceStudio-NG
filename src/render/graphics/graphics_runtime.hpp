@@ -33,7 +33,7 @@ bool UnloadSceneGroup(std::uint64_t logicalScene, std::string& reason);
 GraphicsRuntime* ActiveRuntime();
 void SwapActiveRuntime(std::unique_ptr<GraphicsRuntime>& slot);
 bool CreateActiveRuntime(GraphicsDeviceType deviceType, std::uint32_t width, std::uint32_t height,
-                         std::string& reason);
+                         std::string& reason, bool softwareDriver = false);
 bool CreateWindowRuntime(const rhi::SwapchainDesc& description, const rhi::BackendOptions& options,
                          std::string& reason);
 void DestroyActiveRuntime();

@@ -215,6 +215,25 @@ struct ComputeTextureHandle {
     std::uint64_t value = 0;
     explicit operator bool() const { return value != 0; }
 };
+struct AccelerationStructureHandle {
+    std::uint64_t value = 0;
+    explicit operator bool() const { return value != 0; }
+};
+struct AccelerationStructureTriangleGeometry {
+    const float* positions = nullptr;
+    std::uint32_t vertexCount = 0;
+    std::uint32_t vertexStride = 12;
+    const std::uint32_t* indices = nullptr;
+    std::uint32_t indexCount = 0;
+    bool opaque = true;
+};
+struct AccelerationStructureInstance {
+    AccelerationStructureHandle blas{};
+    float transform[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+    std::uint32_t customIndex = 0;
+    std::uint8_t mask = 0xFF;
+    bool forceOpaque = true;
+};
 using TemporaryTextureId = RenderTextureHandle;
 
 struct ComputeTextureDesc {
@@ -286,6 +305,7 @@ struct GraphicsFeatures {
     bool multisampledTextures = false, wireframe = false;
     bool offscreen = false, presentation = false, history = false;
     bool copyTexture = false, graphicsFence = false;
+    bool rayQuery = false, softwareDevice = false;
 };
 
 struct GraphicsResult {

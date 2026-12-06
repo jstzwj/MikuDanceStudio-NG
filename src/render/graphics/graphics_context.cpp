@@ -10,11 +10,15 @@ namespace mikudancestudio::graphics::detail {
 std::unique_ptr<GraphicsContext> GraphicsContext::CreateOffscreen(rhi::Backend backend,
                                                                   std::uint32_t width,
                                                                   std::uint32_t height,
-                                                                  std::string& reason) {
+                                                                  std::string& reason,
+                                                                  bool softwareDriver) {
     reason.clear();
     rhi::BackendOptions options;
     options.backend = backend;
-    if (const char* driver = std::getenv("MDS_GPU_DRIVER"); driver && std::string(driver) == "software")
+    if (softwareDriver)
+        options.driver = rhi::BackendDriver::Software;
+    else if (const char* driver = std::getenv("MDS_GPU_DRIVER");
+             driver && std::string(driver) == "software")
         options.driver = rhi::BackendDriver::Software;
     auto native = rhi::CreateOffscreenBackendDevice(width, height, options);
     if (!native) {
@@ -197,6 +201,9 @@ ComputeProgramHandle GraphicsContext::CreateComputeProgram(const ComputeProgramD
         case ShaderBindingKind::StorageTexture:
             mapped.kind = rhi::ShaderBindingKind::StorageTexture;
             break;
+        case ShaderBindingKind::AccelerationStructure:
+            mapped.kind = rhi::ShaderBindingKind::AccelerationStructure;
+            break;
         default:
             reason = "invalid_compute_binding_kind";
             return {};
@@ -241,15 +248,25 @@ GraphicsBufferHandle GraphicsContext::CreateBuffer(const BufferDesc& description
 ComputeTextureHandle GraphicsContext::CreateComputeTexture(const ComputeTextureDesc& description,
                                                            std::string& reason) {
     reason.clear();
-    if (!description.width || !description.height ||
-        description.format != GraphicsFormat::Rgba8Unorm) {
+    rhi::TextureFormat nativeFormat = rhi::TextureFormat::Rgba8;
+    if (description.format == GraphicsFormat::Rgba8Unorm)
+        nativeFormat = rhi::TextureFormat::Rgba8;
+    else if (description.format == GraphicsFormat::Rgba16Float)
+        nativeFormat = rhi::TextureFormat::Rgba16Float;
+    else if (description.format == GraphicsFormat::R32Float)
+        nativeFormat = rhi::TextureFormat::R32Float;
+    else {
+        reason = "invalid_compute_texture_description";
+        return {};
+    }
+    if (!description.width || !description.height) {
         reason = "invalid_compute_texture_description";
         return {};
     }
     rhi::TextureDesc native;
     native.width = description.width;
     native.height = description.height;
-    native.format = rhi::TextureFormat::Rgba8;
+    native.format = nativeFormat;
     native.mips = rhi::TextureDesc::Mips::SingleLevel;
     native.storage = true;
     const auto handle = Device().CreateTexture(native);
@@ -259,6 +276,77 @@ ComputeTextureHandle GraphicsContext::CreateComputeTexture(const ComputeTextureD
     }
     const ComputeTextureHandle result{nextHandle_};
     computeTextures_.emplace(result.value, handle);
+    ++nextHandle_;
+    return result;
+}
+
+AccelerationStructureHandle
+GraphicsContext::CreateBottomLevelAS(const AccelerationStructureTriangleGeometry* geometries,
+                                     std::size_t count, std::string& reason) {
+    reason.clear();
+    if (!geometries || !count) {
+        reason = "invalid_blas_input";
+        return {};
+    }
+    if (!info_.features.rayQuery) {
+        reason = "ray_query_not_supported";
+        return {};
+    }
+    std::vector<rhi::AccelerationStructureGeometry> native(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        native[i].positions = geometries[i].positions;
+        native[i].vertexCount = geometries[i].vertexCount;
+        native[i].vertexStride = geometries[i].vertexStride;
+        native[i].indices = geometries[i].indices;
+        native[i].indexCount = geometries[i].indexCount;
+        native[i].opaque = geometries[i].opaque;
+    }
+    const auto handle = Device().CreateBottomLevelAS(native.data(), native.size());
+    if (!handle) {
+        const char* diag = Device().ShaderDiagnostic();
+        reason = (diag && *diag) ? diag : "blas_creation_failed";
+        return {};
+    }
+    const AccelerationStructureHandle result{nextHandle_};
+    accelerationStructures_.emplace(result.value, handle);
+    ++nextHandle_;
+    return result;
+}
+
+AccelerationStructureHandle
+GraphicsContext::CreateTopLevelAS(const AccelerationStructureInstance* instances, std::size_t count,
+                                  std::string& reason) {
+    reason.clear();
+    if (!instances || !count) {
+        reason = "invalid_tlas_input";
+        return {};
+    }
+    if (!info_.features.rayQuery) {
+        reason = "ray_query_not_supported";
+        return {};
+    }
+    std::vector<rhi::AccelerationStructureInstance> native(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto found = accelerationStructures_.find(instances[i].blas.value);
+        if (found == accelerationStructures_.end()) {
+            reason = "unknown_blas_handle";
+            return {};
+        }
+        native[i].blas = found->second;
+        for (int k = 0; k < 12; ++k)
+            native[i].transform[k] = instances[i].transform[k];
+        native[i].customIndex = instances[i].customIndex;
+        native[i].mask = instances[i].mask;
+        native[i].forceOpaque = instances[i].forceOpaque;
+    }
+    const auto handle = Device().CreateTopLevelAS(native.data(), native.size());
+    if (!handle) {
+        const char* diag = Device().ShaderDiagnostic();
+        reason = (diag && *diag) ? diag : "tlas_creation_failed";
+        return {};
+    }
+    const AccelerationStructureHandle result{nextHandle_};
+    accelerationStructures_.emplace(result.value, handle);
     ++nextHandle_;
     return result;
 }
@@ -302,7 +390,7 @@ bool GraphicsContext::MapComputeBindings(ComputeProgramHandle program,
     }
     description = &found->second;
     std::size_t expectedBuffers = 0, expectedTextures = 0, expectedStorageTextures = 0,
-                expectedSamplers = 0;
+                expectedSamplers = 0, expectedAS = 0;
     for (const auto& binding : found->second.bindings) {
         switch (binding.kind) {
         case rhi::ShaderBindingKind::Constants:
@@ -318,11 +406,15 @@ bool GraphicsContext::MapComputeBindings(ComputeProgramHandle program,
         case rhi::ShaderBindingKind::Sampler:
             ++expectedSamplers;
             break;
+        case rhi::ShaderBindingKind::AccelerationStructure:
+            ++expectedAS;
+            break;
         }
     }
     if (values.buffers.size() != expectedBuffers || values.textures.size() != expectedTextures ||
         values.storageTextures.size() != expectedStorageTextures ||
-        values.samplers.size() != expectedSamplers) {
+        values.samplers.size() != expectedSamplers ||
+        values.accelerationStructures.size() != expectedAS) {
         reason = "compute_binding_count_mismatch";
         return false;
     }
@@ -402,6 +494,19 @@ bool GraphicsContext::MapComputeBindings(ComputeProgramHandle program,
         sampler.mipmaps = true;
         native.samplers.push_back({value.slot, sampler});
     }
+    for (const auto& value : values.accelerationStructures) {
+        const auto* binding = declared(value.slot);
+        if (!binding || binding->kind != rhi::ShaderBindingKind::AccelerationStructure) {
+            reason = "compute_acceleration_structure_binding_kind_mismatch";
+            return false;
+        }
+        const auto as = accelerationStructures_.find(value.accelerationStructure.value);
+        if (as == accelerationStructures_.end()) {
+            reason = "unknown_acceleration_structure";
+            return false;
+        }
+        native.accelerationStructures.push_back({value.slot, as->second});
+    }
     reason.clear();
     return true;
 }
@@ -420,7 +525,8 @@ GraphicsResult GraphicsContext::DispatchCompute(ComputeProgramHandle program,
     if (!Device().DispatchCompute(
             *description, native.buffers.data(), native.buffers.size(), native.textures.data(),
             native.textures.size(), native.storageTextures.data(), native.storageTextures.size(),
-            native.samplers.data(), native.samplers.size(), groupsX, groupsY, groupsZ))
+            native.samplers.data(), native.samplers.size(), groupsX, groupsY, groupsZ,
+            native.accelerationStructures.data(), native.accelerationStructures.size()))
         return {false, "compute_dispatch_not_supported"};
     return {true, {}};
 }
@@ -441,7 +547,8 @@ GraphicsContext::DispatchComputeAsync(ComputeProgramHandle program, const Comput
     const auto token = Device().DispatchComputeAsync(
         *description, native.buffers.data(), native.buffers.size(), native.textures.data(),
         native.textures.size(), native.storageTextures.data(), native.storageTextures.size(),
-        native.samplers.data(), native.samplers.size(), groupsX, groupsY, groupsZ, waitFor);
+        native.samplers.data(), native.samplers.size(), groupsX, groupsY, groupsZ, waitFor,
+        native.accelerationStructures.data(), native.accelerationStructures.size());
     if (!token)
         reason = "async_compute_not_supported";
     return token;
@@ -540,6 +647,14 @@ void GraphicsContext::Destroy(ComputeTextureHandle handle) {
         return;
     Device().Destroy(found->second);
     computeTextures_.erase(found);
+}
+
+void GraphicsContext::Destroy(AccelerationStructureHandle handle) {
+    const auto found = accelerationStructures_.find(handle.value);
+    if (found == accelerationStructures_.end())
+        return;
+    Device().Destroy(found->second);
+    accelerationStructures_.erase(found);
 }
 
 void GraphicsContext::Destroy(GraphicsBufferHandle handle) {

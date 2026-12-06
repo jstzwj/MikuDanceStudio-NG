@@ -136,6 +136,8 @@ SystemInfoSnapshot BuildSystemInfoSnapshot(const rhi::Device& device,
                                 history.stencilCapture != rhi::HistoryAccess::Unsupported;
     snapshot.features.copyTexture = features.copyTexture;
     snapshot.features.graphicsFence = false;
+    snapshot.features.rayQuery = features.rayQuery;
+    snapshot.features.softwareDevice = features.softwareDevice;
     snapshot.usesLoadStoreActions = true;
     snapshot.usesReversedZBuffer = false;
     snapshot.graphicsUvStartsAtTop = true;

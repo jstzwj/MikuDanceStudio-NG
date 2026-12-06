@@ -38,6 +38,15 @@ function(mds_add_editor_core)
             add_test(NAME ray_default_scene COMMAND ray_default_scene_test)
             set_tests_properties(ray_default_scene PROPERTIES LABELS "graphics;gpu;ray"
                 SKIP_RETURN_CODE 77)
+            add_executable(graphics_lavapipe_rt_test "${root}/tests/graphics_lavapipe_rt_test.cpp")
+            target_link_libraries(graphics_lavapipe_rt_test PRIVATE mikudancestudio_editor_core
+                mikudancestudio_scene_render mikudancestudio_ray_scene_passes)
+            target_compile_definitions(graphics_lavapipe_rt_test PRIVATE
+                MDS_TEST_SOURCE_DIR="${root}"
+                MDS_TEST_ASSETS_DIR="${CMAKE_BINARY_DIR}/assets")
+            add_test(NAME graphics_lavapipe_rt COMMAND graphics_lavapipe_rt_test)
+            set_tests_properties(graphics_lavapipe_rt PROPERTIES LABELS "graphics;ray;rt;lavapipe"
+                SKIP_RETURN_CODE 77 TIMEOUT 180)
         endif()
         add_executable(editor_effects_test "${root}/tests/editor_effects_test.cpp")
         target_link_libraries(editor_effects_test PRIVATE mikudancestudio_editor_core)

@@ -4,7 +4,7 @@
 
 这是 MikuDanceStudio NG 的 RHI（渲染硬件接口）公开 API 参考。站点按模块列出所有公开类型、成员、函数和典型调用方式；数据由 `include/mikudancestudio/rhi*.hpp` 自动提取，并由维护者补充中文摘要与调用示例。
 
-当前收录 **311** 个公开类型（另有 5 个嵌套类型）、**1481** 个成员、**391** 个枚举值、**154** 个自由函数。
+当前收录 **320** 个公开类型（另有 5 个嵌套类型）、**1532** 个成员、**393** 个枚举值、**154** 个自由函数。
 
 ## 快速开始
 
@@ -45,16 +45,16 @@ renderer.Unload(1);
 | 模块 | 内容 | 类型 |
 | --- | --- | --- |
 | [设备与能力](device) | Device & capabilities | 15 |
-| [资源描述](resources) | Resource descriptions | 25 |
+| [资源描述](resources) | Resource descriptions | 27 |
 | [光栅与绘制](raster) | Raster state & draws | 14 |
 | [帧图与渲染通道](frame) | Frame graph & passes | 20 |
 | [材质与模型管线](material) | Materials & model pipeline | 30 |
-| [着色器程序](shader) | Shader programs | 27 |
+| [着色器程序](shader) | Shader programs | 28 |
 | [场景提交与预览](scene) | Scene submission & preview | 21 |
 | [窗口表面与交换链](surface) | Surfaces & swapchain | 15 |
 | [资产、图像与字节](assets) | Assets, images & bytes | 11 |
 | [平台后端](backend) | Platform backends | 25 |
-| [应用层图形接口](graphics) | Graphics API | 104 |
+| [应用层图形接口](graphics) | Graphics API | 110 |
 | [诊断与回放](diagnostics) | Diagnostics & replay | 4 |
 
 ## 阅读建议

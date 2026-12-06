@@ -19,7 +19,8 @@ enum class ShaderBindingKind {
     Texture,
     Sampler,
     StorageBuffer,
-    StorageTexture
+    StorageTexture,
+    AccelerationStructure
 };
 enum class ShaderValueType {
     Float,
@@ -121,11 +122,16 @@ struct ComputeSamplerBinding {
     bool linear = true;
     bool clamp = true;
 };
+struct ComputeAccelerationStructureBinding {
+    std::uint32_t slot = 0;
+    AccelerationStructureHandle accelerationStructure{};
+};
 struct ComputeBindings {
     std::vector<ComputeBufferBinding> buffers;
     std::vector<ComputeTextureBinding> textures;
     std::vector<ComputeStorageTextureBinding> storageTextures;
     std::vector<ComputeSamplerBinding> samplers;
+    std::vector<ComputeAccelerationStructureBinding> accelerationStructures;
 };
 
 } // namespace mikudancestudio::graphics

@@ -164,7 +164,26 @@ std::unique_ptr<GraphicsHost> GraphicsHost::CreateOffscreen(std::uint32_t width,
         reason = "graphics_host_already_active";
         return nullptr;
     }
-    if (!detail::CreateActiveRuntime(deviceType, width, height, reason))
+    if (!detail::CreateActiveRuntime(deviceType, width, height, reason, false))
+        return nullptr;
+    auto impl = std::make_unique<Impl>();
+    impl->deviceType = deviceType;
+    return std::unique_ptr<GraphicsHost>(new GraphicsHost(std::move(impl)));
+}
+
+std::unique_ptr<GraphicsHost> GraphicsHost::CreateOffscreenSoftware(std::uint32_t width,
+                                                                    std::uint32_t height,
+                                                                    GraphicsDeviceType deviceType,
+                                                                    std::string& reason) {
+    if (!width || !height) {
+        reason = "invalid_target_size";
+        return nullptr;
+    }
+    if (detail::ActiveRuntime()) {
+        reason = "graphics_host_already_active";
+        return nullptr;
+    }
+    if (!detail::CreateActiveRuntime(deviceType, width, height, reason, true))
         return nullptr;
     auto impl = std::make_unique<Impl>();
     impl->deviceType = deviceType;

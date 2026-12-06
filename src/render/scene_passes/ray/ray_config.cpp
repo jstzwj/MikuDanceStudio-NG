@@ -161,6 +161,11 @@ bool ParseRayConfigText(std::string_view text, RayConfig& out, std::string* warn
         else if (key == "enable_bloom") ok = ParseBool(val, out.enableBloom);
         else if (key == "enable_fog") ok = ParseBool(val, out.enableFog);
         else if (key == "enable_outline") ok = ParseBool(val, out.enableOutline);
+        else if (key == "rt_enabled" || key == "enable_software_rt") ok = ParseBool(val, out.enableSoftwareRT);
+        else if (key == "rt_shadows") ok = ParseBool(val, out.rtShadows);
+        else if (key == "rt_reflections") ok = ParseBool(val, out.rtReflections);
+        else if (key == "rt_ao_samples") ok = ParseUint(val, out.rtAoSamples);
+        else if (key == "rt_floor_reflectivity") ok = ParseFloat(val, out.rtFloorReflectivity);
 
         else if (key == "sun_direction") ok = ParseFloatArray(val, out.sunDirection);
         else if (key == "sun_color") ok = ParseFloatArray(val, out.sunColor);

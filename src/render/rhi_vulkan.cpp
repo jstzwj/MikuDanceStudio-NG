@@ -147,6 +147,8 @@ struct Resource {
     VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
     VkPipelineStageFlags2 stage = VK_PIPELINE_STAGE_2_NONE;
     VkAccessFlags2 access = VK_ACCESS_2_NONE;
+    VkAccelerationStructureKHR accelerationStructure = VK_NULL_HANDLE;
+    VkDeviceAddress accelerationStructureAddress = 0;
 };
 struct Frame {
     unsigned drawCapacity = InitialDraws;
@@ -281,6 +283,15 @@ public:
     bool genericReady = false, genericBound = false;
     std::string genericError;
     bool wireframeSupported = false, bresenhamSupported = false;
+    bool rayQuerySupported = false;
+    std::uint32_t asScratchAlignment = 256;
+    PFN_vkGetBufferDeviceAddress vkGetBufferDeviceAddress = nullptr;
+    PFN_vkGetAccelerationStructureBuildSizesKHR vkGetAccelerationStructureBuildSizesKHR = nullptr;
+    PFN_vkCreateAccelerationStructureKHR vkCreateAccelerationStructureKHR = nullptr;
+    PFN_vkDestroyAccelerationStructureKHR vkDestroyAccelerationStructureKHR = nullptr;
+    PFN_vkCmdBuildAccelerationStructuresKHR vkCmdBuildAccelerationStructuresKHR = nullptr;
+    PFN_vkGetAccelerationStructureDeviceAddressKHR vkGetAccelerationStructureDeviceAddressKHR =
+        nullptr;
     RasterCapabilities RasterFeatures() const override { return {wireframeSupported}; }
     ShaderCapabilities ShaderFeatures() const override {
         auto caps = GraphicsShaderProfile(detail::RuntimeSpirvCompilerAvailable(), true);
@@ -332,16 +343,21 @@ public:
     const char* ShaderDiagnostic() const override { return genericError.c_str(); }
     bool PrepareShaderPipeline(const ShaderPipeline&) override;
     bool PrepareComputeProgram(const ComputeProgramDesc&) override;
+    Handle CreateBottomLevelAS(const AccelerationStructureGeometry*, std::size_t) override;
+    Handle CreateTopLevelAS(const AccelerationStructureInstance*, std::size_t) override;
     bool DispatchCompute(const ComputeProgramDesc&, const ComputeBinding*, std::size_t,
                          const ComputeTextureBinding*, std::size_t,
                          const ComputeStorageTextureBinding*, std::size_t,
                          const ComputeSamplerBinding*, std::size_t, std::uint32_t, std::uint32_t,
-                         std::uint32_t) override;
+                         std::uint32_t, const ComputeAccelerationStructureBinding*,
+                         std::size_t) override;
     ComputeToken DispatchComputeAsync(const ComputeProgramDesc&, const ComputeBinding*, std::size_t,
                                       const ComputeTextureBinding*, std::size_t,
                                       const ComputeStorageTextureBinding*, std::size_t,
                                       const ComputeSamplerBinding*, std::size_t, std::uint32_t,
-                                      std::uint32_t, std::uint32_t, CompletionToken) override;
+                                      std::uint32_t, std::uint32_t, CompletionToken,
+                                      const ComputeAccelerationStructureBinding*,
+                                      std::size_t) override;
     CompletionState PollCompute(ComputeToken) override;
     bool WaitCompute(ComputeToken, std::uint32_t) override;
     void SetComputeWait(ComputeToken) override;
@@ -451,7 +467,14 @@ public:
     bool Live() const { return native && !lost && !pending && !retired; }
     Backend BackendType() const override { return Backend::Vulkan; }
     Capabilities Features() const override {
-        return {true, true, true, true, true, asyncComputeSupported};
+        return {true,
+                true,
+                true,
+                true,
+                true,
+                asyncComputeSupported,
+                rayQuerySupported,
+                properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU};
     }
     RenderTargetLimits TargetLimits() const override {
         return {(std::min)({16384u, properties.limits.maxImageDimension2D,
@@ -606,6 +629,8 @@ public:
     }
     void Release(Resource& r) {
         stats.allocatedBytes -= r.allocationBytes;
+        if (r.accelerationStructure && vkDestroyAccelerationStructureKHR)
+            vkDestroyAccelerationStructureKHR(native, r.accelerationStructure, nullptr);
         Release(r.buffer);
         if (r.attachmentView)
             vkDestroyImageView(native, r.attachmentView, nullptr);
@@ -653,6 +678,11 @@ public:
         VkMemoryAllocateInfo a{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
         a.allocationSize = requirements.size;
         a.memoryTypeIndex = type;
+        VkMemoryAllocateFlagsInfo flagsInfo{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO};
+        if (usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT) {
+            flagsInfo.flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT;
+            a.pNext = &flagsInfo;
+        }
         if (!Check(vkAllocateMemory(native, &a, nullptr, &out.memory))) {
             Release(out);
             return false;
@@ -1060,16 +1090,22 @@ public:
         return Insert(std::move(r));
     }
     Handle CreateTexture(TextureDesc d) override {
+        const bool allowedStorageFormat = d.storage && (d.format == TextureFormat::Rgba8 ||
+                                                        d.format == TextureFormat::Rgba16Float ||
+                                                        d.format == TextureFormat::R32Float);
         if (!Live() || inFrame || !d.width || !d.height || d.width > 4096 || d.height > 4096 ||
-            d.format != TextureFormat::Rgba8 || d.mips != TextureDesc::Mips::SingleLevel)
+            (!allowedStorageFormat && d.format != TextureFormat::Rgba8) ||
+            d.mips != TextureDesc::Mips::SingleLevel)
             return {};
         Resource r;
         r.texture = d;
-        if (!AllocateImage(d.width, d.height, VK_FORMAT_R8G8B8A8_UNORM, 1,
-                           VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
-                               (d.storage ? VK_IMAGE_USAGE_STORAGE_BIT : 0),
-                           r))
+        const VkImageUsageFlags usage =
+            VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+            (d.storage ? (VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT) : 0);
+        if (!AllocateImage(d.width, d.height, Format(d.format), 1, usage, r))
             return {};
+        if (d.storage)
+            r.uploaded = true;
         return Insert(std::move(r));
     }
     bool UploadTexture(Handle h, TexturePixels data) override {
@@ -2337,18 +2373,62 @@ bool VulkanDevice::Initialize(unsigned w, unsigned h, VulkanDriver driver, Vulka
     for (const auto& e : deviceExtensions)
         if (std::strcmp(e.extensionName, "VK_KHR_portability_subset") == 0)
             enabledDeviceExtensions.push_back("VK_KHR_portability_subset");
-    const auto lineExtension =
-        std::find_if(deviceExtensions.begin(), deviceExtensions.end(), [](const auto& e) {
-            return std::strcmp(e.extensionName, VK_EXT_LINE_RASTERIZATION_EXTENSION_NAME) == 0;
-        });
-    bresenhamSupported &= lineExtension != deviceExtensions.end();
+    const auto hasExtension = [&](const char* name) {
+        return std::find_if(deviceExtensions.begin(), deviceExtensions.end(), [&](const auto& e) {
+                   return std::strcmp(e.extensionName, name) == 0;
+               }) != deviceExtensions.end();
+    };
+    bresenhamSupported &= hasExtension(VK_EXT_LINE_RASTERIZATION_EXTENSION_NAME);
     wireframeSupported &= bresenhamSupported;
+    void** nextFeatureChain = &f13.pNext;
     VkPhysicalDeviceLineRasterizationFeaturesEXT lines{
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_LINE_RASTERIZATION_FEATURES_EXT};
     if (bresenhamSupported) {
         enabledDeviceExtensions.push_back(VK_EXT_LINE_RASTERIZATION_EXTENSION_NAME);
         lines.bresenhamLines = VK_TRUE;
-        f13.pNext = &lines;
+        *nextFeatureChain = &lines;
+        nextFeatureChain = &lines.pNext;
+    }
+
+    // Probe optional Vulkan Ray Query (VK_KHR_acceleration_structure + VK_KHR_ray_query).
+    // Automatically enabled on Mesa Lavapipe (software RT) and RT-capable hardware GPUs.
+    VkPhysicalDeviceAccelerationStructureFeaturesKHR asFeatures{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
+    VkPhysicalDeviceRayQueryFeaturesKHR rqFeatures{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR};
+    if (hasExtension(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME) &&
+        hasExtension(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME) &&
+        hasExtension(VK_KHR_RAY_QUERY_EXTENSION_NAME)) {
+        VkPhysicalDeviceVulkan12Features probe12{
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+        VkPhysicalDeviceAccelerationStructureFeaturesKHR probeAs{
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
+        VkPhysicalDeviceRayQueryFeaturesKHR probeRq{
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR};
+        probe12.pNext = &probeAs;
+        probeAs.pNext = &probeRq;
+        VkPhysicalDeviceFeatures2 probe2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+        probe2.pNext = &probe12;
+        vkGetPhysicalDeviceFeatures2(physical, &probe2);
+        if (probe12.bufferDeviceAddress && probeAs.accelerationStructure && probeRq.rayQuery) {
+            VkPhysicalDeviceAccelerationStructurePropertiesKHR asProps{
+                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR};
+            VkPhysicalDeviceProperties2 props2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+            props2.pNext = &asProps;
+            vkGetPhysicalDeviceProperties2(physical, &props2);
+            asScratchAlignment =
+                (std::max)(std::uint32_t(16), asProps.minAccelerationStructureScratchOffsetAlignment);
+            f12.bufferDeviceAddress = VK_TRUE;
+            asFeatures.accelerationStructure = VK_TRUE;
+            rqFeatures.rayQuery = VK_TRUE;
+            *nextFeatureChain = &asFeatures;
+            asFeatures.pNext = &rqFeatures;
+            nextFeatureChain = &rqFeatures.pNext;
+            enabledDeviceExtensions.push_back(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME);
+            enabledDeviceExtensions.push_back(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
+            enabledDeviceExtensions.push_back(VK_KHR_RAY_QUERY_EXTENSION_NAME);
+            rayQuerySupported = true;
+        }
     }
     features.fillModeNonSolid = wireframeSupported;
     device.enabledExtensionCount = unsigned(enabledDeviceExtensions.size());
@@ -2369,6 +2449,29 @@ bool VulkanDevice::Initialize(unsigned w, unsigned h, VulkanDriver driver, Vulka
         LOAD_DEVICE(GetSwapchainImagesKHR);
         LOAD_DEVICE(AcquireNextImageKHR);
         LOAD_DEVICE(QueuePresentKHR);
+    }
+    if (rayQuerySupported) {
+        vkGetBufferDeviceAddress = reinterpret_cast<PFN_vkGetBufferDeviceAddress>(
+            vkGetDeviceProcAddr(native, "vkGetBufferDeviceAddress"));
+        vkGetAccelerationStructureBuildSizesKHR =
+            reinterpret_cast<PFN_vkGetAccelerationStructureBuildSizesKHR>(
+                vkGetDeviceProcAddr(native, "vkGetAccelerationStructureBuildSizesKHR"));
+        vkCreateAccelerationStructureKHR =
+            reinterpret_cast<PFN_vkCreateAccelerationStructureKHR>(
+                vkGetDeviceProcAddr(native, "vkCreateAccelerationStructureKHR"));
+        vkDestroyAccelerationStructureKHR =
+            reinterpret_cast<PFN_vkDestroyAccelerationStructureKHR>(
+                vkGetDeviceProcAddr(native, "vkDestroyAccelerationStructureKHR"));
+        vkCmdBuildAccelerationStructuresKHR =
+            reinterpret_cast<PFN_vkCmdBuildAccelerationStructuresKHR>(
+                vkGetDeviceProcAddr(native, "vkCmdBuildAccelerationStructuresKHR"));
+        vkGetAccelerationStructureDeviceAddressKHR =
+            reinterpret_cast<PFN_vkGetAccelerationStructureDeviceAddressKHR>(
+                vkGetDeviceProcAddr(native, "vkGetAccelerationStructureDeviceAddressKHR"));
+        if (!vkGetBufferDeviceAddress || !vkGetAccelerationStructureBuildSizesKHR ||
+            !vkCreateAccelerationStructureKHR || !vkDestroyAccelerationStructureKHR ||
+            !vkCmdBuildAccelerationStructuresKHR || !vkGetAccelerationStructureDeviceAddressKHR)
+            rayQuerySupported = false;
     }
 #undef LOAD_DEVICE
     vkGetDeviceQueue(native, family, 0, &queue);
@@ -2797,9 +2900,14 @@ bool VulkanDevice::PrepareComputeProgram(const ComputeProgramDesc& description) 
              binding.kind != ShaderBindingKind::Constants &&
              binding.kind != ShaderBindingKind::Texture &&
              binding.kind != ShaderBindingKind::StorageTexture &&
-             binding.kind != ShaderBindingKind::Sampler) ||
-            binding.slot >= 8) {
+             binding.kind != ShaderBindingKind::Sampler &&
+             binding.kind != ShaderBindingKind::AccelerationStructure) ||
+            binding.slot >= 16) {
             genericError = "invalid_compute_binding";
+            return false;
+        }
+        if (binding.kind == ShaderBindingKind::AccelerationStructure && !rayQuerySupported) {
+            genericError = "ray_query_not_supported";
             return false;
         }
         if (std::find(slots.begin(), slots.end(), binding.slot) != slots.end()) {
@@ -2825,7 +2933,9 @@ bool VulkanDevice::PrepareComputeProgram(const ComputeProgramDesc& description) 
             : binding.kind == ShaderBindingKind::StorageBuffer  ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
             : binding.kind == ShaderBindingKind::Texture        ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE
             : binding.kind == ShaderBindingKind::StorageTexture ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE
-                                                                : VK_DESCRIPTOR_TYPE_SAMPLER;
+            : binding.kind == ShaderBindingKind::AccelerationStructure
+                ? VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR
+                : VK_DESCRIPTOR_TYPE_SAMPLER;
         bindings.push_back({binding.slot, type, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr});
     }
     VkDescriptorSetLayoutCreateInfo layout{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
@@ -2864,14 +2974,320 @@ bool VulkanDevice::PrepareComputeProgram(const ComputeProgramDesc& description) 
     return true;
 }
 
-bool VulkanDevice::DispatchCompute(const ComputeProgramDesc& description,
-                                   const ComputeBinding* bindings, std::size_t bindingCount,
-                                   const ComputeTextureBinding* textures, std::size_t textureCount,
-                                   const ComputeStorageTextureBinding* storageTextures,
-                                   std::size_t storageTextureCount,
-                                   const ComputeSamplerBinding* samplers, std::size_t samplerCount,
-                                   std::uint32_t groupsX, std::uint32_t groupsY,
-                                   std::uint32_t groupsZ) {
+Handle VulkanDevice::CreateBottomLevelAS(const AccelerationStructureGeometry* geometries,
+                                         std::size_t count) {
+    if (!Live() || inFrame || !rayQuerySupported || !geometries || !count) {
+        genericError = !rayQuerySupported ? "ray_query_not_supported" : "invalid_blas_input";
+        return {};
+    }
+    const auto bufferAddress = [&](VkBuffer buf) -> VkDeviceAddress {
+        VkBufferDeviceAddressInfo info{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
+        info.buffer = buf;
+        return vkGetBufferDeviceAddress(native, &info);
+    };
+    std::vector<Buffer> tempBuffers;
+    std::vector<VkAccelerationStructureGeometryKHR> vkGeoms(count);
+    std::vector<VkAccelerationStructureBuildRangeInfoKHR> ranges(count);
+    std::vector<std::uint32_t> maxPrimitives(count);
+    const auto cleanupTemps = [&]() {
+        for (auto& b : tempBuffers)
+            Release(b);
+        tempBuffers.clear();
+    };
+    const VkBufferUsageFlags inputUsage =
+        VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
+        VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto& g = geometries[i];
+        if (!g.positions || g.vertexCount < 3 || g.vertexStride < 12) {
+            cleanupTemps();
+            genericError = "invalid_blas_geometry";
+            return {};
+        }
+        const bool hasIndices = g.indices != nullptr && g.indexCount > 0;
+        const std::uint32_t primCount = hasIndices ? (g.indexCount / 3) : (g.vertexCount / 3);
+        if (primCount == 0) {
+            cleanupTemps();
+            genericError = "empty_blas_geometry";
+            return {};
+        }
+        Buffer vbuf;
+        if (!AllocateBuffer(VkDeviceSize(g.vertexCount) * 12, inputUsage, vbuf)) {
+            cleanupTemps();
+            genericError = "blas_vertex_buffer_failed";
+            return {};
+        }
+        auto* dstPos = static_cast<float*>(vbuf.mapped);
+        const auto* srcBytes = reinterpret_cast<const std::uint8_t*>(g.positions);
+        for (std::uint32_t v = 0; v < g.vertexCount; ++v) {
+            std::memcpy(dstPos + std::size_t(v) * 3, srcBytes + std::size_t(v) * g.vertexStride,
+                        12);
+        }
+        const VkDeviceAddress vAddr = bufferAddress(vbuf.native);
+        tempBuffers.push_back(vbuf);
+
+        VkDeviceAddress iAddr = 0;
+        if (hasIndices) {
+            Buffer ibuf;
+            if (!AllocateBuffer(VkDeviceSize(primCount) * 3 * sizeof(std::uint32_t), inputUsage,
+                                ibuf)) {
+                cleanupTemps();
+                genericError = "blas_index_buffer_failed";
+                return {};
+            }
+            std::memcpy(ibuf.mapped, g.indices,
+                        std::size_t(primCount) * 3 * sizeof(std::uint32_t));
+            iAddr = bufferAddress(ibuf.native);
+            tempBuffers.push_back(ibuf);
+        }
+
+        auto& vg = vkGeoms[i];
+        vg = VkAccelerationStructureGeometryKHR{
+            VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};
+        vg.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
+        vg.flags = g.opaque ? VK_GEOMETRY_OPAQUE_BIT_KHR : 0;
+        vg.geometry.triangles.sType =
+            VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;
+        vg.geometry.triangles.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;
+        vg.geometry.triangles.vertexData.deviceAddress = vAddr;
+        vg.geometry.triangles.vertexStride = 12;
+        vg.geometry.triangles.maxVertex = g.vertexCount - 1;
+        vg.geometry.triangles.indexType = hasIndices ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_NONE_KHR;
+        vg.geometry.triangles.indexData.deviceAddress = iAddr;
+
+        ranges[i] = {};
+        ranges[i].primitiveCount = primCount;
+        maxPrimitives[i] = primCount;
+    }
+
+    VkAccelerationStructureBuildGeometryInfoKHR buildInfo{
+        VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR};
+    buildInfo.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+    buildInfo.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
+    buildInfo.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
+    buildInfo.geometryCount = unsigned(vkGeoms.size());
+    buildInfo.pGeometries = vkGeoms.data();
+
+    VkAccelerationStructureBuildSizesInfoKHR sizeInfo{
+        VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR};
+    vkGetAccelerationStructureBuildSizesKHR(native, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR,
+                                            &buildInfo, maxPrimitives.data(), &sizeInfo);
+
+    Resource r;
+    if (!AllocateBuffer(sizeInfo.accelerationStructureSize,
+                        VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR |
+                            VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+                        r.buffer)) {
+        cleanupTemps();
+        genericError = "blas_storage_buffer_failed";
+        return {};
+    }
+    VkAccelerationStructureCreateInfoKHR createInfo{
+        VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR};
+    createInfo.buffer = r.buffer.native;
+    createInfo.size = sizeInfo.accelerationStructureSize;
+    createInfo.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+    if (!Check(vkCreateAccelerationStructureKHR(native, &createInfo, nullptr,
+                                                &r.accelerationStructure))) {
+        Release(r);
+        cleanupTemps();
+        genericError = "blas_create_failed";
+        return {};
+    }
+
+    Buffer scratch;
+    if (!AllocateBuffer(sizeInfo.buildScratchSize + asScratchAlignment,
+                        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                            VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+                        scratch)) {
+        Release(r);
+        cleanupTemps();
+        genericError = "blas_scratch_buffer_failed";
+        return {};
+    }
+    const VkDeviceAddress scratchBase = bufferAddress(scratch.native);
+    const VkDeviceAddress scratchAligned =
+        (scratchBase + asScratchAlignment - 1) & ~VkDeviceAddress(asScratchAlignment - 1);
+    buildInfo.dstAccelerationStructure = r.accelerationStructure;
+    buildInfo.scratchData.deviceAddress = scratchAligned;
+
+    const VkAccelerationStructureBuildRangeInfoKHR* pRange = ranges.data();
+    bool ok = BeginTransfer();
+    if (ok) {
+        vkCmdBuildAccelerationStructuresKHR(transfer, 1, &buildInfo, &pRange);
+        VkMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+        barrier.srcStageMask = VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
+        barrier.srcAccessMask = VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
+        barrier.dstStageMask = VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR |
+                               VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        barrier.dstAccessMask = VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR;
+        VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+        dep.memoryBarrierCount = 1;
+        dep.pMemoryBarriers = &barrier;
+        vkCmdPipelineBarrier2(transfer, &dep);
+        ok = FinishTransfer();
+    }
+    Release(scratch);
+    cleanupTemps();
+    if (!ok) {
+        Release(r);
+        genericError = "blas_build_submit_failed";
+        return {};
+    }
+    VkAccelerationStructureDeviceAddressInfoKHR addrInfo{
+        VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR};
+    addrInfo.accelerationStructure = r.accelerationStructure;
+    r.accelerationStructureAddress =
+        vkGetAccelerationStructureDeviceAddressKHR(native, &addrInfo);
+    r.uploaded = true;
+    genericError.clear();
+    return Insert(std::move(r));
+}
+
+Handle VulkanDevice::CreateTopLevelAS(const AccelerationStructureInstance* instances,
+                                      std::size_t count) {
+    if (!Live() || inFrame || !rayQuerySupported || !instances || !count) {
+        genericError = !rayQuerySupported ? "ray_query_not_supported" : "invalid_tlas_input";
+        return {};
+    }
+    const auto bufferAddress = [&](VkBuffer buf) -> VkDeviceAddress {
+        VkBufferDeviceAddressInfo info{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
+        info.buffer = buf;
+        return vkGetBufferDeviceAddress(native, &info);
+    };
+    std::vector<VkAccelerationStructureInstanceKHR> vkInstances(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto& src = instances[i];
+        const auto* blasRes = Find(src.blas);
+        if (!blasRes || !blasRes->accelerationStructure || !blasRes->accelerationStructureAddress) {
+            genericError = "invalid_tlas_blas_handle";
+            return {};
+        }
+        auto& dst = vkInstances[i];
+        dst = {};
+        std::memcpy(&dst.transform.matrix[0][0], src.transform, sizeof(float) * 12);
+        dst.instanceCustomIndex = src.customIndex & 0x00FFFFFFu;
+        dst.mask = src.mask;
+        dst.instanceShaderBindingTableRecordOffset = 0;
+        dst.flags = src.forceOpaque ? VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR
+                                    : VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
+        dst.accelerationStructureReference = blasRes->accelerationStructureAddress;
+    }
+
+    Buffer instBuf;
+    if (!AllocateBuffer(VkDeviceSize(count) * sizeof(VkAccelerationStructureInstanceKHR),
+                        VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
+                            VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR,
+                        instBuf)) {
+        genericError = "tlas_instance_buffer_failed";
+        return {};
+    }
+    std::memcpy(instBuf.mapped, vkInstances.data(),
+                count * sizeof(VkAccelerationStructureInstanceKHR));
+
+    VkAccelerationStructureGeometryKHR vkGeom{
+        VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};
+    vkGeom.geometryType = VK_GEOMETRY_TYPE_INSTANCES_KHR;
+    vkGeom.flags = VK_GEOMETRY_OPAQUE_BIT_KHR;
+    vkGeom.geometry.instances.sType =
+        VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR;
+    vkGeom.geometry.instances.arrayOfPointers = VK_FALSE;
+    vkGeom.geometry.instances.data.deviceAddress = bufferAddress(instBuf.native);
+
+    VkAccelerationStructureBuildGeometryInfoKHR buildInfo{
+        VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR};
+    buildInfo.type = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR;
+    buildInfo.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
+    buildInfo.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
+    buildInfo.geometryCount = 1;
+    buildInfo.pGeometries = &vkGeom;
+
+    const std::uint32_t instCount = static_cast<std::uint32_t>(count);
+    VkAccelerationStructureBuildSizesInfoKHR sizeInfo{
+        VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR};
+    vkGetAccelerationStructureBuildSizesKHR(native, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR,
+                                            &buildInfo, &instCount, &sizeInfo);
+
+    Resource r;
+    if (!AllocateBuffer(sizeInfo.accelerationStructureSize,
+                        VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR |
+                            VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+                        r.buffer)) {
+        Release(instBuf);
+        genericError = "tlas_storage_buffer_failed";
+        return {};
+    }
+    VkAccelerationStructureCreateInfoKHR createInfo{
+        VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR};
+    createInfo.buffer = r.buffer.native;
+    createInfo.size = sizeInfo.accelerationStructureSize;
+    createInfo.type = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR;
+    if (!Check(vkCreateAccelerationStructureKHR(native, &createInfo, nullptr,
+                                                &r.accelerationStructure))) {
+        Release(r);
+        Release(instBuf);
+        genericError = "tlas_create_failed";
+        return {};
+    }
+
+    Buffer scratch;
+    if (!AllocateBuffer(sizeInfo.buildScratchSize + asScratchAlignment,
+                        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                            VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+                        scratch)) {
+        Release(r);
+        Release(instBuf);
+        genericError = "tlas_scratch_buffer_failed";
+        return {};
+    }
+    const VkDeviceAddress scratchBase = bufferAddress(scratch.native);
+    const VkDeviceAddress scratchAligned =
+        (scratchBase + asScratchAlignment - 1) & ~VkDeviceAddress(asScratchAlignment - 1);
+    buildInfo.dstAccelerationStructure = r.accelerationStructure;
+    buildInfo.scratchData.deviceAddress = scratchAligned;
+
+    VkAccelerationStructureBuildRangeInfoKHR range{};
+    range.primitiveCount = instCount;
+    const VkAccelerationStructureBuildRangeInfoKHR* pRange = &range;
+    bool ok = BeginTransfer();
+    if (ok) {
+        vkCmdBuildAccelerationStructuresKHR(transfer, 1, &buildInfo, &pRange);
+        VkMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+        barrier.srcStageMask = VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
+        barrier.srcAccessMask = VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
+        barrier.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        barrier.dstAccessMask = VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR;
+        VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+        dep.memoryBarrierCount = 1;
+        dep.pMemoryBarriers = &barrier;
+        vkCmdPipelineBarrier2(transfer, &dep);
+        ok = FinishTransfer();
+    }
+    Release(scratch);
+    Release(instBuf);
+    if (!ok) {
+        Release(r);
+        genericError = "tlas_build_submit_failed";
+        return {};
+    }
+    VkAccelerationStructureDeviceAddressInfoKHR addrInfo{
+        VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR};
+    addrInfo.accelerationStructure = r.accelerationStructure;
+    r.accelerationStructureAddress =
+        vkGetAccelerationStructureDeviceAddressKHR(native, &addrInfo);
+    r.uploaded = true;
+    genericError.clear();
+    return Insert(std::move(r));
+}
+
+bool VulkanDevice::DispatchCompute(
+    const ComputeProgramDesc& description, const ComputeBinding* bindings, std::size_t bindingCount,
+    const ComputeTextureBinding* textures, std::size_t textureCount,
+    const ComputeStorageTextureBinding* storageTextures, std::size_t storageTextureCount,
+    const ComputeSamplerBinding* samplers, std::size_t samplerCount, std::uint32_t groupsX,
+    std::uint32_t groupsY, std::uint32_t groupsZ,
+    const ComputeAccelerationStructureBinding* accelerationStructures,
+    std::size_t accelerationStructureCount) {
     const auto key = ComputeProgramKey(description);
     const auto found = computePrograms.find(key);
     if (found == computePrograms.end() || inFrame || !Live() || !groupsX || !groupsY || !groupsZ) {
@@ -2880,7 +3296,7 @@ bool VulkanDevice::DispatchCompute(const ComputeProgramDesc& description,
     }
     auto& program = found->second;
     std::size_t expectedBuffers = 0, expectedTextures = 0, expectedStorageTextures = 0,
-                expectedSamplers = 0;
+                expectedSamplers = 0, expectedAS = 0;
     for (const auto& binding : program.bindings) {
         if (binding.kind == ShaderBindingKind::Constants ||
             binding.kind == ShaderBindingKind::StorageBuffer)
@@ -2891,11 +3307,14 @@ bool VulkanDevice::DispatchCompute(const ComputeProgramDesc& description,
             ++expectedStorageTextures;
         else if (binding.kind == ShaderBindingKind::Sampler)
             ++expectedSamplers;
+        else if (binding.kind == ShaderBindingKind::AccelerationStructure)
+            ++expectedAS;
     }
     if (bindingCount != expectedBuffers || textureCount != expectedTextures ||
         storageTextureCount != expectedStorageTextures || samplerCount != expectedSamplers ||
-        (expectedBuffers && !bindings) || (expectedTextures && !textures) ||
-        (expectedStorageTextures && !storageTextures) || (expectedSamplers && !samplers)) {
+        accelerationStructureCount != expectedAS || (expectedBuffers && !bindings) ||
+        (expectedTextures && !textures) || (expectedStorageTextures && !storageTextures) ||
+        (expectedSamplers && !samplers) || (expectedAS && !accelerationStructures)) {
         genericError = "compute_binding_count_mismatch";
         return false;
     }
@@ -2922,6 +3341,12 @@ bool VulkanDevice::DispatchCompute(const ComputeProgramDesc& description,
         for (std::size_t i = 0; i < samplerCount; ++i)
             if (samplers[i].slot == slot)
                 return &samplers[i];
+        return nullptr;
+    };
+    const auto findAS = [&](unsigned slot) -> const ComputeAccelerationStructureBinding* {
+        for (std::size_t i = 0; i < accelerationStructureCount; ++i)
+            if (accelerationStructures[i].slot == slot)
+                return &accelerationStructures[i];
         return nullptr;
     };
 
@@ -2961,19 +3386,28 @@ bool VulkanDevice::DispatchCompute(const ComputeProgramDesc& description,
                 genericError = "compute_sampler_required";
                 return false;
             }
+        } else if (binding.kind == ShaderBindingKind::AccelerationStructure) {
+            const auto* value = findAS(binding.slot);
+            auto* resource = value ? Find(value->accelerationStructure) : nullptr;
+            if (!rayQuerySupported || !resource || !resource->accelerationStructure) {
+                genericError = "compute_acceleration_structure_required";
+                return false;
+            }
         }
     }
 
     if (!computePool) {
-        VkDescriptorPoolSize sizes[5] = {{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 64},
-                                         {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 64},
-                                         {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 64},
-                                         {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 64},
-                                         {VK_DESCRIPTOR_TYPE_SAMPLER, 64}};
+        std::vector<VkDescriptorPoolSize> sizes = {{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 64},
+                                                   {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 64},
+                                                   {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 64},
+                                                   {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 64},
+                                                   {VK_DESCRIPTOR_TYPE_SAMPLER, 64}};
+        if (rayQuerySupported)
+            sizes.push_back({VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 64});
         VkDescriptorPoolCreateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
         info.maxSets = 64;
-        info.poolSizeCount = 5;
-        info.pPoolSizes = sizes;
+        info.poolSizeCount = unsigned(sizes.size());
+        info.pPoolSizes = sizes.data();
         if (!Check(vkCreateDescriptorPool(native, &info, nullptr, &computePool))) {
             genericError = "compute_descriptor_pool_failed";
             return false;
@@ -2993,8 +3427,10 @@ bool VulkanDevice::DispatchCompute(const ComputeProgramDesc& description,
     std::vector<VkDescriptorImageInfo> imageInfos(textureCount);
     std::vector<VkDescriptorImageInfo> storageImageInfos(storageTextureCount);
     std::vector<VkDescriptorImageInfo> samplerInfos(samplerCount);
+    std::vector<VkAccelerationStructureKHR> asHandles(accelerationStructureCount);
+    std::vector<VkWriteDescriptorSetAccelerationStructureKHR> asWrites(accelerationStructureCount);
     std::vector<VkWriteDescriptorSet> writes(program.bindings.size());
-    std::size_t imageIndex = 0, storageImageIndex = 0, samplerIndex = 0;
+    std::size_t imageIndex = 0, storageImageIndex = 0, samplerIndex = 0, asIndex = 0;
     for (std::size_t i = 0; i < program.bindings.size(); ++i) {
         const auto& binding = program.bindings[i];
         auto& write = writes[i];
@@ -3027,6 +3463,17 @@ bool VulkanDevice::DispatchCompute(const ComputeProgramDesc& description,
             write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
             write.pImageInfo = &storageImageInfos[storageImageIndex];
             ++storageImageIndex;
+        } else if (binding.kind == ShaderBindingKind::AccelerationStructure) {
+            const auto* value = findAS(binding.slot);
+            auto* resource = Find(value->accelerationStructure);
+            asHandles[asIndex] = resource->accelerationStructure;
+            asWrites[asIndex] = {
+                VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR};
+            asWrites[asIndex].accelerationStructureCount = 1;
+            asWrites[asIndex].pAccelerationStructures = &asHandles[asIndex];
+            write.descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
+            write.pNext = &asWrites[asIndex];
+            ++asIndex;
         } else {
             const auto* value = findSampler(binding.slot);
             samplerInfos[samplerIndex] = {Sampler(value->sampler), VK_NULL_HANDLE,
@@ -3076,10 +3523,19 @@ bool VulkanDevice::DispatchCompute(const ComputeProgramDesc& description,
         barrier.size = VK_WHOLE_SIZE;
         barriers.push_back(barrier);
     }
-    VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
-    dependency.bufferMemoryBarrierCount = unsigned(barriers.size());
-    dependency.pBufferMemoryBarriers = barriers.data();
-    vkCmdPipelineBarrier2(transfer, &dependency);
+    if (!barriers.empty()) {
+        VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+        dependency.bufferMemoryBarrierCount = unsigned(barriers.size());
+        dependency.pBufferMemoryBarriers = barriers.data();
+        vkCmdPipelineBarrier2(transfer, &dependency);
+    }
+    for (std::size_t i = 0; i < storageTextureCount; ++i) {
+        auto* resource = Find(storageTextures[i].texture);
+        Barrier(transfer, *resource, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT |
+                    VK_PIPELINE_STAGE_2_COPY_BIT,
+                VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_TRANSFER_READ_BIT);
+    }
     if (!FinishTransfer()) {
         genericError = "compute_dispatch_failed";
         return false;
@@ -3095,7 +3551,9 @@ ComputeToken VulkanDevice::DispatchComputeAsync(
     const ComputeTextureBinding* textures, std::size_t textureCount,
     const ComputeStorageTextureBinding* storageTextures, std::size_t storageTextureCount,
     const ComputeSamplerBinding* samplers, std::size_t samplerCount, std::uint32_t groupsX,
-    std::uint32_t groupsY, std::uint32_t groupsZ, CompletionToken waitFor) {
+    std::uint32_t groupsY, std::uint32_t groupsZ, CompletionToken waitFor,
+    const ComputeAccelerationStructureBinding* accelerationStructures,
+    std::size_t accelerationStructureCount) {
     const auto key = ComputeProgramKey(description);
     const auto found = computePrograms.find(key);
     if (found == computePrograms.end() || inFrame || !Live() || !asyncComputeSupported ||
@@ -3119,7 +3577,7 @@ ComputeToken VulkanDevice::DispatchComputeAsync(
         vkResetDescriptorPool(native, asyncDescriptorPool, 0);
     auto& program = found->second;
     std::size_t expectedBuffers = 0, expectedTextures = 0, expectedStorageTextures = 0,
-                expectedSamplers = 0;
+                expectedSamplers = 0, expectedAS = 0;
     for (const auto& binding : program.bindings) {
         if (binding.kind == ShaderBindingKind::Constants ||
             binding.kind == ShaderBindingKind::StorageBuffer)
@@ -3130,11 +3588,14 @@ ComputeToken VulkanDevice::DispatchComputeAsync(
             ++expectedStorageTextures;
         else if (binding.kind == ShaderBindingKind::Sampler)
             ++expectedSamplers;
+        else if (binding.kind == ShaderBindingKind::AccelerationStructure)
+            ++expectedAS;
     }
     if (bindingCount != expectedBuffers || textureCount != expectedTextures ||
         storageTextureCount != expectedStorageTextures || samplerCount != expectedSamplers ||
-        (expectedBuffers && !bindings) || (expectedTextures && !textures) ||
-        (expectedStorageTextures && !storageTextures) || (expectedSamplers && !samplers)) {
+        accelerationStructureCount != expectedAS || (expectedBuffers && !bindings) ||
+        (expectedTextures && !textures) || (expectedStorageTextures && !storageTextures) ||
+        (expectedSamplers && !samplers) || (expectedAS && !accelerationStructures)) {
         genericError = "compute_binding_count_mismatch";
         return {};
     }
@@ -3161,6 +3622,12 @@ ComputeToken VulkanDevice::DispatchComputeAsync(
         for (std::size_t i = 0; i < samplerCount; ++i)
             if (samplers[i].slot == slot)
                 return &samplers[i];
+        return nullptr;
+    };
+    const auto findAS = [&](unsigned slot) -> const ComputeAccelerationStructureBinding* {
+        for (std::size_t i = 0; i < accelerationStructureCount; ++i)
+            if (accelerationStructures[i].slot == slot)
+                return &accelerationStructures[i];
         return nullptr;
     };
 
@@ -3200,19 +3667,28 @@ ComputeToken VulkanDevice::DispatchComputeAsync(
                 genericError = "compute_sampler_required";
                 return {};
             }
+        } else if (binding.kind == ShaderBindingKind::AccelerationStructure) {
+            const auto* value = findAS(binding.slot);
+            auto* resource = value ? Find(value->accelerationStructure) : nullptr;
+            if (!rayQuerySupported || !resource || !resource->accelerationStructure) {
+                genericError = "compute_acceleration_structure_required";
+                return {};
+            }
         }
     }
 
     if (!asyncDescriptorPool) {
-        VkDescriptorPoolSize sizes[5] = {{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 64},
-                                         {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 64},
-                                         {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 64},
-                                         {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 64},
-                                         {VK_DESCRIPTOR_TYPE_SAMPLER, 64}};
+        std::vector<VkDescriptorPoolSize> sizes = {{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 64},
+                                                   {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 64},
+                                                   {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 64},
+                                                   {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 64},
+                                                   {VK_DESCRIPTOR_TYPE_SAMPLER, 64}};
+        if (rayQuerySupported)
+            sizes.push_back({VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 64});
         VkDescriptorPoolCreateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
         info.maxSets = 64;
-        info.poolSizeCount = 5;
-        info.pPoolSizes = sizes;
+        info.poolSizeCount = unsigned(sizes.size());
+        info.pPoolSizes = sizes.data();
         if (!Check(vkCreateDescriptorPool(native, &info, nullptr, &asyncDescriptorPool))) {
             genericError = "compute_descriptor_pool_failed";
             return {};
@@ -3232,8 +3708,10 @@ ComputeToken VulkanDevice::DispatchComputeAsync(
     std::vector<VkDescriptorImageInfo> imageInfos(textureCount);
     std::vector<VkDescriptorImageInfo> storageImageInfos(storageTextureCount);
     std::vector<VkDescriptorImageInfo> samplerInfos(samplerCount);
+    std::vector<VkAccelerationStructureKHR> asHandles(accelerationStructureCount);
+    std::vector<VkWriteDescriptorSetAccelerationStructureKHR> asWrites(accelerationStructureCount);
     std::vector<VkWriteDescriptorSet> writes(program.bindings.size());
-    std::size_t imageIndex = 0, storageImageIndex = 0, samplerIndex = 0;
+    std::size_t imageIndex = 0, storageImageIndex = 0, samplerIndex = 0, asIndex = 0;
     for (std::size_t i = 0; i < program.bindings.size(); ++i) {
         const auto& binding = program.bindings[i];
         auto& write = writes[i];
@@ -3266,6 +3744,17 @@ ComputeToken VulkanDevice::DispatchComputeAsync(
             write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
             write.pImageInfo = &storageImageInfos[storageImageIndex];
             ++storageImageIndex;
+        } else if (binding.kind == ShaderBindingKind::AccelerationStructure) {
+            const auto* value = findAS(binding.slot);
+            auto* resource = Find(value->accelerationStructure);
+            asHandles[asIndex] = resource->accelerationStructure;
+            asWrites[asIndex] = {
+                VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR};
+            asWrites[asIndex].accelerationStructureCount = 1;
+            asWrites[asIndex].pAccelerationStructures = &asHandles[asIndex];
+            write.descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
+            write.pNext = &asWrites[asIndex];
+            ++asIndex;
         } else {
             const auto* value = findSampler(binding.slot);
             samplerInfos[samplerIndex] = {Sampler(value->sampler), VK_NULL_HANDLE,

@@ -15,7 +15,8 @@ public:
     static std::unique_ptr<GraphicsContext> CreateOffscreen(rhi::Backend backend,
                                                             std::uint32_t width,
                                                             std::uint32_t height,
-                                                            std::string& reason);
+                                                            std::string& reason,
+                                                            bool softwareDriver = false);
     static std::unique_ptr<GraphicsContext> CreateWindow(const rhi::SwapchainDesc& description,
                                                          const rhi::BackendOptions& options,
                                                          std::string& reason);
@@ -50,6 +51,12 @@ public:
                                               std::string& reason);
     ComputeTextureHandle CreateComputeTexture(const ComputeTextureDesc& description,
                                               std::string& reason);
+    AccelerationStructureHandle
+    CreateBottomLevelAS(const AccelerationStructureTriangleGeometry* geometries, std::size_t count,
+                        std::string& reason);
+    AccelerationStructureHandle
+    CreateTopLevelAS(const AccelerationStructureInstance* instances, std::size_t count,
+                     std::string& reason);
     bool ReadComputeTexture(ComputeTextureHandle texture, void* output, std::size_t rowPitch,
                             std::size_t bytes, std::string& reason);
     GraphicsBufferHandle CreateBuffer(const BufferDesc& description, ByteView bytes,
@@ -77,6 +84,7 @@ public:
     void Destroy(ProgramHandle handle);
     void Destroy(ComputeProgramHandle handle);
     void Destroy(ComputeTextureHandle handle);
+    void Destroy(AccelerationStructureHandle handle);
     void Destroy(GraphicsBufferHandle handle);
 
     bool Submit(const FrameCommandStream& stream, rhi::CompletionToken& token, std::string& reason);
@@ -114,11 +122,13 @@ private:
     std::unordered_map<std::uint64_t, BufferRecord> buffers_;
     std::unordered_map<std::uint64_t, rhi::Handle> textureHandles_;
     std::unordered_map<std::uint64_t, rhi::Handle> computeTextures_;
+    std::unordered_map<std::uint64_t, rhi::Handle> accelerationStructures_;
     struct NativeComputeBindings {
         std::vector<rhi::ComputeBinding> buffers;
         std::vector<rhi::ComputeTextureBinding> textures;
         std::vector<rhi::ComputeStorageTextureBinding> storageTextures;
         std::vector<rhi::ComputeSamplerBinding> samplers;
+        std::vector<rhi::ComputeAccelerationStructureBinding> accelerationStructures;
     };
     bool MapComputeBindings(ComputeProgramHandle program, const ComputeBindings& values,
                             NativeComputeBindings& native,

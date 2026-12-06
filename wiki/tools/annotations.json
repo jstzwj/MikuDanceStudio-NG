@@ -1277,6 +1277,33 @@
     "graphics::OfflineRenderGraphCompiler::Scope": {
       "summary": "OfflineRenderGraphCompiler 的 RAII 运行时激活作用域，在作用域内将离线编译器上下文绑定为当前活动的 GraphicsRuntime。"
     },
+    "rhi::AccelerationStructureGeometry": {
+      "summary": "光线追踪底层加速结构（BLAS）的三角形几何输入：对象空间 float3 顶点位置、可选 uint32 索引与不透明标记。"
+    },
+    "rhi::AccelerationStructureInstance": {
+      "summary": "光线追踪顶层加速结构（TLAS）的实例描述：引用 BLAS 句柄、3×4 行主序仿射变换矩阵、customIndex、可见性掩码与强制不透明标记。"
+    },
+    "rhi::ComputeAccelerationStructureBinding": {
+      "summary": "计算/光追着色器的加速结构绑定项：将 TLAS 句柄绑定到指定描述符槽位（VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR）。"
+    },
+    "graphics::AccelerationStructureHandle": {
+      "summary": "公共光线追踪加速结构句柄（BLAS 或 TLAS），由 Graphics::CreateBottomLevelAS / CreateTopLevelAS 创建并通过 Graphics::Destroy 释放。"
+    },
+    "graphics::AccelerationStructureTriangleGeometry": {
+      "summary": "应用层 BLAS 三角形几何描述：float3 顶点位置指针、顶点数与步幅、可选 uint32 索引及不透明标记。"
+    },
+    "graphics::AccelerationStructureInstance": {
+      "summary": "应用层 TLAS 实例描述：引用 BLAS 句柄、3×4 仿射变换、customIndex、掩码与 forceOpaque。"
+    },
+    "graphics::ComputeAccelerationStructureBinding": {
+      "summary": "公共计算/RayQuery 绑定表中的加速结构槽位映射，将 AccelerationStructureHandle 绑定到着色器指定槽位。"
+    },
+    "graphics::RenderGraphAccelerationStructureHandle": {
+      "summary": "RenderGraph 图内加速结构句柄，仅在所属 RenderGraph 的 Begin/End 期间有效，通过 ImportAccelerationStructure 导入外部 TLAS 获得。"
+    },
+    "graphics::RenderGraphAccelerationStructureBinding": {
+      "summary": "RenderGraph 计算/RayQuery Pass 的加速结构绑定项，将图内加速结构句柄映射到指定着色器绑定槽位。"
+    },
     "graphics::StencilOp": {
       "summary": "模板操作：在模板测试失败、深度测试失败或两者都通过时，决定如何改写模板缓冲中的当前值。分别用于 `graphics::RasterState` 的 `stencilFail` / `stencilDepthFail` / `stencilPass`；取值与 RHI 及 D3D/Vulkan 后端枚举一一对应（从 `Keep = 1` 起连续编号），转换时不需要查表。",
       "values": {

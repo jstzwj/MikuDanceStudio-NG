@@ -105,6 +105,13 @@ struct RayConfig {
     bool enableFog = true;
     bool enableOutline = true;
 
+    // Lavapipe / Vulkan software ray tracing (VK_KHR_ray_query) options
+    bool enableSoftwareRT = false;
+    bool rtShadows = true;
+    bool rtReflections = true;
+    std::uint32_t rtAoSamples = 4;
+    float rtFloorReflectivity = 0.45f;
+
     // Directional sun light
     std::array<float, 3> sunDirection{0.5f, 1.0f, -0.5f}; // World vector toward sun
     std::array<float, 3> sunColor{1.0f, 0.97f, 0.93f};
