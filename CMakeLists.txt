@@ -305,6 +305,11 @@ if(BUILD_TESTING)
     add_test(NAME ray_stage1_passes COMMAND ray_stage1_passes_test)
     set_tests_properties(ray_stage1_passes PROPERTIES LABELS "graphics;gpu;ray;ab"
         SKIP_RETURN_CODE 77)
+    add_executable(ray_shadow_alpha_dither_test tests/ray_shadow_alpha_dither_test.cpp)
+    target_link_libraries(ray_shadow_alpha_dither_test PRIVATE mikudancestudio_ray_scene_passes)
+    add_test(NAME ray_shadow_alpha_dither COMMAND ray_shadow_alpha_dither_test)
+    set_tests_properties(ray_shadow_alpha_dither PROPERTIES LABELS "graphics;gpu;ray"
+        SKIP_RETURN_CODE 77)
     add_executable(ray_stage2_passes_test tests/ray_stage2_passes_test.cpp)
     target_link_libraries(ray_stage2_passes_test PRIVATE mikudancestudio_ray_scene_passes)
     target_compile_definitions(ray_stage2_passes_test PRIVATE

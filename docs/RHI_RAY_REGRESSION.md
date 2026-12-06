@@ -79,6 +79,39 @@ presets, animated `ray_controller.pmx` controls, every skybox/light/fog effect,
 or the complete visible editor workflow. Successful DX9 comparison or fallback
 must not be reported as native DX11/DX12/Vulkan execution of Ray.
 
+## Portable PSSM shadow alpha dither
+
+The portable Ray-MMD pipeline in `src/render/scene_passes/ray/` writes the
+cascade and analytic-light shadow maps with `PSSMCascadePS`
+(`src/render/shaders/ray_passes.hlsl`). Two `RayConfig` keys select how caster
+alpha is handled (`ray.txt` or `<scene>.ray.txt`):
+
+```ini
+# Keep the historical binary cutout at 1% (default).
+shadow_alpha_dither = false
+# Alpha-blended materials do not cast shadows (default).
+shadow_alpha_transparent = false
+```
+
+`shadow_alpha_dither = true` thresholds `albedo.a * texture.a` against a
+light-space 4x4 Bayer dither instead of the fixed 1% cutout, so a caster with
+alpha 0.5 writes roughly half of its texels. The pattern is sampled from
+`SV_Position` inside the shadow map, so it is stable while the camera moves and
+identical across the four cascades. `shadow_alpha_transparent = true` lets
+draws marked `RayMeshDraw::transparent` cast shadows; those casters always
+dither and never write a solid shadow. With both keys at their defaults the
+cutout path and the transparent-caster exclusion are byte-identical to the
+previous behaviour, so existing scenes and oracle buffers keep their pixels.
+
+`ray_shadow_alpha_dither_test` renders cascade 0 for four caster policies:
+legacy cutout (full rasterized coverage), dithered cutout (~0.56 coverage at
+alpha 0.5), excluded transparent caster (no coverage) and transparent casting
+enabled (same ~0.56 coverage). It skips with 77 when Vulkan is unavailable.
+
+```powershell
+ctest --test-dir out/build -R '^ray_shadow_alpha_dither$' --output-on-failure
+```
+
 ## Validation, 2026-10-29
 
 The local Sour Miku PMX has 139,692 vertices, 25 materials and 763 SDEF

@@ -58,6 +58,20 @@ float pow5(float x) {
     return x2 * x2 * x;
 }
 
+// 4x4 ordered dither threshold in [0,1). Sampled in light-space pixel
+// coordinates so alpha-dithered shadow casters stay stable while the camera
+// moves and across the four PSSM cascades.
+float Bayer4x4(float2 pixel) {
+    static const float kBayer[16] = {
+        0.0f / 16.0f,  8.0f / 16.0f,  2.0f / 16.0f, 10.0f / 16.0f,
+        12.0f / 16.0f, 4.0f / 16.0f, 14.0f / 16.0f,  6.0f / 16.0f,
+        3.0f / 16.0f, 11.0f / 16.0f,  1.0f / 16.0f,  9.0f / 16.0f,
+        15.0f / 16.0f, 7.0f / 16.0f, 13.0f / 16.0f,  5.0f / 16.0f,
+    };
+    int2 cell = int2(pixel) & 3;
+    return kBayer[cell.y * 4 + cell.x];
+}
+
 float3 srgb2linear(float3 rgb) {
     return pow(max(rgb, 1e-5f), 2.2f);
 }
@@ -424,7 +438,11 @@ GBufferOut GBufferAlphaPS(MeshVSOut i) {
 // 3. PSSM Cascade Depth (Shadow/PSSM1..4.fx)
 float4 PSSMCascadePS(MeshVSOut i) : SV_TARGET0 {
     float4 baseTex = Tex0.SampleLevel(SampLinearWrap, i.uv, 0);
-    clip(baseTex.a * Param0.w - 0.01f);
+    float alpha = baseTex.a * Param0.w;
+    // Param0.z selects the caster alpha policy: 0 = legacy binary cutout at 1%,
+    // 1 = 4x4 Bayer dither so semi-transparent casters keep partial coverage.
+    float threshold = Param0.z > 0.5f ? Bayer4x4(i.pos.xy) : 0.01f;
+    clip(alpha - threshold);
     float linearZ = saturate((i.viewPos.z - Param0.x) / max(Param0.y - Param0.x, 1e-3f));
     return float4(linearZ, linearZ, linearZ, 1.0f);
 }

@@ -139,6 +139,13 @@ struct RayConfig {
     float shadowBiasMax = 0.009f;
     float contactShadowStrength = 0.45f;
     float shadowBlurDepthScale = 2.0f;
+    // Caster alpha coverage. `false` keeps the legacy binary cutout at 1%;
+    // `true` thresholds with a light-space 4x4 Bayer dither so partially
+    // transparent casters write partial (dithered) shadow coverage.
+    bool shadowAlphaDither = false;
+    // Also let alpha-blended materials (RayMeshDraw::transparent) cast shadows.
+    // Those casters always use the dithered path: a solid shadow would be wrong.
+    bool shadowAlphaTransparent = false;
 
     // SSDO (Screen-Space Directional Occlusion)
     float ssdoRadius = 0.35f;

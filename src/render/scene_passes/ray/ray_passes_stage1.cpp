@@ -241,14 +241,17 @@ void RayPSSMCascadePass::Execute(RenderGraphContext& context) {
     auto& cmd = context.Commands();
     cmd.SetViewport(Viewport{0, 0, res, res, 0.0f, 1.0f});
     for (const auto& draw : scene_.draws) {
-        if (draw.transparent || !draw.material.castShadow || !draw.mesh)
+        const bool ditherTransparent = draw.transparent && scene_.config.shadowAlphaTransparent;
+        if ((draw.transparent && !ditherTransparent) || !draw.material.castShadow || !draw.mesh)
             continue;
         RayPassConstants c{};
         c.matWorld = draw.world;
         c.matView = lightView;
         c.matProj = cascProj[cascadeIndex_];
         SetViewportConstants(c, res, res);
-        SetVec4(c.param0, scene_.shadowNearZ, scene_.shadowFarZ, 0.0f, draw.material.albedo[3]);
+        const bool dither = scene_.config.shadowAlphaDither || ditherTransparent;
+        SetVec4(c.param0, scene_.shadowNearZ, scene_.shadowFarZ, dither ? 1.0f : 0.0f,
+                draw.material.albedo[3]);
         UploadConstants(cmd, c);
         cmd.SetTexture(0, draw.albedoTexture ? draw.albedoTexture : lib_.WhiteTexture());
         cmd.DrawMesh(draw.mesh, draw.world, lib_.PSSMCascadeMat());
@@ -376,14 +379,16 @@ void RayLightShadowPass::Execute(RenderGraphContext& context) {
     const float farZ = (std::max)(light_.range, 2.0f);
     cmd.SetViewport(Viewport{0, 0, sz, sz, 0.0f, 1.0f});
     for (const auto& draw : scene_.draws) {
-        if (draw.transparent || !draw.material.castShadow || !draw.mesh)
+        const bool ditherTransparent = draw.transparent && scene_.config.shadowAlphaTransparent;
+        if ((draw.transparent && !ditherTransparent) || !draw.material.castShadow || !draw.mesh)
             continue;
         RayPassConstants c{};
         c.matWorld = draw.world;
         c.matView = lView;
         c.matProj = lProj;
         SetViewportConstants(c, sz, sz);
-        SetVec4(c.param0, 0.25f, farZ, 0.0f, draw.material.albedo[3]);
+        const bool dither = scene_.config.shadowAlphaDither || ditherTransparent;
+        SetVec4(c.param0, 0.25f, farZ, dither ? 1.0f : 0.0f, draw.material.albedo[3]);
         UploadConstants(cmd, c);
         cmd.SetTexture(0, draw.albedoTexture ? draw.albedoTexture : lib_.WhiteTexture());
         cmd.DrawMesh(draw.mesh, draw.world, lib_.PSSMCascadeMat());

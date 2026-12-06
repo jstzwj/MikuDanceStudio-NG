@@ -191,6 +191,8 @@ bool ParseRayConfigText(std::string_view text, RayConfig& out, std::string* warn
         else if (key == "shadow_bias_max") ok = ParseFloat(val, out.shadowBiasMax);
         else if (key == "contact_shadow_strength") ok = ParseFloat(val, out.contactShadowStrength);
         else if (key == "shadow_blur_depth_scale") ok = ParseFloat(val, out.shadowBlurDepthScale);
+        else if (key == "shadow_alpha_dither") ok = ParseBool(val, out.shadowAlphaDither);
+        else if (key == "shadow_alpha_transparent") ok = ParseBool(val, out.shadowAlphaTransparent);
 
         else if (key == "ssdo_radius") ok = ParseFloat(val, out.ssdoRadius);
         else if (key == "ssdo_bias") ok = ParseFloat(val, out.ssdoBias);
@@ -419,6 +421,8 @@ std::string SerializeRayConfigText(const RayConfig& c) {
     o << "shadow_bias_min = " << c.shadowBiasMin << "\n";
     o << "shadow_bias_max = " << c.shadowBiasMax << "\n";
     o << "contact_shadow_strength = " << c.contactShadowStrength << "\n";
+    o << "shadow_alpha_dither = " << (c.shadowAlphaDither ? "true" : "false") << "\n";
+    o << "shadow_alpha_transparent = " << (c.shadowAlphaTransparent ? "true" : "false") << "\n";
     o << "ssdo_radius = " << c.ssdoRadius << "\n";
     o << "ssdo_bias = " << c.ssdoBias << "\n";
     o << "ssdo_intensity = " << c.ssdoIntensity << "\n";
