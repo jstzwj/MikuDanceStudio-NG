@@ -50,6 +50,15 @@ ShaderBinding ConstBinding(std::uint32_t stages) {
     return b;
 }
 
+ShaderBinding FrameConstBinding(std::uint32_t stages) {
+    ShaderBinding b;
+    b.kind = ShaderBindingKind::Constants;
+    b.slot = 1;
+    b.stages = stages;
+    b.bytes = static_cast<std::uint32_t>(sizeof(RayFrameConstants));
+    return b;
+}
+
 ShaderBinding TexBinding(std::uint32_t slot) {
     ShaderBinding b;
     b.kind = ShaderBindingKind::Texture;
@@ -520,7 +529,8 @@ bool RayProgramLibrary::Initialize(std::string& reason) {
                            const char* psEntry, const std::vector<std::uint8_t>& psSpv,
                            std::uint32_t constStages, std::initializer_list<std::uint32_t> texSlots,
                            std::initializer_list<std::uint32_t> sampSlots,
-                           std::uint32_t colorCount) -> ProgramHandle {
+                           std::uint32_t colorCount, bool frameConstants = false,
+                           std::uint32_t frameConstStages = kStagePS) -> ProgramHandle {
         ProgramDesc pd;
         pd.name = name;
         pd.vertex.stage = ShaderStage::Vertex;
@@ -532,6 +542,8 @@ bool RayProgramLibrary::Initialize(std::string& reason) {
         pd.inputs = isMeshVs ? MeshInputs() : FullscreenInputs();
         if (constStages)
             pd.bindings.push_back(ConstBinding(constStages));
+        if (frameConstants)
+            pd.bindings.push_back(FrameConstBinding(frameConstStages));
         for (auto t : texSlots)
             pd.bindings.push_back(TexBinding(t));
         for (auto s : sampSlots)
@@ -713,6 +725,31 @@ bool RayProgramLibrary::Initialize(std::string& reason) {
                                   {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}, {0, 1}, 1);
         matDeferredTransparent_ = makeMat(pDefTr, FullscreenRaster());
 
+        // Hybrid transparency: forward-shaded transparent draws (premultiplied
+        // color + coverage) and their resolve over the opaque scene.
+        auto pTransparentFwd =
+            makeProgram("ray_transparent_forward", "MeshVS", meshVsBytes, true,
+                        "TransparentForwardPS", WordsToBytes(rhi::spirv::ray_transparent_forward_ps),
+                        kStageVSPS, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13}, {0, 1, 2}, 1,
+                        true, kStagePS);
+        RasterState rTransparent;
+        rTransparent.depthTest = true;
+        rTransparent.depthWrite = false;
+        rTransparent.alphaBlend = true;
+        rTransparent.sourceBlend = BlendFactor::One;
+        rTransparent.destinationBlend = BlendFactor::InvSourceAlpha;
+        rTransparent.cull = CullMode::CounterClockwise;
+        matTransparentForward_ = makeMat(pTransparentFwd, rTransparent);
+        rTransparent.cull = CullMode::None;
+        matTransparentForwardDouble_ = makeMat(pTransparentFwd, rTransparent);
+
+        auto pTransparentComp =
+            makeProgram("ray_transparent_composite", "FullscreenVS", fsVsBytes, false,
+                        "TransparentCompositePS",
+                        WordsToBytes(rhi::spirv::ray_transparent_composite_ps), kStagePS,
+                        {0, 1, 2, 3, 4, 5}, {0}, 1);
+        matTransparentComposite_ = makeMat(pTransparentComp, FullscreenRaster());
+
         auto pOutComp =
             makeProgram("ray_outline_comp", "FullscreenVS", fsVsBytes, false, "OutlineCompositePS",
                         WordsToBytes(rhi::spirv::ray_outline_composite_ps), kStagePS, {0, 1}, {0}, 1);
@@ -801,7 +838,8 @@ bool RayProgramLibrary::Initialize(std::string& reason) {
         !matIBL_ || !matMultiLightOpaque_ || !matMultiLightAlpha_ || !matFog_ || !matOutline_ ||
         !matSunShadowGen_ || !matShadowBlur_ || !matSSDO_ || !matSSDOBlur_ || !matDeferredOpaque_ ||
         !matSSSSStencil_ || !matSSSSBlur_ || !matSSSSAlbedo_ || !matSSSSSpecAdd_ ||
-        !matDeferredTransparent_ || !matOutlineComposite_ || !matSSRTrace_ || !matGaussianBlur_ ||
+        !matDeferredTransparent_ || !matTransparentForward_ || !matTransparentComposite_ ||
+        !matOutlineComposite_ || !matSSRTrace_ || !matGaussianBlur_ ||
         !matSSRCombine_ || !matBokehCoC_ || !matBokehHexBlur1_ || !matBokehHexGather_ ||
         !matEyeLogLum_ || !matEyeAdapt_ || !matGlareDetect_ || !matStarStreak_ ||
         !matGhostGlareComp_ || !matHDRTonemap_ || !matAA_ || !matSmaaEdge_ || !matSmaaWeight_ ||

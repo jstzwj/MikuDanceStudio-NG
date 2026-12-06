@@ -75,7 +75,20 @@ GraphicsFormat MapReadbackFormat(rhi::TextureFormat format) {
 struct GraphicsHost::Impl {
     GraphicsDeviceType deviceType = GraphicsDeviceType::Unknown;
     bool windowMode = false;
+    std::shared_ptr<detail::GraphicsRuntime> runtime;
 };
+
+namespace detail {
+struct HostAccess {
+    static std::shared_ptr<GraphicsRuntime> Runtime(GraphicsHost& host) {
+        return host.impl_ ? host.impl_->runtime : std::shared_ptr<GraphicsRuntime>{};
+    }
+};
+
+std::shared_ptr<GraphicsRuntime> HostRuntime(GraphicsHost& host) {
+    return HostAccess::Runtime(host);
+}
+} // namespace detail
 
 rhi::Backend MapBackend(GraphicsDeviceType type) {
     switch (type) {
@@ -116,10 +129,6 @@ rhi::WindowSystem MapWindowSystem(GraphicsWindowSystem system) {
 std::unique_ptr<GraphicsHost> GraphicsHost::CreateForWindow(const GraphicsWindowDesc& window,
                                                             GraphicsDeviceType deviceType,
                                                             std::string& reason) {
-    if (detail::ActiveRuntime()) {
-        reason = "graphics_host_already_active";
-        return nullptr;
-    }
     if (!window.handle || ((window.system == GraphicsWindowSystem::Xcb ||
                             window.system == GraphicsWindowSystem::Wayland) &&
                            !window.display)) {
@@ -144,11 +153,15 @@ std::unique_ptr<GraphicsHost> GraphicsHost::CreateForWindow(const GraphicsWindow
     rhi::BackendOptions options;
     options.backend = MapBackend(deviceType);
     options.surface = surface;
-    if (!detail::CreateWindowRuntime(description, options, reason))
+    auto runtime = detail::CreateWindowRuntime(description, options, reason);
+    if (!runtime)
         return nullptr;
     auto impl = std::make_unique<Impl>();
     impl->deviceType = deviceType;
     impl->windowMode = true;
+    impl->runtime = std::move(runtime);
+    if (!detail::ActiveRuntime())
+        detail::SetCurrentRuntime(impl->runtime);
     return std::unique_ptr<GraphicsHost>(new GraphicsHost(std::move(impl)));
 }
 
@@ -160,14 +173,14 @@ std::unique_ptr<GraphicsHost> GraphicsHost::CreateOffscreen(std::uint32_t width,
         reason = "invalid_target_size";
         return nullptr;
     }
-    if (detail::ActiveRuntime()) {
-        reason = "graphics_host_already_active";
-        return nullptr;
-    }
-    if (!detail::CreateActiveRuntime(deviceType, width, height, reason, false))
+    auto runtime = detail::CreateOffscreenRuntime(deviceType, width, height, reason, false);
+    if (!runtime)
         return nullptr;
     auto impl = std::make_unique<Impl>();
     impl->deviceType = deviceType;
+    impl->runtime = std::move(runtime);
+    if (!detail::ActiveRuntime())
+        detail::SetCurrentRuntime(impl->runtime);
     return std::unique_ptr<GraphicsHost>(new GraphicsHost(std::move(impl)));
 }
 
@@ -179,14 +192,14 @@ std::unique_ptr<GraphicsHost> GraphicsHost::CreateOffscreenSoftware(std::uint32_
         reason = "invalid_target_size";
         return nullptr;
     }
-    if (detail::ActiveRuntime()) {
-        reason = "graphics_host_already_active";
-        return nullptr;
-    }
-    if (!detail::CreateActiveRuntime(deviceType, width, height, reason, true))
+    auto runtime = detail::CreateOffscreenRuntime(deviceType, width, height, reason, true);
+    if (!runtime)
         return nullptr;
     auto impl = std::make_unique<Impl>();
     impl->deviceType = deviceType;
+    impl->runtime = std::move(runtime);
+    if (!detail::ActiveRuntime())
+        detail::SetCurrentRuntime(impl->runtime);
     return std::unique_ptr<GraphicsHost>(new GraphicsHost(std::move(impl)));
 }
 
@@ -194,7 +207,7 @@ GraphicsHost::GraphicsHost(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) 
 }
 
 bool GraphicsHost::SubmitFrame(const SceneFrame& frame, GraphicsFence* fence, std::string& reason) {
-    auto* runtime = detail::ActiveRuntime();
+    auto runtime = impl_ ? impl_->runtime : std::shared_ptr<detail::GraphicsRuntime>{};
     if (!runtime) {
         reason = "graphics_not_initialized";
         return false;
@@ -226,6 +239,7 @@ bool GraphicsHost::SubmitFrame(const SceneFrame& frame, GraphicsFence* fence, st
         reason = "scene_frame_not_command_buffer";
         return false;
     }
+    detail::RuntimeBindGuard guard(runtime);
     runtime->stream = {};
     runtime->frameBegun = true;
     const auto scheduled = Graphics::ExecuteCommandBuffer(*commands);
@@ -242,6 +256,7 @@ bool GraphicsHost::SubmitFrame(const SceneFrame& frame, GraphicsFence* fence, st
         reason = "scene_command_submit_failed: " + result.reason;
         return false;
     }
+    detail::SceneFrameAccess::AttachSubmittedRuntime(frame, runtime);
     runtime->frameBegun = false;
     runtime->stream = {};
     if (fence)
@@ -250,7 +265,11 @@ bool GraphicsHost::SubmitFrame(const SceneFrame& frame, GraphicsFence* fence, st
 }
 
 bool GraphicsHost::UnloadScene(std::uint64_t scene, std::string& reason) {
-    return detail::UnloadSceneGroup(scene, reason);
+    if (!impl_ || !impl_->runtime) {
+        reason = "graphics_not_initialized";
+        return false;
+    }
+    return detail::UnloadSceneGroup(*impl_->runtime, scene, reason);
 }
 
 bool GraphicsHost::ReadTarget(const SceneFrame& frame, RenderTargetReadback& readback,
@@ -259,12 +278,12 @@ bool GraphicsHost::ReadTarget(const SceneFrame& frame, RenderTargetReadback& rea
         reason = "empty_scene_frame";
         return false;
     }
-    auto* runtime = detail::ActiveRuntime();
+    auto runtime = impl_ ? impl_->runtime : std::shared_ptr<detail::GraphicsRuntime>{};
     if (!runtime) {
         reason = "graphics_not_initialized";
         return false;
     }
-    if (!detail::WaitForPending(5000, reason))
+    if (!detail::WaitForPending(*runtime, 5000, reason))
         return false;
     rhi::AttachmentReadback native;
     if (!runtime->context->ReadTarget(detail::SceneFrameAccess::RenderScene(frame),
@@ -278,7 +297,7 @@ bool GraphicsHost::ReadTarget(const SceneFrame& frame, RenderTargetReadback& rea
 }
 
 bool GraphicsHost::ReleaseFrame(const SceneFrame& frame, std::string& reason) {
-    auto* runtime = detail::ActiveRuntime();
+    auto runtime = impl_ ? impl_->runtime : std::shared_ptr<detail::GraphicsRuntime>{};
     if (!runtime) {
         reason = "graphics_not_initialized";
         return false;
@@ -287,7 +306,7 @@ bool GraphicsHost::ReleaseFrame(const SceneFrame& frame, std::string& reason) {
         reason = "empty_scene_frame";
         return false;
     }
-    if (!detail::WaitForPending(5000, reason))
+    if (!detail::WaitForPending(*runtime, 5000, reason))
         return false;
     const auto renderScene = detail::SceneFrameAccess::RenderScene(frame);
     if (!runtime->context->UnloadScene(renderScene, reason))
@@ -304,7 +323,7 @@ bool GraphicsHost::ReleaseFrame(const SceneFrame& frame, std::string& reason) {
 }
 
 std::size_t GraphicsHost::LiveFrameCount() const {
-    auto* runtime = detail::ActiveRuntime();
+    const auto runtime = impl_ ? impl_->runtime : std::shared_ptr<detail::GraphicsRuntime>{};
     if (!runtime)
         return 0;
     std::size_t count = 0;
@@ -314,13 +333,13 @@ std::size_t GraphicsHost::LiveFrameCount() const {
 }
 
 std::size_t GraphicsHost::PendingFrameCount() const {
-    auto* runtime = detail::ActiveRuntime();
+    const auto runtime = impl_ ? impl_->runtime : std::shared_ptr<detail::GraphicsRuntime>{};
     return runtime ? runtime->context->PendingCount() : 0;
 }
 
 bool GraphicsHost::RegisterTarget(RenderTextureHandle target, const RenderTextureDesc& description,
                                   std::string& reason) {
-    auto* runtime = detail::ActiveRuntime();
+    auto runtime = impl_ ? impl_->runtime : std::shared_ptr<detail::GraphicsRuntime>{};
     if (!runtime) {
         reason = "graphics_not_initialized";
         return false;
@@ -333,7 +352,7 @@ bool GraphicsHost::RegisterTarget(RenderTextureHandle target, const RenderTextur
 }
 
 bool GraphicsHost::RegisterFrameTargets(const SceneFrame& frame, std::string& reason) {
-    auto* runtime = detail::ActiveRuntime();
+    auto runtime = impl_ ? impl_->runtime : std::shared_ptr<detail::GraphicsRuntime>{};
     if (!runtime) {
         reason = "graphics_not_initialized";
         return false;
@@ -353,7 +372,7 @@ bool GraphicsHost::RegisterFrameTargets(const SceneFrame& frame, std::string& re
 
 GraphicsMemoryStats GraphicsHost::MemoryStats() const {
 #ifdef MIKUDANCESTUDIO_RHI_VULKAN
-    auto* runtime = detail::ActiveRuntime();
+    const auto runtime = impl_ ? impl_->runtime : std::shared_ptr<detail::GraphicsRuntime>{};
     if (!runtime || impl_->deviceType != GraphicsDeviceType::Vulkan)
         return {};
     const auto stats = rhi::QueryVulkanStats(runtime->context->Device());
@@ -364,7 +383,7 @@ GraphicsMemoryStats GraphicsHost::MemoryStats() const {
 }
 
 bool GraphicsHost::ReadPresentation(RenderTargetReadback& readback, std::string& reason) {
-    auto* runtime = detail::ActiveRuntime();
+    auto runtime = impl_ ? impl_->runtime : std::shared_ptr<detail::GraphicsRuntime>{};
     if (!runtime || !impl_ || !impl_->windowMode) {
         reason = "window_mode_required";
         return false;
@@ -380,7 +399,7 @@ bool GraphicsHost::ReadPresentation(RenderTargetReadback& readback, std::string&
 }
 
 bool GraphicsHost::Resize(std::uint32_t width, std::uint32_t height, std::string& reason) {
-    auto* runtime = detail::ActiveRuntime();
+    auto runtime = impl_ ? impl_->runtime : std::shared_ptr<detail::GraphicsRuntime>{};
     if (!runtime || !impl_ || !impl_->windowMode) {
         reason = "window_mode_required";
         return false;
@@ -389,7 +408,7 @@ bool GraphicsHost::Resize(std::uint32_t width, std::uint32_t height, std::string
 }
 
 bool GraphicsHost::Present(std::string& reason) {
-    auto* runtime = detail::ActiveRuntime();
+    auto runtime = impl_ ? impl_->runtime : std::shared_ptr<detail::GraphicsRuntime>{};
     if (!runtime || !impl_ || !impl_->windowMode) {
         reason = "window_mode_required";
         return false;
@@ -398,11 +417,14 @@ bool GraphicsHost::Present(std::string& reason) {
 }
 
 GraphicsHost::~GraphicsHost() {
-    detail::DestroyActiveRuntime();
+    if (impl_ && impl_->runtime) {
+        detail::ClearCurrentRuntimeIfMatches(impl_->runtime.get());
+        impl_->runtime.reset();
+    }
 }
 
 bool GraphicsHost::BeginFrame(std::string& reason) {
-    auto* runtime = detail::ActiveRuntime();
+    auto runtime = impl_ ? impl_->runtime : std::shared_ptr<detail::GraphicsRuntime>{};
     if (!runtime) {
         reason = "graphics_not_initialized";
         return false;
@@ -421,7 +443,7 @@ bool GraphicsHost::BeginFrame(std::string& reason) {
 }
 
 bool GraphicsHost::EndFrame(std::string& reason) {
-    auto* runtime = detail::ActiveRuntime();
+    auto runtime = impl_ ? impl_->runtime : std::shared_ptr<detail::GraphicsRuntime>{};
     if (!runtime) {
         reason = "graphics_not_initialized";
         return false;
@@ -431,6 +453,7 @@ bool GraphicsHost::EndFrame(std::string& reason) {
         return false;
     }
     if (!runtime->stream.buffers.empty()) {
+        detail::RuntimeBindGuard guard(runtime);
         const auto submitted = Graphics::Submit();
         if (!submitted) {
             reason = submitted.reason;
@@ -449,13 +472,15 @@ bool GraphicsHost::SubmitCommandBuffer(CommandBuffer& commands, GraphicsFence* f
 
 bool GraphicsHost::SubmitCommandBuffer(CommandBuffer& commands, GraphicsFence* fence,
                                        const ComputeFence* waitForCompute, std::string& reason) {
-    auto* runtime = detail::ActiveRuntime();
+    auto runtime = impl_ ? impl_->runtime : std::shared_ptr<detail::GraphicsRuntime>{};
     if (!runtime) {
         reason = "graphics_not_initialized";
         return false;
     }
     rhi::ComputeToken computeWait;
-    const auto resolveComputeFence = [&](std::uint64_t value) -> bool {
+    const auto resolveComputeFence = [&](std::uint64_t value, std::uint64_t runtimeId) -> bool {
+        if (runtimeId && runtimeId != runtime->id)
+            return false;
         if (!value || value <= runtime->lastCompletedComputeFence)
             return true;
         const auto found = runtime->computeFences.find(value);
@@ -465,19 +490,23 @@ bool GraphicsHost::SubmitCommandBuffer(CommandBuffer& commands, GraphicsFence* f
             computeWait = found->second;
         return true;
     };
-    if (waitForCompute && !resolveComputeFence(waitForCompute->value)) {
-        reason = "compute_fence_not_pending";
+    if (waitForCompute && !resolveComputeFence(waitForCompute->value, waitForCompute->runtimeId)) {
+        reason = (waitForCompute->runtimeId && waitForCompute->runtimeId != runtime->id)
+                     ? "fence_runtime_mismatch"
+                     : "compute_fence_not_pending";
         return false;
     }
-    for (const auto& fence : detail::CommandBufferAccess::ComputeFences(commands))
-        if (!resolveComputeFence(fence.value)) {
-            reason = "compute_fence_not_pending";
+    for (const auto& cf : detail::CommandBufferAccess::ComputeFences(commands))
+        if (!resolveComputeFence(cf.value, cf.runtimeId)) {
+            reason = (cf.runtimeId && cf.runtimeId != runtime->id) ? "fence_runtime_mismatch"
+                                                                   : "compute_fence_not_pending";
             return false;
         }
     if (runtime->frameBegun) {
         reason = "frame_in_progress";
         return false;
     }
+    detail::RuntimeBindGuard guard(runtime);
     runtime->stream = {};
     runtime->frameBegun = true;
     const auto executed = Graphics::ExecuteCommandBuffer(commands);
@@ -504,17 +533,22 @@ bool GraphicsHost::SubmitCommandBuffer(CommandBuffer& commands, GraphicsFence* f
 }
 
 bool GraphicsHost::WaitForPending(std::uint32_t timeoutMs, std::string& reason) {
-    return detail::WaitForPending(timeoutMs, reason);
-}
-
-bool GraphicsHost::ReadTarget(RenderTextureHandle target, RenderTargetReadback& readback,
-                              std::string& reason) {
-    auto* runtime = detail::ActiveRuntime();
+    auto runtime = impl_ ? impl_->runtime : std::shared_ptr<detail::GraphicsRuntime>{};
     if (!runtime) {
         reason = "graphics_not_initialized";
         return false;
     }
-    if (!detail::WaitForPending(5000, reason))
+    return detail::WaitForPending(*runtime, timeoutMs, reason);
+}
+
+bool GraphicsHost::ReadTarget(RenderTextureHandle target, RenderTargetReadback& readback,
+                              std::string& reason) {
+    auto runtime = impl_ ? impl_->runtime : std::shared_ptr<detail::GraphicsRuntime>{};
+    if (!runtime) {
+        reason = "graphics_not_initialized";
+        return false;
+    }
+    if (!detail::WaitForPending(*runtime, 5000, reason))
         return false;
     rhi::AttachmentReadback native;
     if (!runtime->context->ReadTarget(runtime->lastScene, target, native, reason))
@@ -531,7 +565,42 @@ GraphicsDeviceType GraphicsHost::DeviceType() const {
 }
 
 SystemInfoSnapshot GraphicsHost::Info() const {
-    return SystemInfo::Current();
+    const auto runtime = impl_ ? impl_->runtime : std::shared_ptr<detail::GraphicsRuntime>{};
+    return (runtime && runtime->context) ? runtime->context->Info() : SystemInfoSnapshot{};
+}
+
+void GraphicsHost::MakeCurrent() {
+    if (impl_ && impl_->runtime)
+        detail::SetCurrentRuntime(impl_->runtime);
+}
+
+void GraphicsHost::ClearCurrent() {
+    detail::ClearCurrentRuntime();
+}
+
+bool GraphicsHost::IsCurrent() const {
+    return impl_ && impl_->runtime && detail::CurrentRuntimeId() == impl_->runtime->id;
+}
+
+GraphicsHost::BindScope::BindScope(GraphicsHost& host)
+    : previousRuntimeId_(detail::CurrentRuntimeId()), active_(true) {
+    if (host.impl_ && host.impl_->runtime)
+        detail::SetCurrentRuntime(host.impl_->runtime);
+}
+
+GraphicsHost::BindScope::BindScope(BindScope&& other) noexcept
+    : previousRuntimeId_(other.previousRuntimeId_), active_(other.active_) {
+    other.previousRuntimeId_ = 0;
+    other.active_ = false;
+}
+
+GraphicsHost::BindScope::~BindScope() {
+    if (!active_)
+        return;
+    if (previousRuntimeId_)
+        detail::SetCurrentRuntime(detail::FindRuntime(previousRuntimeId_));
+    else
+        detail::ClearCurrentRuntime();
 }
 
 } // namespace mikudancestudio::graphics

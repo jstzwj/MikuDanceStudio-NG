@@ -336,8 +336,13 @@ int RunStage3Tests() {
         std::printf("  [PASS] Full feature-parity suite (4-PSSM, HDR IBL, PBR maps, SpotShadow+IES, 3-pass SMAA, Jittered TAA)\n");
     }
 
-    // Re-run 128x96 full pipeline with aux capture for cross-engine A/B verification
-    CHECK(runFullPipeline(scene, true, runA));
+    // Re-run 128x96 full pipeline with aux capture for cross-engine A/B verification.
+    // The DX9 oracle captured the original single-layer alpha G-Buffer path, so
+    // the A/B run explicitly selects that mode; the hybrid forward path above is
+    // covered by ray_transparent_order_test.
+    auto oracleScene = scene;
+    oracleScene.config.transparentForward = false;
+    CHECK(runFullPipeline(oracleScene, true, runA));
 
     // Cross-engine A/B comparison vs MikuDanceStudio DX9 Wine oracle
     const std::filesystem::path oracleDir =

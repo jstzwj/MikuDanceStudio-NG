@@ -398,15 +398,14 @@ int CheckFinalOutputMustBeRgba8(GraphicsDeviceType deviceType) {
     return 0;
 }
 
-int CheckOneFramePerDevice(GraphicsDeviceType deviceType) {
+int CheckMultipleHostsCoexist(GraphicsDeviceType deviceType) {
     {
         RayPassHarness first(deviceType, 4, 4);
         CHECK(first.Ready());
-        // A second host while the first one is alive must be refused: the
-        // runtime is process-wide and one device submits one frame.
+        // Multiple hosts coexist in the same process; each harness binds its
+        // own host cleanly without colliding on a global singleton.
         RayPassHarness second(deviceType, 4, 4);
-        CHECK(!second.Ready());
-        CHECK(second.Reason() == "graphics_host_already_active");
+        CHECK(second.Ready());
     }
     RayPassHarness third(deviceType, 4, 4);
     CHECK(third.Ready());
@@ -429,7 +428,7 @@ int main() {
         return result;
     if (const auto result = CheckFinalOutputMustBeRgba8(deviceType))
         return result;
-    if (const auto result = CheckOneFramePerDevice(deviceType))
+    if (const auto result = CheckMultipleHostsCoexist(deviceType))
         return result;
     std::puts("ray_pass_fixture_self_test passed");
     return 0;

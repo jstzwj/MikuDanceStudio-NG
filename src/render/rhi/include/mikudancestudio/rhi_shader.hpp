@@ -61,7 +61,8 @@ struct ShaderModule {
 };
 struct ShaderProgramDesc {
     std::string name;
-    ShaderModule vertex, pixel{ShaderStage::Pixel};
+    ShaderModule vertex;
+    ShaderModule pixel{ShaderStage::Pixel, "main", {}, {}, false};
     std::vector<ShaderBinding> bindings;
     std::vector<ShaderVertexInput> inputs;
     // Number of float components written to each dense SV_TargetN output.
@@ -73,7 +74,7 @@ struct ShaderProgramDesc {
 // compute backend.
 struct ComputeProgramDesc {
     std::string name;
-    ShaderModule module{ShaderStage::Compute};
+    ShaderModule module{ShaderStage::Compute, "main", {}, {}, false};
     std::vector<ShaderBinding> bindings;
 };
 struct ComputeBinding {

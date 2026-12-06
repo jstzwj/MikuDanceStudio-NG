@@ -86,8 +86,8 @@ struct ShaderModule {
 
 struct ProgramDesc {
     std::string name;
-    ShaderModule vertex{ShaderStage::Vertex};
-    ShaderModule pixel{ShaderStage::Pixel};
+    ShaderModule vertex{ShaderStage::Vertex, "main", {}, {}};
+    ShaderModule pixel{ShaderStage::Pixel, "main", {}, {}};
     std::vector<ShaderBinding> bindings;
     std::vector<ShaderVertexInput> inputs;
     // Number of float components written to each SV_TargetN output.

@@ -104,6 +104,11 @@ struct RayConfig {
     bool enableBloom = true;
     bool enableFog = true;
     bool enableOutline = true;
+    // Hybrid transparency: defer opaque geometry, shade transparent draws in a
+    // forward pass so overlapping layers composite in draw order instead of
+    // collapsing into one GB5..GB8 layer. Disable to reproduce the original
+    // single-layer Ray-MMD alpha path (A/B oracle mode).
+    bool transparentForward = true;
 
     // Lavapipe / Vulkan software ray tracing (VK_KHR_ray_query) options
     bool enableSoftwareRT = false;

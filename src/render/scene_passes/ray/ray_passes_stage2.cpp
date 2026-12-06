@@ -552,4 +552,263 @@ void AddRaySSRPasses(RenderGraph& graph, const RayProgramLibrary& lib, const Ray
                               RaySSRPass::SubStage::Combine, ssrRaw, ssrBlurY, outputTarget);
 }
 
+
+// ============================================================================
+// Hybrid transparency: RayTransparentForwardPass + RayTransparentCompositePass
+// ============================================================================
+
+RayTransparentForwardPass::RayTransparentForwardPass(const RayProgramLibrary& lib,
+                                                     const RaySceneInputs& scene,
+                                                     RayGraphHandles& handles,
+                                                     RenderGraphTextureHandle outputTarget)
+    : lib_(lib), scene_(scene), handles_(handles), outputTarget_(outputTarget) {}
+
+void RayTransparentForwardPass::Setup(RenderGraphPassBuilder& builder) {
+    builder.SetName("RayTransparentForwardPass");
+    builder.ReadTexture(handles_.shadingTemp);
+    builder.ReadTexture(handles_.scnMap);
+    if (handles_.pssm[0])
+        for (int i = 0; i < 4; ++i)
+            builder.ReadTexture(handles_.pssm[i]);
+    if (handles_.lightShadowMap)
+        builder.ReadTexture(handles_.lightShadowMap);
+    if (handles_.depthMain)
+        builder.UseDepthBuffer(handles_.depthMain, LoadOp::Load, StoreOp::Store, 1.0f, 0);
+
+    handles_.transparentColor = EnsureColor(builder, outputTarget_, scene_.width, scene_.height,
+                                            GraphicsFormat::Rgba16Float);
+    builder.UseColorBuffer(handles_.transparentColor, 0, LoadOp::Clear, StoreOp::Store,
+                           Color{0, 0, 0, 0});
+}
+
+void RayTransparentForwardPass::Execute(RenderGraphContext& context) {
+    auto& cmd = context.Commands();
+    cmd.SetViewport(Viewport{0, 0, scene_.width, scene_.height, 0.0f, 1.0f});
+
+    RayFrameConstants fc{};
+    Matrix4x4 lightView{};
+    std::array<Matrix4x4, 4> cascProj{};
+    std::array<Matrix4x4, 4> cascVP{};
+    RayComputeSunCascades(scene_, lightView, cascProj, cascVP);
+    for (int c = 0; c < 4; ++c) {
+        fc.cascadeViewProj[c] = cascVP[c];
+        fc.cascadeSplits[c] = scene_.config.cascadeSplits[c];
+    }
+    const auto sunDirW = RayNormalize3(scene_.config.sunDirection);
+    const auto sunDirV = RayNormalize3(RayTransformDir(sunDirW, scene_.camera.view));
+    SetVec4(fc.sunDirIntensity, sunDirV[0], sunDirV[1], sunDirV[2], scene_.config.sunIntensity);
+    SetVec4(fc.sunColorParams, scene_.config.sunColor[0], scene_.config.sunColor[1],
+            scene_.config.sunColor[2], scene_.config.envShadowStrength);
+    const float shadowSize =
+        static_cast<float>(scene_.config.shadowMapSize ? scene_.config.shadowMapSize : 1u);
+    SetVec4(fc.shadowParams, 1.0f / shadowSize, scene_.config.shadowBiasMin,
+            scene_.config.shadowBiasMax, 0.0f);
+
+    SetVec4(fc.iblSky, scene_.config.iblSkyColor[0], scene_.config.iblSkyColor[1],
+            scene_.config.iblSkyColor[2], scene_.config.iblIntensity);
+    SetVec4(fc.iblGround, scene_.config.iblGroundColor[0], scene_.config.iblGroundColor[1],
+            scene_.config.iblGroundColor[2], 0.0f);
+    SetVec4(fc.skyZenith, scene_.config.skyZenithColor[0], scene_.config.skyZenithColor[1],
+            scene_.config.skyZenithColor[2], 0.0f);
+    SetVec4(fc.skyHorizon, scene_.config.skyHorizonColor[0], scene_.config.skyHorizonColor[1],
+            scene_.config.skyHorizonColor[2], 0.0f);
+    SetVec4(fc.skyGround, scene_.config.skyGroundColor[0], scene_.config.skyGroundColor[1],
+            scene_.config.skyGroundColor[2], 0.0f);
+    const float skyMaxRange = scene_.skyboxTexture ? scene_.skyboxMaxRange : 0.0f;
+    SetVec4(fc.skyParams, skyMaxRange, scene_.config.skyboxRotation, scene_.config.skyboxExposure,
+            0.0f);
+    SetVec4(fc.fogParams, scene_.config.fogDensity, scene_.config.fogHeightFalloff,
+            scene_.config.fogBaseHeight, scene_.config.fogMaxDistance);
+    SetVec4(fc.fogColor, scene_.config.fogColor[0], scene_.config.fogColor[1],
+            scene_.config.fogColor[2], scene_.config.fogMieStrength);
+    SetVec4(fc.fogSun, sunDirW[0], sunDirW[1], sunDirW[2], scene_.config.fogMieG);
+    SetVec4(fc.transparentMisc, scene_.camera.tanHalfFovX, scene_.camera.tanHalfFovY,
+            scene_.config.enableFog ? 1.0f : 0.0f, 0.0f);
+
+    struct ActiveLight {
+        RayAnalyticLight light;
+    };
+    std::vector<ActiveLight> activeLights;
+    if (!scene_.extraLights.empty()) {
+        for (const auto& l : scene_.extraLights) {
+            if (l.enabled && l.intensity > 0.0f && activeLights.size() < 4)
+                activeLights.push_back({l});
+        }
+    } else {
+        for (const auto& l : scene_.config.lights) {
+            if (l.enabled && l.intensity > 0.0f && activeLights.size() < 4)
+                activeLights.push_back({l});
+        }
+    }
+
+    int shadowLight = -1;
+    Matrix4x4 lightShadowVP{};
+    if (handles_.lightShadowMap) {
+        for (std::size_t i = 0; i < activeLights.size(); ++i) {
+            const auto& l = activeLights[i].light;
+            if (!l.castShadow)
+                continue;
+            Matrix4x4 lv{}, lp{}, lvp{};
+            if (RayComputeAnalyticLightShadowMatrix(l, lv, lp, lvp)) {
+                shadowLight = static_cast<int>(i);
+                lightShadowVP = lvp;
+                break;
+            }
+        }
+    }
+
+    const float lShSize =
+        static_cast<float>(scene_.lightShadowMapSize ? scene_.lightShadowMapSize : 512u);
+    for (std::size_t i = 0; i < activeLights.size(); ++i) {
+        const auto& l = activeLights[i].light;
+        const auto posV = RayTransformPoint(l.worldPosition, scene_.camera.view);
+        const auto dirV = RayNormalize3(RayTransformDir(l.worldDirection, scene_.camera.view));
+        SetVec4(fc.lightPosRange[i], posV[0], posV[1], posV[2], l.range);
+        SetVec4(fc.lightColorType[i], l.color[0] * l.intensity, l.color[1] * l.intensity,
+                l.color[2] * l.intensity, static_cast<float>(static_cast<int>(l.type)));
+        SetVec4(fc.lightDirCone[i], dirV[0], dirV[1], dirV[2], l.outerConeCos);
+        SetVec4(fc.lightParams[i], l.areaRadius, l.rectHalfHeight, l.innerConeCos, l.iesStrength);
+        SetVec4(fc.lightFlags[i], 1.0f, (static_cast<int>(i) == shadowLight) ? 1.0f : 0.0f,
+                l.shadowBias, 1.0f / lShSize);
+    }
+    fc.lightShadowViewProj = lightShadowVP;
+    SetVec4(fc.lightShadowParams, shadowLight >= 0 ? 1.0f : 0.0f,
+            shadowLight >= 0 ? activeLights[shadowLight].light.shadowBias : 0.0f, 1.0f / lShSize,
+            0.0f);
+
+    cmd.SetConstantBuffer(1, ByteView{&fc, sizeof(fc)});
+
+    // Pass-level textures (per-draw material textures are rebound below).
+    for (int i = 0; i < 4; ++i) {
+        if (handles_.pssm[i])
+            cmd.SetTexture(6 + i, context.ResolveSampled(handles_.pssm[i]));
+        else
+            cmd.SetTexture(6 + i, lib_.WhiteTexture());
+    }
+    if (handles_.lightShadowMap)
+        cmd.SetTexture(10, context.ResolveSampled(handles_.lightShadowMap));
+    else
+        cmd.SetTexture(10, lib_.WhiteTexture());
+    cmd.SetTexture(11, scene_.skyboxTexture ? scene_.skyboxTexture : lib_.WhiteTexture());
+    cmd.SetTexture(12, context.ResolveSampled(handles_.scnMap));
+    cmd.SetTexture(13, context.ResolveSampled(handles_.shadingTemp));
+
+    // Back-to-front order so overlapping transparent layers composite over the
+    // spans already written to the coverage target.
+    std::vector<std::size_t> order;
+    order.reserve(scene_.draws.size());
+    for (std::size_t i = 0; i < scene_.draws.size(); ++i) {
+        const auto& d = scene_.draws[i];
+        if ((!d.transparent && !d.albedoTexture) || !d.mesh)
+            continue;
+        order.push_back(i);
+    }
+    const auto depthOf = [&](std::size_t index) {
+        const auto& w = scene_.draws[index].world.m;
+        const auto& v = scene_.camera.view.m;
+        return v[2] * w[12] + v[6] * w[13] + v[10] * w[14] + v[14];
+    };
+    std::stable_sort(order.begin(), order.end(),
+                     [&](std::size_t a, std::size_t b) { return depthOf(a) > depthOf(b); });
+
+    for (std::size_t index : order) {
+        const auto& draw = scene_.draws[index];
+        RayPassConstants c{};
+        c.matWorld = draw.world;
+        c.matView = scene_.camera.view;
+        c.matProj = scene_.camera.proj;
+        c.matAux0 = scene_.camera.viewInverse;
+        SetViewportConstants(c, scene_.width, scene_.height);
+        SetVec4(c.param0, draw.material.albedo[0], draw.material.albedo[1], draw.material.albedo[2],
+                draw.material.albedo[3]);
+        SetVec4(c.param1, draw.material.smoothness, draw.material.metalness,
+                draw.material.customDataA,
+                static_cast<float>(static_cast<int>(draw.material.shadingModel)));
+        SetVec4(c.param2, draw.material.specularF0[0], draw.material.specularF0[1],
+                draw.material.specularF0[2], draw.material.emissiveIntensity);
+        SetVec4(c.param3, draw.material.ssaoVisibility, draw.material.customDataB[0],
+                draw.material.customDataB[1], draw.material.customDataB[2]);
+        SetVec4(c.param4, draw.normalTexture ? draw.material.normalScale : 0.0f,
+                draw.roughnessTexture ? 1.0f : 0.0f, draw.metallicTexture ? 1.0f : 0.0f,
+                draw.aoTexture ? 1.0f : 0.0f);
+        SetVec4(c.param5, draw.emissiveTexture ? 1.0f : 0.0f,
+                draw.heightTexture ? draw.material.parallaxScale : 0.0f, 0.0f, 0.0f);
+        UploadConstants(cmd, c);
+        cmd.SetTexture(0, draw.albedoTexture ? draw.albedoTexture : lib_.WhiteTexture());
+        cmd.SetTexture(1, draw.normalTexture ? draw.normalTexture : lib_.FlatNormalTexture());
+        cmd.SetTexture(2, draw.roughnessTexture ? draw.roughnessTexture : lib_.WhiteTexture());
+        cmd.SetTexture(3, draw.metallicTexture ? draw.metallicTexture : lib_.WhiteTexture());
+        cmd.SetTexture(4, draw.aoTexture ? draw.aoTexture : lib_.WhiteTexture());
+        cmd.SetTexture(5, draw.emissiveTexture ? draw.emissiveTexture : lib_.WhiteTexture());
+        cmd.DrawMesh(draw.mesh, draw.world, lib_.TransparentForwardMat(draw.material.doubleSided));
+    }
+}
+
+RayTransparentCompositePass::RayTransparentCompositePass(const RayProgramLibrary& lib,
+                                                         const RaySceneInputs& scene,
+                                                         RayGraphHandles& handles,
+                                                         RenderGraphTextureHandle inputTransparent,
+                                                         RenderGraphTextureHandle outputTarget)
+    : lib_(lib),
+      scene_(scene),
+      handles_(handles),
+      inputTransparent_(inputTransparent),
+      outputTarget_(outputTarget) {}
+
+void RayTransparentCompositePass::Setup(RenderGraphPassBuilder& builder) {
+    builder.SetName("RayTransparentCompositePass");
+    builder.ReadTexture(inputTransparent_ ? inputTransparent_ : handles_.transparentColor);
+    builder.ReadTexture(handles_.shadingTemp);
+    builder.ReadTexture(handles_.gbufferOpaque[2]);
+    builder.ReadTexture(handles_.gbufferOpaque[3]);
+    builder.ReadTexture(handles_.scnMap);
+    if (handles_.fogMap)
+        builder.ReadTexture(handles_.fogMap);
+
+    handles_.shadingMap = EnsureColor(builder, outputTarget_, scene_.width, scene_.height,
+                                      GraphicsFormat::Rgba16Float);
+    handles_.shadingAfterTransparent = handles_.shadingMap;
+    builder.UseColorBuffer(handles_.shadingMap, 0, LoadOp::Clear, StoreOp::Store,
+                           Color{0, 0, 0, 0});
+}
+
+void RayTransparentCompositePass::Execute(RenderGraphContext& context) {
+    auto& cmd = context.Commands();
+    cmd.SetViewport(Viewport{0, 0, scene_.width, scene_.height, 0.0f, 1.0f});
+    RayPassConstants c{};
+    SetViewportConstants(c, scene_.width, scene_.height);
+    SetVec4(c.param2, scene_.camera.tanHalfFovX, scene_.camera.tanHalfFovY,
+            scene_.config.enableFog ? 1.0f : 0.0f, 0.0f);
+    UploadConstants(cmd, c);
+
+    const auto transparent = inputTransparent_ ? inputTransparent_ : handles_.transparentColor;
+    cmd.SetTexture(0, context.ResolveSampled(transparent));
+    cmd.SetTexture(1, context.ResolveSampled(handles_.shadingTemp));
+    cmd.SetTexture(2, context.ResolveSampled(handles_.gbufferOpaque[2]));
+    cmd.SetTexture(3, context.ResolveSampled(handles_.gbufferOpaque[3]));
+    cmd.SetTexture(4, context.ResolveSampled(handles_.scnMap));
+    if (handles_.fogMap)
+        cmd.SetTexture(5, context.ResolveSampled(handles_.fogMap));
+    else
+        cmd.SetTexture(5, lib_.WhiteTexture());
+    cmd.DrawMesh(lib_.FullscreenMesh(), RayIdentityMatrix(), lib_.TransparentCompositeMat());
+}
+
+void AddRayTransparentPasses(RenderGraph& graph, const RayProgramLibrary& lib,
+                             const RaySceneInputs& scene, RayGraphHandles& handles,
+                             RenderGraphTextureHandle outputTarget) {
+    graph.AddPass<RayTransparentForwardPass>("RayTransparentForwardPass", lib, scene, handles);
+    if (scene.config.enableOutline && handles.outlineMap) {
+        graph.AddPass<RayTransparentCompositePass>("RayTransparentCompositePass", lib, scene,
+                                                   handles);
+        const auto preOutline = handles.shadingMap;
+        graph.AddPass<RayDeferredTransparentPass>("RayOutlineCompositePass", lib, scene, handles,
+                                                  true, preOutline, outputTarget);
+    } else {
+        graph.AddPass<RayTransparentCompositePass>("RayTransparentCompositePass", lib, scene,
+                                                   handles, RenderGraphTextureHandle{},
+                                                   outputTarget);
+    }
+}
+
 } // namespace mikudancestudio::ray

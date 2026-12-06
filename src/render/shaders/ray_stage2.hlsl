@@ -1,0 +1,669 @@
+// MikuDanceStudio-NG Portable Ray-MMD Stage 2 Pixel Shaders (HLSL SM6.0 / SPIR-V 1.3)
+// Passes 9 - 14: Sun Shadow Reconstruction & Bilateral Blur, SSDO & Blur,
+// Deferred Opaque Shading, SSSS, Deferred Transparent & Outline Composite, SSR.
+
+#include "ray_common.hlsli"
+
+// ============================================================================
+// STAGE 2: Passes 9 - 14
+// ============================================================================
+
+// 9. Sun Shadow Reconstruction & Bilateral Blur (Shader/ShadowMapCascaded.fxsub)
+float PcfTap(Texture2D cascTex, float2 uv, float receiverDepth, float bias) {
+    float caster = cascTex.SampleLevel(SampPoint, uv, 0).r;
+    float hasCaster = step(0.0001f, caster);
+    return lerp(1.0f, step(receiverDepth - bias, caster), hasCaster);
+}
+
+float SampleCascadePCF(Texture2D cascTex, float2 uv, float receiverDepth, float texelSize, float bias) {
+    float sum = 0.0f;
+    sum += PcfTap(cascTex, uv + float2(-texelSize, -texelSize), receiverDepth, bias);
+    sum += PcfTap(cascTex, uv + float2(0.0f,       -texelSize), receiverDepth, bias);
+    sum += PcfTap(cascTex, uv + float2( texelSize, -texelSize), receiverDepth, bias);
+    sum += PcfTap(cascTex, uv + float2(-texelSize,  0.0f     ), receiverDepth, bias);
+    sum += PcfTap(cascTex, uv,                                  receiverDepth, bias);
+    sum += PcfTap(cascTex, uv + float2( texelSize,  0.0f     ), receiverDepth, bias);
+    sum += PcfTap(cascTex, uv + float2(-texelSize,  texelSize), receiverDepth, bias);
+    sum += PcfTap(cascTex, uv + float2(0.0f,        texelSize), receiverDepth, bias);
+    sum += PcfTap(cascTex, uv + float2( texelSize,  texelSize), receiverDepth, bias);
+    return sum / 9.0f;
+}
+
+float4 SunShadowGenPS(FullscreenVSOut i) : SV_TARGET0 {
+    float4 gb2 = Tex4.SampleLevel(SampPoint, i.uv, 0);
+    float4 gb4 = Tex5.SampleLevel(SampPoint, i.uv, 0);
+    if (gb4.x <= 0.0f)
+        return 1.0f;
+
+    float2 ndc = float2(i.uv.x * 2.0f - 1.0f, 1.0f - i.uv.y * 2.0f);
+    float3 viewPos = float3(ndc.x * Param2.x, ndc.y * Param2.y, 1.0f) * gb4.x;
+    float3 worldPos = mul(float4(viewPos, 1.0f), MatAux0).xyz;
+    float3 viewN = DecodeNormal(gb2.xyz);
+    float nl = saturate(dot(viewN, normalize(Param3.xyz)));
+    float bias = lerp(Param1.z, Param1.y, nl);
+
+    float shadow = 1.0f;
+    if (gb4.x < Param0.x) {
+        float4 lp = mul(float4(worldPos, 1.0f), MatAux1);
+        float2 suv = float2(lp.x * 0.5f + 0.5f, 0.5f - lp.y * 0.5f);
+        if (all(suv >= 0.01f) && all(suv <= 0.99f))
+            shadow = SampleCascadePCF(Tex0, suv, saturate(lp.z), Param1.x, bias);
+    } else if (gb4.x < Param0.y) {
+        float4 lp = mul(float4(worldPos, 1.0f), MatAux2);
+        float2 suv = float2(lp.x * 0.5f + 0.5f, 0.5f - lp.y * 0.5f);
+        if (all(suv >= 0.01f) && all(suv <= 0.99f))
+            shadow = SampleCascadePCF(Tex1, suv, saturate(lp.z), Param1.x, bias * 1.5f);
+    } else if (gb4.x < Param0.z) {
+        float4 lp = mul(float4(worldPos, 1.0f), MatAux3);
+        float2 suv = float2(lp.x * 0.5f + 0.5f, 0.5f - lp.y * 0.5f);
+        if (all(suv >= 0.01f) && all(suv <= 0.99f))
+            shadow = SampleCascadePCF(Tex2, suv, saturate(lp.z), Param1.x, bias * 2.0f);
+    } else if (gb4.x < Param0.w) {
+        float4 lp = mul(float4(worldPos, 1.0f), MatAux4);
+        float2 suv = float2(lp.x * 0.5f + 0.5f, 0.5f - lp.y * 0.5f);
+        if (all(suv >= 0.01f) && all(suv <= 0.99f))
+            shadow = SampleCascadePCF(Tex3, suv, saturate(lp.z), Param1.x, bias * 2.5f);
+    }
+
+    if (Param1.w > 0.0f && shadow > 0.05f) {
+        float3 stepView = normalize(Param3.xyz) * (gb4.x * 0.015f);
+        float3 p = viewPos;
+        [unroll]
+        for (int s = 1; s <= 4; ++s) {
+            p += stepView;
+            float2 pNdc = p.xy / (max(p.z, 1e-3f) * Param2.xy);
+            float2 pUv = float2(pNdc.x * 0.5f + 0.5f, 0.5f - pNdc.y * 0.5f);
+            float inB = step(0.0f, pUv.x) * step(pUv.x, 1.0f) * step(0.0f, pUv.y) * step(pUv.y, 1.0f);
+            float sceneZ = Tex5.SampleLevel(SampPoint, saturate(pUv), 0).x;
+            float hit = inB * step(0.001f, sceneZ) * step(sceneZ + 0.02f, p.z) * step(p.z, sceneZ + 0.25f);
+            shadow *= lerp(1.0f, 1.0f - 0.5f * Param1.w, hit);
+        }
+    }
+    return float4(shadow, shadow, shadow, 1.0f);
+}
+
+float4 ShadowBilateralBlurPS(FullscreenVSOut i) : SV_TARGET0 {
+    float centerShadow = Tex0.SampleLevel(SampPoint, i.uv, 0).r;
+    float centerDepth = Tex1.SampleLevel(SampPoint, i.uv, 0).x;
+    if (centerDepth <= 0.0f)
+        return float4(centerShadow, centerShadow, centerShadow, 1.0f);
+    float3 centerN = DecodeNormal(Tex2.SampleLevel(SampPoint, i.uv, 0).xyz);
+    float2 stepUv = Param0.xy;
+    float weights[5] = {0.0625f, 0.25f, 0.375f, 0.25f, 0.0625f};
+    float sum = 0.0f, wsum = 0.0f;
+    [unroll]
+    for (int k = -2; k <= 2; ++k) {
+        float2 uv = saturate(i.uv + stepUv * (float)k);
+        float s = Tex0.SampleLevel(SampPoint, uv, 0).r;
+        float d = Tex1.SampleLevel(SampPoint, uv, 0).x;
+        float3 n = DecodeNormal(Tex2.SampleLevel(SampPoint, uv, 0).xyz);
+        float wd = exp(-abs(d - centerDepth) * Param0.z);
+        float wn = pow(saturate(dot(n, centerN)), 8.0f);
+        float w = weights[k + 2] * wd * max(wn, 0.05f);
+        sum += s * w;
+        wsum += w;
+    }
+    float res = sum / max(wsum, 1e-5f);
+    return float4(res, res, res, 1.0f);
+}
+
+// 10. SSDO Horizon Occlusion & Bent Normal + Blur (Shader/PostProcessOcclusion.fxsub)
+float4 SSDOPassPS(FullscreenVSOut i) : SV_TARGET0 {
+    float4 gb2 = Tex0.SampleLevel(SampPoint, i.uv, 0);
+    float4 gb4 = Tex1.SampleLevel(SampPoint, i.uv, 0);
+    float visMask = Tex2.SampleLevel(SampPoint, i.uv, 0).r;
+    if (gb4.x <= 0.0f)
+        return float4(0.5f, 0.5f, 0.0f, 1.0f);
+
+    float3 N = DecodeNormal(gb2.xyz);
+    float2 ndc = float2(i.uv.x * 2.0f - 1.0f, 1.0f - i.uv.y * 2.0f);
+    float3 P = float3(ndc.x * Param1.x, ndc.y * Param1.y, 1.0f) * gb4.x;
+
+    float radius = Param0.x / max(gb4.x, 1.0f);
+    float bias = Param0.y;
+    float aoScale = Param0.z;
+    float occ = 0.0f;
+    float3 bent = N;
+
+    float2 dirs[8] = {
+        float2(1, 0), float2(-1, 0), float2(0, 1), float2(0, -1),
+        float2(0.7071f, 0.7071f), float2(-0.7071f, 0.7071f),
+        float2(0.7071f, -0.7071f), float2(-0.7071f, -0.7071f)
+    };
+    [unroll]
+    for (int k = 0; k < 8; ++k) {
+        float scale = (0.35f + 0.65f * (fmod((float)k, 4.0f) + 1.0f) * 0.25f);
+        float2 suv = saturate(i.uv + dirs[k] * radius * scale);
+        float sd = Tex1.SampleLevel(SampPoint, suv, 0).x;
+        float valid = step(0.001f, sd);
+        float2 sNdc = float2(suv.x * 2.0f - 1.0f, 1.0f - suv.y * 2.0f);
+        float3 sP = float3(sNdc.x * Param1.x, sNdc.y * Param1.y, 1.0f) * max(sd, 0.001f);
+        float3 diff = sP - P;
+        float dist = length(diff);
+        float3 dir = diff / max(dist, 1e-4f);
+        float falloff = saturate(1.0f - dist / max(Param0.w, 0.1f));
+        float contrib = max(0.0f, dot(N, dir) - bias) * falloff * valid;
+        occ += contrib;
+        bent -= dir * contrib * 0.35f;
+    }
+    float ao = saturate(1.0f - (occ / 8.0f) * aoScale * visMask);
+    bent = normalize(bent);
+    return float4(bent * 0.5f + 0.5f, ao);
+}
+
+float4 SSDOBilateralBlurPS(FullscreenVSOut i) : SV_TARGET0 {
+    float4 center = Tex0.SampleLevel(SampPoint, i.uv, 0);
+    float centerDepth = Tex1.SampleLevel(SampPoint, i.uv, 0).x;
+    if (centerDepth <= 0.0f)
+        return center;
+    float2 stepUv = Param0.xy;
+    float weights[5] = {0.0625f, 0.25f, 0.375f, 0.25f, 0.0625f};
+    float4 sum = 0.0f;
+    float wsum = 0.0f;
+    [unroll]
+    for (int k = -2; k <= 2; ++k) {
+        float2 uv = saturate(i.uv + stepUv * (float)k);
+        float4 s = Tex0.SampleLevel(SampPoint, uv, 0);
+        float d = Tex1.SampleLevel(SampPoint, uv, 0).x;
+        float w = weights[k + 2] * exp(-abs(d - centerDepth) * Param0.z);
+        sum += s * w;
+        wsum += w;
+    }
+    return sum / max(wsum, 1e-5f);
+}
+
+void SampleIBLYcbcr(Texture2D envTex, float2 uv, float2 texelSize, out float3 diff, out float3 spec) {
+    float4 c = envTex.SampleLevel(SampPoint, uv, 0);
+    float4 l = envTex.SampleLevel(SampPoint, saturate(uv - float2(texelSize.x, 0)), 0);
+    float4 r = envTex.SampleLevel(SampPoint, saturate(uv + float2(texelSize.x, 0)), 0);
+    float4 u = envTex.SampleLevel(SampPoint, saturate(uv - float2(0, texelSize.y)), 0);
+    float4 d = envTex.SampleLevel(SampPoint, saturate(uv + float2(0, texelSize.y)), 0);
+    float2 chromaAvg = (l.yw + r.yw + u.yw + d.yw) * 0.25f;
+    float2 pix = floor(uv * ViewportParams.zw);
+    bool even = fmod(pix.x + pix.y, 2.0f) < 0.5f;
+    float3 yd = even ? float3(c.x, c.y, chromaAvg.x) : float3(c.x, chromaAvg.x, c.y);
+    float3 ys = even ? float3(c.z, c.w, chromaAvg.y) : float3(c.z, chromaAvg.y, c.w);
+    diff = DecodeYcbcrColor(yd);
+    spec = DecodeYcbcrColor(ys);
+}
+
+// 11. Deferred Opaque Shading (Shader/ShadingMaterials.fxsub)
+struct DeferredOpaqueOut {
+    float4 irradOrLit : SV_TARGET0;
+    float4 specOut : SV_TARGET1;
+};
+
+DeferredOpaqueOut DeferredOpaquePS(FullscreenVSOut i) {
+    DeferredOpaqueOut o;
+    float4 gb1 = Tex0.SampleLevel(SampPoint, i.uv, 0);
+    float4 gb2 = Tex1.SampleLevel(SampPoint, i.uv, 0);
+    float4 gb3 = Tex2.SampleLevel(SampPoint, i.uv, 0);
+    float4 gb4 = Tex3.SampleLevel(SampPoint, i.uv, 0);
+
+    if (gb4.x <= 0.0f) {
+        o.irradOrLit = 0.0f;
+        o.specOut = 0.0f;
+        return o;
+    }
+
+    MaterialParam m;
+    DecodeGbuffer(gb1, gb2, gb3, gb4, m);
+    float2 ndc = float2(i.uv.x * 2.0f - 1.0f, 1.0f - i.uv.y * 2.0f);
+    float3 V = normalize(-float3(ndc.x * Param2.x, ndc.y * Param2.y, 1.0f));
+    float3 L = normalize(Param0.xyz);
+
+    float shadow = Tex4.SampleLevel(SampPoint, i.uv, 0).r;
+    float4 ssdoSample = Tex5.SampleLevel(SampPoint, i.uv, 0);
+    float3 bentN = normalize(ssdoSample.xyz * 2.0f - 1.0f);
+    float ssao = min(ssdoSample.w, m.visibility);
+    float ssdoTerm = pow(saturate(1.0f - saturate(dot(bentN, L)) * 0.35f), max(Param2.z, 0.01f));
+    float sunShadow = shadow * ssdoTerm;
+
+    float3 sunDiff, sunSpec;
+    EvaluateSurfaceBRDF(m, m.normal, L, V, sunShadow, sunDiff, sunSpec);
+    float3 sunColor = Param1.rgb * Param0.w;
+    float3 diffuse = sunDiff * sunColor + Param3.rgb * (1.0f - sunShadow);
+    float3 specular = sunSpec * sunColor;
+
+    float3 iblDiff, iblSpec;
+    SampleIBLYcbcr(Tex6, i.uv, ViewportParams.xy, iblDiff, iblSpec);
+    float envShadow = lerp(1.0f, min(shadow, saturate(dot(m.normal, L) * 3.0f)), Param1.w);
+    diffuse += iblDiff * ssao * envShadow;
+    specular += iblSpec * SpecularOcclusion(abs(dot(m.normal, V)) + 1e-5f, ssao, m.smoothness) * (envShadow * envShadow * envShadow);
+
+    diffuse += Tex7.SampleLevel(SampPoint, i.uv, 0).rgb;
+    specular += Tex8.SampleLevel(SampPoint, i.uv, 0).rgb;
+
+    bool splitSSSS = Param2.w > 0.5f;
+    if (splitSSSS) {
+        float skinDepth = (m.lightModel == SHADINGMODELID_SKIN || m.lightModel == SHADINGMODELID_SUBSURFACE) ? m.linearDepth : 0.0f;
+        o.irradOrLit = float4(diffuse, skinDepth);
+        o.specOut = float4(specular, 0.0f);
+    } else {
+        o.irradOrLit = float4(diffuse * m.albedo + specular, m.linearDepth);
+        o.specOut = 0.0f;
+    }
+    return o;
+}
+
+// 12. Screen-Space Subsurface Scattering (Shader/PostProcessScattering.fxsub)
+float4 SSSSStencilTestPS(FullscreenVSOut i) : SV_TARGET0 {
+    float skinDepth = Tex0.SampleLevel(SampPoint, i.uv, 0).w;
+    clip(skinDepth - 1e-4f);
+    return 0.0f;
+}
+
+float4 SSSSBlurPS(FullscreenVSOut i) : SV_TARGET0 {
+    float4 center = Tex0.SampleLevel(SampPoint, i.uv, 0);
+    if (center.w <= 0.0f)
+        return center;
+    float2 dir = Param0.xy * (Param0.z / max(center.w, 1.0f));
+    float offsets[5] = {-2.0f, -1.0f, 0.0f, 1.0f, 2.0f};
+    float3 profileW[5] = {
+        float3(0.11f, 0.04f, 0.02f),
+        float3(0.24f, 0.22f, 0.18f),
+        float3(0.30f, 0.48f, 0.60f),
+        float3(0.24f, 0.22f, 0.18f),
+        float3(0.11f, 0.04f, 0.02f)
+    };
+    float3 sum = 0.0f, wsum = 0.0f;
+    [unroll]
+    for (int k = 0; k < 5; ++k) {
+        float2 uv = saturate(i.uv + dir * offsets[k]);
+        float4 s = Tex0.SampleLevel(SampPoint, uv, 0);
+        float hasSkin = step(0.0001f, s.w);
+        float depthWeight = hasSkin * exp(-abs(s.w - center.w) * Param0.w);
+        float isCenter = step(abs((float)k - 2.0f), 0.5f);
+        float3 w = profileW[k] * lerp(depthWeight, 1.0f, isCenter);
+        sum += s.rgb * w;
+        wsum += w;
+    }
+    return float4(sum / max(wsum, 1e-5f), center.w);
+}
+
+float4 SSSSAlbedoModulatePS(FullscreenVSOut i) : SV_TARGET0 {
+    float4 gb1 = Tex0.SampleLevel(SampPoint, i.uv, 0);
+    float4 gb4 = Tex1.SampleLevel(SampPoint, i.uv, 0);
+    if (gb4.x <= 0.0f)
+        return 1.0f;
+    return float4(srgb2linear(gb1.rgb), 1.0f);
+}
+
+float4 SSSSSpecularAddPS(FullscreenVSOut i) : SV_TARGET0 {
+    return float4(Tex0.SampleLevel(SampPoint, i.uv, 0).rgb, 0.0f);
+}
+
+// 13. Deferred Transparent + Glass Refraction + Fog + Emissive + Outline
+float4 DeferredTransparentPS(FullscreenVSOut i) : SV_TARGET0 {
+    float4 gb5 = Tex0.SampleLevel(SampPoint, i.uv, 0);
+    float4 gb6 = Tex1.SampleLevel(SampPoint, i.uv, 0);
+    float4 gb7 = Tex2.SampleLevel(SampPoint, i.uv, 0);
+    float4 gb8 = Tex3.SampleLevel(SampPoint, i.uv, 0);
+    float4 gb3 = Tex4.SampleLevel(SampPoint, i.uv, 0);
+    float4 gb4 = Tex5.SampleLevel(SampPoint, i.uv, 0);
+
+    float2 ndc = float2(i.uv.x * 2.0f - 1.0f, 1.0f - i.uv.y * 2.0f);
+    float3 V = normalize(-float3(ndc.x * Param2.x, ndc.y * Param2.y, 1.0f));
+    float3 L = normalize(Param0.xyz);
+
+    MaterialParam ma;
+    DecodeGbuffer(gb5, gb6, gb7, gb8, ma);
+    bool hasAlphaGeom = (gb8.x > 0.0f && ma.alpha > 1e-4f);
+
+    float2 iorOffset = (hasAlphaGeom && ma.lightModel == SHADINGMODELID_GLASS)
+                           ? ma.normal.xy * ma.customDataA * 0.04f
+                           : 0.0f;
+    float2 refUv = saturate(i.uv + iorOffset);
+    float4 opaqueShaded = Tex6.SampleLevel(SampLinear, refUv, 0);
+    float3 scnBase = Tex7.SampleLevel(SampLinear, refUv, 0).rgb;
+    float4 gb4Ref = Tex5.SampleLevel(SampPoint, refUv, 0);
+    float3 background = (gb4Ref.x > 0.0f) ? (opaqueShaded.rgb + scnBase) : scnBase;
+
+    float3 lighting = background;
+    float outDepth = (gb4.x > 0.0f) ? gb4.x : 0.0f;
+
+    if (hasAlphaGeom) {
+        float shadow = Tex8.SampleLevel(SampPoint, i.uv, 0).r;
+        float3 sunD, sunS;
+        EvaluateSurfaceBRDF(ma, ma.normal, L, V, shadow, sunD, sunS);
+        float3 alphaLit = (sunD * ma.albedo + sunS) * (Param1.rgb * Param0.w);
+        float3 iblD, iblS;
+        SampleIBLYcbcr(Tex9, i.uv, ViewportParams.xy, iblD, iblS);
+        alphaLit += iblD * ma.albedo + iblS;
+        alphaLit += Tex10.SampleLevel(SampPoint, i.uv, 0).rgb;
+
+        if (ma.lightModel == SHADINGMODELID_GLASS) {
+            float3 dielectric = max(0.02f, ma.albedo);
+            float3 fresnel = FresnelSchlick(ma.specular, saturate(dot(ma.normal, V)));
+            lighting = lerp(background * dielectric, alphaLit, saturate(fresnel * ma.alpha));
+        } else {
+            lighting = lerp(background, alphaLit, ma.alpha);
+        }
+        outDepth = ma.linearDepth;
+    }
+
+    if (Param2.z > 0.5f) {
+        float4 fog = Tex11.SampleLevel(SampPoint, i.uv, 0);
+        lighting = lighting * exp(-fog.a) + fog.rgb;
+    }
+
+    int opModel = (int)floor(gb4.w + 1e-4f);
+    float3 emissive0 = (gb4.x > 0.0f && opModel == SHADINGMODELID_EMISSIVE) ? (gb3.yzw * gb4.y) : 0.0f;
+    float3 emissive1 = (hasAlphaGeom && ma.lightModel == SHADINGMODELID_EMISSIVE) ? (ma.customDataB * ma.customDataA) : 0.0f;
+    lighting += emissive0 * (hasAlphaGeom ? (1.0f - ma.alpha) : 1.0f) + emissive1;
+
+    return float4(max(lighting, 0.0f), outDepth);
+}
+
+float4 OutlineCompositePS(FullscreenVSOut i) : SV_TARGET0 {
+    float4 shaded = Tex0.SampleLevel(SampPoint, i.uv, 0);
+    float4 edge = Tex1.SampleLevel(SampPoint, i.uv, 0);
+    return float4(lerp(shaded.rgb, edge.rgb, edge.a * Param0.x), shaded.a);
+}
+
+// 14. Screen-Space Reflections (Shader/PostProcessSSR.fxsub)
+float4 SSRConeTracePS(FullscreenVSOut i) : SV_TARGET0 {
+    float4 gb1 = Tex1.SampleLevel(SampPoint, i.uv, 0);
+    float4 gb2 = Tex2.SampleLevel(SampPoint, i.uv, 0);
+    float4 gb3 = Tex3.SampleLevel(SampPoint, i.uv, 0);
+    float4 gb4 = Tex4.SampleLevel(SampPoint, i.uv, 0);
+    if (gb4.x <= 0.0f || gb1.w < Param0.z)
+        return 0.0f;
+
+    MaterialParam m;
+    DecodeGbuffer(gb1, gb2, gb3, gb4, m);
+    float2 ndc = float2(i.uv.x * 2.0f - 1.0f, 1.0f - i.uv.y * 2.0f);
+    float3 viewPos = float3(ndc.x * Param1.x, ndc.y * Param1.y, 1.0f) * m.linearDepth;
+    float3 V = normalize(-viewPos);
+    float3 R = reflect(-V, m.normal);
+    if (R.z <= -0.8f)
+        return 0.0f;
+
+    float stepLen = Param0.x;
+    float thickness = Param0.y;
+    float3 F = FresnelSchlick(m.specular, saturate(dot(m.normal, V)));
+    float3 p = viewPos + m.normal * 0.03f;
+    float4 best = 0.0f;
+    [unroll]
+    for (int s = 1; s <= 8; ++s) {
+        p += R * stepLen * (1.0f + 0.30f * (float)s);
+        float4 clipP = mul(float4(p, 1.0f), MatAux0);
+        float invW = 1.0f / max(clipP.w, 1e-4f);
+        float2 suv = float2(clipP.x * invW * 0.5f + 0.5f, 0.5f - clipP.y * invW * 0.5f);
+        float inB = step(0.05f, p.z) * step(0.0f, suv.x) * step(suv.x, 1.0f) * step(0.0f, suv.y) * step(suv.y, 1.0f);
+        float2 cUv = saturate(suv);
+        float sceneZ = Tex4.SampleLevel(SampPoint, cUv, 0).x;
+        float hit = inB * step(0.001f, sceneZ) * step(sceneZ, p.z) * step(p.z - sceneZ, thickness) * step(best.a, 0.0001f);
+        float2 edge = saturate(min(cUv, 1.0f - cUv) * 10.0f);
+        float fade = edge.x * edge.y * (1.0f - (float)s * 0.125f);
+        float3 hitColor = Tex0.SampleLevel(SampLinear, cUv, 0).rgb;
+        best = lerp(best, float4(hitColor * F, fade * m.smoothness * Param0.w), hit);
+    }
+    return best;
+}
+
+float4 GaussianBlurPS(FullscreenVSOut i) : SV_TARGET0 {
+    float2 stepUv = Param0.xy;
+    float weights[5] = {0.0625f, 0.25f, 0.375f, 0.25f, 0.0625f};
+    float4 sum = 0.0f;
+    [unroll]
+    for (int k = -2; k <= 2; ++k)
+        sum += Tex0.SampleLevel(SampLinear, saturate(i.uv + stepUv * (float)k), 0) * weights[k + 2];
+    return sum;
+}
+
+float4 SSRCombinePS(FullscreenVSOut i) : SV_TARGET0 {
+    float4 base = Tex0.SampleLevel(SampPoint, i.uv, 0);
+    float smoothness = Tex3.SampleLevel(SampPoint, i.uv, 0).w;
+    float4 ssrSharp = Tex1.SampleLevel(SampLinear, i.uv, 0);
+    float4 ssrBlur = Tex2.SampleLevel(SampLinear, i.uv, 0);
+    float4 ssr = lerp(ssrBlur, ssrSharp, saturate(smoothness));
+    return float4(base.rgb * (1.0f - ssr.a) + ssr.rgb * ssr.a, base.a);
+}
+
+// ============================================================================
+// Forward transparent pass (deferred opaque + forward transparent hybrid)
+//
+// Ray-MMD stores one shaded alpha layer in GB5..GB8, so overlapping
+// transparent surfaces overwrite each other and the composite is a single
+// lerp. This pass instead shades each transparent draw in forward order,
+// evaluates its own sun/IBL/analytic lighting and writes premultiplied color
+// plus coverage into a dedicated target. `TransparentCompositePS` then
+// resolves the coverage over the already shaded opaque scene.
+// ============================================================================
+
+float3 ForwardSkyIrradiance(float3 worldN) {
+    float up = worldN.y * 0.5f + 0.5f;
+    return lerp(IblGround.rgb, IblSky.rgb, up) * IblSky.w;
+}
+
+float3 ForwardSkyRadiance(float3 worldR, float roughness) {
+    float up = saturate(worldR.y * 0.5f + 0.5f);
+    float3 sky = lerp(IblGround.rgb, IblSky.rgb, pow(up, lerp(1.6f, 0.6f, roughness)));
+    float sunLobe = pow(saturate(dot(worldR, normalize(FogSun.xyz))),
+                        lerp(128.0f, 4.0f, roughness));
+    return (sky + SunColorParams.rgb * sunLobe * (1.0f - roughness * 0.8f)) * IblSky.w;
+}
+
+float ForwardSunShadow(float3 worldPos, float3 viewPos, float3 viewN, float3 lightDirV) {
+    float dist = max(viewPos.z, 0.001f);
+    float nl = saturate(dot(viewN, lightDirV));
+    float bias = lerp(ShadowParams.x, ShadowParams.y, nl);
+    float shadow = 1.0f;
+    if (dist < CascadeSplits.x) {
+        float4 lp = mul(float4(worldPos, 1.0f), CascadeViewProj[0]);
+        float2 suv = float2(lp.x * 0.5f + 0.5f, 0.5f - lp.y * 0.5f);
+        if (all(suv >= 0.01f) && all(suv <= 0.99f))
+            shadow = SampleCascadePCF(Tex6, suv, saturate(lp.z), ShadowParams.z, bias);
+    } else if (dist < CascadeSplits.y) {
+        float4 lp = mul(float4(worldPos, 1.0f), CascadeViewProj[1]);
+        float2 suv = float2(lp.x * 0.5f + 0.5f, 0.5f - lp.y * 0.5f);
+        if (all(suv >= 0.01f) && all(suv <= 0.99f))
+            shadow = SampleCascadePCF(Tex7, suv, saturate(lp.z), ShadowParams.z, bias * 1.5f);
+    } else if (dist < CascadeSplits.z) {
+        float4 lp = mul(float4(worldPos, 1.0f), CascadeViewProj[2]);
+        float2 suv = float2(lp.x * 0.5f + 0.5f, 0.5f - lp.y * 0.5f);
+        if (all(suv >= 0.01f) && all(suv <= 0.99f))
+            shadow = SampleCascadePCF(Tex8, suv, saturate(lp.z), ShadowParams.z, bias * 2.0f);
+    } else if (dist < CascadeSplits.w) {
+        float4 lp = mul(float4(worldPos, 1.0f), CascadeViewProj[3]);
+        float2 suv = float2(lp.x * 0.5f + 0.5f, 0.5f - lp.y * 0.5f);
+        if (all(suv >= 0.01f) && all(suv <= 0.99f))
+            shadow = SampleCascadePCF(Tex9, suv, saturate(lp.z), ShadowParams.z, bias * 2.5f);
+    }
+    return shadow;
+}
+
+float ForwardLightShadow(float3 worldPos, int index) {
+    if (LightShadowParams.x < 0.5f || LightFlags[index].y < 0.5f)
+        return 1.0f;
+    float4 lp = mul(float4(worldPos, 1.0f), LightShadowViewProj);
+    if (lp.w <= 1e-4f)
+        return 1.0f;
+    float3 ndc = lp.xyz / lp.w;
+    float2 suv = float2(ndc.x * 0.5f + 0.5f, 0.5f - ndc.y * 0.5f);
+    if (!(all(suv >= 0.005f) && all(suv <= 0.995f) && ndc.z >= 0.0f && ndc.z <= 1.0f))
+        return 1.0f;
+    float texel = max(LightShadowParams.z, 1e-5f);
+    float bias = max(LightShadowParams.y, 1e-4f);
+    float sum = 0.0f;
+    [unroll]
+    for (int sy = -1; sy <= 1; ++sy) {
+        [unroll]
+        for (int sx = -1; sx <= 1; ++sx) {
+            float caster = Tex10.SampleLevel(SampPoint, saturate(suv + float2(sx, sy) * texel), 0).r;
+            float hasC = step(1e-4f, caster);
+            sum += lerp(1.0f, step(ndc.z - bias, caster), hasC);
+        }
+    }
+    return sum / 9.0f;
+}
+
+// Forward variant of EvalAnalyticLight: Light*.w is the per-light type, exactly
+// as MultiLightOpaquePS receives it. IES angular profiles are not bound in the
+// forward transparent pass (the 16-slot budget is spent on cascades, light
+// shadow, skybox and the opaque background); IES strength is still applied as
+// a scalar falloff so spotlights keep their shaping.
+void EvalForwardLight(MaterialParam m, float3 viewPos, float3 worldPos, float3 V, int index,
+                      out float3 dOut, out float3 sOut) {
+    dOut = 0.0f;
+    sOut = 0.0f;
+    if (LightFlags[index].x < 0.5f)
+        return;
+    float3 Lvec = LightPosRange[index].xyz - viewPos;
+    float dist = length(Lvec);
+    float3 L = Lvec / max(dist, 1e-4f);
+    float rangeFactor = saturate(1.0f - pow(dist / max(LightPosRange[index].w, 1e-3f), 4.0f));
+    float atten = (rangeFactor * rangeFactor) / (dist * dist + 1.0f);
+
+    int ltype = (int)(LightColorType[index].w + 0.5f);
+    if (ltype == 1) {
+        float cd = dot(-L, normalize(LightDirCone[index].xyz));
+        atten *= smoothstep(LightDirCone[index].w, LightParams[index].z, cd);
+    } else if (ltype == 2) {
+        float3 R = reflect(-V, m.normal);
+        float3 centerToRay = dot(Lvec, R) * R - Lvec;
+        float3 closest =
+            Lvec + centerToRay * saturate(LightParams[index].x / max(length(centerToRay), 1e-4f));
+        L = normalize(closest);
+    } else if (ltype == 3) {
+        float3 R = reflect(-V, m.normal);
+        L = normalize(lerp(L, R, saturate(LightParams[index].x * 0.15f / max(dist, 0.5f))));
+    }
+    if (LightParams[index].w > 0.0f) {
+        // No IES LUT binding in this pass: approximate with the polar falloff.
+        float polar = dot(-L, float3(0.0f, -1.0f, 0.0f));
+        float shaped = 0.35f + 0.65f * saturate(polar * 0.5f + 0.5f) *
+                                   (0.8f + 0.2f * cos(polar * 6.0f));
+        atten *= lerp(1.0f, shaped, saturate(LightParams[index].w));
+    }
+
+    float lightShadow = ForwardLightShadow(worldPos, index);
+    float3 brdfD, brdfS;
+    EvaluateSurfaceBRDF(m, m.normal, L, V, lightShadow, brdfD, brdfS);
+    dOut = brdfD * LightColorType[index].rgb * atten;
+    sOut = brdfS * LightColorType[index].rgb * atten;
+}
+
+float4 TransparentForwardPS(MeshVSOut i) : SV_TARGET0 {
+    const SurfaceSample s = SampleSurface(i, true);
+
+    MaterialParam m;
+    m.albedo = srgb2linear(s.albedoSrgb);
+    m.specular = s.f0;
+    m.normal = s.normal;
+    m.smoothness = s.smoothness;
+    m.alpha = s.alpha;
+    m.visibility = s.visibility;
+    m.customDataA = s.customA;
+    m.customDataB = s.customB;
+    m.linearDepth = max(i.viewPos.z, 0.01f);
+    m.lightModel = s.modelId;
+    // Mirror DecodeGbuffer(): non-default shading models pack f0.x into the
+    // specular slot and the emissive intensity into customDataA.
+    if (m.lightModel != SHADINGMODELID_DEFAULT) {
+        m.specular = s.f0.xxx;
+        if (m.lightModel == SHADINGMODELID_EMISSIVE)
+            m.customDataA = s.emissiveIntensity;
+    }
+
+    float3 V = normalize(-i.viewPos);
+    float3 L = normalize(SunDirIntensity.xyz);
+    float3 sunColor = SunColorParams.rgb * SunDirIntensity.w;
+
+    float3 color = 0.0f;
+    float shadow = ForwardSunShadow(i.worldPos, i.viewPos, m.normal, L);
+    float3 sunD, sunS;
+    EvaluateSurfaceBRDF(m, m.normal, L, V, shadow, sunD, sunS);
+    color += (sunD * m.albedo + sunS) * sunColor;
+
+    float3 worldN = normalize(mul(float4(m.normal, 0.0f), MatAux0).xyz);
+    float3 Rv = reflect(-V, m.normal);
+    float3 worldR = normalize(mul(float4(Rv, 0.0f), MatAux0).xyz);
+    float rough = SmoothnessToRoughness(m.smoothness);
+    float3 F = FresnelSchlick(m.specular, saturate(dot(m.normal, V)));
+    float3 iblDiff, iblSpec;
+    if (SkyParams.x > 0.0f) {
+        float3 upRef = abs(worldN.y) < 0.99f ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f);
+        float3 tanX = normalize(cross(upRef, worldN));
+        float3 tanY = cross(worldN, tanX);
+        float3 irr = SampleEquirectHdr(Tex11, worldN, SkyParams.x, SkyParams.y, 1.0f) * 0.28f;
+        irr += SampleEquirectHdr(Tex11, normalize(worldN * 0.65f + tanX * 0.75f), SkyParams.x,
+                                 SkyParams.y, 1.0f) * 0.12f;
+        irr += SampleEquirectHdr(Tex11, normalize(worldN * 0.65f - tanX * 0.75f), SkyParams.x,
+                                 SkyParams.y, 1.0f) * 0.12f;
+        irr += SampleEquirectHdr(Tex11, normalize(worldN * 0.65f + tanY * 0.75f), SkyParams.x,
+                                 SkyParams.y, 1.0f) * 0.12f;
+        irr += SampleEquirectHdr(Tex11, normalize(worldN * 0.65f - tanY * 0.75f), SkyParams.x,
+                                 SkyParams.y, 1.0f) * 0.12f;
+        iblDiff = irr * SkyParams.z * INV_PI;
+
+        float3 rUp = abs(worldR.y) < 0.99f ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f);
+        float3 rX = normalize(cross(rUp, worldR));
+        float3 rY = cross(worldR, rX);
+        float cone = rough * rough * 0.65f;
+        float3 rad = SampleEquirectHdr(Tex11, worldR, SkyParams.x, SkyParams.y, 1.0f) * 0.40f;
+        rad += SampleEquirectHdr(Tex11, normalize(worldR + rX * cone), SkyParams.x, SkyParams.y,
+                                 1.0f) * 0.15f;
+        rad += SampleEquirectHdr(Tex11, normalize(worldR - rX * cone), SkyParams.x, SkyParams.y,
+                                 1.0f) * 0.15f;
+        rad += SampleEquirectHdr(Tex11, normalize(worldR + rY * cone), SkyParams.x, SkyParams.y,
+                                 1.0f) * 0.15f;
+        rad += SampleEquirectHdr(Tex11, normalize(worldR - rY * cone), SkyParams.x, SkyParams.y,
+                                 1.0f) * 0.15f;
+        iblSpec = rad * SkyParams.z * F * (1.0f - rough * 0.45f);
+    } else {
+        iblDiff = ForwardSkyIrradiance(worldN) * INV_PI;
+        iblSpec = ForwardSkyRadiance(worldR, rough) * F * (1.0f - rough * 0.5f);
+    }
+    color += iblDiff * m.albedo + iblSpec;
+
+    [unroll]
+    for (int li = 0; li < 4; ++li) {
+        float3 d, sp;
+        EvalForwardLight(m, i.viewPos, i.worldPos, V, li, d, sp);
+        color += d * m.albedo + sp;
+    }
+
+    if (m.lightModel == SHADINGMODELID_EMISSIVE)
+        color += m.customDataB * m.customDataA;
+
+    float alpha = s.alpha;
+    if (m.lightModel == SHADINGMODELID_GLASS) {
+        float2 refUv = saturate(i.uv + m.normal.xy * m.customDataA * 0.04f);
+        float3 background = Tex12.SampleLevel(SampLinear, refUv, 0).rgb +
+                            Tex13.SampleLevel(SampLinear, refUv, 0).rgb;
+        float3 dielectric = max(0.02f, m.albedo);
+        float3 fresnel = FresnelSchlick(m.specular, saturate(dot(m.normal, V)));
+        float3 glass = lerp(background * dielectric, color, saturate(fresnel * alpha));
+        // Fully replaces the background: refraction cannot sample the layers
+        // drawn before it, so it composites once against the opaque scene.
+        return float4(glass, 1.0f);
+    }
+    return float4(color * alpha, alpha);
+}
+
+// Resolve the forward transparent target over the shaded opaque scene, then
+// apply opaque emissive and atmospheric fog exactly like the deferred
+// transparent composite did.
+float4 TransparentCompositePS(FullscreenVSOut i) : SV_TARGET0 {
+    float4 trans = Tex0.SampleLevel(SampPoint, i.uv, 0);
+    float4 opaque = Tex1.SampleLevel(SampPoint, i.uv, 0);
+    float4 gb4 = Tex2.SampleLevel(SampPoint, i.uv, 0);
+    float4 gb3 = Tex3.SampleLevel(SampPoint, i.uv, 0);
+    float3 scn = Tex4.SampleLevel(SampPoint, i.uv, 0).rgb;
+
+    float3 background = (gb4.x > 0.0f) ? (opaque.rgb + scn) : scn;
+    float3 color = background * (1.0f - saturate(trans.a)) + trans.rgb;
+
+    int opModel = (int)floor(gb4.w + 1e-4f);
+    float3 emissive0 = (gb4.x > 0.0f && opModel == SHADINGMODELID_EMISSIVE) ? (gb3.yzw * gb4.y)
+                                                                           : 0.0f;
+    color += emissive0;
+
+    if (Param2.z > 0.5f) {
+        float4 fog = Tex5.SampleLevel(SampPoint, i.uv, 0);
+        color = color * exp(-fog.a) + fog.rgb;
+    }
+    return float4(max(color, 0.0f), (gb4.x > 0.0f) ? opaque.a : 0.0f);
+}

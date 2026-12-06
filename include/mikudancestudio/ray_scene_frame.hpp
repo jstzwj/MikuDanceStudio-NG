@@ -3,6 +3,7 @@
 #include "mikudancestudio/ray_config.hpp"
 #include "mikudancestudio/rhi_frame_passes.hpp"
 #include "mikudancestudio/scene_display_options.hpp"
+#include "mikudancestudio/scene_render_list.hpp"
 
 #include <cstdint>
 #include <filesystem>
@@ -19,9 +20,15 @@ SceneRenderPath ResolveSceneRenderPath(const SceneDisplayOptions& display);
 RayConfig ResolveRayConfig(const SceneDisplayOptions& display,
                            const std::filesystem::path& sceneHintPath = {});
 
-// Convert a Legacy MMD scene RenderFrame (containing deformed PMD/PMX/X mesh
-// resources, textures, camera matrices, and light state) into the complete
-// 19-pass Ray-MMD PBR RenderFrame using the built-in SPIR-V shaders.
+// Primary entry point: compile a renderer-agnostic SceneRenderList directly
+// into the 19-pass Ray-MMD PBR RenderFrame (or Lavapipe Software RT output
+// when `config.enableSoftwareRT` is enabled and available), without building
+// or scraping a legacy fixed-function RenderFrame.
+bool BuildRaySceneFrame(const render::SceneRenderList& sceneList, const RayConfig& config,
+                        rhi::RenderFrame& outFrame, std::string& reason);
+
+// Compatibility bridge: extracts a SceneRenderList from an already-built legacy
+// RenderFrame and delegates to the primary SceneRenderList overload.
 bool BuildRaySceneFrame(const rhi::RenderFrame& legacyFrame, const RayConfig& config,
                         std::uint32_t width, std::uint32_t height,
                         rhi::RenderFrame& outFrame, std::string& reason);

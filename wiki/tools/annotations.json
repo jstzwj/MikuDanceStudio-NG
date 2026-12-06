@@ -933,7 +933,10 @@
       }
     },
     "graphics::GraphicsHost": {
-      "summary": "宿主生命周期边界：离屏或窗口上下文、帧提交/回读/释放、LiveFrameCount/PendingFrameCount/MemoryStats；普通应用不接触 Device/Swapchain。"
+      "summary": "宿主生命周期边界：离屏或窗口上下文、帧提交/回读/释放、LiveFrameCount/PendingFrameCount/MemoryStats，并支持同进程多宿主并存与线程局部上下文绑定；普通应用不接触 Device/Swapchain。"
+    },
+    "graphics::GraphicsHost::BindScope": {
+      "summary": "GraphicsHost 的 RAII 线程局部绑定作用域：进入时将目标宿主设为当前线程活动的 GraphicsRuntime，析构时自动恢复先前的宿主绑定，支持硬件 GPU 与 Lavapipe 软件光追等多宿主安全并存。"
     },
     "graphics::RenderTargetReadback": {
       "summary": "公共渲染目标回读结果：尺寸、公共格式与紧密排列的 RGBA8/深度字节；仅用于验证、导出和 A/B，不作为每帧业务读回路径。"

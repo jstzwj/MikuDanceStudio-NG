@@ -68,11 +68,17 @@ inline bool AppendPostProcess(RenderFrame& frame, std::uint64_t input, std::uint
         return false;
     FramePass pass;
     pass.name = "post_process";
-    pass.color = FrameAttachment{output};
+    FrameAttachment colorAttachment;
+    colorAttachment.target = output;
+    pass.color = colorAttachment;
     pass.sampled = {input};
     pass.draws.push_back(draw);
-    if (destination == frame.targets.end())
-        next.targets.push_back({output, description});
+    if (destination == frame.targets.end()) {
+        FrameTarget target;
+        target.id = output;
+        target.description = description;
+        next.targets.push_back(std::move(target));
+    }
     next.passes.push_back(std::move(pass));
     next.finalColor = output;
     if (!ValidateRenderFrame(next))

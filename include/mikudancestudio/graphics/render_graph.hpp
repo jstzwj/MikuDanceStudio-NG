@@ -112,7 +112,6 @@ class RenderGraph;
 class RenderGraphPassBuilder;
 class SceneFrame;
 class GraphicsHost;
-class GraphicsHost;
 
 // Execution context handed to a pass render function. Commands are recorded
 // into the frame's command stream; graph resources resolve only during this
@@ -242,6 +241,9 @@ private:
 class RenderGraph {
 public:
     explicit RenderGraph(const RenderGraphOptions& options = {});
+    // Explicitly bind this graph to a specific GraphicsHost instead of the
+    // calling thread's ambient active runtime.
+    explicit RenderGraph(GraphicsHost& host, const RenderGraphOptions& options = {});
     ~RenderGraph();
     RenderGraph(RenderGraph&&) noexcept;
     RenderGraph& operator=(RenderGraph&&) noexcept;

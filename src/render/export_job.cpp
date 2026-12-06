@@ -147,9 +147,7 @@ bool RunExport(const ExportSnapshot& snapshot, const std::filesystem::path& buil
             }
             settings.video = decoded.image;
         }
-        rhi::RenderFrame base, frame;
-        if (!producer.BuildLegacy(scene, settings, base, reason))
-            return false;
+        rhi::RenderFrame frame;
         const bool useRayDefault =
             ray::ResolveSceneRenderPath(settings.display) == SceneRenderPath::RayDefault &&
             snapshot.effects.assignments.empty() && !settings.display.wireframe &&
@@ -157,17 +155,24 @@ bool RunExport(const ExportSnapshot& snapshot, const std::filesystem::path& buil
             backend.device->BackendType() != rhi::Backend::Null &&
             backend.device->FormatFeatures(rhi::TextureFormat::Rgba16Float).render;
         if (useRayDefault) {
+            render::SceneRenderList sceneList;
+            if (!producer.ExtractScene(scene, settings, sceneList, reason))
+                return false;
             std::filesystem::path hintPath;
             if (!snapshot.assets.modelPaths.empty())
                 hintPath = snapshot.assets.modelPaths.begin()->second;
             auto rayCfg = ray::ResolveRayConfig(settings.display, hintPath);
             if (!settings.display.antialiasing)
                 rayCfg.aaMode = ray::RayAntiAliasingMode::Off;
-            if (!ray::BuildRaySceneFrame(base, rayCfg, spec.width, spec.height, frame, reason))
+            if (!ray::BuildRaySceneFrame(sceneList, rayCfg, frame, reason))
                 return false;
-        } else if (!effects.Build(snapshot.effects, snapshot.effectRevision, scene, sources,
-                                  settings, options, base, frame, reason)) {
-            return false;
+        } else {
+            rhi::RenderFrame base;
+            if (!producer.BuildLegacy(scene, settings, base, reason))
+                return false;
+            if (!effects.Build(snapshot.effects, snapshot.effectRevision, scene, sources,
+                               settings, options, base, frame, reason))
+                return false;
         }
         auto result = rhi::ApplyFrameMultisampling(frame, useRayDefault ? 1u : samples);
         if (result)

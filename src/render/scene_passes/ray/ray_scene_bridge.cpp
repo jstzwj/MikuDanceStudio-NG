@@ -1,6 +1,8 @@
 #include "mikudancestudio/ray_scene_frame.hpp"
 #include "mikudancestudio/graphics_frame_compiler.hpp"
+#include "mikudancestudio/graphics_host.hpp"
 #include "mikudancestudio/ray_render_passes.hpp"
+#include "mikudancestudio/ray_rt_passes.hpp"
 #include "ray_texture_io.hpp"
 
 #include <algorithm>
@@ -28,14 +30,13 @@ graphics::Matrix4x4 ToMat4(const std::array<float, 16>& a) {
     return m;
 }
 
-// Persistent offline RenderGraph compiler & RayProgramLibrary shared by
-// live editor Viewport and ExportJob frames. Protected by a mutex so parallel
-// export jobs and viewport frames remain thread-safe.
 struct CachedDiskTexture {
     TextureHandle handle{};
     float rgbmMaxRange = 0.0f;
 };
 
+// Persistent offline RenderGraph compiler, RayProgramLibrary, and optional
+// Lavapipe software RT host shared by live editor Viewport and ExportJob frames.
 struct BridgeRuntime {
     std::mutex mutex;
     OfflineRenderGraphCompiler compiler;
@@ -44,12 +45,237 @@ struct BridgeRuntime {
     std::unordered_map<std::string, TextureHandle> tex2dCache;
     std::unordered_map<std::string, TextureHandle> iesCache;
     std::uint32_t taaFrameIndex = 0;
+    std::uint64_t rtFrameCounter = 1;
+    std::unique_ptr<GraphicsHost> rtHost;
+    bool rtHostAttempted = false;
     bool initialized = false;
 };
 
 BridgeRuntime& GetBridgeRuntime() {
     static BridgeRuntime rt;
     return rt;
+}
+
+std::array<float, 3> SampleTextureAverage(const std::shared_ptr<const ModelReplayResource>& tex) {
+    if (!tex || tex->texture.levels.empty())
+        return {1.0f, 1.0f, 1.0f};
+    const auto& lvl = tex->texture.levels.front();
+    if (lvl.pixels.size() < 4)
+        return {1.0f, 1.0f, 1.0f};
+    double r = 0.0, g = 0.0, b = 0.0;
+    const std::size_t px = lvl.pixels.size() / 4;
+    const std::size_t step = (std::max<std::size_t>)(1, px / 256);
+    std::size_t count = 0;
+    for (std::size_t i = 0; i < px; i += step) {
+        r += double(lvl.pixels[i * 4 + 0]) / 255.0;
+        g += double(lvl.pixels[i * 4 + 1]) / 255.0;
+        b += double(lvl.pixels[i * 4 + 2]) / 255.0;
+        ++count;
+    }
+    if (!count)
+        return {1.0f, 1.0f, 1.0f};
+    return {float(r / count), float(g / count), float(b / count)};
+}
+
+// Render the SceneRenderList through Lavapipe software ray tracing (pure RT
+// RenderGraph, isolated multi-host GraphicsHost) and wrap the RGBA8 result as
+// a validated RenderFrame FrameCopy pass onto target 1.
+bool TryBuildSoftwareRTFrame(BridgeRuntime& bridge, const render::SceneRenderList& sceneList,
+                             const RayConfig& inConfig, RenderFrame& outFrame,
+                             std::string& reason) {
+    const std::uint32_t width = sceneList.camera.width;
+    const std::uint32_t height = sceneList.camera.height;
+    if (!width || !height)
+        return false;
+
+    if (!bridge.rtHostAttempted) {
+        bridge.rtHostAttempted = true;
+        std::string hostReason;
+        auto candidate =
+            GraphicsHost::CreateOffscreenSoftware(64, 64, GraphicsDeviceType::Vulkan, hostReason);
+        if (candidate && candidate->Info().features.rayQuery) {
+            bridge.rtHost = std::move(candidate);
+        }
+    }
+    if (!bridge.rtHost)
+        return false;
+
+    // Build posed world-space triangles + per-subset material albedo.
+    RayRTMeshInput sceneMesh;
+    sceneMesh.roughness = 0.48f;
+    sceneMesh.metallic = 0.04f;
+    std::uint32_t baseVertex = 0;
+    for (const auto& d : sceneList.draws) {
+        if (!d.vertices || d.vertices->bytes.empty() || !d.indices || d.indices->bytes.empty())
+            continue;
+        if (d.material.diffuse[3] <= 0.05f)
+            continue;
+        const std::size_t stride = 32u + AdditionalVertexUvs(d.vertexLayout) * 16u;
+        const auto* vBytes = reinterpret_cast<const std::uint8_t*>(d.vertices->bytes.data());
+        const std::size_t vTotal = d.vertices->bytes.size() / stride;
+        if (vTotal < 3)
+            continue;
+        const bool u32 = (d.indices->indexFormat == rhi::IndexFormat::UInt32);
+        const std::size_t elemSize = u32 ? 4u : 2u;
+        const std::size_t idxTotal = d.indices->bytes.size() / elemSize;
+        if (d.firstIndex >= idxTotal)
+            continue;
+        const std::uint32_t count =
+            (std::min<std::uint32_t>)(d.indexCount, std::uint32_t(idxTotal - d.firstIndex));
+        const std::uint32_t tris = count / 3;
+        if (!tris)
+            continue;
+
+        const auto texTint = SampleTextureAverage(d.material.baseTexture);
+        const std::array<float, 3> subAlbedo{
+            std::clamp(d.material.diffuse[0] * texTint[0], 0.02f, 1.0f),
+            std::clamp(d.material.diffuse[1] * texTint[1], 0.02f, 1.0f),
+            std::clamp(d.material.diffuse[2] * texTint[2], 0.02f, 1.0f),
+        };
+        const auto& w = d.world;
+        const auto xformPos = [&](const float* p) -> std::array<float, 3> {
+            return {p[0] * w[0] + p[1] * w[4] + p[2] * w[8] + w[12],
+                    p[0] * w[1] + p[1] * w[5] + p[2] * w[9] + w[13],
+                    p[0] * w[2] + p[1] * w[6] + p[2] * w[10] + w[14]};
+        };
+        const auto* iBytes = reinterpret_cast<const std::uint8_t*>(d.indices->bytes.data());
+        for (std::uint32_t t = 0; t < tris; ++t) {
+            std::uint32_t idx[3];
+            bool valid = true;
+            for (int k = 0; k < 3; ++k) {
+                const std::size_t pos = std::size_t(d.firstIndex + t * 3 + k) * elemSize;
+                if (u32) {
+                    std::memcpy(&idx[k], iBytes + pos, 4);
+                } else {
+                    std::uint16_t u16 = 0;
+                    std::memcpy(&u16, iBytes + pos, 2);
+                    idx[k] = u16;
+                }
+                if (idx[k] >= vTotal) {
+                    valid = false;
+                    break;
+                }
+            }
+            if (!valid)
+                continue;
+            std::array<float, 3> nSum{0, 0, 0};
+            for (int k = 0; k < 3; ++k) {
+                float p[3], nrm[3];
+                std::memcpy(p, vBytes + std::size_t(idx[k]) * stride, 12);
+                std::memcpy(nrm, vBytes + std::size_t(idx[k]) * stride + 12, 12);
+                const auto wp = xformPos(p);
+                sceneMesh.positions.push_back(wp[0]);
+                sceneMesh.positions.push_back(wp[1]);
+                sceneMesh.positions.push_back(wp[2]);
+                sceneMesh.indices.push_back(baseVertex++);
+                nSum[0] += nrm[0];
+                nSum[1] += nrm[1];
+                nSum[2] += nrm[2];
+            }
+            sceneMesh.triangleNormals.push_back(nSum[0]);
+            sceneMesh.triangleNormals.push_back(nSum[1]);
+            sceneMesh.triangleNormals.push_back(nSum[2]);
+            sceneMesh.triangleAlbedos.push_back(subAlbedo[0]);
+            sceneMesh.triangleAlbedos.push_back(subAlbedo[1]);
+            sceneMesh.triangleAlbedos.push_back(subAlbedo[2]);
+        }
+    }
+
+    // Add a subtle studio floor so contact shadows and glossy reflections appear even on standalone models.
+    RayRTMeshInput floorMesh;
+    floorMesh.positions = {-120.0f, 0.0f, -120.0f, 120.0f, 0.0f, -120.0f,
+                           120.0f,  0.0f,  120.0f, -120.0f, 0.0f, 120.0f};
+    floorMesh.indices = {0, 2, 1, 0, 3, 2};
+    floorMesh.albedo = {0.72f, 0.74f, 0.78f};
+    floorMesh.roughness = 0.25f;
+    floorMesh.metallic = 0.05f;
+
+    std::vector<RayRTMeshInput> rtMeshes;
+    rtMeshes.push_back(std::move(floorMesh));
+    if (!sceneMesh.indices.empty())
+        rtMeshes.push_back(std::move(sceneMesh));
+
+    RayConfig rtCfg = inConfig;
+    if (sceneList.light.enabled) {
+        const float lx = -sceneList.light.direction[0];
+        const float ly = -sceneList.light.direction[1];
+        const float lz = -sceneList.light.direction[2];
+        if (lx * lx + ly * ly + lz * lz > 1e-4f)
+            rtCfg.sunDirection = RayNormalize3({lx, ly, lz});
+    }
+
+    const Matrix4x4 viewInv = RayInverseRigid(ToMat4(sceneList.camera.view));
+    const float p5 = std::fabs(sceneList.camera.projection[5]);
+    RayRTCamera cam;
+    cam.eye = {viewInv.m[12], viewInv.m[13], viewInv.m[14]};
+    cam.target = {viewInv.m[12] + viewInv.m[8], viewInv.m[13] + viewInv.m[9],
+                  viewInv.m[14] + viewInv.m[10]};
+    cam.up = {viewInv.m[4], viewInv.m[5], viewInv.m[6]};
+    cam.fovYRadians =
+        (p5 > 1e-4f) ? (2.0f * std::atan(1.0f / p5)) : (30.0f * 3.14159265f / 180.0f);
+
+    std::vector<std::uint8_t> rgba;
+    {
+        auto bindRT = bridge.rtHost->Bind();
+        RayRTSceneResources resources;
+        std::string rtErr;
+        if (!resources.Build(rtMeshes, width, height, rtErr))
+            return false;
+        if (!resources.UpdateParams(cam, rtCfg, std::uint32_t(bridge.rtFrameCounter), rtErr))
+            return false;
+
+        RenderGraph rtGraph(*bridge.rtHost);
+        if (!rtGraph.Begin(rtErr))
+            return false;
+        const auto rtHandles = ImportRayRTResources(rtGraph, resources);
+        rtGraph.AddPass<RayTracedScenePass>("LavapipeSoftwareRTScene", resources, rtHandles);
+        if (!rtGraph.End(rtErr))
+            return false;
+
+        GraphicsFence fence;
+        if (!rtGraph.Execute(&fence, &rtErr) || !fence.Wait(30000))
+            return false;
+        if (!resources.ReadOutputRgba(rgba, rtErr))
+            return false;
+    }
+
+    if (rgba.size() != std::size_t(width) * height * 4)
+        return false;
+
+    RenderFrame frame;
+    frame.source = sceneList.source;
+    frame.finalColor = 1u;
+    const auto access = rhi::TextureAccess::ColorAttachment | rhi::TextureAccess::Sampled |
+                        rhi::TextureAccess::CopySource;
+    FrameTarget rtTarget;
+    rtTarget.id = 1u;
+    rtTarget.description = rhi::RenderTextureDesc{width, height, TextureFormat::Rgba8, access};
+    frame.targets.push_back(std::move(rtTarget));
+
+    ModelReplayResource upload;
+    upload.key = {0x9000000000000001ull, bridge.rtFrameCounter++};
+    upload.kind = ReplayResourceKind::Texture;
+    upload.texture.srgb = false;
+    RgbaImage img;
+    img.width = width;
+    img.height = height;
+    img.pixels = std::move(rgba);
+    upload.texture.levels.push_back(std::move(img));
+    frame.resources.push_back(std::move(upload));
+
+    FramePass copyPass;
+    copyPass.name = "ray_software_rt_present";
+    copyPass.copy = FrameCopy{frame.resources.back().key, 1u};
+    frame.passes.push_back(std::move(copyPass));
+
+    const auto check = ValidateRenderFrame(frame);
+    if (!check) {
+        reason = "ray_software_rt_frame_invalid: " + check.reason;
+        return false;
+    }
+    outFrame = std::move(frame);
+    reason.clear();
+    return true;
 }
 
 } // namespace
@@ -82,9 +308,10 @@ RayConfig ResolveRayConfig(const SceneDisplayOptions& display,
     return cfg;
 }
 
-bool BuildRaySceneFrame(const RenderFrame& legacyFrame, const RayConfig& inConfig,
-                        std::uint32_t width, std::uint32_t height, RenderFrame& outFrame,
-                        std::string& reason) {
+bool BuildRaySceneFrame(const render::SceneRenderList& sceneList, const RayConfig& inConfig,
+                        RenderFrame& outFrame, std::string& reason) {
+    const std::uint32_t width = sceneList.camera.width;
+    const std::uint32_t height = sceneList.camera.height;
     if (!width || !height) {
         reason = "ray_scene_invalid_extent";
         return false;
@@ -92,37 +319,23 @@ bool BuildRaySceneFrame(const RenderFrame& legacyFrame, const RayConfig& inConfi
 
     auto& bridge = GetBridgeRuntime();
     std::lock_guard<std::mutex> lock(bridge.mutex);
-    auto scope = bridge.compiler.Activate();
 
+    // Honor `.ray.txt` `rt_enabled = true`: render via Lavapipe software ray
+    // tracing on its own isolated GraphicsHost when rayQuery is supported,
+    // falling back cleanly to the 19-pass raster Ray-MMD pipeline otherwise.
+    if (inConfig.enableSoftwareRT) {
+        std::string rtReason;
+        if (TryBuildSoftwareRTFrame(bridge, sceneList, inConfig, outFrame, rtReason))
+            return true;
+    }
+
+    auto scope = bridge.compiler.Activate();
     if (!bridge.initialized) {
         if (!bridge.programs.Initialize(reason))
             return false;
         bridge.initialized = true;
     }
 
-    // 1. Locate main scene pass ("scene" in SceneFrameProducer, "main" in legacy builders)
-    const FramePass* mainPass = nullptr;
-    for (const auto& p : legacyFrame.passes) {
-        if (p.name == "scene" || p.name == "main") {
-            mainPass = &p;
-            break;
-        }
-    }
-    if (!mainPass) {
-        for (const auto& p : legacyFrame.passes) {
-            if (!mainPass || p.draws.size() > mainPass->draws.size())
-                mainPass = &p;
-        }
-    }
-
-    // Index legacy resources by id for zero-copy external handle import
-    std::unordered_map<std::uint64_t, std::shared_ptr<const ModelReplayResource>> legacyResources;
-    legacyResources.reserve(legacyFrame.resources.size());
-    for (const auto& res : legacyFrame.resources) {
-        legacyResources[res.key.id] = std::make_shared<ModelReplayResource>(res);
-    }
-
-    // Track temporary per-frame handles so we clean them up right after compilation
     std::vector<MeshHandle> importedMeshes;
     std::vector<TextureHandle> importedTextures;
     std::unordered_map<std::uint64_t, TextureHandle> textureMap;
@@ -214,18 +427,15 @@ bool BuildRaySceneFrame(const RenderFrame& legacyFrame, const RayConfig& inConfi
         return h;
     };
 
-    auto importTex = [&](ReplayResourceKey key) -> TextureHandle {
-        if (!key.id)
+    auto importTex = [&](const std::shared_ptr<const ModelReplayResource>& res) -> TextureHandle {
+        if (!res || !res->key.id || res->kind != ReplayResourceKind::Texture)
             return {};
-        if (const auto it = textureMap.find(key.id); it != textureMap.end())
+        if (const auto it = textureMap.find(res->key.id); it != textureMap.end())
             return it->second;
-        const auto rit = legacyResources.find(key.id);
-        if (rit == legacyResources.end() || rit->second->kind != ReplayResourceKind::Texture)
-            return {};
         std::string texReason;
-        const auto h = bridge.compiler.ImportExternalTexture(rit->second, texReason);
+        const auto h = bridge.compiler.ImportExternalTexture(res, texReason);
         if (h) {
-            textureMap[key.id] = h;
+            textureMap[res->key.id] = h;
             importedTextures.push_back(h);
         }
         return h;
@@ -235,19 +445,28 @@ bool BuildRaySceneFrame(const RenderFrame& legacyFrame, const RayConfig& inConfi
     scene.width = width;
     scene.height = height;
     scene.config = inConfig;
-    scene.camera.view =
-        RayLookAtLH({0.0f, 10.0f, -45.0f}, {0.0f, 10.0f, 0.0f}, {0.0f, 1.0f, 0.0f});
-    scene.camera.proj =
-        RayPerspectiveFovLH(30.0f * 3.14159265f / 180.0f, float(width) / float(height), 0.5f, 1000.0f);
-    scene.camera.nearZ = 0.5f;
-    scene.camera.farZ = 1000.0f;
+    scene.camera.view = ToMat4(sceneList.camera.view);
+    scene.camera.viewInverse = RayInverseRigid(scene.camera.view);
+    scene.camera.proj = ToMat4(sceneList.camera.projection);
+    scene.camera.nearZ = sceneList.camera.nearZ;
+    scene.camera.farZ = sceneList.camera.farZ;
     scene.shadowNearZ = 1.0f;
     scene.shadowFarZ = 240.0f;
-    scene.camera.tanHalfFovY = std::tan(15.0f * 3.14159265f / 180.0f);
-    scene.camera.tanHalfFovX = scene.camera.tanHalfFovY * (float(width) / float(height));
-    scene.camera.viewInverse = RayInverseRigid(scene.camera.view);
+    const float p0 = std::fabs(scene.camera.proj.m[0]);
+    const float p5 = std::fabs(scene.camera.proj.m[5]);
+    scene.camera.tanHalfFovY =
+        (p5 > 1e-4f) ? (1.0f / p5) : std::tan(15.0f * 3.14159265f / 180.0f);
+    scene.camera.tanHalfFovX =
+        (p0 > 1e-4f) ? (1.0f / p0) : (scene.camera.tanHalfFovY * (float(width) / float(height)));
 
-    // Load optional HDR/LDR equirectangular skybox & per-light IES LUTs configured in `.ray.txt`
+    if (sceneList.light.enabled) {
+        const float lx = -sceneList.light.direction[0];
+        const float ly = -sceneList.light.direction[1];
+        const float lz = -sceneList.light.direction[2];
+        if (lx * lx + ly * ly + lz * lz > 1e-4f)
+            scene.config.sunDirection = RayNormalize3({lx, ly, lz});
+    }
+
     if (!scene.config.skyboxTexturePath.empty()) {
         scene.skyboxTexture = getCachedEnv(scene.config.skyboxTexturePath, scene.skyboxMaxRange);
     }
@@ -256,192 +475,138 @@ bool BuildRaySceneFrame(const RenderFrame& legacyFrame, const RayConfig& inConfi
             scene.lightIesTextures[li] = getCachedIes(scene.config.lights[li].iesProfilePath);
     }
 
-    bool hasCamera = false;
-    std::vector<ModelReplayDraw> groundLineDraws;
-    std::vector<std::shared_ptr<const ModelReplayResource>> groundLineResources;
+    for (const auto& item : sceneList.draws) {
+        if (!item.vertices || item.vertices->bytes.empty())
+            continue;
+        const auto& dif = item.material.diffuse;
+        const auto& amb = item.material.ambient;
+        const auto& spc = item.material.specular;
+        const auto& emi = item.material.emissive;
+        const float power = item.material.shininess;
+        const float alpha = std::clamp(dif[3], 0.0f, 1.0f);
+        if (alpha <= 0.005f)
+            continue;
 
-    if (mainPass) {
-        for (const auto& d : mainPass->draws) {
-            // Preserve MMD ground grid lines (drawn after AA onto finalColor using main depth)
-            if (d.sceneObject == 0 && d.pipeline.vertexLayout == rhi::VertexLayout::PositionColor &&
-                d.pipeline.topology == PrimitiveTopology::LineList) {
-                ModelReplayDraw gd = d;
-                gd.pipeline.stencil = false;
-                gd.pipeline.raster.cull = BatchCull::None;
-                gd.pipeline.raster.depthTest = true;
-                gd.pipeline.raster.depthWrite = false;
-                gd.pipeline.raster.alphaBlend = false;
-                if (const auto it = legacyResources.find(gd.vertices.id); it != legacyResources.end())
-                    groundLineResources.push_back(it->second);
-                if (gd.indexed) {
-                    if (const auto it = legacyResources.find(gd.indices.id);
-                        it != legacyResources.end())
-                        groundLineResources.push_back(it->second);
-                }
-                groundLineDraws.push_back(std::move(gd));
-                continue;
-            }
-            // Skip ground/background quads, auxiliary outlines/projected shadows, depth-only passes
-            if (d.sceneObject == 0 || d.sceneAuxiliary.has_value() ||
-                d.pipeline.shadow.mode == BuiltinShadowMode::Depth ||
-                d.pipeline.vertexLayout == rhi::VertexLayout::PositionColor ||
-                d.pipeline.raster.cull == BatchCull::Clockwise) {
-                continue;
-            }
-
-            if (!hasCamera) {
-                scene.camera.view = ToMat4(d.pipeline.shader.view);
-                scene.camera.viewInverse = RayInverseRigid(scene.camera.view);
-                scene.camera.proj = ToMat4(d.pipeline.shader.projection);
-                const float p0 = std::fabs(scene.camera.proj.m[0]);
-                const float p5 = std::fabs(scene.camera.proj.m[5]);
-                if (p0 > 1e-4f)
-                    scene.camera.tanHalfFovX = 1.0f / p0;
-                if (p5 > 1e-4f)
-                    scene.camera.tanHalfFovY = 1.0f / p5;
-                hasCamera = true;
-                // Sync sun direction with MMD's directional light 0 when active
-                if (d.pipeline.shader.lights[0].enabled) {
-                    const float lx = -d.pipeline.shader.lights[0].direction[0];
-                    const float ly = -d.pipeline.shader.lights[0].direction[1];
-                    const float lz = -d.pipeline.shader.lights[0].direction[2];
-                    if (lx * lx + ly * ly + lz * lz > 1e-4f)
-                        scene.config.sunDirection = RayNormalize3({lx, ly, lz});
-                }
-            }
-
-            const auto vIt = legacyResources.find(d.vertices.id);
-            if (vIt == legacyResources.end())
-                continue;
-            std::shared_ptr<const ModelReplayResource> iRes;
-            if (d.indexed) {
-                const auto iIt = legacyResources.find(d.indices.id);
-                if (iIt == legacyResources.end())
-                    continue;
-                iRes = iIt->second;
-            }
-
-            const auto& dif = (d.pipeline.shader.nativeDiffuse[3] > 0.005f)
-                                  ? d.pipeline.shader.nativeDiffuse
-                                  : d.pipeline.shader.diffuse;
-            const auto& amb = d.pipeline.shader.materialAmbient;
-            const auto& spc = d.pipeline.shader.specular;
-            const auto& emi = d.pipeline.shader.emissive;
-            const float power = d.pipeline.shader.shininess;
-            const float alpha = std::clamp(dif[3], 0.0f, 1.0f);
-            if (alpha <= 0.005f)
-                continue;
-
-            std::string meshReason;
-            const MeshHandle meshHandle =
-                bridge.compiler.ImportExternalMesh(d, vIt->second, iRes, meshReason);
-            if (!meshHandle)
-                continue;
-            importedMeshes.push_back(meshHandle);
-
-            RayMeshDraw md;
-            md.mesh = meshHandle;
-            md.world = ToMat4(d.pipeline.shader.world);
-            for (std::size_t st = 0; st < 3; ++st) {
-                if (d.pipeline.shader.layout.stages[st].role == MaterialTextureRole::Base &&
-                    d.textures[st].id != 0) {
-                    md.albedoTexture = importTex(d.textures[st]);
-                    break;
-                }
-            }
-
-            // Auto-convert PMD/PMX material to Ray-MMD PBR G-Buffer parameters
-            md.material.albedo = {std::clamp(dif[0] + amb[0] * 0.5f, 0.0f, 1.0f),
-                                  std::clamp(dif[1] + amb[1] * 0.5f, 0.0f, 1.0f),
-                                  std::clamp(dif[2] + amb[2] * 0.5f, 0.0f, 1.0f), alpha};
-            const float specLum = 0.299f * spc[0] + 0.587f * spc[1] + 0.114f * spc[2];
-            const float smoothFromPow =
-                std::clamp(0.22f + 0.095f * std::log2((std::max)(power, 1.0f)), 0.18f, 0.88f);
-            md.material.smoothness =
-                std::clamp(smoothFromPow * (0.75f + 0.35f * specLum), 0.15f, 0.90f);
-            md.material.metalness =
-                (specLum > 0.45f && power >= 18.0f) ? std::clamp((specLum - 0.45f) * 0.75f, 0.0f, 0.60f)
-                                                    : 0.0f;
-            md.material.specularF0 = {0.04f, 0.04f, 0.04f};
-            md.material.ssaoVisibility = 1.0f;
-            md.material.doubleSided = (d.pipeline.raster.cull == BatchCull::None);
-            md.material.castShadow = true;
-            md.material.drawOutline = scene.config.enableOutline && (alpha >= 0.99f);
-            md.material.outlineColor = scene.config.outlineColor;
-            md.material.outlineWidth = scene.config.outlineWidth;
-            md.material.outlineOpacity = scene.config.outlineOpacity;
-
-            md.transparent = (alpha < 0.99f);
-            const float emiLum = 0.299f * emi[0] + 0.587f * emi[1] + 0.114f * emi[2];
-            if (md.transparent) {
-                md.material.shadingModel = RayShadingModel::Default;
-                if (specLum > 0.35f && power >= 15.0f) {
-                    md.material.shadingModel = RayShadingModel::Glass;
-                    md.material.customDataA = 0.35f;
-                    md.material.specularF0 = {0.06f, 0.06f, 0.06f};
-                }
-            } else if (emiLum > 0.75f && specLum < 0.25f) {
-                md.material.shadingModel = RayShadingModel::Emissive;
-                md.material.emissiveIntensity = std::clamp(emiLum * 0.6f, 0.2f, 2.0f);
-                md.material.customDataB = {emi[0], emi[1], emi[2]};
-            } else if (dif[0] > dif[2] + 0.06f && dif[0] >= 0.75f && dif[1] >= 0.55f &&
-                       dif[2] >= 0.40f && power <= 15.0f) {
-                md.material.shadingModel = RayShadingModel::Skin;
-                md.material.customDataA = 0.45f;
-                md.material.customDataB = {0.95f, 0.45f, 0.32f};
-                md.material.smoothness = (std::min)(md.material.smoothness, 0.40f);
-            } else {
-                md.material.shadingModel = RayShadingModel::Default;
-            }
-
-            // Apply optional per-material PBR overrides & texture maps from `.ray.txt`
-            auto applyOverride = [&](const RayMaterialOverride& ov) {
-                if (ov.shadingModel)
-                    md.material.shadingModel = *ov.shadingModel;
-                if (ov.albedo) {
-                    md.material.albedo[0] = (*ov.albedo)[0];
-                    md.material.albedo[1] = (*ov.albedo)[1];
-                    md.material.albedo[2] = (*ov.albedo)[2];
-                }
-                if (ov.smoothness)
-                    md.material.smoothness = std::clamp(*ov.smoothness, 0.0f, 1.0f);
-                if (ov.metalness)
-                    md.material.metalness = std::clamp(*ov.metalness, 0.0f, 1.0f);
-                if (ov.emissiveIntensity)
-                    md.material.emissiveIntensity = (std::max)(*ov.emissiveIntensity, 0.0f);
-                if (ov.normalScale)
-                    md.material.normalScale = *ov.normalScale;
-                if (ov.parallaxScale)
-                    md.material.parallaxScale = *ov.parallaxScale;
-                if (!ov.normalMapPath.empty())
-                    md.normalTexture = getCachedTex2D(ov.normalMapPath);
-                if (!ov.roughnessMapPath.empty())
-                    md.roughnessTexture = getCachedTex2D(ov.roughnessMapPath);
-                if (!ov.metallicMapPath.empty())
-                    md.metallicTexture = getCachedTex2D(ov.metallicMapPath);
-                if (!ov.aoMapPath.empty())
-                    md.aoTexture = getCachedTex2D(ov.aoMapPath);
-                if (!ov.emissiveMapPath.empty())
-                    md.emissiveTexture = getCachedTex2D(ov.emissiveMapPath);
-                if (!ov.heightMapPath.empty())
-                    md.heightTexture = getCachedTex2D(ov.heightMapPath);
-            };
-            if (!scene.config.materialOverrides.empty()) {
-                if (const auto itAll = scene.config.materialOverrides.find("*");
-                    itAll != scene.config.materialOverrides.end())
-                    applyOverride(itAll->second);
-                if (d.sceneSubset >= 0) {
-                    if (const auto itSub =
-                            scene.config.materialOverrides.find(std::to_string(d.sceneSubset));
-                        itSub != scene.config.materialOverrides.end())
-                        applyOverride(itSub->second);
-                }
-            }
-            scene.draws.push_back(std::move(md));
+        ModelReplayDraw drawDesc;
+        drawDesc.vertices = item.vertices->key;
+        drawDesc.pipeline.vertexLayout = item.vertexLayout;
+        drawDesc.pipeline.topology = PrimitiveTopology::TriangleList;
+        const std::size_t vStride = 32u + AdditionalVertexUvs(item.vertexLayout) * 16u;
+        drawDesc.vertexCount = static_cast<std::uint32_t>(item.vertices->bytes.size() / vStride);
+        if (item.indices && !item.indices->bytes.empty()) {
+            drawDesc.indexed = true;
+            drawDesc.indices = item.indices->key;
+            drawDesc.firstIndex = item.firstIndex;
+            drawDesc.indexCount = item.indexCount;
+        } else {
+            drawDesc.indexed = false;
+            drawDesc.firstVertex = item.firstIndex;
+            drawDesc.drawVertexCount = item.indexCount;
         }
+
+        std::string meshReason;
+        const MeshHandle meshHandle =
+            bridge.compiler.ImportExternalMesh(drawDesc, item.vertices, item.indices, meshReason);
+        if (!meshHandle)
+            continue;
+        importedMeshes.push_back(meshHandle);
+
+        RayMeshDraw md;
+        md.mesh = meshHandle;
+        md.world = ToMat4(item.world);
+        if (item.material.baseTexture)
+            md.albedoTexture = importTex(item.material.baseTexture);
+
+        // Convert PMD/PMX material to Ray-MMD PBR G-Buffer parameters
+        md.material.albedo = {std::clamp(dif[0] + amb[0] * 0.5f, 0.0f, 1.0f),
+                              std::clamp(dif[1] + amb[1] * 0.5f, 0.0f, 1.0f),
+                              std::clamp(dif[2] + amb[2] * 0.5f, 0.0f, 1.0f), alpha};
+        const float specLum = 0.299f * spc[0] + 0.587f * spc[1] + 0.114f * spc[2];
+        const float smoothFromPow =
+            std::clamp(0.22f + 0.095f * std::log2((std::max)(power, 1.0f)), 0.18f, 0.88f);
+        md.material.smoothness =
+            std::clamp(smoothFromPow * (0.75f + 0.35f * specLum), 0.15f, 0.90f);
+        md.material.metalness =
+            (specLum > 0.45f && power >= 18.0f)
+                ? std::clamp((specLum - 0.45f) * 0.75f, 0.0f, 0.60f)
+                : 0.0f;
+        md.material.specularF0 = {0.04f, 0.04f, 0.04f};
+        md.material.ssaoVisibility = 1.0f;
+        md.material.doubleSided = item.material.doubleSided;
+        md.material.castShadow = true;
+        md.material.drawOutline = scene.config.enableOutline && (alpha >= 0.99f);
+        md.material.outlineColor = scene.config.outlineColor;
+        md.material.outlineWidth = scene.config.outlineWidth;
+        md.material.outlineOpacity = scene.config.outlineOpacity;
+
+        md.transparent = (alpha < 0.99f);
+        const float emiLum = 0.299f * emi[0] + 0.587f * emi[1] + 0.114f * emi[2];
+        if (md.transparent) {
+            md.material.shadingModel = RayShadingModel::Default;
+            if (specLum > 0.35f && power >= 15.0f) {
+                md.material.shadingModel = RayShadingModel::Glass;
+                md.material.customDataA = 0.35f;
+                md.material.specularF0 = {0.06f, 0.06f, 0.06f};
+            }
+        } else if (emiLum > 0.75f && specLum < 0.25f) {
+            md.material.shadingModel = RayShadingModel::Emissive;
+            md.material.emissiveIntensity = std::clamp(emiLum * 0.6f, 0.2f, 2.0f);
+            md.material.customDataB = {emi[0], emi[1], emi[2]};
+        } else if (dif[0] > dif[2] + 0.06f && dif[0] >= 0.75f && dif[1] >= 0.55f &&
+                   dif[2] >= 0.40f && power <= 15.0f) {
+            md.material.shadingModel = RayShadingModel::Skin;
+            md.material.customDataA = 0.45f;
+            md.material.customDataB = {0.95f, 0.45f, 0.32f};
+            md.material.smoothness = (std::min)(md.material.smoothness, 0.40f);
+        } else {
+            md.material.shadingModel = RayShadingModel::Default;
+        }
+
+        auto applyOverride = [&](const RayMaterialOverride& ov) {
+            if (ov.shadingModel)
+                md.material.shadingModel = *ov.shadingModel;
+            if (ov.albedo) {
+                md.material.albedo[0] = (*ov.albedo)[0];
+                md.material.albedo[1] = (*ov.albedo)[1];
+                md.material.albedo[2] = (*ov.albedo)[2];
+            }
+            if (ov.smoothness)
+                md.material.smoothness = std::clamp(*ov.smoothness, 0.0f, 1.0f);
+            if (ov.metalness)
+                md.material.metalness = std::clamp(*ov.metalness, 0.0f, 1.0f);
+            if (ov.emissiveIntensity)
+                md.material.emissiveIntensity = (std::max)(*ov.emissiveIntensity, 0.0f);
+            if (ov.normalScale)
+                md.material.normalScale = *ov.normalScale;
+            if (ov.parallaxScale)
+                md.material.parallaxScale = *ov.parallaxScale;
+            if (!ov.normalMapPath.empty())
+                md.normalTexture = getCachedTex2D(ov.normalMapPath);
+            if (!ov.roughnessMapPath.empty())
+                md.roughnessTexture = getCachedTex2D(ov.roughnessMapPath);
+            if (!ov.metallicMapPath.empty())
+                md.metallicTexture = getCachedTex2D(ov.metallicMapPath);
+            if (!ov.aoMapPath.empty())
+                md.aoTexture = getCachedTex2D(ov.aoMapPath);
+            if (!ov.emissiveMapPath.empty())
+                md.emissiveTexture = getCachedTex2D(ov.emissiveMapPath);
+            if (!ov.heightMapPath.empty())
+                md.heightTexture = getCachedTex2D(ov.heightMapPath);
+        };
+        if (!scene.config.materialOverrides.empty()) {
+            if (const auto itAll = scene.config.materialOverrides.find("*");
+                itAll != scene.config.materialOverrides.end())
+                applyOverride(itAll->second);
+            if (item.sceneSubset >= 0) {
+                if (const auto itSub =
+                        scene.config.materialOverrides.find(std::to_string(item.sceneSubset));
+                    itSub != scene.config.materialOverrides.end())
+                    applyOverride(itSub->second);
+            }
+        }
+        scene.draws.push_back(std::move(md));
     }
 
-    // Cross-frame Halton(2,3) subpixel jitter & persistent history target when TAA is enabled
     const bool useTaa = scene.config.aaMode == RayAntiAliasingMode::TAA;
     if (useTaa) {
         const auto jitterUv = RayHaltonJitterUv(bridge.taaFrameIndex++, width, height);
@@ -458,7 +623,6 @@ bool BuildRaySceneFrame(const RenderFrame& legacyFrame, const RayConfig& inConfi
             return false;
     }
 
-    // 2. Build & compile the complete 19-pass Ray-MMD RenderGraph (single source of truth!)
     graphics::RenderTextureDesc depthDesc;
     depthDesc.width = width;
     depthDesc.height = height;
@@ -507,8 +671,6 @@ bool BuildRaySceneFrame(const RenderFrame& legacyFrame, const RayConfig& inConfi
     if (!bridge.compiler.CompileToRenderFrame(graph, importedMainDepth, 1u, 2u, compiled, reason))
         return false;
     if (useTaa && importedTaaHistory) {
-        // Mark the TAA history target as a cross-frame RGBA8 history target so
-        // SceneRenderer preserves its contents across frames (and initializes cleanly on frame 0).
         for (auto& t : compiled.targets) {
             if (t.id == importedTaaHistory.value) {
                 t.history = ClearColor{0, 0, 0, 1};
@@ -518,11 +680,10 @@ bool BuildRaySceneFrame(const RenderFrame& legacyFrame, const RayConfig& inConfi
         }
     }
 
-    compiled.source = legacyFrame.source;
+    compiled.source = sceneList.source;
 
-    // 3. Optional MMD ground grid overlay on target 1 (finalColor) with target 2 (mainDepth)
-    if (!groundLineDraws.empty()) {
-        for (const auto& res : groundLineResources) {
+    if (!sceneList.groundGrid.lineDraws.empty()) {
+        for (const auto& res : sceneList.groundGrid.resources) {
             const bool exists = std::any_of(
                 compiled.resources.begin(), compiled.resources.end(),
                 [&](const ModelReplayResource& r) { return r.key.id == res->key.id; });
@@ -534,7 +695,7 @@ bool BuildRaySceneFrame(const RenderFrame& legacyFrame, const RayConfig& inConfi
         p.color = FrameAttachment{1u, AttachmentLoad::Load, AttachmentStore::Store, {0, 0, 0, 1}};
         p.depthStencil =
             FrameAttachment{2u, AttachmentLoad::Load, AttachmentStore::Store, {}, 1.0f, 0};
-        p.draws = std::move(groundLineDraws);
+        p.draws = sceneList.groundGrid.lineDraws;
         compiled.passes.push_back(std::move(p));
         const auto check = ValidateRenderFrame(compiled);
         if (!check) {
@@ -546,6 +707,128 @@ bool BuildRaySceneFrame(const RenderFrame& legacyFrame, const RayConfig& inConfi
     outFrame = std::move(compiled);
     reason.clear();
     return true;
+}
+
+bool BuildRaySceneFrame(const RenderFrame& legacyFrame, const RayConfig& inConfig,
+                        std::uint32_t width, std::uint32_t height, RenderFrame& outFrame,
+                        std::string& reason) {
+    if (!width || !height) {
+        reason = "ray_scene_invalid_extent";
+        return false;
+    }
+
+    render::SceneRenderList list;
+    list.source = legacyFrame.source;
+    list.camera.width = width;
+    list.camera.height = height;
+    const auto defaultView =
+        RayLookAtLH({0.0f, 10.0f, -45.0f}, {0.0f, 10.0f, 0.0f}, {0.0f, 1.0f, 0.0f});
+    const auto defaultProj =
+        RayPerspectiveFovLH(30.0f * 3.14159265f / 180.0f, float(width) / float(height), 0.5f, 1000.0f);
+    std::memcpy(list.camera.view.data(), defaultView.m, sizeof(defaultView.m));
+    std::memcpy(list.camera.projection.data(), defaultProj.m, sizeof(defaultProj.m));
+
+    const FramePass* mainPass = nullptr;
+    for (const auto& p : legacyFrame.passes) {
+        if (p.name == "scene" || p.name == "main") {
+            mainPass = &p;
+            break;
+        }
+    }
+    if (!mainPass) {
+        for (const auto& p : legacyFrame.passes) {
+            if (!mainPass || p.draws.size() > mainPass->draws.size())
+                mainPass = &p;
+        }
+    }
+
+    std::unordered_map<std::uint64_t, std::shared_ptr<const ModelReplayResource>> legacyResources;
+    legacyResources.reserve(legacyFrame.resources.size());
+    for (const auto& res : legacyFrame.resources) {
+        legacyResources[res.key.id] = std::make_shared<ModelReplayResource>(res);
+    }
+
+    bool hasCamera = false;
+    if (mainPass) {
+        for (const auto& d : mainPass->draws) {
+            if (d.sceneObject == 0 && d.pipeline.vertexLayout == rhi::VertexLayout::PositionColor &&
+                d.pipeline.topology == PrimitiveTopology::LineList) {
+                ModelReplayDraw gd = d;
+                gd.pipeline.stencil = false;
+                gd.pipeline.raster.cull = BatchCull::None;
+                gd.pipeline.raster.depthTest = true;
+                gd.pipeline.raster.depthWrite = false;
+                gd.pipeline.raster.alphaBlend = false;
+                if (const auto it = legacyResources.find(gd.vertices.id); it != legacyResources.end())
+                    list.groundGrid.resources.push_back(it->second);
+                if (gd.indexed) {
+                    if (const auto it = legacyResources.find(gd.indices.id);
+                        it != legacyResources.end())
+                        list.groundGrid.resources.push_back(it->second);
+                }
+                list.groundGrid.lineDraws.push_back(std::move(gd));
+                continue;
+            }
+            if (d.sceneObject == 0 || d.sceneAuxiliary.has_value() ||
+                d.pipeline.shadow.mode == BuiltinShadowMode::Depth ||
+                d.pipeline.vertexLayout == rhi::VertexLayout::PositionColor ||
+                d.pipeline.raster.cull == BatchCull::Clockwise) {
+                continue;
+            }
+            if (!hasCamera) {
+                list.camera.view = d.pipeline.shader.view;
+                list.camera.projection = d.pipeline.shader.projection;
+                list.camera.world = d.pipeline.shader.world;
+                list.light.enabled = d.pipeline.shader.lights[0].enabled;
+                list.light.direction = d.pipeline.shader.lights[0].direction;
+                hasCamera = true;
+            }
+            const auto vIt = legacyResources.find(d.vertices.id);
+            if (vIt == legacyResources.end())
+                continue;
+            std::shared_ptr<const ModelReplayResource> iRes;
+            if (d.indexed) {
+                const auto iIt = legacyResources.find(d.indices.id);
+                if (iIt == legacyResources.end())
+                    continue;
+                iRes = iIt->second;
+            }
+            render::SceneDrawItem item;
+            item.sceneObject = d.sceneObject;
+            item.sceneSubset = d.sceneSubset;
+            item.world = d.pipeline.shader.world;
+            item.vertexLayout = d.pipeline.vertexLayout;
+            item.vertices = vIt->second;
+            item.indices = iRes;
+            item.firstIndex = d.indexed ? d.firstIndex : d.firstVertex;
+            item.indexCount = d.indexed ? d.indexCount : d.drawVertexCount;
+            const auto& dif = (d.pipeline.shader.nativeDiffuse[3] > 0.005f)
+                                  ? d.pipeline.shader.nativeDiffuse
+                                  : d.pipeline.shader.diffuse;
+            item.material.diffuse = dif;
+            item.material.ambient = {d.pipeline.shader.materialAmbient[0],
+                                     d.pipeline.shader.materialAmbient[1],
+                                     d.pipeline.shader.materialAmbient[2]};
+            item.material.specular = {d.pipeline.shader.specular[0], d.pipeline.shader.specular[1],
+                                      d.pipeline.shader.specular[2]};
+            item.material.emissive = {d.pipeline.shader.emissive[0], d.pipeline.shader.emissive[1],
+                                      d.pipeline.shader.emissive[2]};
+            item.material.shininess = d.pipeline.shader.shininess;
+            item.material.doubleSided = (d.pipeline.raster.cull == BatchCull::None);
+            for (std::size_t st = 0; st < 3; ++st) {
+                if (d.pipeline.shader.layout.stages[st].role == MaterialTextureRole::Base &&
+                    d.textures[st].id != 0) {
+                    if (const auto tit = legacyResources.find(d.textures[st].id);
+                        tit != legacyResources.end())
+                        item.material.baseTexture = tit->second;
+                    break;
+                }
+            }
+            list.draws.push_back(std::move(item));
+        }
+    }
+
+    return BuildRaySceneFrame(list, inConfig, outFrame, reason);
 }
 
 } // namespace mikudancestudio::ray

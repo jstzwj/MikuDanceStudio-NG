@@ -449,8 +449,8 @@ bool Viewport::PrepareFrame(unsigned w, unsigned h, std::string& reason) {
             device && device->BackendType() != rhi::Backend::Null &&
             device->FormatFeatures(rhi::TextureFormat::Rgba16Float).render;
         if (useRayDefault) {
-            rhi::RenderFrame legacyFrame;
-            if (!producer_.BuildLegacy(session_.Runtime(), settings, legacyFrame, reason))
+            render::SceneRenderList sceneList;
+            if (!producer_.ExtractScene(session_.Runtime(), settings, sceneList, reason))
                 return false;
             std::filesystem::path hintPath;
             if (!assets.modelPaths.empty())
@@ -458,7 +458,7 @@ bool Viewport::PrepareFrame(unsigned w, unsigned h, std::string& reason) {
             auto rayCfg = ray::ResolveRayConfig(settings.display, hintPath);
             if (!settings.display.antialiasing)
                 rayCfg.aaMode = ray::RayAntiAliasingMode::Off;
-            if (!ray::BuildRaySceneFrame(legacyFrame, rayCfg, w, h, cachedFrame_, reason))
+            if (!ray::BuildRaySceneFrame(sceneList, rayCfg, cachedFrame_, reason))
                 return false;
         } else {
             if (!producer_.BuildLegacy(session_.Runtime(), settings, cachedFrame_, reason))
@@ -1037,8 +1037,6 @@ bool RenderImage(const runtime::SceneRuntime& scene, const editor::EditorAssets&
         settings.video = decoded.image;
     }
     rhi::RenderFrame frame;
-    if (!producer.BuildLegacy(scene, settings, frame, reason))
-        return false;
     const bool useRayDefault =
         ray::ResolveSceneRenderPath(settings.display) == SceneRenderPath::RayDefault &&
         effectDocument.assignments.empty() && !settings.display.wireframe &&
@@ -1046,17 +1044,20 @@ bool RenderImage(const runtime::SceneRuntime& scene, const editor::EditorAssets&
         backend.device->BackendType() != rhi::Backend::Null &&
         backend.device->FormatFeatures(rhi::TextureFormat::Rgba16Float).render;
     if (useRayDefault) {
+        render::SceneRenderList sceneList;
+        if (!producer.ExtractScene(scene, settings, sceneList, reason))
+            return false;
         std::filesystem::path hintPath;
         if (!assets.modelPaths.empty())
             hintPath = assets.modelPaths.begin()->second;
         auto rayCfg = ray::ResolveRayConfig(settings.display, hintPath);
         if (!settings.display.antialiasing)
             rayCfg.aaMode = ray::RayAntiAliasingMode::Off;
-        rhi::RenderFrame rayFrame;
-        if (!ray::BuildRaySceneFrame(frame, rayCfg, width, height, rayFrame, reason))
+        if (!ray::BuildRaySceneFrame(sceneList, rayCfg, frame, reason))
             return false;
-        frame = std::move(rayFrame);
     } else {
+        if (!producer.BuildLegacy(scene, settings, frame, reason))
+            return false;
         render::SceneEffects effects;
         rhi::RenderFrame effected;
         if (!effects.Build(effectDocument, 1, scene, EditorRenderSources(assets), settings, options,

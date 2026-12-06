@@ -34,6 +34,36 @@ struct alignas(16) RayPassConstants {
 };
 static_assert(sizeof(RayPassConstants) == 624, "RayPassConstants must match HLSL b0 layout");
 
+// Frame-level constants for the forward transparent pass (HLSL b1). Kept
+// separate from RayPassConstants so every existing per-draw pass keeps its
+// 624-byte b0 layout.
+struct alignas(16) RayFrameConstants {
+    graphics::Matrix4x4 cascadeViewProj[4]{};
+    float sunDirIntensity[4]{}; // view-space xyz, w = intensity
+    float sunColorParams[4]{};  // rgb, w = environment shadow strength
+    float cascadeSplits[4]{};   // view-space cascade far distances
+    float shadowParams[4]{};    // x = near bias, y = far bias, z = texel
+    float iblSky[4]{};          // rgb, w = intensity
+    float iblGround[4]{};
+    float skyZenith[4]{};
+    float skyHorizon[4]{};
+    float skyGround[4]{};
+    float skyParams[4]{}; // x = max range, y = rotation, z = exposure
+    float fogParams[4]{}; // density, height falloff, base height, max distance
+    float fogColor[4]{};  // rgb, w = Mie strength
+    float fogSun[4]{};    // world-space sun xyz, w = Mie G
+    float lightPosRange[4][4]{};  // view-space xyz, w = range
+    float lightColorType[4][4]{}; // rgb * intensity, w = type
+    float lightDirCone[4][4]{};   // view-space xyz, w = outer cone cos
+    float lightParams[4][4]{};    // area radius, rect half height, inner cone, IES
+    float lightFlags[4][4]{};     // x = enabled, y = has shadow, z = bias, w = texel
+    graphics::Matrix4x4 lightShadowViewProj{};
+    float lightShadowParams[4]{}; // x = has shadow, y = bias, z = texel
+    float transparentMisc[4]{};   // tanHalfFovX, tanHalfFovY, fog enabled
+};
+static_assert(sizeof(RayFrameConstants) == 880,
+              "RayFrameConstants must match HLSL b1 layout");
+
 // Per-draw PBR material parameters consumed by Ray G-Buffer, PSSM, SSAO, and Outline passes.
 struct RayMaterialParams {
     std::array<float, 4> albedo{1.0f, 1.0f, 1.0f, 1.0f}; // sRGB rgb + alpha
@@ -157,6 +187,10 @@ public:
     graphics::MaterialHandle SSSSAlbedoMat() const { return matSSSSAlbedo_; }
     graphics::MaterialHandle SSSSSpecAddMat() const { return matSSSSSpecAdd_; }
     graphics::MaterialHandle DeferredTransparentMat() const { return matDeferredTransparent_; }
+    graphics::MaterialHandle TransparentForwardMat(bool doubleSided = false) const {
+        return doubleSided ? matTransparentForwardDouble_ : matTransparentForward_;
+    }
+    graphics::MaterialHandle TransparentCompositeMat() const { return matTransparentComposite_; }
     graphics::MaterialHandle OutlineCompositeMat() const { return matOutlineComposite_; }
     graphics::MaterialHandle SSRTraceMat() const { return matSSRTrace_; }
     graphics::MaterialHandle GaussianBlurMat() const { return matGaussianBlur_; }
@@ -213,6 +247,9 @@ private:
     graphics::MaterialHandle matSSSSAlbedo_{};
     graphics::MaterialHandle matSSSSSpecAdd_{};
     graphics::MaterialHandle matDeferredTransparent_{};
+    graphics::MaterialHandle matTransparentForward_{};
+    graphics::MaterialHandle matTransparentForwardDouble_{};
+    graphics::MaterialHandle matTransparentComposite_{};
     graphics::MaterialHandle matOutlineComposite_{};
     graphics::MaterialHandle matSSRTrace_{};
     graphics::MaterialHandle matGaussianBlur_{};
@@ -255,6 +292,7 @@ struct RayGraphHandles {
     graphics::RenderGraphTextureHandle ssdoMap{};
     graphics::RenderGraphTextureHandle shadingTemp{};
     graphics::RenderGraphTextureHandle shadingSpec{};
+    graphics::RenderGraphTextureHandle transparentColor{};
     graphics::RenderGraphTextureHandle shadingMap{};
     graphics::RenderGraphTextureHandle shadingAfterTransparent{};
     graphics::RenderGraphTextureHandle shadingAfterSSR{};
@@ -546,6 +584,48 @@ void AddRaySSSSPasses(graphics::RenderGraph& graph, const RayProgramLibrary& lib
                       const RaySceneInputs& scene, RayGraphHandles& handles,
                       graphics::RenderGraphTextureHandle outputOut = {});
 
+// Hybrid transparency (deferred opaque + forward transparent). The forward
+// pass shades every transparent draw with its own sun/IBL/analytic lighting and
+// writes premultiplied color + coverage; overlapping layers therefore resolve
+// through standard alpha compositing instead of a single deferred layer.
+class RayTransparentForwardPass final : public graphics::RenderGraphPass {
+public:
+    RayTransparentForwardPass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
+                              RayGraphHandles& handles,
+                              graphics::RenderGraphTextureHandle outputTarget = {});
+    void Setup(graphics::RenderGraphPassBuilder& builder) override;
+    void Execute(graphics::RenderGraphContext& context) override;
+
+private:
+    const RayProgramLibrary& lib_;
+    const RaySceneInputs& scene_;
+    RayGraphHandles& handles_;
+    graphics::RenderGraphTextureHandle outputTarget_{};
+};
+
+// Resolves the forward transparent target over the shaded opaque scene, then
+// applies opaque emissive and fog (the outline composite stays a separate pass).
+class RayTransparentCompositePass final : public graphics::RenderGraphPass {
+public:
+    RayTransparentCompositePass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
+                                RayGraphHandles& handles,
+                                graphics::RenderGraphTextureHandle inputTransparent = {},
+                                graphics::RenderGraphTextureHandle outputTarget = {});
+    void Setup(graphics::RenderGraphPassBuilder& builder) override;
+    void Execute(graphics::RenderGraphContext& context) override;
+
+private:
+    const RayProgramLibrary& lib_;
+    const RaySceneInputs& scene_;
+    RayGraphHandles& handles_;
+    graphics::RenderGraphTextureHandle inputTransparent_{};
+    graphics::RenderGraphTextureHandle outputTarget_{};
+};
+
+void AddRayTransparentPasses(graphics::RenderGraph& graph, const RayProgramLibrary& lib,
+                             const RaySceneInputs& scene, RayGraphHandles& handles,
+                             graphics::RenderGraphTextureHandle outputTarget = {});
+
 // Pass 13: Deferred Transparent + Glass Refraction + Fog + Emissive + Outline Composite
 class RayDeferredTransparentPass final : public graphics::RenderGraphPass {
 public:
@@ -778,6 +858,7 @@ struct RayPipelineImports {
     graphics::RenderTextureHandle shadingSpec{};
     graphics::RenderTextureHandle ssssOut{};
     graphics::RenderTextureHandle deferredTransparentOut{};
+    graphics::RenderTextureHandle transparentColor{};
     graphics::RenderTextureHandle ssrOut{};
     graphics::RenderTextureHandle bokehOut{};
     graphics::RenderTextureHandle eyeAdaptPrev{};

@@ -7,6 +7,10 @@
 namespace mikudancestudio::graphics {
 
 namespace detail {
+struct HostAccess;
+} // namespace detail
+
+namespace detail {
 class SceneFrameAccess;
 }
 
@@ -123,10 +127,35 @@ public:
     GraphicsDeviceType DeviceType() const;
     SystemInfoSnapshot Info() const;
 
+    // RAII scope that binds this host as the calling thread's active Graphics
+    // runtime for static Graphics::* / SystemInfo::Current() calls, restoring
+    // the previous binding on exit. Multiple GraphicsHost instances may coexist
+    // in the same process (e.g. hardware RADV + software Lavapipe RT).
+    class BindScope {
+    public:
+        explicit BindScope(GraphicsHost& host);
+        ~BindScope();
+        BindScope(const BindScope&) = delete;
+        BindScope& operator=(const BindScope&) = delete;
+        BindScope(BindScope&& other) noexcept;
+        BindScope& operator=(BindScope&&) = delete;
+
+    private:
+        std::uint64_t previousRuntimeId_ = 0;
+        bool active_ = false;
+    };
+
+    void MakeCurrent();
+    static void ClearCurrent();
+    bool IsCurrent() const;
+    BindScope Bind() { return BindScope(*this); }
+
 private:
     struct Impl;
     explicit GraphicsHost(std::unique_ptr<Impl> impl);
     std::unique_ptr<Impl> impl_;
+    friend class RenderGraph;
+    friend struct detail::HostAccess;
 };
 
 } // namespace mikudancestudio::graphics

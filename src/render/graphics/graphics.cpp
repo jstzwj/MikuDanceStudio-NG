@@ -1,6 +1,7 @@
 #include "mikudancestudio/graphics/graphics.hpp"
 #include "command_buffer_internal.hpp"
 #include "graphics_runtime.hpp"
+#include <atomic>
 
 namespace mikudancestudio::graphics {
 
@@ -9,12 +10,12 @@ bool GraphicsFence::IsValid() const {
 }
 
 bool GraphicsFence::IsComplete() const {
-    return detail::IsFenceComplete(value);
+    return detail::IsFenceComplete(value, runtimeId);
 }
 
 bool GraphicsFence::Wait(std::uint32_t timeoutMs) {
     std::string reason;
-    return detail::WaitForFence(value, timeoutMs, reason);
+    return detail::WaitForFence(value, timeoutMs, reason, runtimeId);
 }
 
 bool ComputeFence::IsValid() const {
@@ -22,12 +23,12 @@ bool ComputeFence::IsValid() const {
 }
 
 bool ComputeFence::IsComplete() const {
-    return detail::IsComputeFenceComplete(value);
+    return detail::IsComputeFenceComplete(value, runtimeId);
 }
 
 bool ComputeFence::Wait(std::uint32_t timeoutMs) const {
     std::string reason;
-    return detail::WaitForComputeFence(value, timeoutMs, reason);
+    return detail::WaitForComputeFence(value, timeoutMs, reason, runtimeId);
 }
 
 GraphicsResult Graphics::ExecuteCommandBuffer(CommandBuffer& buffer) {
@@ -39,8 +40,16 @@ GraphicsResult Graphics::ExecuteCommandBuffer(CommandBuffer& buffer) {
         return {false, "graphics_not_initialized"};
     if (!runtime->frameBegun)
         return {false, "frame_not_begun"};
+    if (const auto* compiledSteps = detail::CommandBufferAccess::CompiledSteps(buffer)) {
+        if (!runtime->stream.buffers.empty() || !runtime->stream.compiledScenes.empty() ||
+            !runtime->stream.compiledSteps.empty())
+            return {false, "compiled_scene_batch_not_supported"};
+        runtime->stream.compiledSteps = *compiledSteps;
+        return {true, {}};
+    }
     if (const auto* compiledCommands = detail::CommandBufferAccess::CompiledCommands(buffer)) {
-        if (!runtime->stream.buffers.empty() || !runtime->stream.compiledScenes.empty())
+        if (!runtime->stream.buffers.empty() || !runtime->stream.compiledScenes.empty() ||
+            !runtime->stream.compiledSteps.empty())
             return {false, "compiled_scene_batch_not_supported"};
         const auto* registry = detail::CommandBufferAccess::CompiledRegistry(buffer);
         if (!registry)
@@ -70,15 +79,137 @@ GraphicsResult Graphics::Submit(GraphicsFence* fence) {
         return {false, "graphics_not_initialized"};
     if (!runtime->frameBegun)
         return {false, "frame_not_begun"};
-    if (runtime->stream.buffers.empty() && runtime->stream.compiledScenes.empty())
+    if (runtime->stream.buffers.empty() && runtime->stream.compiledScenes.empty() &&
+        runtime->stream.compiledSteps.empty())
         return {false, "empty_frame"};
-    if (!runtime->stream.buffers.empty() && !runtime->stream.compiledScenes.empty())
+    const int activeKinds = (!runtime->stream.buffers.empty() ? 1 : 0) +
+                            (!runtime->stream.compiledScenes.empty() ? 1 : 0) +
+                            (!runtime->stream.compiledSteps.empty() ? 1 : 0);
+    if (activeKinds > 1)
         return {false, "compiled_scene_batch_not_supported"};
     if (runtime->stream.compiledScenes.size() > 1)
         return {false, "compiled_scene_batch_not_supported"};
     std::string reason;
-    std::uint64_t submittedScene = 1;
+    std::uint64_t submittedScene = runtime->lastScene ? runtime->lastScene : 1;
     rhi::CompletionToken token;
+    bool hasGraphicsToken = false;
+    if (!runtime->stream.compiledSteps.empty()) {
+        auto steps = std::move(runtime->stream.compiledSteps);
+        runtime->stream.compiledSteps.clear();
+        std::vector<ComputeFence> pendingCompute;
+        for (const auto& step : steps) {
+            if (step.kind == detail::CompiledGraphStep::Kind::Compute) {
+                const auto& compute = step.compute;
+                if (compute.rayTracing && !runtime->context->Info().features.rayQuery) {
+                    ++runtime->stats.validationFailures;
+                    return {false, "ray_query_not_supported"};
+                }
+                if (compute.asyncCompute) {
+                    GraphicsFence waitGraphics{};
+                    if (hasGraphicsToken) {
+                        waitGraphics = {token.value, runtime->id};
+                    }
+                    ComputeFence cf;
+                    const auto result = Graphics::DispatchComputeAsync(
+                        compute.program, compute.bindings, compute.groups[0], compute.groups[1],
+                        compute.groups[2], hasGraphicsToken ? &waitGraphics : nullptr, cf);
+                    if (!result) {
+                        ++runtime->stats.validationFailures;
+                        return result;
+                    }
+                    pendingCompute.push_back(cf);
+                } else {
+                    if (hasGraphicsToken) {
+                        if (!runtime->context->WaitAndCollect(token, 15000, reason)) {
+                            ++runtime->stats.validationFailures;
+                            return {false, reason.empty() ? "graphics_wait_failed" : reason};
+                        }
+                        runtime->lastCompletedFence =
+                            std::max(runtime->lastCompletedFence, token.value);
+                        runtime->pendingFences.clear();
+                        runtime->pendingToken = {};
+                        hasGraphicsToken = false;
+                        token = {};
+                    }
+                    for (const auto& cf : pendingCompute) {
+                        if (!cf.Wait(15000)) {
+                            ++runtime->stats.validationFailures;
+                            return {false, "render_graph_compute_fence_timeout"};
+                        }
+                    }
+                    pendingCompute.clear();
+                    const auto result = runtime->context->DispatchCompute(
+                        compute.program, compute.bindings, compute.groups[0], compute.groups[1],
+                        compute.groups[2]);
+                    if (!result) {
+                        ++runtime->stats.validationFailures;
+                        return result;
+                    }
+                }
+                continue;
+            }
+
+            // Graphics segment step.
+            if (!pendingCompute.empty()) {
+                rhi::ComputeToken computeWait;
+                for (const auto& cf : pendingCompute) {
+                    if (!cf.value || cf.value <= runtime->lastCompletedComputeFence)
+                        continue;
+                    const auto found = runtime->computeFences.find(cf.value);
+                    if (found != runtime->computeFences.end() &&
+                        (!computeWait || found->second.value > computeWait.value)) {
+                        computeWait = found->second;
+                    }
+                }
+                if (computeWait)
+                    runtime->context->SetComputeWait(computeWait);
+            }
+            const auto& compiled = step.graphics;
+            const bool ok =
+                runtime->context->SubmitFrame(compiled.frame, compiled.renderScene, token, reason);
+            runtime->context->SetComputeWait({});
+            pendingCompute.clear();
+            if (!ok) {
+                ++runtime->stats.validationFailures;
+                return {false, reason};
+            }
+            hasGraphicsToken = true;
+            submittedScene = compiled.renderScene;
+            runtime->pendingToken = token;
+            runtime->lastSubmittedFence = token.value;
+            runtime->pendingFences[token.value] = token;
+            runtime->sceneFrames[compiled.logicalScene].insert(compiled.renderScene);
+            runtime->stats.compiledPasses += compiled.frame.passes.size();
+        }
+        if (!hasGraphicsToken) {
+            for (const auto& cf : pendingCompute) {
+                if (!cf.Wait(15000)) {
+                    ++runtime->stats.validationFailures;
+                    return {false, "render_graph_compute_fence_timeout"};
+                }
+            }
+            pendingCompute.clear();
+            runtime->stream.buffers.clear();
+            runtime->stream.compiledScenes.clear();
+            runtime->stream.compiledSteps.clear();
+            if (fence) {
+                static std::atomic<std::uint64_t> nextSynthetic{1};
+                *fence = {(1ull << 62) | nextSynthetic.fetch_add(1), runtime->id};
+            }
+            ++runtime->stats.executions;
+            ++runtime->stats.compiledFrames;
+            return {true, {}};
+        }
+        runtime->stream.buffers.clear();
+        runtime->stream.compiledScenes.clear();
+        runtime->stream.compiledSteps.clear();
+        runtime->lastScene = submittedScene;
+        if (fence)
+            *fence = {token.value, runtime->id};
+        ++runtime->stats.executions;
+        ++runtime->stats.compiledFrames;
+        return {true, {}};
+    }
     if (!runtime->stream.compiledScenes.empty()) {
         const auto& compiled = runtime->stream.compiledScenes.front();
         if (!runtime->context->SubmitFrame(compiled.frame, compiled.renderScene, token, reason)) {
@@ -99,7 +230,7 @@ GraphicsResult Graphics::Submit(GraphicsFence* fence) {
     runtime->pendingFences[token.value] = token;
     runtime->lastScene = submittedScene;
     if (fence)
-        *fence = {token.value};
+        *fence = {token.value, runtime->id};
     ++runtime->stats.executions;
     ++runtime->stats.compiledFrames;
     return {true, {}};
@@ -272,6 +403,8 @@ GraphicsResult Graphics::DispatchComputeAsync(ComputeProgramHandle program,
         return {false, "graphics_not_initialized"};
     rhi::CompletionToken waitToken;
     if (waitFor && waitFor->value) {
+        if (waitFor->runtimeId && waitFor->runtimeId != runtime->id)
+            return {false, "fence_runtime_mismatch"};
         if (waitFor->value <= runtime->lastCompletedFence) {
             waitToken = {};
         } else {
@@ -287,6 +420,7 @@ GraphicsResult Graphics::DispatchComputeAsync(ComputeProgramHandle program,
     if (!token)
         return {false, reason.empty() ? "async_compute_not_supported" : reason};
     fence.value = runtime->nextComputeFence++;
+    fence.runtimeId = runtime->id;
     runtime->computeFences.emplace(fence.value, token);
     return {true, {}};
 }

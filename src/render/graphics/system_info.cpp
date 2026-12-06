@@ -1,13 +1,14 @@
 #include "mikudancestudio/graphics/system_info.hpp"
 #include "mikudancestudio/rhi.hpp"
+#include "graphics_runtime.hpp"
 #include "system_info_internal.hpp"
 #include <algorithm>
 
 namespace mikudancestudio::graphics {
 namespace {
 
-SystemInfoSnapshot& Snapshot() {
-    static SystemInfoSnapshot snapshot;
+SystemInfoSnapshot& FallbackSnapshot() {
+    thread_local SystemInfoSnapshot snapshot;
     return snapshot;
 }
 
@@ -94,7 +95,9 @@ bool SystemInfoSnapshot::SupportsMsaa(GraphicsFormat format, std::uint32_t sampl
 }
 
 const SystemInfoSnapshot& SystemInfo::Current() {
-    return Snapshot();
+    if (auto* runtime = detail::ActiveRuntime(); runtime && runtime->context)
+        return runtime->context->Info();
+    return FallbackSnapshot();
 }
 
 bool SystemInfo::Refresh(std::string& reason) {
@@ -157,7 +160,7 @@ SystemInfoSnapshot BuildSystemInfoSnapshot(const rhi::Device& device,
 }
 
 void InstallSystemInfoSnapshot(const SystemInfoSnapshot& snapshot) {
-    Snapshot() = snapshot;
+    FallbackSnapshot() = snapshot;
 }
 
 } // namespace detail

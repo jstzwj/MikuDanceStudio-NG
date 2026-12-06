@@ -2,6 +2,7 @@
 #include "model_toon_edit.hpp"
 #include "scene_runtime.hpp"
 #include "rhi_frame_passes.hpp"
+#include "scene_render_list.hpp"
 #include "render_self_shadow.hpp"
 #include "bone_selection.hpp"
 #include "scene_display_options.hpp"
@@ -56,9 +57,13 @@ public:
     // in DX9; a structural/preparation failure preserves the current set.
     bool ReloadTextures(const runtime::SceneRuntime&, const SceneRenderSources&,
                         const rhi::AssetSource&, std::string& reason);
+    // Extract a renderer-agnostic SceneRenderList (posed meshes, materials,
+    // textures, camera, primary light, and optional ground grid) without
+    // building legacy fixed-function passes, shadow maps, or CPU outline edges.
+    bool ExtractScene(const runtime::SceneRuntime&, const SceneRenderSettings&,
+                      SceneRenderList& outList, std::string& reason,
+                      bool includeGroundGrid = true);
     // Build the legacy MMD v9.32 fixed-function toon RenderFrame.
-    // The default rendering path (SceneRenderPath::RayDefault) upgrades this
-    // geometry/material snapshot through mikudancestudio::ray::BuildRaySceneFrame.
     bool BuildLegacy(const runtime::SceneRuntime& scene, const SceneRenderSettings& settings,
                      rhi::RenderFrame& frame, std::string& reason) {
         return Build(scene, settings, frame, reason);

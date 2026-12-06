@@ -193,7 +193,16 @@ struct RenderGraph::Impl {
         return index < passes.size() ? &passes[index] : nullptr;
     }
 
+    std::shared_ptr<detail::GraphicsRuntime> ResolveRuntime() const {
+        if (hasExplicitHost)
+            return boundRuntime.lock();
+        return detail::ActiveRuntimeShared();
+    }
+
     RenderGraphOptions options;
+    std::weak_ptr<detail::GraphicsRuntime> boundRuntime;
+    bool hasExplicitHost = false;
+    std::weak_ptr<detail::GraphicsRuntime> ownedRuntime;
     std::vector<TextureState> textures;
     std::vector<RenderTextureHandle> ownedTextures;
     struct OwnedBuffer {
@@ -226,15 +235,24 @@ RenderGraph::RenderGraph(const RenderGraphOptions& options)
     : impl_(std::make_unique<Impl>(options)) {
 }
 
+RenderGraph::RenderGraph(GraphicsHost& host, const RenderGraphOptions& options)
+    : impl_(std::make_unique<Impl>(options)) {
+    impl_->boundRuntime = detail::HostRuntime(host);
+    impl_->hasExplicitHost = true;
+}
+
 RenderGraph::~RenderGraph() {
     if (!impl_)
         return;
-    for (const auto texture : impl_->ownedTextures)
-        Graphics::Destroy(texture);
-    for (const auto& buffer : impl_->activeOwnedBuffers)
-        Graphics::Destroy(buffer.handle);
-    for (const auto& buffer : impl_->bufferPool)
-        Graphics::Destroy(buffer.handle);
+    if (auto owned = impl_->ownedRuntime.lock()) {
+        detail::RuntimeBindGuard guard(owned);
+        for (const auto texture : impl_->ownedTextures)
+            Graphics::Destroy(texture);
+        for (const auto& buffer : impl_->activeOwnedBuffers)
+            Graphics::Destroy(buffer.handle);
+        for (const auto& buffer : impl_->bufferPool)
+            Graphics::Destroy(buffer.handle);
+    }
 }
 RenderGraph::RenderGraph(RenderGraph&&) noexcept = default;
 RenderGraph& RenderGraph::operator=(RenderGraph&&) noexcept = default;
@@ -253,9 +271,12 @@ bool RenderGraph::Begin(std::string& reason) {
             buffer.available = true;
             impl_->bufferPool.push_back(std::move(buffer));
         }
-    } else {
-        for (auto& buffer : impl_->activeOwnedBuffers)
-            Graphics::Destroy(buffer.handle);
+    } else if (!impl_->activeOwnedBuffers.empty()) {
+        if (auto owned = impl_->ownedRuntime.lock()) {
+            detail::RuntimeBindGuard guard(owned);
+            for (auto& buffer : impl_->activeOwnedBuffers)
+                Graphics::Destroy(buffer.handle);
+        }
     }
     impl_->activeOwnedBuffers.clear();
     impl_->graphBuffers.clear();
@@ -337,12 +358,19 @@ RenderGraphBufferHandle RenderGraph::CreateBuffer(const BufferDesc& description,
         impl_->bufferPool.erase(impl_->bufferPool.begin() + (reused - impl_->bufferPool.data()));
         ++impl_->stats.reusedBuffers;
     } else {
+        auto runtime = impl_->ResolveRuntime();
+        if (!runtime) {
+            impl_->Fail("graphics_not_initialized");
+            return {};
+        }
+        detail::RuntimeBindGuard guard(runtime);
         std::string reason;
         buffer = Graphics::CreateBuffer(description, initial, reason);
         if (!buffer) {
             impl_->Fail(reason.empty() ? "render_graph_buffer_allocation_failed" : reason);
             return {};
         }
+        impl_->ownedRuntime = runtime;
         std::vector<std::uint8_t> bytes;
         if (initial.size)
             bytes.assign(static_cast<const std::uint8_t*>(initial.data),
@@ -438,8 +466,12 @@ RenderGraphTextureHandle RenderGraph::ImportTexture(RenderTextureHandle texture)
 
 RenderGraphTextureHandle RenderGraph::ImportSceneFrame(const SceneFrame& frame,
                                                        std::string& reason) {
-    auto* runtime = detail::ActiveRuntime();
-    if (!runtime) {
+    if (!impl_) {
+        reason = "render_graph_invalid";
+        return {};
+    }
+    auto runtime = impl_->ResolveRuntime();
+    if (!runtime || !runtime->context) {
         reason = "graphics_not_initialized";
         return {};
     }
@@ -473,6 +505,12 @@ RenderGraph::CreatePersistentTexture(const RenderTextureDesc& description) {
             impl_->Fail("render_graph_not_recording");
         return {};
     }
+    auto runtime = impl_->ResolveRuntime();
+    if (!runtime) {
+        impl_->Fail("graphics_not_initialized");
+        return {};
+    }
+    detail::RuntimeBindGuard guard(runtime);
     std::string reason;
     const auto texture = Graphics::CreateRenderTexture(description, reason);
     if (!texture) {
@@ -484,6 +522,7 @@ RenderGraph::CreatePersistentTexture(const RenderTextureDesc& description) {
         Graphics::Destroy(texture);
         return {};
     }
+    impl_->ownedRuntime = runtime;
     if (auto* state = impl_->FindTexture(handle))
         state->owned = true;
     impl_->ownedTextures.push_back(texture);
@@ -994,7 +1033,20 @@ bool RenderGraph::Compile(CommandBuffer& commands, RenderTextureHandle& finalTar
         reason = "render_graph_no_passes";
         return false;
     }
-    if (!impl_->finalOutput || !impl_->FindTexture(impl_->finalOutput)) {
+    bool hasComputePass = false;
+    bool hasGraphicsPass = false;
+    for (const auto& pass : impl_->passes) {
+        if (pass.hasCompute)
+            hasComputePass = true;
+        else
+            hasGraphicsPass = true;
+    }
+    if (hasGraphicsPass || !hasComputePass) {
+        if (!impl_->finalOutput || !impl_->FindTexture(impl_->finalOutput)) {
+            reason = "render_graph_no_final_output";
+            return false;
+        }
+    } else if (impl_->finalOutput && !impl_->FindTexture(impl_->finalOutput)) {
         reason = "render_graph_no_final_output";
         return false;
     }
@@ -1033,13 +1085,56 @@ bool RenderGraph::Compile(CommandBuffer& commands, RenderTextureHandle& finalTar
                 return false;
             }
     }
-    auto* runtime = detail::ActiveRuntime();
+    auto runtime = impl_->ResolveRuntime();
     if (!runtime || !runtime->context) {
         reason = "graphics_not_initialized";
         return false;
     }
+    detail::RuntimeBindGuard runtimeGuard(runtime);
 
     const auto& passes = impl_->passes;
+
+    // Pure compute / ray-tracing graphs need neither a dummy graphics target
+    // nor SetFinalOutput: lower directly into an ordered compute step schedule.
+    if (!hasGraphicsPass && hasComputePass) {
+        impl_->stats.declaredPasses = static_cast<std::uint32_t>(passes.size());
+        impl_->stats.culledPasses = 0;
+        impl_->stats.compiledPasses = 0;
+        impl_->stats.computePasses = 0;
+        impl_->stats.asyncComputePasses = 0;
+        impl_->stats.rayTracingPasses = 0;
+        impl_->computeFences.clear();
+
+        std::vector<detail::CompiledGraphStep> steps;
+        steps.reserve(passes.size());
+        for (const auto& pass : passes) {
+            if (pass.rayTracing && !runtime->context->Info().features.rayQuery) {
+                reason = "ray_query_not_supported";
+                return false;
+            }
+            detail::CompiledGraphStep step;
+            step.kind = detail::CompiledGraphStep::Kind::Compute;
+            step.compute.name = pass.name;
+            step.compute.program = pass.compute.program;
+            step.compute.bindings = pass.compute.bindings;
+            step.compute.groups[0] = pass.compute.groups[0];
+            step.compute.groups[1] = pass.compute.groups[1];
+            step.compute.groups[2] = pass.compute.groups[2];
+            step.compute.asyncCompute = pass.asyncCompute;
+            step.compute.rayTracing = pass.rayTracing;
+            steps.push_back(std::move(step));
+            ++impl_->stats.computePasses;
+            ++impl_->stats.compiledPasses;
+            if (pass.asyncCompute)
+                ++impl_->stats.asyncComputePasses;
+            if (pass.rayTracing)
+                ++impl_->stats.rayTracingPasses;
+        }
+        detail::CommandBufferAccess::AttachCompiledSteps(commands, std::move(steps));
+        finalTarget = {};
+        reason.clear();
+        return true;
+    }
 
     // Resolve imported descriptions from the live resource registry. The graph
     // itself never owns these resources.
@@ -1160,6 +1255,399 @@ bool RenderGraph::Compile(CommandBuffer& commands, RenderTextureHandle& finalTar
     }
     impl_->stats.declaredPasses = static_cast<std::uint32_t>(passes.size());
     impl_->stats.culledPasses = static_cast<std::uint32_t>(passes.size() - kept);
+
+    bool seenGraphicsPass = false;
+    bool hasComputeAfterGraphics = false;
+    for (std::size_t i = 0; i < passes.size(); ++i) {
+        if (!needed[i])
+            continue;
+        if (passes[i].hasCompute) {
+            if (seenGraphicsPass)
+                hasComputeAfterGraphics = true;
+        } else {
+            seenGraphicsPass = true;
+        }
+    }
+
+    // Interleaved graphics <-> compute/ray-tracing schedule: partition kept
+    // passes into maximal contiguous graphics segments separated by compute/RT
+    // steps. Any non-imported texture whose lifetime spans across a compute
+    // boundary is promoted to a graph-owned persistent render target so its
+    // GPU contents survive across segments without CPU readback.
+    if (hasComputePass && hasComputeAfterGraphics) {
+        const auto logicalScene =
+            impl_->sceneNamespace ? impl_->sceneNamespace : NextLogicalScene();
+        const auto renderScene =
+            impl_->sceneNamespace ? impl_->sceneNamespace : NextRenderScene();
+
+        struct Run {
+            bool isCompute = false;
+            std::vector<std::size_t> passIndices;
+        };
+        std::vector<Run> runs;
+        std::vector<int> passSegment(passes.size(), -1);
+        int nextSegment = 0;
+        for (std::size_t i = 0; i < passes.size(); ++i) {
+            if (!needed[i])
+                continue;
+            if (passes[i].hasCompute) {
+                Run run;
+                run.isCompute = true;
+                run.passIndices.push_back(i);
+                runs.push_back(std::move(run));
+            } else {
+                if (runs.empty() || runs.back().isCompute) {
+                    Run run;
+                    run.isCompute = false;
+                    runs.push_back(std::move(run));
+                    ++nextSegment;
+                }
+                runs.back().passIndices.push_back(i);
+                passSegment[i] = nextSegment - 1;
+            }
+        }
+
+        // Promote transient textures spanning multiple graphics segments.
+        std::set<std::uint64_t> initializedTargets;
+        for (auto& texture : impl_->textures) {
+            if (texture.isImported) {
+                initializedTargets.insert(texture.imported.value);
+                continue;
+            }
+            if (!texture.used)
+                continue;
+            int minSeg = -1;
+            int maxSeg = -1;
+            const auto touch = [&](int seg) {
+                if (seg < 0)
+                    return;
+                if (minSeg < 0 || seg < minSeg)
+                    minSeg = seg;
+                if (seg > maxSeg)
+                    maxSeg = seg;
+            };
+            for (std::size_t i = 0; i < passes.size(); ++i) {
+                if (!needed[i] || passSegment[i] < 0)
+                    continue;
+                for (const auto& color : passes[i].colors)
+                    if (color.texture.value == texture.handle.value)
+                        touch(passSegment[i]);
+                if (passes[i].depth && passes[i].depth->texture.value == texture.handle.value)
+                    touch(passSegment[i]);
+                for (const auto r : passes[i].reads)
+                    if (r.value == texture.handle.value)
+                        touch(passSegment[i]);
+                for (const auto w : passes[i].writes)
+                    if (w.value == texture.handle.value)
+                        touch(passSegment[i]);
+                if (passes[i].mips.value == texture.handle.value)
+                    touch(passSegment[i]);
+            }
+            if (minSeg >= 0 && minSeg != maxSeg) {
+                std::string allocReason;
+                const auto persistent =
+                    Graphics::CreateRenderTexture(texture.description, allocReason);
+                if (!persistent) {
+                    reason = allocReason.empty() ? "render_graph_persistent_texture_failed"
+                                                 : allocReason;
+                    return false;
+                }
+                impl_->ownedRuntime = runtime;
+                impl_->ownedTextures.push_back(persistent);
+                texture.imported = persistent;
+                texture.isImported = true;
+                texture.owned = true;
+                ++impl_->stats.persistentTextures;
+            }
+        }
+
+        impl_->computeFences.clear();
+        impl_->stats.compiledPasses = 0;
+        impl_->stats.nativePassBatches = 0;
+        impl_->stats.dependencyEdges = 0;
+        impl_->stats.mergedPasses = 0;
+        impl_->stats.trimmedStores = 0;
+        impl_->stats.maxLiveTargets = 0;
+        impl_->stats.computePasses = 0;
+        impl_->stats.asyncComputePasses = 0;
+        impl_->stats.rayTracingPasses = 0;
+
+        std::vector<detail::CompiledGraphStep> steps;
+        RenderTextureHandle resolvedFinal{};
+
+        for (const auto& run : runs) {
+            if (run.isCompute) {
+                const auto& pass = passes[run.passIndices.front()];
+                if (pass.rayTracing && !runtime->context->Info().features.rayQuery) {
+                    reason = "ray_query_not_supported";
+                    return false;
+                }
+                detail::CompiledGraphStep step;
+                step.kind = detail::CompiledGraphStep::Kind::Compute;
+                step.compute.name = pass.name;
+                step.compute.program = pass.compute.program;
+                step.compute.bindings = pass.compute.bindings;
+                step.compute.groups[0] = pass.compute.groups[0];
+                step.compute.groups[1] = pass.compute.groups[1];
+                step.compute.groups[2] = pass.compute.groups[2];
+                step.compute.asyncCompute = pass.asyncCompute;
+                step.compute.rayTracing = pass.rayTracing;
+                steps.push_back(std::move(step));
+                ++impl_->stats.computePasses;
+                ++impl_->stats.compiledPasses;
+                if (pass.asyncCompute)
+                    ++impl_->stats.asyncComputePasses;
+                if (pass.rayTracing)
+                    ++impl_->stats.rayTracingPasses;
+                continue;
+            }
+
+            ResolveMap segResolved;
+            CommandBuffer segRecorded;
+            std::set<std::uint64_t> segTextures;
+            for (const auto idx : run.passIndices) {
+                const auto& pass = passes[idx];
+                for (const auto& color : pass.colors)
+                    if (color.texture)
+                        segTextures.insert(color.texture.value);
+                if (pass.depth)
+                    segTextures.insert(pass.depth->texture.value);
+                for (const auto r : pass.reads)
+                    segTextures.insert(r.value);
+                for (const auto w : pass.writes)
+                    segTextures.insert(w.value);
+                if (pass.mips)
+                    segTextures.insert(pass.mips.value);
+            }
+            for (const auto& texture : impl_->textures) {
+                if (!segTextures.count(texture.handle.value))
+                    continue;
+                if (texture.isImported) {
+                    segResolved.targets.emplace(texture.handle.value, texture.imported);
+                    continue;
+                }
+                const auto handle = segRecorded.GetTemporaryRT(texture.description);
+                if (!handle) {
+                    reason = "render_graph_temporary_allocation_failed";
+                    return false;
+                }
+                segResolved.targets.emplace(texture.handle.value, handle);
+                ++impl_->stats.transientTextures;
+            }
+            segResolved.sampled = segResolved.targets;
+            detail::RenderGraphResolver segResolver(segResolved);
+
+            for (const auto idx : run.passIndices) {
+                const auto& pass = passes[idx];
+                if (pass.mips) {
+                    const auto found = segResolved.targets.find(pass.mips.value);
+                    if (found == segResolved.targets.end()) {
+                        reason = "render_graph_mips_failed";
+                        return false;
+                    }
+                    segRecorded.GenerateMips(found->second);
+                    ++impl_->stats.drawCalls;
+                    continue;
+                }
+                if (!pass.colors.empty() || pass.depth) {
+                    RenderTargetBinding colors[4]{};
+                    for (std::size_t c = 0; c < pass.colors.size(); ++c) {
+                        if (!pass.colors[c].texture) {
+                            colors[c].load = LoadOp::Load;
+                            colors[c].store = StoreOp::Discard;
+                            continue;
+                        }
+                        const auto found = segResolved.targets.find(pass.colors[c].texture.value);
+                        if (found == segResolved.targets.end()) {
+                            reason = "render_graph_unresolved_color_attachment";
+                            return false;
+                        }
+                        colors[c].texture = found->second;
+                        colors[c].load = pass.colors[c].load;
+                        colors[c].store = pass.colors[c].store;
+                        colors[c].clear = pass.colors[c].clear;
+                        colors[c].clearDepth = pass.colors[c].clearDepth;
+                        colors[c].clearStencil = pass.colors[c].clearStencil;
+                    }
+                    RenderTargetBinding depth{};
+                    RenderTargetBinding* depthPtr = nullptr;
+                    if (pass.depth) {
+                        const auto found = segResolved.targets.find(pass.depth->texture.value);
+                        if (found == segResolved.targets.end()) {
+                            reason = "render_graph_unresolved_depth_attachment";
+                            return false;
+                        }
+                        depth.texture = found->second;
+                        depth.load = pass.depth->load;
+                        depth.store = pass.depth->store;
+                        depth.clear = pass.depth->clear;
+                        depth.clearDepth = pass.depth->clearDepth;
+                        depth.clearStencil = pass.depth->clearStencil;
+                        depthPtr = &depth;
+                    }
+                    segRecorded.SetRenderTargets(colors, pass.colors.size(), depthPtr);
+                    for (const auto& color : pass.colors)
+                        if (color.texture)
+                            ++impl_->stats.colorAttachments;
+                }
+                if (pass.function) {
+                    RenderGraphContext context(segRecorded, &segResolver);
+                    pass.function(context);
+                }
+            }
+
+            std::set<std::uint64_t> segReleased;
+            for (const auto& entry : segResolved.targets)
+                if ((entry.second.value & (1ull << 63)) != 0 &&
+                    segReleased.insert(entry.second.value).second)
+                    segRecorded.ReleaseTemporaryRT(entry.second);
+
+            detail::FrameCommandStream segStream;
+            segStream.buffers.push_back(detail::CommandBufferAccess::Capture(segRecorded));
+            for (const auto idx : run.passIndices) {
+                const auto& pass = passes[idx];
+                if (!pass.sceneFrame)
+                    continue;
+                const CommandBuffer* sceneCommands = nullptr;
+                if (pass.scenePass == UINT32_MAX) {
+                    const auto full = detail::SceneFrameAccess::Commands(*pass.sceneFrame);
+                    sceneCommands = full.get();
+                } else {
+                    sceneCommands = detail::SceneFrameAccess::ScenePassCommands(*pass.sceneFrame,
+                                                                                pass.scenePass);
+                }
+                if (!sceneCommands)
+                    continue;
+                const auto* compiledScene =
+                    detail::CommandBufferAccess::CompiledCommands(*sceneCommands);
+                if (!compiledScene)
+                    continue;
+                for (const auto& buffer : compiledScene->buffers)
+                    segStream.buffers.push_back(buffer);
+                for (const auto& target : compiledScene->declaredTargets)
+                    segStream.declaredTargets.push_back(target);
+            }
+
+            detail::ResourceRegistry segRegistry;
+            segRegistry.CopyAssetsFrom(contextRegistry);
+            for (const auto idx : run.passIndices)
+                if (passes[idx].sceneFrame)
+                    if (const auto* sceneRegistry =
+                            detail::SceneFrameAccess::Registry(*passes[idx].sceneFrame))
+                        segRegistry.CopyAllFrom(*sceneRegistry);
+            for (const auto& texture : impl_->textures) {
+                if (!texture.isImported)
+                    continue;
+                const auto* record = contextRegistry.FindRenderTexture(texture.imported);
+                if (!record) {
+                    reason = "unknown_imported_render_texture";
+                    return false;
+                }
+                const bool isInit = initializedTargets.count(texture.imported.value) != 0;
+                if (segRegistry.FindRenderTexture(texture.imported)) {
+                    if (isInit)
+                        segRegistry.MarkRenderTextureInitialized(texture.imported);
+                    continue;
+                }
+                std::string ignored;
+                if (!segRegistry.AddRenderTexture(texture.imported, record->publicDescription,
+                                                  ignored, isInit)) {
+                    reason = "duplicate_imported_render_texture";
+                    return false;
+                }
+            }
+
+            detail::CompiledFrame segCompiled;
+            if (!detail::CompileFrame(segStream, segRegistry, segCompiled, reason))
+                return false;
+
+            RenderTextureHandle segFinalTarget{};
+            const auto segFinalIt = segResolved.targets.find(impl_->finalOutput.value);
+            if (segFinalIt != segResolved.targets.end()) {
+                for (const auto& target : segCompiled.frame.targets) {
+                    if (target.id == segFinalIt->second.value) {
+                        segCompiled.frame.finalColor = segFinalIt->second.value;
+                        segFinalTarget = segFinalIt->second;
+                        resolvedFinal = segFinalIt->second;
+                        break;
+                    }
+                }
+            }
+            for (auto& target : segCompiled.frame.targets)
+                if (initializedTargets.count(target.id))
+                    target.initialized = true;
+
+            auto validation = rhi::ValidateRenderFrame(segCompiled.frame);
+            if (!validation) {
+                reason = validation.reason;
+                return false;
+            }
+            if (impl_->options.samples > 1) {
+                const auto multisampled =
+                    rhi::ApplyFrameMultisampling(segCompiled.frame, impl_->options.samples);
+                if (!multisampled) {
+                    reason = multisampled.reason;
+                    return false;
+                }
+            }
+
+            rhi::FrameGraphOptions graphOptions;
+            graphOptions.reorder = false;
+            bool segMergeable = true;
+            for (const auto idx : run.passIndices) {
+                if (passes[idx].barrier) {
+                    ++impl_->stats.barriers;
+                    segMergeable = false;
+                }
+                segMergeable = segMergeable && passes[idx].allowMerge;
+            }
+            graphOptions.mergePasses =
+                (impl_->options.mergeAdjacentPasses || impl_->options.nativePassBatching) &&
+                segMergeable;
+            graphOptions.cullEmptyPasses = true;
+            graphOptions.trimIntermediateStores = impl_->options.trimIntermediateStores;
+            graphOptions.preserveExternalTargets = true;
+            rhi::FrameGraphPlan plan;
+            const auto optimized = rhi::CompileRenderGraph(segCompiled.frame, graphOptions, plan);
+            if (!optimized) {
+                reason = optimized.reason;
+                return false;
+            }
+            segCompiled.frame = std::move(plan.frame);
+            impl_->stats.compiledPasses +=
+                static_cast<std::uint32_t>(segCompiled.frame.passes.size());
+            for (const auto& pass : segCompiled.frame.passes)
+                if (!pass.copy && !pass.generateMips)
+                    ++impl_->stats.nativePassBatches;
+            impl_->stats.dependencyEdges += static_cast<std::uint32_t>(plan.edges.size());
+            impl_->stats.mergedPasses += plan.stats.mergedPasses;
+            impl_->stats.trimmedStores += plan.stats.trimmedStores;
+            impl_->stats.maxLiveTargets =
+                std::max(impl_->stats.maxLiveTargets, plan.stats.maxLiveTargets);
+
+            for (const auto& target : segCompiled.frame.targets)
+                initializedTargets.insert(target.id);
+
+            detail::CompiledGraphStep step;
+            step.kind = detail::CompiledGraphStep::Kind::Graphics;
+            step.graphics.frame = std::move(segCompiled.frame);
+            step.graphics.logicalScene = logicalScene;
+            step.graphics.renderScene = renderScene;
+            step.graphics.target = segFinalTarget;
+            steps.push_back(std::move(step));
+        }
+
+        if (!resolvedFinal) {
+            if (const auto* finalTex = impl_->FindTexture(impl_->finalOutput);
+                finalTex && finalTex->isImported) {
+                resolvedFinal = finalTex->imported;
+            }
+        }
+        detail::CommandBufferAccess::AttachCompiledSteps(commands, std::move(steps));
+        finalTarget = resolvedFinal;
+        reason.clear();
+        return true;
+    }
 
     // Allocate graph-owned temporaries after culling so culled work does not
     // consume frame resources. Imported textures keep their public handle.
@@ -1420,6 +1908,49 @@ bool RenderGraph::Compile(CommandBuffer& commands, RenderTextureHandle& finalTar
     impl_->stats.trimmedStores = plan.stats.trimmedStores;
     impl_->stats.maxLiveTargets = plan.stats.maxLiveTargets;
 
+    impl_->computeFences.clear();
+    const auto logicalScene = impl_->sceneNamespace ? impl_->sceneNamespace : NextLogicalScene();
+    const auto renderScene = impl_->sceneNamespace ? impl_->sceneNamespace : NextRenderScene();
+
+    if (hasComputePass) {
+        std::vector<detail::CompiledGraphStep> steps;
+        for (std::size_t i = 0; i < passes.size(); ++i) {
+            if (!needed[i] || !passes[i].hasCompute)
+                continue;
+            if (passes[i].rayTracing && !runtime->context->Info().features.rayQuery) {
+                reason = "ray_query_not_supported";
+                return false;
+            }
+            detail::CompiledGraphStep step;
+            step.kind = detail::CompiledGraphStep::Kind::Compute;
+            step.compute.name = passes[i].name;
+            step.compute.program = passes[i].compute.program;
+            step.compute.bindings = passes[i].compute.bindings;
+            step.compute.groups[0] = passes[i].compute.groups[0];
+            step.compute.groups[1] = passes[i].compute.groups[1];
+            step.compute.groups[2] = passes[i].compute.groups[2];
+            step.compute.asyncCompute = passes[i].asyncCompute;
+            step.compute.rayTracing = passes[i].rayTracing;
+            steps.push_back(std::move(step));
+            ++impl_->stats.computePasses;
+            if (passes[i].asyncCompute)
+                ++impl_->stats.asyncComputePasses;
+            if (passes[i].rayTracing)
+                ++impl_->stats.rayTracingPasses;
+        }
+        detail::CompiledGraphStep graphicsStep;
+        graphicsStep.kind = detail::CompiledGraphStep::Kind::Graphics;
+        graphicsStep.graphics.frame = std::move(compiled.frame);
+        graphicsStep.graphics.logicalScene = logicalScene;
+        graphicsStep.graphics.renderScene = renderScene;
+        graphicsStep.graphics.target = finalResolved->second;
+        steps.push_back(std::move(graphicsStep));
+        detail::CommandBufferAccess::AttachCompiledSteps(commands, std::move(steps));
+        finalTarget = finalResolved->second;
+        reason.clear();
+        return true;
+    }
+
     detail::FrameCommandStream outputStream;
     detail::ResourceRegistry outputRegistry;
     outputRegistry.CopyAssetsFrom(contextRegistry);
@@ -1429,62 +1960,9 @@ bool RenderGraph::Compile(CommandBuffer& commands, RenderTextureHandle& finalTar
         if (texture.isImported)
             outputRegistry.MarkRenderTextureInitialized(texture.imported);
 
-    impl_->computeFences.clear();
-    // First compute contract: compute dispatches are synchronous and execute
-    // after render compilation, before the frame is submitted. This keeps
-    // buffer dependencies explicit without extending the render-pass transport
-    // yet.
-    for (std::size_t i = 0; i < passes.size(); ++i) {
-        if (!needed[i] || !passes[i].hasCompute)
-            continue;
-        if (passes[i].rayTracing && !runtime->context->Info().features.rayQuery) {
-            reason = "ray_query_not_supported";
-            return false;
-        }
-        const auto& compute = passes[i].compute;
-        if (passes[i].asyncCompute) {
-            ComputeFence fence;
-            const auto result =
-                Graphics::DispatchComputeAsync(compute.program, compute.bindings, compute.groups[0],
-                                               compute.groups[1], compute.groups[2], fence);
-            if (!result) {
-                reason = result.reason;
-                return false;
-            }
-            impl_->computeFences.push_back({passes[i].name, fence});
-            ++impl_->stats.asyncComputePasses;
-        } else {
-            // A synchronous graphics-queue dispatch must not race with an
-            // earlier async compute pass. Wait only the already-issued async
-            // fences; no new asynchronous work is created here.
-            for (const auto& fence : impl_->computeFences)
-                if (!fence.fence.Wait(5000)) {
-                    reason = "render_graph_compute_fence_timeout";
-                    return false;
-                }
-            const auto result = runtime->context->DispatchCompute(
-                compute.program, compute.bindings, compute.groups[0], compute.groups[1],
-                compute.groups[2]);
-            if (!result) {
-                reason = result.reason;
-                return false;
-            }
-        }
-        ++impl_->stats.computePasses;
-        if (passes[i].rayTracing)
-            ++impl_->stats.rayTracingPasses;
-    }
-
-    const auto logicalScene = impl_->sceneNamespace ? impl_->sceneNamespace : NextLogicalScene();
-    const auto renderScene = impl_->sceneNamespace ? impl_->sceneNamespace : NextRenderScene();
     detail::CommandBufferAccess::AttachCompiledCommands(commands, std::move(outputStream),
                                                         std::move(outputRegistry), logicalScene,
                                                         renderScene, finalResolved->second);
-    std::vector<ComputeFence> commandFences;
-    commandFences.reserve(impl_->computeFences.size());
-    for (const auto& fence : impl_->computeFences)
-        commandFences.push_back(fence.fence);
-    detail::CommandBufferAccess::SetComputeFences(commands, std::move(commandFences));
     finalTarget = finalResolved->second;
     reason.clear();
     return true;
@@ -1492,16 +1970,17 @@ bool RenderGraph::Compile(CommandBuffer& commands, RenderTextureHandle& finalTar
 
 GraphicsResult RenderGraph::Execute(GraphicsFence* fence, std::string* reason) {
     std::string local;
-    CommandBuffer commands;
-    RenderTextureHandle target;
-    if (!Compile(commands, target, local)) {
+    auto runtime = impl_ ? impl_->ResolveRuntime() : nullptr;
+    if (!runtime || !runtime->context) {
+        local = "graphics_not_initialized";
         if (reason)
             *reason = local;
         return {false, local};
     }
-    auto* runtime = detail::ActiveRuntime();
-    if (!runtime || !runtime->context) {
-        local = "graphics_not_initialized";
+    detail::RuntimeBindGuard runtimeGuard(runtime);
+    CommandBuffer commands;
+    RenderTextureHandle target;
+    if (!Compile(commands, target, local)) {
         if (reason)
             *reason = local;
         return {false, local};
@@ -1610,6 +2089,7 @@ bool RenderGraphSequence::Execute(GraphicsHost& host, std::uint32_t timeoutMs,
         return false;
     }
 
+    auto bind = host.Bind();
     for (const auto index : scheduled) {
         auto* graph = impl_->graphs[index];
         if (!graph) {

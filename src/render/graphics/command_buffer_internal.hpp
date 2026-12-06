@@ -72,9 +72,26 @@ struct CompiledSceneCommand {
     RenderTextureHandle target{};
 };
 
+struct CompiledComputeStep {
+    std::string name;
+    ComputeProgramHandle program;
+    ComputeBindings bindings;
+    std::uint32_t groups[3]{};
+    bool asyncCompute = false;
+    bool rayTracing = false;
+};
+
+struct CompiledGraphStep {
+    enum class Kind { Graphics, Compute };
+    Kind kind = Kind::Graphics;
+    CompiledSceneCommand graphics;
+    CompiledComputeStep compute;
+};
+
 struct FrameCommandStream {
     std::vector<CommandBufferSnapshot> buffers;
     std::vector<CompiledSceneCommand> compiledScenes;
+    std::vector<CompiledGraphStep> compiledSteps;
     // Targets referenced by replay programs but not attached in any pass
     // (shadow/history products) must still be declared for validation.
     std::vector<rhi::FrameTarget> declaredTargets;
@@ -87,7 +104,9 @@ public:
     static void AttachCompiledCommands(CommandBuffer& buffer, FrameCommandStream commands,
                                        ResourceRegistry registry, std::uint64_t logicalScene,
                                        std::uint64_t renderScene, RenderTextureHandle target);
+    static void AttachCompiledSteps(CommandBuffer& buffer, std::vector<CompiledGraphStep> steps);
     static const FrameCommandStream* CompiledCommands(const CommandBuffer& buffer);
+    static const std::vector<CompiledGraphStep>* CompiledSteps(const CommandBuffer& buffer);
     static const ResourceRegistry* CompiledRegistry(const CommandBuffer& buffer);
     static std::uint64_t CompiledLogicalScene(const CommandBuffer& buffer);
     static std::uint64_t CompiledRenderScene(const CommandBuffer& buffer);

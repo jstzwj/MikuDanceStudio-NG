@@ -94,9 +94,30 @@ int main() {
         std::printf("graphics_api_errors skipped: %s\n", reason.c_str());
         return 77;
     }
+    // Multiple GraphicsHost instances may coexist in the same process. Creating
+    // a second host preserves the calling thread's existing current binding
+    // until Bind() / MakeCurrent() explicitly switches it.
     std::string secondReason;
-    CHECK(!GraphicsHost::CreateOffscreen(64, 64, GraphicsDeviceType::Vulkan, secondReason));
-    CHECK(secondReason == "graphics_host_already_active");
+    auto secondHost = GraphicsHost::CreateOffscreen(32, 32, GraphicsDeviceType::Vulkan, secondReason);
+    CHECK(secondHost);
+    CHECK(host->IsCurrent());
+    CHECK(!secondHost->IsCurrent());
+    {
+        auto scopedBind = secondHost->Bind();
+        CHECK(secondHost->IsCurrent());
+        CHECK(!host->IsCurrent());
+        std::string texReason;
+        RenderTextureDesc desc;
+        desc.width = 16;
+        desc.height = 16;
+        desc.format = GraphicsFormat::Rgba8Unorm;
+        const auto secondTex = Graphics::CreateRenderTexture(desc, texReason);
+        CHECK(secondTex);
+        Graphics::Destroy(secondTex);
+    }
+    CHECK(host->IsCurrent());
+    CHECK(!secondHost->IsCurrent());
+    secondHost.reset();
 
     CHECK(!host->EndFrame(reason));
     CHECK(reason == "frame_not_begun");

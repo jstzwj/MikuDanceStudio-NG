@@ -9,53 +9,62 @@
 namespace mikudancestudio::graphics {
 
 struct OfflineRenderGraphCompiler::Impl {
-    std::unique_ptr<detail::GraphicsRuntime> runtime;
-    bool active = false;
+    std::shared_ptr<detail::GraphicsRuntime> runtime;
+    std::uint64_t previousRuntimeId = 0;
+    std::uint32_t activeDepth = 0;
 };
 
 OfflineRenderGraphCompiler::OfflineRenderGraphCompiler() : impl_(std::make_unique<Impl>()) {
-    impl_->runtime = std::make_unique<detail::GraphicsRuntime>();
-    impl_->runtime->context = detail::GraphicsContext::CreateCompilerOnly();
+    impl_->runtime = detail::CreateCompilerRuntime();
 }
 
 OfflineRenderGraphCompiler::~OfflineRenderGraphCompiler() {
-    if (impl_ && impl_->active)
-        detail::SwapActiveRuntime(impl_->runtime);
+    if (impl_ && impl_->runtime) {
+        detail::ClearCurrentRuntimeIfMatches(impl_->runtime.get());
+        impl_->runtime.reset();
+    }
 }
 
 OfflineRenderGraphCompiler::Scope::Scope(OfflineRenderGraphCompiler& owner) : owner_(&owner) {
-    if (owner_ && owner_->impl_ && !owner_->impl_->active) {
-        detail::SwapActiveRuntime(owner_->impl_->runtime);
-        owner_->impl_->active = true;
+    if (owner_ && owner_->impl_ && owner_->impl_->runtime) {
+        if (owner_->impl_->activeDepth == 0)
+            owner_->impl_->previousRuntimeId = detail::CurrentRuntimeId();
+        ++owner_->impl_->activeDepth;
+        detail::SetCurrentRuntime(owner_->impl_->runtime);
     }
 }
 
 OfflineRenderGraphCompiler::Scope::~Scope() {
-    if (owner_ && owner_->impl_ && owner_->impl_->active) {
-        detail::SwapActiveRuntime(owner_->impl_->runtime);
-        owner_->impl_->active = false;
+    if (owner_ && owner_->impl_ && owner_->impl_->activeDepth > 0) {
+        --owner_->impl_->activeDepth;
+        if (owner_->impl_->activeDepth == 0) {
+            if (owner_->impl_->previousRuntimeId)
+                detail::SetCurrentRuntime(detail::FindRuntime(owner_->impl_->previousRuntimeId));
+            else
+                detail::ClearCurrentRuntime();
+            owner_->impl_->previousRuntimeId = 0;
+        }
     }
 }
 
 MeshHandle OfflineRenderGraphCompiler::ImportExternalMesh(
     const rhi::ModelReplayDraw& draw, std::shared_ptr<const rhi::ModelReplayResource> vertices,
     std::shared_ptr<const rhi::ModelReplayResource> indices, std::string& reason) {
-    auto* rt = detail::ActiveRuntime();
-    if (!rt || !rt->context) {
+    if (!impl_ || !impl_->runtime || !impl_->runtime->context) {
         reason = "offline_compiler_not_active";
         return {};
     }
-    return rt->context->ImportExternalMesh(draw, std::move(vertices), std::move(indices), reason);
+    return impl_->runtime->context->ImportExternalMesh(draw, std::move(vertices),
+                                                       std::move(indices), reason);
 }
 
 TextureHandle OfflineRenderGraphCompiler::ImportExternalTexture(
     std::shared_ptr<const rhi::ModelReplayResource> texture, std::string& reason) {
-    auto* rt = detail::ActiveRuntime();
-    if (!rt || !rt->context) {
+    if (!impl_ || !impl_->runtime || !impl_->runtime->context) {
         reason = "offline_compiler_not_active";
         return {};
     }
-    return rt->context->ImportExternalTexture(std::move(texture), reason);
+    return impl_->runtime->context->ImportExternalTexture(std::move(texture), reason);
 }
 
 namespace {
@@ -105,11 +114,12 @@ bool OfflineRenderGraphCompiler::CompileToRenderFrame(RenderGraph& graph,
                                                       std::uint64_t depthTargetId,
                                                       rhi::RenderFrame& outFrame,
                                                       std::string& reason) {
-    auto* rt = detail::ActiveRuntime();
-    if (!rt || !rt->context) {
+    if (!impl_ || !impl_->runtime || !impl_->runtime->context) {
         reason = "offline_compiler_not_active";
         return false;
     }
+    detail::RuntimeBindGuard guard(impl_->runtime);
+    auto* rt = impl_->runtime.get();
     CommandBuffer commands;
     RenderTextureHandle finalHandle{};
     if (!graph.Compile(commands, finalHandle, reason))

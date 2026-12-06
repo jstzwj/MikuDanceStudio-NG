@@ -161,6 +161,8 @@ bool ParseRayConfigText(std::string_view text, RayConfig& out, std::string* warn
         else if (key == "enable_bloom") ok = ParseBool(val, out.enableBloom);
         else if (key == "enable_fog") ok = ParseBool(val, out.enableFog);
         else if (key == "enable_outline") ok = ParseBool(val, out.enableOutline);
+        else if (key == "transparent_forward" || key == "enable_transparent_forward")
+            ok = ParseBool(val, out.transparentForward);
         else if (key == "rt_enabled" || key == "enable_software_rt") ok = ParseBool(val, out.enableSoftwareRT);
         else if (key == "rt_shadows") ok = ParseBool(val, out.rtShadows);
         else if (key == "rt_reflections") ok = ParseBool(val, out.rtReflections);
@@ -399,6 +401,7 @@ std::string SerializeRayConfigText(const RayConfig& c) {
     o << "enable_bloom = " << (c.enableBloom ? "true" : "false") << "\n";
     o << "enable_fog = " << (c.enableFog ? "true" : "false") << "\n";
     o << "enable_outline = " << (c.enableOutline ? "true" : "false") << "\n";
+    o << "transparent_forward = " << (c.transparentForward ? "true" : "false") << "\n";
     vec3("sun_direction", c.sunDirection);
     vec3("sun_color", c.sunColor);
     o << "sun_intensity = " << c.sunIntensity << "\n";

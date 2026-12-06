@@ -25,6 +25,7 @@
 | [Unity 渲染上层 API 参考](UNITY_RENDERING_API_REFERENCE.md) | CommandBuffer / Graphics / SystemInfo / CommandBufferPool 的 URP 语义与陷阱 |
 | [渲染封装层设计](RENDERING_API_ENCAPSULATION.md) | 应用只经四个对象、RHI 内部化、RenderGraph 路线与迁移里程碑 |
 | [公共 RenderGraph](RENDER_GRAPH.md) | RenderGraph 对象/资源句柄/RenderFunc、自定义 Program、MRT/MSAA/别名及 Phase 4 边界 |
+| [RenderGraph 光线追踪能力盘点](RENDER_GRAPH_RAYTRACING.md) | AS 导入/RT dispatch 的系统层 API、用户层 RT pass、后端契约、配置、验证与集成缺口 |
 | [Phase 4 现代执行设计](PHASE4_MODERN_EXECUTION.md) | compute/storage buffer/异步队列/barrier/native pass 的 RHI 契约与实施顺序 |
 | [渲染封装层测试与 A/B](RENDERING_API_TEST_PLAN.md) | 契约测试、GPU 集成、A/B 矩阵、CI 与验收标准 |
 | [RHI 功能支持](RHI_FEATURE_SUPPORT.md) | 多通道附件与资源依赖契约、后端支持及离屏验收 |

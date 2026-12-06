@@ -820,9 +820,10 @@ bool GraphicsScene::BuildWithShadowGraph(SceneFrame& mainFrame, SceneFrame& shad
     }
     auto settings = impl_->settings;
     if (depthOnly) {
-        if (auto* runtime = detail::ActiveRuntime())
-            depthOnly =
-                runtime->context->Device().FormatFeatures(rhi::TextureFormat::DepthStencil).sampled;
+        if (auto* runtime = detail::ActiveRuntime(); runtime && runtime->context)
+            depthOnly = runtime->context->Info()
+                            .QueryFormat(GraphicsFormat::Depth32FloatStencil8, FormatUsage::Sample)
+                            .sample;
     }
     settings.depthOnlySelfShadow = depthOnly;
     if (forceShadow) {

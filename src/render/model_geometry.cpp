@@ -123,6 +123,24 @@ bool ModelGeometry::Publish(bool mainDirty, bool edgeDirty) {
     }
     return true;
 }
+bool ModelGeometry::PublishMain(bool mainDirty) {
+    if (!snapshot.indices.key.version || (!mainDirty && !snapshot.main.key.version))
+        return false;
+    if (snapshot.main.key.version == std::numeric_limits<std::uint64_t>::max())
+        return false;
+    if (!mainDirty)
+        return true;
+    const auto* source = static_cast<const std::uint8_t*>(MainData());
+    const std::size_t size = MainSize();
+    const bool mainChanged = !snapshot.main.key.version || snapshot.main.bytes.size() != size ||
+                             std::memcmp(snapshot.main.bytes.data(), source, size) != 0;
+    if (mainChanged) {
+        auto mainBytes = rhi::SnapshotBytes::CopySealed(source, size);
+        ++snapshot.main.key.version;
+        snapshot.main.bytes = std::move(mainBytes);
+    }
+    return true;
+}
 rhi::ModelReplayResult AppendModelGeometry(rhi::ModelReplayStream& stream,
                                            const ModelGeometrySnapshot& geometry,
                                            rhi::ModelReplayDraw draw, bool edge) {

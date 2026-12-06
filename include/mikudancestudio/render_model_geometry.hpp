@@ -29,6 +29,10 @@ public:
     // already be published. This lets camera-only frames rebuild outlines
     // without scanning/copying immutable material vertices again.
     bool Publish(bool mainDirty = true, bool edgeDirty = true);
+    // Publish only the main deformed vertex stream without touching or
+    // requiring CPU-extruded outline edges (used by renderer-agnostic extraction
+    // for Ray-MMD / ray-tracing paths).
+    bool PublishMain(bool mainDirty = true);
     const ModelGeometrySnapshot& Snapshot() const { return snapshot; }
 
 private:

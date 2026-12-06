@@ -93,6 +93,7 @@ struct CommandBuffer::Impl {
     std::vector<GraphicsFence> fences;
     std::uint32_t sampleDepth = 0;
     std::optional<detail::FrameCommandStream> compiledCommands;
+    std::optional<std::vector<detail::CompiledGraphStep>> compiledSteps;
     std::optional<detail::ResourceRegistry> compiledRegistry;
     std::uint64_t compiledLogicalScene = 0;
     std::uint64_t compiledRenderScene = 0;
@@ -103,6 +104,7 @@ struct CommandBuffer::Impl {
 
     void ResetState() {
         compiledCommands.reset();
+        compiledSteps.reset();
         compiledRegistry.reset();
         compiledLogicalScene = 0;
         compiledRenderScene = 0;
@@ -359,7 +361,7 @@ const std::string& CommandBuffer::Name() const {
 
 bool CommandBuffer::Validate(std::string& reason) const {
     reason.clear();
-    if (impl_->compiledCommands)
+    if (impl_->compiledCommands || impl_->compiledSteps)
         return true;
     bool hasTarget = false;
     RenderTextureHandle colors[4]{};
@@ -576,6 +578,13 @@ void CommandBufferAccess::AttachCompiledCommands(CommandBuffer& buffer, FrameCom
     buffer.impl_->compiledTarget = target;
 }
 
+void CommandBufferAccess::AttachCompiledSteps(CommandBuffer& buffer,
+                                              std::vector<CompiledGraphStep> steps) {
+    buffer.impl_->commands.clear();
+    buffer.impl_->ResetState();
+    buffer.impl_->compiledSteps = std::move(steps);
+}
+
 void CommandBufferAccess::Append(CommandBuffer& target, const CommandBuffer& source) {
     if (!source.impl_)
         return;
@@ -597,6 +606,11 @@ const std::vector<ComputeFence>& CommandBufferAccess::ComputeFences(const Comman
 
 const FrameCommandStream* CommandBufferAccess::CompiledCommands(const CommandBuffer& buffer) {
     return buffer.impl_->compiledCommands ? &*buffer.impl_->compiledCommands : nullptr;
+}
+
+const std::vector<CompiledGraphStep>*
+CommandBufferAccess::CompiledSteps(const CommandBuffer& buffer) {
+    return buffer.impl_->compiledSteps ? &*buffer.impl_->compiledSteps : nullptr;
 }
 
 const ResourceRegistry* CommandBufferAccess::CompiledRegistry(const CommandBuffer& buffer) {

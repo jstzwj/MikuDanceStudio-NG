@@ -109,6 +109,20 @@ int main() {
         MaterialResourceStatus::Missing || sphereAsset.identity.empty() || !sphereAsset.content.image.pixels.empty()) return 21;
     Write(root / "model/corrupt.spa", {1,2,3});
     if (LoadMaterialTexture(root / "model", "corrupt.spa", sphereAsset) != MaterialResourceStatus::Missing) return 22;
+    // Windows-style case-insensitive texture path resolution on Linux (e.g. Sour Miku tex\w.png -> tex/W.png).
+    Write(root / "model/tex/W.png", png);
+    MaterialTextureAsset lowerRef, exactRef;
+    if (LoadMaterialTexture(root / "model", "TEX\\w.png", lowerRef) != MaterialResourceStatus::Ready ||
+        LoadMaterialTexture(root / "model", "tex/W.png", exactRef) != MaterialResourceStatus::Ready ||
+        lowerRef.identity != exactRef.identity || lowerRef.content.image.pixels != rgba)
+        return 27;
+    // Exact-case wins over case-insensitive fallback, while ambiguous non-exact lookups fail closed.
+    Write(root / "model/amb/dup.png", png);
+    Write(root / "model/amb/DUP.png", Bmp());
+    MaterialTextureAsset exactDup, ambDup;
+    if (LoadMaterialTexture(root / "model", "amb/dup.png", exactDup) != MaterialResourceStatus::Ready ||
+        LoadMaterialTexture(root / "model", "amb/Dup.png", ambDup) != MaterialResourceStatus::Missing)
+        return 28;
     MaterialTextureLayout layout;
     if (!BuildMaterialTextureLayout(true, "metal.SPH", {}, 0, layout) ||
         layout.stages[1].role != MaterialTextureRole::Sphere || layout.sphere != SphereOperation::Multiply ||

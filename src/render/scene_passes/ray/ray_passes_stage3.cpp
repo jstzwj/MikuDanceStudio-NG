@@ -543,9 +543,16 @@ bool BuildRayPipelineGraph(RenderGraph& graph, const RayProgramLibrary& lib,
     std::array<RenderGraphTextureHandle, 4> gOp{}, gAl{};
     for (int i = 0; i < 4; ++i) {
         gOp[i] = imp(imports.gbufferOpaque[i]);
-        gAl[i] = imp(imports.gbufferAlpha[i]);
+        if (!scene.config.transparentForward)
+            gAl[i] = imp(imports.gbufferAlpha[i]);
     }
-    AddRayGBufferPasses(graph, lib, scene, handles, gOp, gAl);
+    if (scene.config.transparentForward) {
+        // Hybrid path: the opaque G-Buffer is the only deferred material layer.
+        // Transparent draws are shaded by RayTransparentForwardPass later.
+        graph.AddPass<RayGBufferOpaquePass>("RayGBufferOpaquePass", lib, scene, handles, gOp);
+    } else {
+        AddRayGBufferPasses(graph, lib, scene, handles, gOp, gAl);
+    }
 
     if (scene.config.enableShadows) {
         for (std::uint32_t c = 0; c < 4; ++c)
@@ -560,7 +567,8 @@ bool BuildRayPipelineGraph(RenderGraph& graph, const RayProgramLibrary& lib,
 
     graph.AddPass<RayIBLProbePass>("RayIBLProbePass", lib, scene, handles, false,
                                    imp(imports.envLight));
-    graph.AddPass<RayIBLProbePass>("RayIBLProbeAlphaPass", lib, scene, handles, true);
+    if (!scene.config.transparentForward)
+        graph.AddPass<RayIBLProbePass>("RayIBLProbeAlphaPass", lib, scene, handles, true);
 
     // Optional spot/point shadow map for the primary shadow-casting analytic light
     const RayAnalyticLight* shadowCasterLight = nullptr;
@@ -586,7 +594,8 @@ bool BuildRayPipelineGraph(RenderGraph& graph, const RayProgramLibrary& lib,
 
     graph.AddPass<RayMultiLightPass>("RayMultiLightPass", lib, scene, handles, false,
                                      imp(imports.lightDiff), imp(imports.lightSpec));
-    graph.AddPass<RayMultiLightPass>("RayMultiLightAlphaPass", lib, scene, handles, true);
+    if (!scene.config.transparentForward)
+        graph.AddPass<RayMultiLightPass>("RayMultiLightAlphaPass", lib, scene, handles, true);
 
     if (scene.config.enableFog) {
         graph.AddPass<RayVolumetricFogPass>("RayVolumetricFogPass", lib, scene, handles,
@@ -630,8 +639,13 @@ bool BuildRayPipelineGraph(RenderGraph& graph, const RayProgramLibrary& lib,
         AddRaySSSSPasses(graph, lib, scene, handles, imp(imports.ssssOut));
     }
 
-    AddRayDeferredTransparentPasses(graph, lib, scene, handles,
-                                    imp(imports.deferredTransparentOut));
+    if (scene.config.transparentForward) {
+        AddRayTransparentPasses(graph, lib, scene, handles,
+                                imp(imports.deferredTransparentOut));
+    } else {
+        AddRayDeferredTransparentPasses(graph, lib, scene, handles,
+                                        imp(imports.deferredTransparentOut));
+    }
 
     if (scene.config.enableSSR) {
         AddRaySSRPasses(graph, lib, scene, handles, imp(imports.ssrOut));

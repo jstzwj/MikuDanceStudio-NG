@@ -1,5 +1,6 @@
 #include "mikudancestudio/rhi_material_textures.hpp"
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <fstream>
 #include <utility>
@@ -55,6 +56,62 @@ std::filesystem::path Normalized(std::filesystem::path path) {
     std::replace(text.begin(), text.end(), '\\', '/');
     return std::filesystem::u8path(text).lexically_normal();
 }
+std::string AsciiLower(std::string text) {
+    for (char& ch : text)
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    return text;
+}
+// Windows/MMD PMX/PMD models frequently reference texture paths whose ASCII
+// letter case differs from the files on disk (e.g. "tex\\w.png" vs "tex/W.png").
+// Exact-case matches always win; fallback walks components case-insensitively
+// and fails closed on ambiguity.
+std::filesystem::path ResolveCaseInsensitive(const std::filesystem::path& path) {
+    std::error_code ec;
+    if (std::filesystem::is_regular_file(path, ec))
+        return path;
+    std::filesystem::path current;
+    bool first = true;
+    for (const auto& part : path) {
+        if (first) {
+            first = false;
+            if (part.is_absolute() || part == path.root_name() || part == path.root_directory()) {
+                current = part;
+                continue;
+            }
+            current = ".";
+        }
+        const auto name = part.u8string();
+        if (name.empty() || name == ".")
+            continue;
+        if (name == "..") {
+            current = current.parent_path();
+            continue;
+        }
+        const auto exact = current / part;
+        if (std::filesystem::exists(exact, ec)) {
+            current = exact;
+            continue;
+        }
+        if (!std::filesystem::is_directory(current, ec))
+            return {};
+        const auto targetLower = AsciiLower(name);
+        std::filesystem::path matched;
+        int matches = 0;
+        for (const auto& entry : std::filesystem::directory_iterator(current, ec)) {
+            if (ec)
+                return {};
+            if (AsciiLower(entry.path().filename().u8string()) == targetLower) {
+                matched = entry.path();
+                if (++matches > 1)
+                    return {};
+            }
+        }
+        if (matches != 1)
+            return {};
+        current = std::move(matched);
+    }
+    return std::filesystem::is_regular_file(current, ec) ? current : std::filesystem::path{};
+}
 bool File(const std::filesystem::path& path, AtlasAsset& asset) {
     std::ifstream stream(path, std::ios::binary | std::ios::ate);
     if (!stream)
@@ -84,6 +141,11 @@ MaterialResourceStatus LoadMaterialTexture(const std::filesystem::path& director
     if (!error)
         asset.sourcePath = absolute.lexically_normal();
     asset.identity = "file:" + asset.sourcePath.generic_u8string();
+    const auto resolved = ResolveCaseInsensitive(asset.sourcePath);
+    if (!resolved.empty()) {
+        asset.sourcePath = resolved.lexically_normal();
+        asset.identity = "file:" + asset.sourcePath.generic_u8string();
+    }
     if (!File(asset.sourcePath, asset.content))
         return MaterialResourceStatus::Missing;
     asset.origin = TextureOrigin::ModelFile;
@@ -162,6 +224,9 @@ bool ToonTextureResolver::Load(const ToonRequest& request, MaterialTextureAsset&
         char name[16]{};
         std::snprintf(name, sizeof(name), "toon%02u.bmp", slot);
         asset.sourcePath = sharedDirectory_ / name;
+        const auto resolvedShared = ResolveCaseInsensitive(asset.sourcePath);
+        if (!resolvedShared.empty())
+            asset.sourcePath = resolvedShared.lexically_normal();
         asset.identity = "shared-toon:" + std::to_string(slot);
         if (File(asset.sourcePath, asset.content)) {
             asset.origin = TextureOrigin::SharedFile;

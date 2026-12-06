@@ -21,6 +21,7 @@ struct SceneFrame::Impl {
     std::vector<rhi::FrameTarget> targets;
     std::vector<ScenePass> scenePasses;
     std::shared_ptr<CommandBuffer> commands;
+    std::weak_ptr<detail::GraphicsRuntime> submittedRuntime;
 };
 
 SceneFrame::SceneFrame() : impl_(std::make_unique<Impl>()) {
@@ -28,7 +29,10 @@ SceneFrame::SceneFrame() : impl_(std::make_unique<Impl>()) {
 SceneFrame::~SceneFrame() {
     if (!impl_ || impl_->renderScene == impl_->scene || impl_->renderScene == 0)
         return;
-    if (auto* runtime = detail::ActiveRuntime()) {
+    auto runtime = impl_->submittedRuntime.lock();
+    if (!runtime)
+        runtime = detail::ActiveRuntimeShared();
+    if (runtime && runtime->context) {
         std::string ignored;
         runtime->context->UnloadScene(impl_->renderScene, ignored);
         const auto found = runtime->sceneFrames.find(impl_->scene);
@@ -129,6 +133,12 @@ SceneFrame SceneFrameAccess::Make(rhi::RenderFrame frame, std::uint64_t scene,
         flush();
     }
     return SceneFrame(std::move(impl));
+}
+
+void SceneFrameAccess::AttachSubmittedRuntime(const SceneFrame& frame,
+                                              const std::shared_ptr<GraphicsRuntime>& runtime) {
+    if (frame.impl_)
+        frame.impl_->submittedRuntime = runtime;
 }
 
 std::uint64_t SceneFrameAccess::RenderScene(const SceneFrame& frame) {

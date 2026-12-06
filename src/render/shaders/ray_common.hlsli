@@ -1,0 +1,399 @@
+// MikuDanceStudio-NG Portable Ray-MMD Shader Suite (HLSL SM6.0 / SPIR-V 1.3)
+// Mirrors Ray-MMD 1.5.2 (Shader/*, Main/*, Materials/*, Shadow/*, Skybox/*, Lighting/*, Fog/*, Outline/*)
+// and matches MikuDanceStudio DX9 A/B oracle equations bit-for-bit within FP16/FP32 rounding.
+//
+// Shared cbuffer declarations, texture/sampler register bindings, vertex/interpolator structs,
+// and shared math/PBR/BRDF/color helpers.
+
+#ifndef MDS_RAY_COMMON_HLSLI
+#define MDS_RAY_COMMON_HLSLI
+
+cbuffer RayConstants : register(b0) {
+    row_major float4x4 MatWorld;
+    row_major float4x4 MatView;
+    row_major float4x4 MatProj;
+    row_major float4x4 MatAux0;
+    row_major float4x4 MatAux1;
+    row_major float4x4 MatAux2;
+    row_major float4x4 MatAux3;
+    row_major float4x4 MatAux4;
+    float4 ViewportParams; // xy = 1/size, zw = size
+    float4 Param0;
+    float4 Param1;
+    float4 Param2;
+    float4 Param3;
+    float4 Param4;
+    float4 Param5;
+};
+
+// Frame-level constants for the forward transparent pass. Kept in a second
+// constant buffer so the per-draw b0 layout used by every other pass is
+// unchanged. Mirrors `RayFrameConstants` in ray_render_passes.hpp.
+cbuffer RayFrameConstants : register(b1) {
+    row_major float4x4 CascadeViewProj[4];
+    float4 SunDirIntensity;      // xyz = sun direction (view space), w = intensity
+    float4 SunColorParams;       // rgb = sun color, w = environment shadow strength
+    float4 CascadeSplits;        // x..w = view-space cascade far distances
+    float4 ShadowParams;         // x = near bias, y = far bias, z = tap texel, w = unused
+    float4 IblSky;               // rgb = sky radiance color, w = intensity
+    float4 IblGround;            // rgb = ground radiance color
+    float4 SkyZenith;            // analytic sky zenith color
+    float4 SkyHorizon;           // analytic sky horizon color
+    float4 SkyGround;            // analytic sky ground color
+    float4 SkyParams;            // x = skybox max range, y = rotation, z = exposure
+    float4 FogParams;            // x = density, y = height falloff, z = base height, w = max distance
+    float4 FogColor;             // rgb = fog color, w = Mie strength
+    float4 FogSun;               // xyz = sun direction (world), w = Mie G
+    float4 LightPosRange[4];     // xyz = light position (view), w = range
+    float4 LightColorType[4];    // rgb = color * intensity, w = light type
+    float4 LightDirCone[4];      // xyz = light direction (view), w = outer cone cos
+    float4 LightParams[4];       // x = area radius, y = rect half height, z = inner cone, w = IES
+    float4 LightFlags[4];        // x = enabled/shadow, y = IES present, z = shadow bias, w = texel
+    row_major float4x4 LightShadowViewProj;
+    float4 LightShadowParams;    // x = has shadow, y = bias, z = texel, w = unused
+    float4 TransparentMisc;      // x = tanHalfFovX, y = tanHalfFovY, z = fog enabled, w = unused
+};
+
+Texture2D Tex0 : register(t0);
+Texture2D Tex1 : register(t1);
+Texture2D Tex2 : register(t2);
+Texture2D Tex3 : register(t3);
+Texture2D Tex4 : register(t4);
+Texture2D Tex5 : register(t5);
+Texture2D Tex6 : register(t6);
+Texture2D Tex7 : register(t7);
+Texture2D Tex8 : register(t8);
+Texture2D Tex9 : register(t9);
+Texture2D Tex10 : register(t10);
+Texture2D Tex11 : register(t11);
+Texture2D Tex12 : register(t12);
+Texture2D Tex13 : register(t13);
+Texture2D Tex14 : register(t14);
+Texture2D Tex15 : register(t15);
+
+SamplerState SampPoint : register(s0);
+SamplerState SampLinear : register(s1);
+SamplerState SampLinearWrap : register(s2);
+
+static const float PI = 3.14159265359f;
+static const float INV_PI = 0.31830988618f;
+static const float MIDPOINT_8_BIT = 127.0f / 255.0f;
+static const float MAX_FRACTIONAL_8_BIT = 255.0f / 256.0f;
+
+static const int SHADINGMODELID_DEFAULT = 0;
+static const int SHADINGMODELID_SKIN = 1;
+static const int SHADINGMODELID_EMISSIVE = 2;
+static const int SHADINGMODELID_ANISOTROPY = 3;
+static const int SHADINGMODELID_GLASS = 4;
+static const int SHADINGMODELID_CLOTH = 5;
+static const int SHADINGMODELID_CLEAR_COAT = 6;
+static const int SHADINGMODELID_SUBSURFACE = 7;
+static const int SHADINGMODELID_CEL = 8;
+static const int SHADINGMODELID_MASK = 10;
+
+float pow5(float x) {
+    float x2 = x * x;
+    return x2 * x2 * x;
+}
+
+// 4x4 ordered dither threshold in [0,1). Sampled in light-space pixel
+// coordinates so alpha-dithered shadow casters stay stable while the camera
+// moves and across the four PSSM cascades.
+float Bayer4x4(float2 pixel) {
+    static const float kBayer[16] = {
+        0.0f / 16.0f,  8.0f / 16.0f,  2.0f / 16.0f, 10.0f / 16.0f,
+        12.0f / 16.0f, 4.0f / 16.0f, 14.0f / 16.0f,  6.0f / 16.0f,
+        3.0f / 16.0f, 11.0f / 16.0f,  1.0f / 16.0f,  9.0f / 16.0f,
+        15.0f / 16.0f, 7.0f / 16.0f, 13.0f / 16.0f,  5.0f / 16.0f,
+    };
+    int2 cell = int2(pixel) & 3;
+    return kBayer[cell.y * 4 + cell.x];
+}
+
+float3 srgb2linear(float3 rgb) {
+    return pow(max(rgb, 1e-5f), 2.2f);
+}
+
+float3 linear2srgb(float3 rgb) {
+    return pow(max(rgb, 1e-5f), 1.0f / 2.2f);
+}
+
+float3 EncodeYcbcr(float3 col) {
+    col = sqrt(max(col, 0.0f));
+    float3 encode;
+    encode.x = dot(float3(0.299f, 0.587f, 0.114f), col);
+    encode.y = dot(float3(-0.1687f, -0.3312f, 0.5f), col) * MIDPOINT_8_BIT + MIDPOINT_8_BIT;
+    encode.z = dot(float3(0.5f, -0.4186f, -0.0813f), col) * MIDPOINT_8_BIT + MIDPOINT_8_BIT;
+    return encode;
+}
+
+float3 DecodeYcbcrColor(float3 YCbCr) {
+    YCbCr = float3(YCbCr.x, YCbCr.y / MIDPOINT_8_BIT - 1.0f, YCbCr.z / MIDPOINT_8_BIT - 1.0f);
+    float R = YCbCr.x + 1.402f * YCbCr.z;
+    float G = dot(float3(1.0f, -0.3441f, -0.7141f), YCbCr.xyz);
+    float B = YCbCr.x + 1.772f * YCbCr.y;
+    float3 c = max(float3(R, G, B), 0.0f);
+    return c * c;
+}
+
+float3 EncodeNormal(float3 normal) {
+    float3 n = normalize(normal);
+    float p = sqrt(max(-n.z * 8.0f + 8.0f, 1e-4f));
+    float2 enc = n.xy / p + 0.5f;
+    float2 enc255 = enc * 255.0f;
+    float2 residual = floor(frac(enc255) * 16.0f);
+    return float3(floor(enc255), residual.x * 16.0f + residual.y) / 255.0f;
+}
+
+float3 DecodeNormal(float3 enc) {
+    float nz = floor(enc.z * 255.0f);
+    enc.xy += float2(floor(nz / 16.0f), fmod(nz, 16.0f)) / 16.0f / 255.0f;
+    float2 fenc = enc.xy * 4.0f - 2.0f;
+    float f = dot(fenc, fenc);
+    float g = sqrt(max(1.0f - f / 4.0f, 0.0f));
+    float3 normal;
+    normal.xy = fenc * g;
+    normal.z = f / 2.0f - 1.0f;
+    return normalize(normal);
+}
+
+struct MaterialParam {
+    float3 normal;
+    float3 albedo;
+    float3 specular;
+    float smoothness;
+    float alpha;
+    float visibility;
+    float customDataA;
+    float3 customDataB;
+    float linearDepth;
+    int lightModel;
+};
+
+void DecodeGbuffer(float4 buffer1, float4 buffer2, float4 buffer3, float4 buffer4, out MaterialParam material) {
+    material.albedo = srgb2linear(buffer1.xyz);
+    material.specular = buffer3.xyz;
+    material.normal = DecodeNormal(buffer2.xyz);
+    material.smoothness = buffer1.w;
+    material.customDataA = buffer2.w;
+    material.customDataB = 0.0f;
+    material.alpha = saturate(frac(buffer4.w) / MAX_FRACTIONAL_8_BIT);
+    material.linearDepth = buffer4.x;
+    material.visibility = buffer4.z;
+    material.lightModel = (int)floor(buffer4.w + 1e-4f);
+    if (material.lightModel >= SHADINGMODELID_MASK || material.lightModel < 0)
+        material.lightModel = SHADINGMODELID_DEFAULT;
+    if (material.lightModel != SHADINGMODELID_DEFAULT) {
+        material.specular = buffer3.xxx;
+        material.customDataB = buffer3.yzw;
+        if (material.lightModel == SHADINGMODELID_EMISSIVE)
+            material.customDataA = buffer4.y;
+    }
+}
+
+float SmoothnessToRoughness(float smoothness) {
+    return max(1.0f - smoothness * smoothness, 0.045f);
+}
+
+float3 FresnelSchlick(float3 f0, float vh) {
+    return f0 + (1.0f - f0) * pow5(saturate(1.0f - vh));
+}
+
+float SpecularOcclusion(float nv, float ao, float smoothness) {
+    return saturate(pow(max(nv + ao, 1e-4f), exp2(-16.0f * (1.0f - smoothness) - 1.0f)) - 1.0f + ao);
+}
+
+void EvaluateSurfaceBRDF(MaterialParam m, float3 N, float3 L, float3 V, float shadow, out float3 diffOut, out float3 specOut) {
+    float3 H = normalize(L + V);
+    float nl = saturate(dot(N, L));
+    float nv = abs(dot(N, V)) + 1e-5f;
+    float nh = saturate(dot(N, H));
+    float vh = saturate(dot(V, H));
+    float roughness = SmoothnessToRoughness(m.smoothness);
+    float a2 = roughness * roughness;
+    a2 = max(a2 * a2, 1e-4f);
+
+    float fd90 = 0.5f + 2.0f * vh * vh * roughness;
+    float burley = (1.0f + (fd90 - 1.0f) * pow5(1.0f - nl)) * (1.0f + (fd90 - 1.0f) * pow5(1.0f - nv)) * INV_PI;
+    float atten = min(shadow, saturate(nl * 4.0f));
+    diffOut = burley * nl * atten;
+
+    float dDenom = (nh * nh * (a2 - 1.0f) + 1.0f);
+    float D = a2 / max(PI * dDenom * dDenom, 1e-6f);
+    float gv = nl * sqrt(nv * (nv - nv * a2) + a2);
+    float gl = nv * sqrt(nl * (nl - nl * a2) + a2);
+    float vis = 0.5f / max(gv + gl, 1e-5f);
+    float3 F = FresnelSchlick(m.specular, vh);
+    specOut = D * vis * F * nl * atten;
+
+    if (m.lightModel == SHADINGMODELID_SKIN || m.lightModel == SHADINGMODELID_SUBSURFACE) {
+        float wrap = saturate((dot(N, L) + 0.45f) / 1.45f);
+        float3 sssTint = max(m.customDataB, float3(0.95f, 0.35f, 0.22f));
+        diffOut += sssTint * wrap * (1.0f - nl) * m.customDataA * 0.35f * shadow;
+    } else if (m.lightModel == SHADINGMODELID_CLOTH) {
+        float invR = 1.0f / max(roughness, 0.07f);
+        float sin2h = max(1.0f - nh * nh, 1e-4f);
+        float dCloth = (2.0f + invR) * pow(sin2h, 0.5f * invR) * (0.5f * INV_PI);
+        float visCloth = 1.0f / max(4.0f * (nl + nv - nl * nv), 1e-4f);
+        specOut = dCloth * visCloth * max(m.customDataB, m.specular) * nl * atten;
+    } else if (m.lightModel == SHADINGMODELID_CLEAR_COAT) {
+        float ccRough = lerp(0.1f, 0.01f, m.customDataA);
+        float ccA2 = max(ccRough * ccRough * ccRough * ccRough, 1e-4f);
+        float ccDenom = nh * nh * (ccA2 - 1.0f) + 1.0f;
+        float ccD = ccA2 / max(PI * ccDenom * ccDenom, 1e-6f);
+        float ccF = 0.04f + 0.96f * pow5(1.0f - vh);
+        specOut += (ccD * 0.25f * ccF * m.customDataA) * nl * atten;
+    } else if (m.lightModel == SHADINGMODELID_CEL) {
+        float celBand = smoothstep(0.35f, 0.40f, nl * shadow);
+        diffOut = celBand * INV_PI;
+    }
+}
+
+struct FullscreenVSIn {
+    float3 pos : POSITION;
+    float2 uv : TEXCOORD0;
+};
+
+struct FullscreenVSOut {
+    float4 pos : SV_POSITION;
+    float2 uv : TEXCOORD0;
+};
+
+struct MeshVSIn {
+    float3 pos : POSITION;
+    float3 normal : NORMAL;
+    float2 uv : TEXCOORD0;
+};
+
+struct MeshVSOut {
+    float4 pos : SV_POSITION;
+    float3 worldPos : TEXCOORD0;
+    float3 viewPos : TEXCOORD1;
+    float3 viewNormal : TEXCOORD2;
+    float2 uv : TEXCOORD3;
+};
+
+float3 RotateDirY(float3 d, float angle) {
+    float c = cos(angle);
+    float s = sin(angle);
+    return float3(d.x * c + d.z * s, d.y, -d.x * s + d.z * c);
+}
+
+float2 DirToEquirectUv(float3 d) {
+    float u = atan2(d.x, d.z) * (0.5f * INV_PI) + 0.5f;
+    float v = acos(clamp(d.y, -1.0f, 1.0f)) * INV_PI;
+    return float2(u, v);
+}
+
+float3 SampleEquirectHdr(Texture2D envTex, float3 worldDir, float maxRange, float rotation, float exposure) {
+    float3 rd = RotateDirY(normalize(worldDir), rotation);
+    float4 rgbm = envTex.SampleLevel(SampLinearWrap, DirToEquirectUv(rd), 0);
+    return rgbm.rgb * (rgbm.a * maxRange) * exposure;
+}
+
+// Screen-space cotangent frame (Mikkelsen / Christian Schuler) for TBN normal & parallax mapping
+// Works on every PMD/PMX mesh without requiring precomputed vertex tangents.
+float3x3 ComputeCotangentFrame(float3 N, float3 p, float2 uv) {
+    float3 dp1 = ddx(p);
+    float3 dp2 = ddy(p);
+    float2 duv1 = ddx(uv);
+    float2 duv2 = ddy(uv);
+    float3 dp2perp = cross(dp2, N);
+    float3 dp1perp = cross(N, dp1);
+    float3 T = dp2perp * duv1.x + dp1perp * duv2.x;
+    float3 B = dp2perp * duv1.y + dp1perp * duv2.y;
+    float invmax = rsqrt(max(dot(T, T), dot(B, B)) + 1e-8f);
+    return float3x3(T * invmax, B * invmax, N);
+}
+
+float2 ApplyParallaxMapping(float2 uv, float3 viewPos, float3 viewN, float scale) {
+    if (scale <= 0.0f)
+        return uv;
+    float3x3 tbn = ComputeCotangentFrame(viewN, viewPos, uv);
+    float3 V = normalize(-viewPos);
+    float3 tanV = float3(dot(V, tbn[0]), dot(V, tbn[1]), max(abs(dot(V, tbn[2])), 0.15f));
+    float2 curUv = uv;
+    float2 deltaUv = (tanV.xy / tanV.z) * scale * 0.25f;
+    float curLayer = 0.0f;
+    [unroll]
+    for (int s = 0; s < 4; ++s) {
+        float h = Tex6.SampleLevel(SampLinearWrap, curUv, 0).r;
+        if (curLayer < (1.0f - h)) {
+            curUv -= deltaUv;
+            curLayer += 0.25f;
+        }
+    }
+    return curUv;
+}
+
+// Shared per-fragment material sample used by the deferred G-Buffer and by the
+// forward transparent pass, so both shade identical surface inputs.
+struct SurfaceSample {
+    float3 albedoSrgb;
+    float3 normal; // view space
+    float3 f0;
+    float3 customB;
+    float smoothness;
+    float metalness;
+    float customA;
+    float emissiveIntensity;
+    float visibility;
+    float alpha;
+    int modelId;
+};
+
+SurfaceSample SampleSurface(MeshVSOut i, bool isAlphaPass) {
+    SurfaceSample s;
+    float3 baseN = normalize(i.viewNormal);
+    float2 uv = ApplyParallaxMapping(i.uv, i.viewPos, baseN, Param5.y);
+    float4 baseTex = Tex0.SampleLevel(SampLinearWrap, uv, 0);
+    s.alpha = baseTex.a * Param0.w;
+    if (!isAlphaPass) {
+        clip(s.alpha - 0.999f);
+    } else {
+        clip(s.alpha - 0.01f);
+        if (s.alpha > 0.999f)
+            clip(-1.0f);
+    }
+    s.albedoSrgb = saturate(baseTex.rgb * Param0.rgb);
+    float3 n = baseN;
+    if (Param4.x > 0.0f) {
+        float3 nm = Tex1.SampleLevel(SampLinearWrap, uv, 0).xyz * 2.0f - 1.0f;
+        nm.xy *= Param4.x;
+        nm = normalize(nm);
+        float3x3 tbn = ComputeCotangentFrame(baseN, i.viewPos, uv);
+        n = normalize(mul(nm, tbn));
+    }
+    s.normal = n;
+    s.smoothness = saturate(Param1.x);
+    if (Param4.y > 0.5f) {
+        float rSample = Tex2.SampleLevel(SampLinearWrap, uv, 0).r;
+        s.smoothness = saturate(1.0f - rSample);
+    }
+    s.metalness = saturate(Param1.y);
+    if (Param4.z > 0.5f) {
+        s.metalness = saturate(Tex3.SampleLevel(SampLinearWrap, uv, 0).r);
+    }
+    s.customA = saturate(Param1.z);
+    s.modelId = (int)(Param1.w + 0.5f);
+    float3 linearAlbedo = srgb2linear(s.albedoSrgb);
+    s.f0 = lerp(Param2.rgb, linearAlbedo, s.metalness);
+    s.emissiveIntensity = Param2.w;
+    s.customB = Param3.yzw;
+    if (Param5.x > 0.5f) {
+        float3 emTex = Tex5.SampleLevel(SampLinearWrap, uv, 0).rgb;
+        float emLum = dot(emTex, float3(0.299f, 0.587f, 0.114f));
+        if (emLum > 0.01f) {
+            s.modelId = SHADINGMODELID_EMISSIVE;
+            s.emissiveIntensity = max(s.emissiveIntensity, 1.0f) * emLum;
+            s.customB = emTex;
+        }
+    }
+    s.visibility = saturate(Param3.x);
+    if (Param4.w > 0.5f) {
+        s.visibility *= saturate(Tex4.SampleLevel(SampLinearWrap, uv, 0).r);
+    }
+    return s;
+}
+
+#endif // MDS_RAY_COMMON_HLSLI

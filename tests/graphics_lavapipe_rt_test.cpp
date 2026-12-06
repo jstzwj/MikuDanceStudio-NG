@@ -18,6 +18,7 @@
 #include "mikudancestudio/graphics_host.hpp"
 #include "mikudancestudio/ray_config.hpp"
 #include "mikudancestudio/ray_rt_passes.hpp"
+#include "mikudancestudio/ray_scene_frame.hpp"
 #include "mikudancestudio/rhi_assets.hpp"
 #include "mikudancestudio/scene_frame_producer.hpp"
 
@@ -123,15 +124,8 @@ double MeanLumaInBox(const std::vector<std::uint8_t>& rgba, std::uint32_t w, std
 int RunGraphWithRTPass(GraphicsHost& host, const RayRTSceneResources& resources, bool shadowMaskOnly,
                        std::vector<std::uint8_t>& outRgba, RenderGraphStats& outStats,
                        std::string& reason) {
-    // Minimal dummy render target so RenderGraph validates final output alongside the RT pass.
-    auto dummyTarget = Graphics::CreateRenderTexture(
-        RenderTextureDesc{8, 8, GraphicsFormat::Rgba8Unorm,
-                          TextureAccess::ColorAttachment | TextureAccess::Sampled |
-                              TextureAccess::CopySource},
-        reason);
-    CHECK(dummyTarget);
-
-    RenderGraph graph;
+    // Pure ray-tracing RenderGraph: no dummy graphics target and no SetFinalOutput.
+    RenderGraph graph(host);
     CHECK(graph.Begin(reason));
     const auto rtHandles = ImportRayRTResources(graph, resources);
     CHECK(rtHandles.tlas);
@@ -142,20 +136,15 @@ int RunGraphWithRTPass(GraphicsHost& host, const RayRTSceneResources& resources,
     } else {
         graph.AddPass<RayTracedScenePass>("LavapipeRTScene", resources, rtHandles);
     }
-
-    const auto finalHandle = graph.ImportTexture(dummyTarget);
-    auto present = graph.AddPass("PresentStub");
-    present.UseColorBuffer(finalHandle, 0, LoadOp::Clear, StoreOp::Store, Color{0, 0, 0, 1});
-    graph.SetFinalOutput(finalHandle);
     CHECK(graph.End(reason));
 
     CommandBuffer commands;
     RenderTextureHandle resolvedFinal;
     if (!graph.Compile(commands, resolvedFinal, reason)) {
         std::printf("RenderGraph::Compile failed: %s\n", reason.c_str());
-        Graphics::Destroy(dummyTarget);
         return 1;
     }
+    CHECK(!resolvedFinal);
     outStats = graph.Stats();
     CHECK(outStats.rayTracingPasses == 1);
     CHECK(outStats.computePasses == 1);
@@ -163,9 +152,128 @@ int RunGraphWithRTPass(GraphicsHost& host, const RayRTSceneResources& resources,
 
     GraphicsFence fence;
     CHECK(host.SubmitCommandBuffer(commands, &fence, reason));
+    CHECK(fence.IsValid());
     CHECK(fence.Wait(15000));
     CHECK(resources.ReadOutputRgba(outRgba, reason));
-    Graphics::Destroy(dummyTarget);
+    return 0;
+}
+
+int TestInterleavedGraphicsAndRTPass(GraphicsHost& host, const RayRTSceneResources& resources) {
+    // Verify true DAG interleaving: Graphics Pass 1 -> RayQuery Pass -> Graphics Pass 2
+    // inside one RenderGraph, with a graph-owned transient texture surviving across the
+    // compute/RT boundary and verified by GPU readback.
+    std::string reason;
+    auto bind = host.Bind();
+    const auto finalOut = Graphics::CreateRenderTexture(
+        RenderTextureDesc{16, 16, GraphicsFormat::Rgba8Unorm,
+                          TextureAccess::ColorAttachment | TextureAccess::Sampled |
+                              TextureAccess::CopySource},
+        reason);
+    CHECK(finalOut);
+
+    RenderGraph graph(host);
+    CHECK(graph.Begin(reason));
+    const auto transientMid = graph.CreateTexture(
+        RenderTextureDesc{16, 16, GraphicsFormat::Rgba8Unorm,
+                          TextureAccess::ColorAttachment | TextureAccess::Sampled |
+                              TextureAccess::CopySource});
+    const auto finalHandle = graph.ImportTexture(finalOut);
+    const auto rtHandles = ImportRayRTResources(graph, resources);
+    CHECK(transientMid);
+    CHECK(finalHandle);
+    CHECK(rtHandles.tlas);
+
+    // Segment 1: Graphics pass writes distinct cyan into a transient target.
+    auto seg1 = graph.AddPass("InterleavedGraphicsPre");
+    seg1.UseColorBuffer(transientMid, 0, LoadOp::Clear, StoreOp::Store,
+                        Color{0.0f, 0.75f, 1.0f, 1.0f});
+
+    // Middle: RayQuery pass runs between Graphics segments.
+    graph.AddPass<RayTracedScenePass>("InterleavedRT", resources, rtHandles);
+
+    // Segment 2: Graphics pass copies the transient target from Segment 1 into finalOut.
+    auto seg2 = graph.AddPass("InterleavedGraphicsPost");
+    seg2.ReadTexture(transientMid);
+    seg2.WriteTexture(finalHandle);
+    seg2.SetRenderFunc([transientMid, finalHandle](RenderGraphContext& ctx) {
+        ctx.Commands().Blit(ctx.Resolve(transientMid), ctx.Resolve(finalHandle));
+    });
+    graph.SetFinalOutput(finalHandle);
+    CHECK(graph.End(reason));
+
+    CommandBuffer commands;
+    RenderTextureHandle resolvedFinal;
+    if (!graph.Compile(commands, resolvedFinal, reason)) {
+        std::printf("Interleaved RenderGraph::Compile failed: %s\n", reason.c_str());
+        Graphics::Destroy(finalOut);
+        return 1;
+    }
+    CHECK(resolvedFinal.value == finalOut.value);
+    CHECK(graph.Stats().rayTracingPasses == 1);
+    CHECK(graph.Stats().computePasses == 1);
+    CHECK(graph.Stats().persistentTextures >= 1);
+
+    GraphicsFence fence;
+    CHECK(host.SubmitCommandBuffer(commands, &fence, reason));
+    CHECK(fence.Wait(15000));
+
+    RenderTargetReadback rb;
+    CHECK(host.ReadTarget(finalOut, rb, reason));
+    CHECK(rb.width == 16 && rb.height == 16 && rb.bytes.size() >= 16 * 16 * 4);
+    // Pixel (0,0) must contain cyan (0, ~191, 255, 255) written BEFORE the RT pass!
+    CHECK(rb.bytes[0] <= 2);
+    CHECK(rb.bytes[1] >= 188 && rb.bytes[1] <= 194);
+    CHECK(rb.bytes[2] >= 253);
+    CHECK(rb.bytes[3] == 255);
+
+    std::vector<std::uint8_t> rtOut;
+    CHECK(resources.ReadOutputRgba(rtOut, reason));
+    CHECK(rtOut.size() == std::size_t(resources.Width()) * resources.Height() * 4);
+
+    Graphics::Destroy(finalOut);
+    std::printf("Interleaved Graphics -> RayQuery -> Graphics RenderGraph PASSED\n");
+    return 0;
+}
+
+int TestSimultaneousHardwareAndSoftwareHosts(GraphicsHost& softwareHost) {
+    // Verify a hardware Vulkan GraphicsHost can coexist simultaneously with
+    // the live Lavapipe software RT host in the same process.
+    std::string reason;
+    auto secondHost = GraphicsHost::CreateOffscreen(16, 16, GraphicsDeviceType::Vulkan, reason);
+    if (!secondHost) {
+        std::printf("Simultaneous hardware host skipped: %s\n", reason.c_str());
+        return 0;
+    }
+    CHECK(softwareHost.IsCurrent());
+    CHECK(!secondHost->IsCurrent());
+    {
+        auto bindSecond = secondHost->Bind();
+        CHECK(secondHost->IsCurrent());
+        const auto target = Graphics::CreateRenderTexture(
+            RenderTextureDesc{16, 16, GraphicsFormat::Rgba8Unorm,
+                              TextureAccess::ColorAttachment | TextureAccess::Sampled |
+                                  TextureAccess::CopySource},
+            reason);
+        CHECK(target);
+        RenderGraph secondGraph(*secondHost);
+        CHECK(secondGraph.Begin(reason));
+        const auto h = secondGraph.ImportTexture(target);
+        auto clear = secondGraph.AddPass("SecondHostClear");
+        clear.UseColorBuffer(h, 0, LoadOp::Clear, StoreOp::Store, Color{1.0f, 0.25f, 0.0f, 1.0f});
+        secondGraph.SetFinalOutput(h);
+        CHECK(secondGraph.End(reason));
+        GraphicsFence fence;
+        CHECK(secondGraph.Execute(&fence, &reason));
+        CHECK(fence.Wait(5000));
+        RenderTargetReadback rb;
+        CHECK(secondHost->ReadTarget(target, rb, reason));
+        CHECK(rb.bytes.size() >= 4);
+        CHECK(rb.bytes[0] >= 253 && rb.bytes[1] >= 60 && rb.bytes[1] <= 68 && rb.bytes[2] <= 2);
+        Graphics::Destroy(target);
+    }
+    CHECK(softwareHost.IsCurrent());
+    std::printf("Simultaneous Multi-Host (second=%s + software=%s) PASSED\n",
+                secondHost->Info().deviceName.c_str(), softwareHost.Info().deviceName.c_str());
     return 0;
 }
 
@@ -217,20 +325,31 @@ int TestRealSourMikuLavapipeRT(GraphicsHost& host) {
     settings.height = 384;
     settings.editorModel = 255;
 
-    rhi::RenderFrame legacyFrame;
-    CHECK(producer.BuildLegacy(session.Runtime(), settings, legacyFrame, reason));
+    // Extract renderer-agnostic SceneRenderList directly (zero BuildLegacy scraping!)
+    render::SceneRenderList sceneList;
+    CHECK(producer.ExtractScene(session.Runtime(), settings, sceneList, reason));
+    CHECK(!sceneList.draws.empty());
 
-    // Extract posed world-space triangles + per-subset material colors + average texture tint
-    std::unordered_map<std::uint64_t, const rhi::ModelReplayResource*> resMap;
-    for (const auto& r : legacyFrame.resources) {
-        resMap[r.key.id] = &r;
+    // Also verify `.ray.txt` `rt_enabled = true` end-to-end via BuildRaySceneFrame
+    {
+        RayConfig rtBridgeCfg;
+        rtBridgeCfg.enableSoftwareRT = true;
+        rtBridgeCfg.rtShadows = true;
+        rtBridgeCfg.rtReflections = true;
+        rtBridgeCfg.rtAoSamples = 4;
+        rhi::RenderFrame rtFrame;
+        CHECK(BuildRaySceneFrame(sceneList, rtBridgeCfg, rtFrame, reason));
+        CHECK(rtFrame.passes.size() == 1);
+        CHECK(rtFrame.passes[0].name == "ray_software_rt_present");
+        CHECK(rtFrame.passes[0].copy.has_value());
+        std::printf("SceneRenderList -> BuildRaySceneFrame(rt_enabled=true) PASSED\n");
     }
 
-    auto sampleTextureAvg = [&](std::uint64_t texId) -> std::array<float, 3> {
-        auto it = resMap.find(texId);
-        if (it == resMap.end() || !it->second || it->second->texture.levels.empty())
+    auto sampleTextureAvg = [](const std::shared_ptr<const rhi::ModelReplayResource>& tex)
+        -> std::array<float, 3> {
+        if (!tex || tex->texture.levels.empty())
             return {1.0f, 1.0f, 1.0f};
-        const auto& lvl = it->second->texture.levels.front();
+        const auto& lvl = tex->texture.levels.front();
         if (lvl.pixels.size() < 4)
             return {1.0f, 1.0f, 1.0f};
         double r = 0, g = 0, b = 0;
@@ -250,106 +369,76 @@ int TestRealSourMikuLavapipeRT(GraphicsHost& host) {
     mikuMesh.roughness = 0.48f;
     mikuMesh.metallic = 0.04f;
     std::uint32_t baseVertex = 0;
-    for (const auto& pass : legacyFrame.passes) {
-        if (pass.copy || pass.generateMips)
+    for (const auto& d : sceneList.draws) {
+        if (!d.vertices || d.vertices->bytes.empty() || !d.indices || d.indices->bytes.empty())
             continue;
-        for (const auto& d : pass.draws) {
-            if (d.sceneObject == 0 || d.sceneAuxiliary.has_value() ||
-                d.pipeline.shadow.mode == rhi::BuiltinShadowMode::Depth ||
-                d.pipeline.vertexLayout == rhi::VertexLayout::PositionColor ||
-                d.pipeline.raster.cull == rhi::BatchCull::Clockwise ||
-                d.pipeline.topology != rhi::PrimitiveTopology::TriangleList)
-                continue;
-            const auto vIt = resMap.find(d.vertices.id);
-            if (vIt == resMap.end() || !vIt->second || vIt->second->bytes.empty())
-                continue;
-            const std::size_t stride = 32u + rhi::AdditionalVertexUvs(d.pipeline.vertexLayout) * 16u;
-            const auto* vBytes = reinterpret_cast<const std::uint8_t*>(vIt->second->bytes.data());
-            const std::size_t vTotal = vIt->second->bytes.size() / stride;
-            if (vTotal < 3)
-                continue;
+        const std::size_t stride = 32u + rhi::AdditionalVertexUvs(d.vertexLayout) * 16u;
+        const auto* vBytes = reinterpret_cast<const std::uint8_t*>(d.vertices->bytes.data());
+        const std::size_t vTotal = d.vertices->bytes.size() / stride;
+        if (vTotal < 3)
+            continue;
+        if (d.material.diffuse[3] <= 0.05f)
+            continue;
 
-            const auto& dif = (d.pipeline.shader.nativeDiffuse[3] > 0.005f)
-                                  ? d.pipeline.shader.nativeDiffuse
-                                  : d.pipeline.shader.diffuse;
-            if (dif[3] <= 0.05f)
-                continue;
-
-            std::array<float, 3> texTint{1.0f, 1.0f, 1.0f};
-            for (std::size_t st = 0; st < 3; ++st) {
-                if (d.pipeline.shader.layout.stages[st].role == rhi::MaterialTextureRole::Base &&
-                    d.textures[st].id != 0) {
-                    texTint = sampleTextureAvg(d.textures[st].id);
-                    break;
+        const auto texTint = sampleTextureAvg(d.material.baseTexture);
+        const std::array<float, 3> subAlbedo{
+            std::clamp(d.material.diffuse[0] * texTint[0], 0.02f, 1.0f),
+            std::clamp(d.material.diffuse[1] * texTint[1], 0.02f, 1.0f),
+            std::clamp(d.material.diffuse[2] * texTint[2], 0.02f, 1.0f),
+        };
+        const auto& w = d.world;
+        auto xformPos = [&](const float* p) -> std::array<float, 3> {
+            return {p[0] * w[0] + p[1] * w[4] + p[2] * w[8] + w[12],
+                    p[0] * w[1] + p[1] * w[5] + p[2] * w[9] + w[13],
+                    p[0] * w[2] + p[1] * w[6] + p[2] * w[10] + w[14]};
+        };
+        const bool u32 = (d.indices->indexFormat == rhi::IndexFormat::UInt32);
+        const std::size_t elemSize = u32 ? 4u : 2u;
+        const std::size_t idxTotal = d.indices->bytes.size() / elemSize;
+        const std::uint32_t first = d.firstIndex;
+        const std::uint32_t count =
+            std::min<std::uint32_t>(d.indexCount, std::uint32_t(idxTotal - first));
+        const std::uint32_t tris = count / 3;
+        if (!tris)
+            continue;
+        const auto* iBytes = reinterpret_cast<const std::uint8_t*>(d.indices->bytes.data());
+        for (std::uint32_t t = 0; t < tris; ++t) {
+            std::uint32_t idx[3];
+            bool valid = true;
+            for (int k = 0; k < 3; ++k) {
+                const std::size_t pos = std::size_t(first + t * 3 + k) * elemSize;
+                if (u32) {
+                    std::memcpy(&idx[k], iBytes + pos, 4);
+                } else {
+                    std::uint16_t s = 0;
+                    std::memcpy(&s, iBytes + pos, 2);
+                    idx[k] = s;
                 }
+                if (idx[k] >= vTotal)
+                    valid = false;
             }
-            const std::array<float, 3> subAlbedo{
-                std::clamp(dif[0] * texTint[0], 0.02f, 1.0f),
-                std::clamp(dif[1] * texTint[1], 0.02f, 1.0f),
-                std::clamp(dif[2] * texTint[2], 0.02f, 1.0f),
-            };
-
-            const auto& w = d.pipeline.shader.world;
-            auto xformPos = [&](const float* p) -> std::array<float, 3> {
-                return {p[0] * w[0] + p[1] * w[4] + p[2] * w[8] + w[12],
-                        p[0] * w[1] + p[1] * w[5] + p[2] * w[9] + w[13],
-                        p[0] * w[2] + p[1] * w[6] + p[2] * w[10] + w[14]};
-            };
-
-            if (d.indexed) {
-                const auto iIt = resMap.find(d.indices.id);
-                if (iIt == resMap.end() || !iIt->second || iIt->second->bytes.empty())
-                    continue;
-                const bool u32 = (iIt->second->indexFormat == rhi::IndexFormat::UInt32);
-                const std::size_t elemSize = u32 ? 4u : 2u;
-                const std::size_t idxTotal = iIt->second->bytes.size() / elemSize;
-                const std::uint32_t first = d.firstIndex;
-                const std::uint32_t count =
-                    std::min<std::uint32_t>(d.indexCount, std::uint32_t(idxTotal - first));
-                const std::uint32_t tris = count / 3;
-                if (!tris)
-                    continue;
-                const auto* iBytes =
-                    reinterpret_cast<const std::uint8_t*>(iIt->second->bytes.data());
-                for (std::uint32_t t = 0; t < tris; ++t) {
-                    std::uint32_t idx[3];
-                    bool valid = true;
-                    for (int k = 0; k < 3; ++k) {
-                        const std::size_t pos = std::size_t(first + t * 3 + k) * elemSize;
-                        if (u32) {
-                            std::memcpy(&idx[k], iBytes + pos, 4);
-                        } else {
-                            std::uint16_t s = 0;
-                            std::memcpy(&s, iBytes + pos, 2);
-                            idx[k] = s;
-                        }
-                        if (idx[k] >= vTotal)
-                            valid = false;
-                    }
-                    if (!valid)
-                        continue;
-                    std::array<float, 3> nSum{0, 0, 0};
-                    for (int k = 0; k < 3; ++k) {
-                        float pos[3], nrm[3];
-                        std::memcpy(pos, vBytes + std::size_t(idx[k]) * stride, 12);
-                        std::memcpy(nrm, vBytes + std::size_t(idx[k]) * stride + 12, 12);
-                        const auto wp = xformPos(pos);
-                        mikuMesh.positions.push_back(wp[0]);
-                        mikuMesh.positions.push_back(wp[1]);
-                        mikuMesh.positions.push_back(wp[2]);
-                        mikuMesh.indices.push_back(baseVertex++);
-                        nSum[0] += nrm[0];
-                        nSum[1] += nrm[1];
-                        nSum[2] += nrm[2];
-                    }
-                    mikuMesh.triangleNormals.push_back(nSum[0]);
-                    mikuMesh.triangleNormals.push_back(nSum[1]);
-                    mikuMesh.triangleNormals.push_back(nSum[2]);
-                    mikuMesh.triangleAlbedos.push_back(subAlbedo[0]);
-                    mikuMesh.triangleAlbedos.push_back(subAlbedo[1]);
-                    mikuMesh.triangleAlbedos.push_back(subAlbedo[2]);
-                }
+            if (!valid)
+                continue;
+            std::array<float, 3> nSum{0, 0, 0};
+            for (int k = 0; k < 3; ++k) {
+                float pos[3], nrm[3];
+                std::memcpy(pos, vBytes + std::size_t(idx[k]) * stride, 12);
+                std::memcpy(nrm, vBytes + std::size_t(idx[k]) * stride + 12, 12);
+                const auto wp = xformPos(pos);
+                mikuMesh.positions.push_back(wp[0]);
+                mikuMesh.positions.push_back(wp[1]);
+                mikuMesh.positions.push_back(wp[2]);
+                mikuMesh.indices.push_back(baseVertex++);
+                nSum[0] += nrm[0];
+                nSum[1] += nrm[1];
+                nSum[2] += nrm[2];
             }
+            mikuMesh.triangleNormals.push_back(nSum[0]);
+            mikuMesh.triangleNormals.push_back(nSum[1]);
+            mikuMesh.triangleNormals.push_back(nSum[2]);
+            mikuMesh.triangleAlbedos.push_back(subAlbedo[0]);
+            mikuMesh.triangleAlbedos.push_back(subAlbedo[1]);
+            mikuMesh.triangleAlbedos.push_back(subAlbedo[2]);
         }
     }
     CHECK(mikuMesh.indices.size() >= 3000);
@@ -573,6 +662,12 @@ int Run() {
                 strongReflPx);
     CHECK(maxRedShift > 0.05);
     CHECK(strongReflPx > 200);
+
+    // 2c. True DAG interleaving: Graphics -> RayQuery -> Graphics in one RenderGraph
+    CHECK(TestInterleavedGraphicsAndRTPass(*host, resources) == 0);
+
+    // 2d. Multi-host coexistence: live second Vulkan host alongside Lavapipe software RT host
+    CHECK(TestSimultaneousHardwareAndSoftwareHosts(*host) == 0);
 
     resources.Release();
 

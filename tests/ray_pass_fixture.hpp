@@ -29,7 +29,7 @@ using namespace mikudancestudio::graphics;
 
 // Ratio -> texel extent. Same rule as the Ray downscaler: truncate, then clamp
 // a non-empty axis to one texel (RayScaledExtent in
-// src/render/scene_passes/ray_bloom_slice.cpp). A zero extent or a
+// src/render/scene_passes/ray/ray_bloom_slice.cpp). A zero extent or a
 // non-positive ratio stays zero so a bad declaration fails loudly instead of
 // silently rendering a one-texel target.
 inline std::uint32_t RayScaledExtent(std::uint32_t extent, float ratio) {

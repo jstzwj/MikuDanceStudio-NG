@@ -333,6 +333,7 @@ struct RenderTargetReadback {
 
 struct GraphicsFence {
     std::uint64_t value = 0;
+    std::uint64_t runtimeId = 0;
     bool IsValid() const;
     bool IsComplete() const;
     bool Wait(std::uint32_t timeoutMs);
@@ -340,6 +341,7 @@ struct GraphicsFence {
 
 struct ComputeFence {
     std::uint64_t value = 0;
+    std::uint64_t runtimeId = 0;
     bool IsValid() const;
     bool IsComplete() const;
     bool Wait(std::uint32_t timeoutMs) const;

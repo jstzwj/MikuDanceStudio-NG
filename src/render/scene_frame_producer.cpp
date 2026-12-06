@@ -13,6 +13,7 @@
 #include <cctype>
 #include <stdexcept>
 #include <set>
+#include <unordered_map>
 namespace mikudancestudio::render {
 namespace {
 using namespace rhi;
@@ -327,6 +328,47 @@ bool SceneBoneScreenPoints(const runtime::SceneRuntime& scene, std::uint8_t slot
     return true;
 }
 struct SceneFrameProducer::Impl {
+    struct CachedTextureResource {
+        std::uint64_t sourceRevision = 0;
+        std::uint64_t preparationRevision = 0;
+        std::shared_ptr<const ModelReplayResource> resource;
+    };
+    struct ExtractTextureCache {
+        std::uint64_t nextId = 0;
+        std::unordered_map<std::string, CachedTextureResource> entries;
+
+        explicit ExtractTextureCache(std::uint64_t baseId) : nextId(baseId) {}
+
+        std::shared_ptr<const ModelReplayResource>
+        Resolve(const std::shared_ptr<const MaterialTextureAsset>& asset, bool srgb = false) {
+            if (!asset || asset->identity.empty())
+                return {};
+            const auto& cpu = asset->usePrepared ? asset->prepared : asset->content;
+            if (!cpu.revision || cpu.image.pixels.empty())
+                return {};
+            const std::uint64_t prepRev = asset->mipChain ? asset->mipChain->revision : 0;
+            const std::string key = (srgb ? "srgb:" : "lin:") + asset->identity;
+            auto it = entries.find(key);
+            if (it != entries.end() && it->second.sourceRevision == asset->content.revision &&
+                it->second.preparationRevision == prepRev && it->second.resource) {
+                return it->second.resource;
+            }
+            auto res = std::make_shared<ModelReplayResource>();
+            res->kind = ReplayResourceKind::Texture;
+            res->texture.srgb = srgb;
+            if (it != entries.end() && it->second.resource) {
+                res->key = {it->second.resource->key.id, it->second.resource->key.version + 1};
+            } else {
+                res->key = {nextId++, 1};
+            }
+            if (asset->mipChain && !asset->mipChain->levels.empty())
+                res->texture.levels = asset->mipChain->levels;
+            else
+                res->texture.levels = {cpu.image};
+            entries[key] = CachedTextureResource{asset->content.revision, prepRev, res};
+            return res;
+        }
+    };
     struct Model {
         std::shared_ptr<const runtime::ModelResource> resource;
         std::unique_ptr<ModelGeometry> geometry;
@@ -342,14 +384,21 @@ struct SceneFrameProducer::Impl {
         float outlineScale = 0;
         std::uint32_t outlineDiffuse = 0;
         unsigned outlineMode = 0;
-        explicit Model(std::uint64_t id) : submission(id + 16) {}
+        ExtractTextureCache extractTextures;
+        std::shared_ptr<const ModelReplayResource> cachedMainVertices;
+        std::shared_ptr<const ModelReplayResource> cachedIndices;
+        explicit Model(std::uint64_t id) : submission(id + 16), extractTextures(id + 0x80000000ull) {}
     };
     struct Accessory {
         std::shared_ptr<const runtime::AccessoryResource> resource;
         std::unique_ptr<ModelGeometry> geometry;
         ModelSubmissionBuilder submission;
         std::vector<Material> materials;
-        explicit Accessory(std::uint64_t id) : submission(id + 16) {}
+        ExtractTextureCache extractTextures;
+        std::shared_ptr<const ModelReplayResource> cachedMainVertices;
+        std::shared_ptr<const ModelReplayResource> cachedIndices;
+        explicit Accessory(std::uint64_t id)
+            : submission(id + 16), extractTextures(id + 0x80000000ull) {}
     };
     std::map<std::uint8_t, std::unique_ptr<Model>> models;
     std::map<std::uint8_t, std::unique_ptr<Accessory>> accessories;
@@ -986,7 +1035,7 @@ bool SceneFrameProducer::Build(const runtime::SceneRuntime& scene,
                                                        frame.scene.camera.fov, scale);
         const bool mainDirty =
             !snapshot->publication || snapshot->publication != model.geometryPublication;
-        const bool edgeDirty = mainDirty ||
+        const bool edgeDirty = mainDirty || !model.geometry->Snapshot().edge.key.version ||
                                std::memcmp(&edgeScale, &model.outlineScale, sizeof(float)) != 0 ||
                                pmdDiffuse != model.outlineDiffuse || mode != model.outlineMode;
         if (edgeDirty) {
@@ -1467,6 +1516,265 @@ bool SceneFrameProducer::Build(const runtime::SceneRuntime& scene,
 } catch (const std::exception& e) {
     return Fail(reason, e.what());
 }
+bool SceneFrameProducer::ExtractScene(const runtime::SceneRuntime& scene,
+                                      const SceneRenderSettings& settings,
+                                      SceneRenderList& outList, std::string& reason,
+                                      bool includeGroundGrid) try {
+    outList = {};
+    if (!impl_)
+        return Fail(reason, "scene_producer_not_loaded");
+    if (!settings.width || !settings.height)
+        return Fail(reason, "scene_viewport_invalid");
+    ModelFrameInputs frame;
+    if (!SceneViewInputs(scene, settings, frame, reason))
+        return false;
+    const auto* session = scene.Session();
+    const auto* doc = session ? &session->Document() : nullptr;
+    for (unsigned slot = 0; slot < 256; ++slot)
+        if (scene.Resource(std::uint8_t(slot)) && !impl_->models.count(std::uint8_t(slot)))
+            return Fail(reason, "model_resource_changed_reload_required");
+
+    ModelPipeline cameraPipe;
+    ModelMaterialInputs neutral;
+    if (!BuildModelInputs(frame, neutral, {}, cameraPipe))
+        return Fail(reason, "scene_camera");
+
+    outList.source.frame = frame.scene.frame;
+    outList.camera.view = cameraPipe.shader.view;
+    outList.camera.projection = cameraPipe.shader.projection;
+    outList.camera.world = cameraPipe.shader.world;
+    outList.camera.width = settings.width;
+    outList.camera.height = settings.height;
+    outList.camera.fovDegrees =
+        frame.view.editorNavigation ? frame.view.editorFov : frame.scene.camera.fov;
+    outList.camera.nearZ = 0.5f;
+    outList.camera.farZ = 1000.0f;
+
+    outList.light.enabled = cameraPipe.shader.lights[0].enabled;
+    outList.light.direction = cameraPipe.shader.lights[0].direction;
+    outList.light.color = {frame.scene.lightState[0], frame.scene.lightState[1],
+                           frame.scene.lightState[2]};
+
+    if (includeGroundGrid && doc && doc->view.groundGrid) {
+        const ClearColor clearColor =
+            doc->appearance.blackBackground ? ClearColor{0, 0, 0, 0} : ClearColor{1, 1, 1, 0};
+        HistoryDesc history;
+        history.width = settings.width;
+        history.height = settings.height;
+        ModelReplayStream ground;
+        if (!BuildGroundDraw(frame, SceneDrawFamily::GroundLines, {}, history, clearColor, ground))
+            return Fail(reason, "scene_ground_pipeline");
+        for (const auto& r : ground.resources)
+            outList.groundGrid.resources.push_back(std::make_shared<ModelReplayResource>(r));
+        for (const auto& e : ground.events) {
+            if (e.op != ModelReplayOp::Draw)
+                continue;
+            ModelReplayDraw gd = e.draw;
+            gd.pipeline.stencil = false;
+            gd.pipeline.raster.cull = BatchCull::None;
+            gd.pipeline.raster.depthTest = true;
+            gd.pipeline.raster.depthWrite = false;
+            gd.pipeline.raster.alphaBlend = false;
+            outList.groundGrid.lineDraws.push_back(std::move(gd));
+        }
+    }
+
+    // 1. Models in PMM display order (skipping CPU outline edge extrusion completely!)
+    std::vector<std::uint8_t> order;
+    for (const auto& item : impl_->models)
+        if (scene.Resource(item.first))
+            order.push_back(item.first);
+    if (doc) {
+        const auto display = [&](unsigned slot) {
+            return std::find_if(doc->models.begin(), doc->models.end(),
+                                [&](const auto& m) { return m.slot == slot; })
+                ->selection.comboIndex;
+        };
+        order.erase(std::remove_if(order.begin(), order.end(),
+                                   [&](auto slot) { return display(slot) == 255; }),
+                    order.end());
+        std::stable_sort(order.begin(), order.end(),
+                         [&](auto a, auto b) { return display(a) < display(b); });
+        order.erase(std::unique(order.begin(), order.end(),
+                                [&](auto a, auto b) { return display(a) == display(b); }),
+                    order.end());
+    }
+
+    for (auto slot : order) {
+        auto& model = *impl_->models.at(slot);
+        if (scene.Resource(slot) != model.resource)
+            return Fail(reason, "model_resource_changed_reload_required");
+        if (!model.geometry)
+            continue;
+        if (session) {
+            const auto& poses = session->Pose().models;
+            const auto it = std::find_if(poses.begin(), poses.end(),
+                                         [&](const auto& p) { return p.slot == slot; });
+            if (it == poses.end() || !it->visible)
+                continue;
+        }
+        const auto* snapshot = scene.Snapshot(slot);
+        if (!snapshot || snapshot->vertices.size() != model.resource->Document().vertices.size())
+            return Fail(reason, "model_snapshot_missing");
+
+        const bool mainDirty = !snapshot->publication ||
+                               snapshot->publication != model.geometryPublication ||
+                               !model.geometry->Snapshot().main.key.version;
+        if (mainDirty) {
+            auto* vertices = static_cast<std::uint8_t*>(model.geometry->MainData());
+            const auto extraUv = model.geometry->AdditionalUvCount();
+            const auto vertexStride = 32 + 16 * extraUv;
+            for (std::size_t n = 0; n < snapshot->vertices.size(); ++n) {
+                const auto& v = snapshot->vertices[n];
+                auto* output = vertices + n * vertexStride;
+                std::memcpy(output, v.position.data(), 12);
+                std::memcpy(output + 12, v.normal.data(), 12);
+                std::memcpy(output + 24, v.uv.data(), 8);
+                for (unsigned u = 0; u < extraUv; ++u)
+                    std::memcpy(output + 32 + u * 16, v.additionalUv[u].data(), 16);
+            }
+        }
+        if (!model.geometry->PublishMain(mainDirty))
+            return Fail(reason, "model_geometry_publish");
+        model.geometryPublication = snapshot->publication;
+
+        const auto& geomSnap = model.geometry->Snapshot();
+        if (!model.cachedMainVertices ||
+            model.cachedMainVertices->key.id != geomSnap.main.key.id ||
+            model.cachedMainVertices->key.version != geomSnap.main.key.version) {
+            model.cachedMainVertices = std::make_shared<ModelReplayResource>(geomSnap.main);
+        }
+        if (!model.cachedIndices ||
+            model.cachedIndices->key.id != geomSnap.indices.key.id ||
+            model.cachedIndices->key.version != geomSnap.indices.key.version) {
+            model.cachedIndices = std::make_shared<ModelReplayResource>(geomSnap.indices);
+        }
+
+        const bool pmd = model.resource->SourceKind() == format::ModelKind::Pmd;
+        bool additive = false;
+        if (doc) {
+            for (const auto& record : doc->models)
+                if (record.slot == slot) {
+                    additive = record.postLoadFlag != 0;
+                    break;
+                }
+        }
+
+        unsigned first = 0;
+        for (std::size_t n = 0; n < snapshot->materials.size(); ++n) {
+            const auto& pose = snapshot->materials[n];
+            const auto& saved = model.materials.at(n);
+            const auto count = pose.material.faceVertexCount;
+            if (count < 0)
+                return Fail(reason, "material_index_range");
+            if (count > 0) {
+                SceneDrawItem item;
+                item.sceneObject = 1u + unsigned(slot);
+                item.sceneSubset = int(n);
+                item.world = cameraPipe.shader.world;
+                item.vertexLayout = geomSnap.main.vertexLayout;
+                item.vertices = model.cachedMainVertices;
+                item.indices = model.cachedIndices;
+                item.firstIndex = first;
+                item.indexCount = unsigned(count);
+                std::copy_n(pose.material.diffuse, 4, item.material.diffuse.begin());
+                std::copy_n(pose.material.ambient, 3, item.material.ambient.begin());
+                std::copy_n(pose.material.specular, 3, item.material.specular.begin());
+                std::copy_n(pose.material.ambient, 3, item.material.emissive.begin());
+                item.material.shininess = pose.material.specularPower;
+                item.material.doubleSided = !pmd && (pose.material.flags & 1) != 0;
+                item.material.additive = additive;
+                item.material.toonTexture = model.extractTextures.Resolve(saved.textures[0]);
+                item.material.baseTexture = model.extractTextures.Resolve(saved.textures[1]);
+                item.material.sphereTexture = model.extractTextures.Resolve(saved.textures[2]);
+                outList.draws.push_back(std::move(item));
+            }
+            first += unsigned(count);
+        }
+        if (first != model.resource->Document().indices.size())
+            return Fail(reason, "incomplete_material_coverage");
+    }
+
+    // 2. Accessories in PMM order
+    if (session && doc) {
+        std::vector<const format::PmmSceneAccessory*> accessories;
+        for (const auto& item : doc->accessories)
+            if (item.order != 255)
+                accessories.push_back(&item);
+        std::stable_sort(accessories.begin(), accessories.end(), [](const auto* a, const auto* b) {
+            return a->order == b->order ? a->slot < b->slot : a->order < b->order;
+        });
+        accessories.erase(std::unique(accessories.begin(), accessories.end(),
+                                      [](const auto* a, const auto* b) {
+                                          return a->order == b->order;
+                                      }),
+                          accessories.end());
+        const auto& poses = session->Pose().accessories;
+        for (const auto* item : accessories) {
+            const auto evaluated = std::find_if(poses.begin(), poses.end(),
+                                                [&](const auto& p) { return p.slot == item->slot; });
+            if (evaluated == poses.end())
+                return Fail(reason, "accessory_pose_missing");
+            const auto& pose = *evaluated;
+            if (!pose.visible || !scene.Accessory(pose.slot))
+                continue;
+            const auto found = impl_->accessories.find(pose.slot);
+            if (found == impl_->accessories.end() ||
+                found->second->resource != scene.Accessory(pose.slot))
+                return Fail(reason, "accessory_resource_changed_reload_required");
+            auto& accessory = *found->second;
+            Matrix placement;
+            if (!scene.AccessoryPlacement(pose.slot, placement, reason))
+                return false;
+            const Matrix accWorld = Multiply(placement, frame.world);
+            const auto& geomSnap = accessory.geometry->Snapshot();
+            if (!accessory.cachedMainVertices ||
+                accessory.cachedMainVertices->key.id != geomSnap.main.key.id ||
+                accessory.cachedMainVertices->key.version != geomSnap.main.key.version) {
+                accessory.cachedMainVertices =
+                    std::make_shared<ModelReplayResource>(geomSnap.main);
+            }
+            if (!accessory.cachedIndices ||
+                accessory.cachedIndices->key.id != geomSnap.indices.key.id ||
+                accessory.cachedIndices->key.version != geomSnap.indices.key.version) {
+                accessory.cachedIndices =
+                    std::make_shared<ModelReplayResource>(geomSnap.indices);
+            }
+            for (std::size_t s = 0; s < accessory.resource->Subsets().size(); ++s) {
+                const auto& subset = accessory.resource->Subsets()[s];
+                const auto& mat = accessory.resource->Materials().at(subset.material);
+                const auto& saved = accessory.materials.at(subset.material);
+                SceneDrawItem draw;
+                draw.sceneObject = 257u + unsigned(pose.slot);
+                draw.sceneSubset = int(s);
+                draw.world = accWorld;
+                draw.vertexLayout = geomSnap.main.vertexLayout;
+                draw.vertices = accessory.cachedMainVertices;
+                draw.indices = accessory.cachedIndices;
+                draw.firstIndex = subset.firstIndex;
+                draw.indexCount = subset.indexCount;
+                draw.material.diffuse = mat.diffuse;
+                draw.material.diffuse[3] *= pose.opacity;
+                std::copy_n(mat.ambient.data(), 3, draw.material.ambient.begin());
+                std::copy_n(mat.specular.data(), 3, draw.material.specular.begin());
+                std::copy_n(mat.emissive.data(), 3, draw.material.emissive.begin());
+                draw.material.shininess = mat.shininess;
+                draw.material.doubleSided = true;
+                draw.material.additive = item->state.additiveBlend != 0;
+                draw.material.baseTexture = accessory.extractTextures.Resolve(saved.textures[1]);
+                draw.material.sphereTexture = accessory.extractTextures.Resolve(saved.textures[2]);
+                outList.draws.push_back(std::move(draw));
+            }
+        }
+    }
+
+    reason.clear();
+    return true;
+} catch (const std::exception& error) {
+    reason = error.what();
+    return false;
+}
+
 bool SceneFrameProducer::BuildShadow(const runtime::SceneRuntime& scene,
                                      const SceneRenderSettings& settings, RenderFrame& output,
                                      std::string& reason, bool forceShadow, bool depthOnly) try {

@@ -209,6 +209,15 @@ computePass.DispatchCompute(program, &binding, 1, 64, 1, 1);
 
 v1 服务范围：多个 storage buffer、constant buffer、immutable RGBA8 纹理采样与 sampler、storage texture/UAV 写入与 `ReadComputeTexture`、`WriteBuffer` 更新（采样纹理当前上传 base level，尺寸上限 4096；dispatch 与纹理上传要求没有活动 `BeginFrame`）；同步 compute dispatch 在 render 命令编译完成后、帧提交前执行并等待；buffer/texture/sampler 由调用方提供；`ReadBuffer` 从 host-visible buffer 回读。storage texture 目前是独立 compute 资源，不能直接作为 RenderGraph 最终颜色附件；native subpass、DX11/DX12/Metal compute 仍未实现，详见 [Phase 4 现代执行设计](PHASE4_MODERN_EXECUTION.md)。
 
+### 光线追踪（Ray Query）
+
+Vulkan 后端的 `VK_KHR_acceleration_structure` / `VK_KHR_ray_query` 已接入图内 compute 派发：
+`RenderGraph::ImportAccelerationStructure` + `PassBuilder::DispatchRayQuery` 可绑定 TLAS 并派发
+inline ray query（`Stats().rayTracingPasses` 计数）；设备不支持时 `Compile` 以
+`ray_query_not_supported` 失败。用户层 `mikudancestudio_ray_scene_passes` 提供
+`RayTracedScenePass` / `RayTracedShadowMaskPass` 两个示例 pass。完整能力、约束与缺口见
+[RenderGraph 光线追踪能力盘点](RENDER_GRAPH_RAYTRACING.md)。
+
 ### Class-based passes
 
 `RenderGraph` now supports both the fluent builder and class-based passes:

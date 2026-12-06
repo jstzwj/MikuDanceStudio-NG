@@ -6,11 +6,14 @@
 
 namespace mikudancestudio::graphics::detail {
 class ResourceRegistry;
+struct GraphicsRuntime;
 
 class SceneFrameAccess {
 public:
     static SceneFrame Make(rhi::RenderFrame frame, std::uint64_t scene = 1,
                            std::uint64_t renderScene = 0);
+    static void AttachSubmittedRuntime(const SceneFrame& frame,
+                                       const std::shared_ptr<GraphicsRuntime>& runtime);
     static std::uint64_t RenderScene(const SceneFrame& frame);
     static std::shared_ptr<CommandBuffer> Commands(const SceneFrame& frame);
     static const std::vector<rhi::FrameTarget>& Targets(const SceneFrame& frame);

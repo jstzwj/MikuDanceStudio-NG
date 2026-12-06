@@ -1,5 +1,12 @@
 find_path(MDS_VULKAN_INCLUDE vulkan/vulkan.h HINTS "$ENV{VULKAN_SDK}/Include" REQUIRED)
-target_sources(mikudancestudio_rhi PRIVATE src/render/rhi_vulkan.cpp src/platform/vulkan_surface.cpp)
+target_sources(mikudancestudio_rhi PRIVATE
+    src/render/vulkan/vulkan_device.cpp
+    src/render/vulkan/vulkan_resources.cpp
+    src/render/vulkan/vulkan_compute_rt.cpp
+    src/render/vulkan/vulkan_frame.cpp
+    src/render/vulkan/vulkan_swapchain.cpp
+    src/platform/vulkan_surface.cpp
+)
 target_include_directories(mikudancestudio_rhi PRIVATE "${MDS_VULKAN_INCLUDE}" "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_compile_definitions(mikudancestudio_rhi PUBLIC MIKUDANCESTUDIO_RHI_VULKAN=1)
 target_link_libraries(mikudancestudio_rhi PRIVATE ${CMAKE_DL_LIBS})
