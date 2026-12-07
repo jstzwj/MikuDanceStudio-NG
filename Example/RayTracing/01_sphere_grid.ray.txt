@@ -2,7 +2,7 @@
 rt_camera_eye = 6.47,6.37,0
 rt_camera_target = -2.93,3.07,0
 rt_camera_fov = 60
-rt_emission_scale = 1.0
+rt_emission_scale = 0.7
 sun_intensity = 0.0
 sky_zenith_color = 0.82, 0.85, 0.90
 sky_horizon_color = 0.74, 0.77, 0.82

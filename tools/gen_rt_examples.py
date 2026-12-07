@@ -481,7 +481,7 @@ def build_scene1(root, objs):
     with open(os.path.join(root, "01_sphere_grid.rtscene"), "w", encoding="utf-8") as stream:
         stream.write("\n".join(lines) + "\n")
     with open(os.path.join(root, "01_sphere_grid.ray.txt"), "w", encoding="utf-8") as stream:
-        stream.write("""# Unity OpaqueTest: no Light components, the emissive ceiling is the key light.\nrt_camera_eye = 6.47,6.37,0\nrt_camera_target = -2.93,3.07,0\nrt_camera_fov = 60\nrt_emission_scale = 1.0
+        stream.write("""# Unity OpaqueTest: no Light components, the emissive ceiling is the key light.\nrt_camera_eye = 6.47,6.37,0\nrt_camera_target = -2.93,3.07,0\nrt_camera_fov = 60\nrt_emission_scale = 0.7
 sun_intensity = 0.0
 sky_zenith_color = 0.82, 0.85, 0.90
 sky_horizon_color = 0.74, 0.77, 0.82
