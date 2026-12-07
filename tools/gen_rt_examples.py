@@ -447,9 +447,9 @@ def build_scene1(root, objs):
     build_unity_room(root, CHECKER)
     rows = [
         # (row name, x, y, materials)
-        ("smooth", -4.64, 2.93, None),
-        ("metal", -7.72, 3.60, None),
-        ("ior", -4.78, 2.04, None),
+        ("smooth", -4.00, 2.98, None),
+        ("metal", -8.00, 4.67, None),
+        ("ior", -1.30, 1.65, None),
     ]
     variants = []
     for row, (row_name, x, y, _) in enumerate(rows):
@@ -494,7 +494,7 @@ tonemap_operator = aces
 
 def build_scene2(root, objs):
     build_unity_room(root, CHECKER_LIGHT)
-    rows = [("rough", -7.72, 3.60), ("ior", -4.64, 2.93), ("absorb", -4.78, 2.04)]
+    rows = [("rough", -8.00, 4.67), ("ior", -4.00, 2.98), ("absorb", -1.30, 1.65)]
     variants = []
     for row, (row_name, x, y) in enumerate(rows):
         for col in range(5):
