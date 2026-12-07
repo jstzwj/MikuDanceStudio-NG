@@ -383,9 +383,9 @@ def mat_emissive(color, power=0.0):
     return Material((0.0, 0.0, 0.0), power=power, emissive=color)
 
 
-def mat_glass(tint, ior, power=128.0, alpha=0.35):
-    # The example loader maps specular.g to (ior - 1) / 1.8 for dielectrics.
-    spec = (0.04, (ior - 1.0) / 1.8, 0.04)
+def mat_glass(tint, ior, power=128.0, alpha=0.35, extinction=2.0):
+    # specular.g encodes (ior - 1) / 1.8, specular.b encodes extinction / 20.
+    spec = (0.04, (ior - 1.0) / 1.8, max(0.0, extinction) / 20.0)
     return Material(tint, power=power, specular=spec, alpha=alpha)
 
 
@@ -569,8 +569,8 @@ def build_scene3(root, objs):
         mat_white(),                    # floor
         mat_white(),                    # ceiling
         mat_white(),                    # back
-        mat_colored((0.85, 0.04, 0.04)),  # left red
-        mat_colored((0.04, 0.72, 0.10)),  # right green
+        mat_colored((1.0, 0.2465, 0.1179)),  # left red (Unity _RedWall)
+        mat_colored((0.1752, 1.0, 0.0)),     # right green (Unity _GreenWall)
     ])
     hx, hy, hz = 5.0, 4.0, 4.0
     # Floor.
@@ -590,9 +590,36 @@ def build_scene3(root, objs):
                   (-1, 0, 0), [(0, 0), (1, 0), (1, 1), (0, 1)], 4)
     emit_x(os.path.join(root, "cornell.x"), mesh.finish())
 
+    # Outer white shell: the box must read as an object standing in the forest
+    # IBL, matching the reference which frames it from outside the opening.
+    shell = Mesh()
+    shell.materials.append(mat_white())
+    ox, oy, oz = hx + 0.4, 2 * hy + 0.4, hz + 0.4
+    fz = -oz
+    white_uv = [(0, 0), (1, 0), (1, 1), (0, 1)]
+    shell.add_quad((-ox, -0.4, fz), (-hx, -0.4, fz), (-hx, oy, fz), (-ox, oy, fz),
+                   (0, 0, -1), white_uv, 0)
+    shell.add_quad((hx, -0.4, fz), (ox, -0.4, fz), (ox, oy, fz), (hx, oy, fz),
+                   (0, 0, -1), white_uv, 0)
+    shell.add_quad((-ox, 2 * hy, fz), (ox, 2 * hy, fz), (ox, oy, fz), (-ox, oy, fz),
+                   (0, 0, -1), white_uv, 0)
+    shell.add_quad((-ox, -0.4, fz), (ox, -0.4, fz), (ox, 0.0, fz), (-ox, 0.0, fz),
+                   (0, 0, -1), white_uv, 0)
+    shell.add_quad((-ox, oy, fz), (ox, oy, fz), (ox, oy, oz), (-ox, oy, oz),
+                   (0, 1, 0), white_uv, 0)
+    shell.add_quad((-ox, -0.4, fz), (-ox, -0.4, oz), (-ox, oy, oz), (-ox, oy, fz),
+                   (-1, 0, 0), white_uv, 0)
+    shell.add_quad((ox, -0.4, fz), (ox, -0.4, oz), (ox, oy, oz), (ox, oy, fz),
+                   (1, 0, 0), white_uv, 0)
+    shell.add_quad((-ox, -0.4, fz), (ox, -0.4, fz), (ox, -0.4, oz), (-ox, -0.4, oz),
+                   (0, -1, 0), white_uv, 0)
+    shell.add_quad((-ox, -0.4, oz), (ox, -0.4, oz), (ox, oy, oz), (-ox, oy, oz),
+                   (0, 0, 1), white_uv, 0)
+    emit_x(os.path.join(root, "cornell_shell.x"), shell.finish())
+
     # Ceiling light panel.
     panel = Mesh()
-    panel.materials.append(mat_emissive((1.0, 0.98, 0.94)))
+    panel.materials.append(mat_emissive((3.95, 2.7505, 1.0134)))
     add_box(panel, (0.0, 0.0, 0.0), (1.5, 0.06, 1.5), 0)
     emit_x(os.path.join(root, "light_panel.x"), panel.finish())
 
@@ -607,51 +634,46 @@ def build_scene3(root, objs):
     emit_x(os.path.join(root, "pedestal_b.x"), pedestal_b.finish())
 
     # Glass teapot.
-    teapot = mesh_from_obj(objs["teapot"], mat_glass((0.94, 0.97, 1.0), 1.72, alpha=0.4), 1.0)
+    teapot = mesh_from_obj(objs["teapot"], mat_glass((1.0, 1.0, 1.0), 1.729, alpha=0.4, extinction=3.8), 1.0)
     emit_x(os.path.join(root, "teapot.x"), teapot.finish())
 
     teapot_lid = Mesh()
-    teapot_lid.materials.append(mat_glass((0.94, 0.97, 1.0), 1.72, alpha=0.4))
+    teapot_lid.materials.append(mat_glass((1.0, 1.0, 1.0), 1.729, alpha=0.4, extinction=3.8))
     add_sphere(teapot_lid, (0.0, 0.0, 0.0), 0.15, 0, segments=16, rings=8)
     emit_x(os.path.join(root, "teapot_lid.x"), teapot_lid.finish())
 
     green = Mesh()
-    green.materials.append(mat_glass((0.05, 0.75, 0.12), 1.65, alpha=0.4))
+    green.materials.append(mat_glass((0.0, 1.0, 0.117), 1.643, alpha=0.4, extinction=3.69))
     add_sphere(green, (0.0, 0.0, 0.0), 1.0, 0)
     emit_x(os.path.join(root, "glass_green.x"), green.finish())
 
     cyan = Mesh()
-    cyan.materials.append(mat_glass((0.05, 0.75, 0.8), 1.5, alpha=0.5))
+    cyan.materials.append(mat_glass((0.0, 0.631, 0.772), 1.974, alpha=0.5, extinction=0.0))
     add_sphere(cyan, (0.0, 0.0, 0.0), 1.0, 0)
     emit_x(os.path.join(root, "glass_cyan.x"), cyan.finish())
 
     rod = Mesh()
-    rod.materials.append(mat_glass((0.95, 0.98, 1.0), 1.53, alpha=0.35))
+    rod.materials.append(mat_glass((1.0, 1.0, 1.0), 1.535, alpha=0.35, extinction=0.0))
     add_cylinder(rod, (0.0, 0.0, 0.0), 0.35, 1.4, 0, segments=32)
     emit_x(os.path.join(root, "glass_rod.x"), rod.finish())
 
     lines = ["# 03_cornell_box -- red/green Cornell box with glass teapot",
-             "camera eye=0,0,0 target=0,0,0 distance=-12.5 fov=38",
+             "camera eye=0,0,0 target=0,0,0 distance=-16 fov=60",
+             "accessory file=cornell_shell.x pos=0,0,0 scale=0.1",
              "accessory file=cornell.x pos=0,0,0 scale=0.1",
              "accessory file=light_panel.x pos=0,7.85,0 scale=0.1",
              "accessory file=pedestal_a.x pos=-2.2,2.0,2.4 scale=0.1",
              "accessory file=pedestal_b.x pos=2.1,1.0,1.9 scale=0.1",
-             "accessory file=glass_cyan.x pos=-2.2,4.6,2.4 scale=0.055",
-             "accessory file=teapot.x pos=2.1,2.55,1.9 scale=0.11",
-             "accessory file=teapot_lid.x pos=2.1,3.5,1.9 scale=0.09",
-             "accessory file=glass_green.x pos=-3.4,1.0,-0.2 scale=0.095",
-             "accessory file=glass_rod.x pos=0.9,0.35,0.6 rot=90,0,55 scale=0.09"]
+             "accessory file=glass_cyan.x pos=-2.4,4.5,2.2 scale=0.05",
+             "accessory file=teapot.x pos=2.1,3.3,1.9 scale=0.26",
+             "accessory file=teapot_lid.x pos=2.1,4.6,1.9 scale=0.09",
+             "accessory file=glass_green.x pos=-3.3,0.85,0.9 scale=0.085",
+             "accessory file=glass_rod.x pos=0.6,0.7,0.3 rot=90,0,55 scale=0.1"]
     with open(os.path.join(root, "03_cornell_box.rtscene"), "w", encoding="utf-8") as stream:
         stream.write("\n".join(lines) + "\n")
     with open(os.path.join(root, "03_cornell_box.ray.txt"), "w", encoding="utf-8") as stream:
-        stream.write("""# Forest-like exterior visible through the open Cornell box front.\nrt_camera_eye = 0,3.2,-12.5\nrt_camera_target = 0,3.2,0\nrt_camera_fov = 38\nrt_emission_scale = 2.5
-sun_direction = 0.3, 0.9, -0.2
-sun_color = 1.0, 0.95, 0.85
+        stream.write("""# Forest IBL: the box stands in the environment and the ceiling panel lights the interior.\nrt_env_map = env/forest.hdr\nrt_env_intensity = 0.35\nrt_camera_eye = 0,4.6,-13\nrt_camera_target = 0,4.2,0\nrt_camera_fov = 55\nrt_emission_scale = 1.0
 sun_intensity = 0.0
-sky_zenith_color = 0.22, 0.30, 0.18
-sky_horizon_color = 0.34, 0.36, 0.24
-sky_ground_color = 0.18, 0.16, 0.12
-ibl_intensity = 0.55
 exposure = 1.0
 tonemap_operator = aces
 """)

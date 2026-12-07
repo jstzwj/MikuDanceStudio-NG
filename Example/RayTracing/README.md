@@ -87,6 +87,13 @@ accessory file=room_checker.x pos=0,0,0 scale=0.1
 
 `scale = 0.1` makes one `.x` unit equal one MMD world unit (accessories are
 scaled by 10 internally). `.ray.txt` holds the path tracer environment
-(`sun_*`, `sky_*`, `ibl_intensity`, `exposure`) plus the explicit still camera
-(`rt_camera_eye`, `rt_camera_target`, `rt_camera_fov`); the PMM camera itself
-keeps the editor preview.
+(`sun_*`, `sky_*`, `ibl_intensity`, `exposure`, `rt_env_map`) plus the explicit
+still camera (`rt_camera_eye`, `rt_camera_target`, `rt_camera_fov`); the PMM
+camera itself keeps the editor preview.
+
+The Cornell scene frames the box from outside and lights it with the forest HDRI
+shipped in `env/forest.hdr` (downsampled from
+`herkulessaulen_4k.hdr` via `tools/shrink_env_hdr.py`): a white outer shell
+makes the box a physical object in the environment, the ceiling panel provides
+the interior key light, and the walls/glass use the Unity material values
+(`_Color`, `_IOR`, `_ExtinctionCoefficient`).

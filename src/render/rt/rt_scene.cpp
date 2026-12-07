@@ -353,8 +353,38 @@ Float3 SampleTexture(const RtScene& scene, int texture, float u, float v) {
     return Lerp(Lerp(c00, c10, tx), Lerp(c01, c11, tx), ty);
 }
 
-Float3 SampleSky(const RtSky& sky, const Float3& direction) {
+Float3 SampleEnvMap(const RtEnvMap& env, const Float3& d) {
+    if (env.width == 0 || env.height == 0 || env.rgb.empty())
+        return {0.0f, 0.0f, 0.0f};
+    // Equirectangular mapping: +Z is the seam, +Y is the zenith.
+    float u = 0.5f + std::atan2(d[0], -d[2]) / (2.0f * kPi);
+    u -= std::floor(u);
+    const float v = std::clamp(0.5f - std::asin(std::clamp(d[1], -1.0f, 1.0f)) / kPi, 0.0f, 1.0f);
+    const float x = u * float(env.width) - 0.5f;
+    const float y = v * float(env.height) - 0.5f;
+    const int x0 = int(std::floor(x));
+    const int y0 = int(std::floor(y));
+    const float tx = x - std::floor(x);
+    const float ty = y - std::floor(y);
+    auto texel = [&](int ix, int iy) {
+        ix = ((ix % int(env.width)) + int(env.width)) % int(env.width);
+        iy = std::clamp(iy, 0, int(env.height) - 1);
+        const std::size_t o = (std::size_t(iy) * env.width + std::size_t(ix)) * 3;
+        return Float3{env.rgb[o], env.rgb[o + 1], env.rgb[o + 2]};
+    };
+    const Float3 c00 = texel(x0, y0), c10 = texel(x0 + 1, y0), c01 = texel(x0, y0 + 1),
+                 c11 = texel(x0 + 1, y0 + 1);
+    return Lerp(Lerp(c00, c10, tx), Lerp(c01, c11, tx), ty);
+}
+
+Float3 SampleSky(const RtScene& scene, const Float3& direction) {
+    const RtSky& sky = scene.sky;
     const Float3 d = Normalize(direction);
+    if (sky.environmentTexture >= 0 &&
+        std::size_t(sky.environmentTexture) < scene.environments.size()) {
+        return Mul(SampleEnvMap(scene.environments[std::size_t(sky.environmentTexture)], d),
+                   sky.intensity);
+    }
     const float up = d[1];
     Float3 color = up >= 0.0f ? Lerp(sky.horizon, sky.zenith, std::pow(Saturate(up), 0.55f))
                               : Lerp(sky.horizon, sky.ground, std::pow(Saturate(-up), 0.45f));
@@ -468,7 +498,7 @@ Float3 TraceRadiance(const RtScene& scene, const Bvh& bvh, Ray ray, std::uint32_
         Hit hit;
         if (!bvh.Intersect(ray, hit)) {
             if (scene.useSky)
-                radiance = Add(radiance, Mul(throughput, SampleSky(scene.sky, ray.direction)));
+                radiance = Add(radiance, Mul(throughput, SampleSky(scene, ray.direction)));
             else
                 radiance = Add(radiance, Mul(throughput, scene.backgroundColor));
             break;

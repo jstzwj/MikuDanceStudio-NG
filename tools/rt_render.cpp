@@ -218,7 +218,12 @@ bool ConvertFrame(const rhi::RenderFrame& frame, const ray::RayConfig& config,
                 material.transmission = 1.0f;
                 material.metallic = 0.0f;
                 material.roughness = std::clamp(1.0f - shader.shininess / 128.0f, 0.0f, 0.35f);
-                material.extinction = {2.0f, 2.0f, 2.0f};
+                // specular.b encodes extinction / 20; zero keeps the default.
+                const float extinction =
+                    shader.materialSpecular[2] * specularScale * 20.0f;
+                material.extinction = {extinction > 0.05f ? extinction : 2.0f,
+                                       extinction > 0.05f ? extinction : 2.0f,
+                                       extinction > 0.05f ? extinction : 2.0f};
                 material.smoothness = 1.0f;
                 // Example dielectric assets encode the index of refraction in
                 // specular.g: ior = 1 + specular.g * 1.8.
@@ -503,6 +508,106 @@ bool RenderRaster(const rhi::RenderFrame& legacyFrame, const ray::RayConfig& con
     return true;
 }
 
+// Minimal Radiance RGBE (.hdr) decoder with 2x2..8x8 box downsampling so the
+// committed environment maps stay small. Only the standard RLE layout used by
+// the Unity reference assets is supported.
+bool LoadRadianceHdr(const std::filesystem::path& path, rt::RtEnvMap& out,
+                     std::string& reason) {
+    std::ifstream stream(path, std::ios::binary);
+    if (!stream) {
+        reason = "env_map_open_failed";
+        return false;
+    }
+    std::string line;
+    bool rleFormat = false;
+    while (std::getline(stream, line)) {
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+        if (line.empty())
+            break;
+        if (line.rfind("FORMAT=", 0) == 0)
+            rleFormat = line.find("32-bit_rle_rgbe") != std::string::npos;
+    }
+    int height = 0, width = 0;
+    if (!std::getline(stream, line))
+        return reason = "env_map_resolution_missing", false;
+    if (std::sscanf(line.c_str(), "-Y %d +X %d", &height, &width) != 2 || width <= 0 ||
+        height <= 0) {
+        reason = "env_map_resolution_unsupported";
+        return false;
+    }
+    const int factor = (std::max)(1, width / 1024);
+    const int outWidth = width / factor;
+    const int outHeight = height / factor;
+    std::vector<double> sums(std::size_t(outWidth) * std::size_t(outHeight) * 3, 0.0);
+    std::vector<std::uint32_t> counts(std::size_t(outWidth) * std::size_t(outHeight), 0);
+    std::vector<std::uint8_t> scanline(std::size_t(width) * 4);
+    auto decodePixel = [&](const std::uint8_t* rgbe, int x, int y) {
+        if (rgbe[3] == 0)
+            return;
+        const float scale = std::ldexp(1.0f, int(rgbe[3]) - (128 + 8));
+        const int bx = (std::min)(x / factor, outWidth - 1);
+        const int by = (std::min)(y / factor, outHeight - 1);
+        const std::size_t block = std::size_t(by) * outWidth + std::size_t(bx);
+        const std::size_t offset = block * 3;
+        sums[offset + 0] += double(rgbe[0]) * scale;
+        sums[offset + 1] += double(rgbe[1]) * scale;
+        sums[offset + 2] += double(rgbe[2]) * scale;
+        ++counts[block];
+    };
+    for (int y = 0; y < height; ++y) {
+        std::uint8_t head[4] = {};
+        stream.read(reinterpret_cast<char*>(head), 4);
+        if (!stream)
+            return reason = "env_map_truncated", false;
+        const bool newRle = head[0] == 2 && head[1] == 2 && ((head[2] << 8) | head[3]) == width;
+        if (newRle) {
+            for (int c = 0; c < 4; ++c) {
+                int x = 0;
+                while (x < width) {
+                    std::uint8_t code = 0;
+                    stream.read(reinterpret_cast<char*>(&code), 1);
+                    if (code > 128) {
+                        const int run = code - 128;
+                        std::uint8_t value = 0;
+                        stream.read(reinterpret_cast<char*>(&value), 1);
+                        for (int k = 0; k < run && x < width; ++k)
+                            scanline[std::size_t(x++) * 4 + c] = value;
+                    } else {
+                        for (int k = 0; k < code && x < width; ++k) {
+                            std::uint8_t value = 0;
+                            stream.read(reinterpret_cast<char*>(&value), 1);
+                            scanline[std::size_t(x++) * 4 + c] = value;
+                        }
+                    }
+                }
+            }
+            for (int x = 0; x < width; ++x)
+                decodePixel(&scanline[std::size_t(x) * 4], x, y);
+        } else {
+            if (!rleFormat)
+                return reason = "env_map_legacy_format", false;
+            // Old flat format: the first pixel was already read into `head`.
+            decodePixel(head, 0, y);
+            for (int x = 1; x < width; ++x) {
+                std::uint8_t rgbe[4] = {};
+                stream.read(reinterpret_cast<char*>(rgbe), 4);
+                decodePixel(rgbe, x, y);
+            }
+        }
+    }
+    out.width = std::uint32_t(outWidth);
+    out.height = std::uint32_t(outHeight);
+    out.rgb.assign(std::size_t(outWidth) * std::size_t(outHeight) * 3, 0.0f);
+    for (std::size_t i = 0; i < counts.size(); ++i) {
+        const double inv = counts[i] ? 1.0 / double(counts[i]) : 0.0;
+        out.rgb[i * 3 + 0] = float(sums[i * 3 + 0] * inv);
+        out.rgb[i * 3 + 1] = float(sums[i * 3 + 1] * inv);
+        out.rgb[i * 3 + 2] = float(sums[i * 3 + 2] * inv);
+    }
+    return true;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -655,6 +760,21 @@ int main(int argc, char** argv) {
                 parseVec(value, scene.camera.up);
             else if (key == "rt_emission_scale")
                 emissionScale = float(std::atof(value.c_str()));
+            else if (key == "rt_env_map") {
+                std::filesystem::path envPath = value;
+                if (envPath.is_relative())
+                    envPath = sidecar.parent_path() / envPath;
+                rt::RtEnvMap envMap;
+                std::string envReason;
+                if (LoadRadianceHdr(envPath, envMap, envReason)) {
+                    scene.environments.push_back(std::move(envMap));
+                    scene.sky.environmentTexture = int(scene.environments.size()) - 1;
+                } else {
+                    std::fprintf(stderr, "rt_env_map '%s' failed: %s\n", envPath.string().c_str(),
+                                 envReason.c_str());
+                }
+            } else if (key == "rt_env_intensity")
+                scene.sky.intensity = float(std::atof(value.c_str()));
         }
         if (emissionScale > 0.0f)
             for (auto& material : scene.materials)

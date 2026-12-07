@@ -53,6 +53,13 @@ struct RtTexture {
     std::vector<std::uint8_t> rgba; // width * height * 4, sRGB bytes
 };
 
+// Equirectangular HDR environment (linear RGB, no alpha). Used for IBL and for
+// the background of scenes that ship a skybox texture.
+struct RtEnvMap {
+    std::uint32_t width = 0, height = 0;
+    std::vector<float> rgb; // width * height * 3
+};
+
 struct RtTriangle {
     std::array<Float3, 3> position{};
     std::array<Float3, 3> normal{};
@@ -85,6 +92,7 @@ struct RtScene {
     std::vector<RtTriangle> triangles;
     std::vector<RtMaterial> materials;
     std::vector<RtTexture> textures;
+    std::vector<RtEnvMap> environments;
     RtCamera camera;
     RtSky sky;
     // Optional analytic lights sampled by next-event estimation. Empty keeps the

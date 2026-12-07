@@ -106,6 +106,8 @@ Sidecar keys read by the offline renderer (in addition to the shared
 | `rt_camera_up` | still camera up vector (default `0,1,0`) |
 | `rt_camera_fov` | vertical field of view in degrees |
 | `rt_emission_scale` | multiplier applied to every emissive material |
+| `rt_env_map` | equirectangular Radiance `.hdr` used as IBL and background |
+| `rt_env_intensity` | multiplier for the environment map (also sky intensity) |
 
 The checked-in stills are `Example/RayTracing/*.png` (800x450, 128 spp,
 `--bounces 6`). Tests: `ctest -R "rt_"` runs `rt_path_tracer` (unit, portable)
