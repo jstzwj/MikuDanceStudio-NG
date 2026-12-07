@@ -410,38 +410,28 @@ def build_room_and_steps(root, textured=True):
 
 def build_scene1(root, objs):
     build_room_and_steps(root)
-    # Sphere variants: columns drive smoothness, rows add metal.
-    columns = [0.05, 0.28, 0.52, 0.78, 0.97]
-    rows = [0.0, 0.0, 0.0]
+    # Unity OpaqueTest grid: near row uses Smoothness1..5, the middle row
+    # Matallic1..5 and the far row IOR1..5. All spheres are white; the metal
+    # row carries _Metallic 0..1 and the smoothness row _Smoothness 0..1.
+    columns = [0.0, 0.25, 0.5, 0.75, 1.0]
     variants = []
     for row in range(3):
         for col in range(5):
-            smoothness = columns[col]
-            metallic = 0.0
-            if row == 1 and col >= 3:
-                metallic = 1.0
-            elif row == 2 and col == 4:
-                metallic = 1.0
+            if row == 0:
+                smoothness, metallic = columns[col], 0.5
+            elif row == 1:
+                smoothness, metallic = 0.5, columns[col]
+            else:
+                smoothness, metallic = 0.5, 0.5
             name = f"sphere_{row}{col}.x"
             mesh = Mesh()
-            if metallic > 0.5:
-                # Tinted metals read as metal even under the editor's plain IBL;
-                # pure silver looks like white plastic in the raster preview.
-                tint = {
-                    (1, 3): (1.00, 0.72, 0.28),  # gold
-                    (1, 4): (0.95, 0.48, 0.30),  # copper
-                    (2, 4): (0.58, 0.58, 0.62),  # chrome
-                }.get((row, col), (0.58, 0.58, 0.62))
-                albedo = tint
-            else:
-                albedo = (0.92, 0.92, 0.94)
-            mesh.materials.append(Material(albedo, power=128.0 * smoothness,
+            mesh.materials.append(Material((1.0, 1.0, 1.0), power=128.0 * smoothness,
                                            specular=(metallic, metallic, metallic)))
             add_sphere(mesh, (0.0, 0.0, 0.0), 1.0, 0)
             emit_x(os.path.join(root, name), mesh.finish())
             variants.append(name)
     lines = ["# 01_sphere_grid -- Unity OpaqueTest-style stepped checker room",
-             "camera eye=0,0,0 target=0,0,0 distance=-14 fov=42",
+             "camera eye=0,0,0 target=0,0,0 distance=-14 fov=60",
              "accessory file=room_checker.x pos=0,0,0 scale=0.1"]
     lines.append("accessory file=steps.x pos=0,0,0 scale=0.1")
     xs = [-8.4, -4.2, 0.0, 4.2, 8.4]
@@ -455,7 +445,7 @@ def build_scene1(root, objs):
     with open(os.path.join(root, "01_sphere_grid.rtscene"), "w", encoding="utf-8") as stream:
         stream.write("\n".join(lines) + "\n")
     with open(os.path.join(root, "01_sphere_grid.ray.txt"), "w", encoding="utf-8") as stream:
-        stream.write("""# White studio environment of the Unity OpaqueTest reference.\nrt_camera_eye = 0,1.8,-14.5\nrt_camera_target = 0,-3.4,3.5\nrt_camera_fov = 44
+        stream.write("""# White studio environment of the Unity OpaqueTest reference.\nrt_camera_eye = 0,1.4,-13.5\nrt_camera_target = 0,-2.6,3.0\nrt_camera_fov = 50
 sun_direction = 0.12, 0.42, -0.9
 sun_color = 1.0, 0.98, 0.96
 sun_intensity = 1.0

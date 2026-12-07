@@ -1,7 +1,7 @@
 # White studio environment of the Unity OpaqueTest reference.
-rt_camera_eye = 0,1.8,-14.5
-rt_camera_target = 0,-3.4,3.5
-rt_camera_fov = 44
+rt_camera_eye = 0,1.4,-13.5
+rt_camera_target = 0,-2.6,3.0
+rt_camera_fov = 50
 sun_direction = 0.12, 0.42, -0.9
 sun_color = 1.0, 0.98, 0.96
 sun_intensity = 1.0

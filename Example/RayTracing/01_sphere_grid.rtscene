@@ -1,5 +1,5 @@
 # 01_sphere_grid -- Unity OpaqueTest-style stepped checker room
-camera eye=0,0,0 target=0,0,0 distance=-14 fov=42
+camera eye=0,0,0 target=0,0,0 distance=-14 fov=60
 accessory file=room_checker.x pos=0,0,0 scale=0.1
 accessory file=steps.x pos=0,0,0 scale=0.1
 accessory file=sphere_00.x pos=-8.4,-4.7,0.4 scale=0.13
