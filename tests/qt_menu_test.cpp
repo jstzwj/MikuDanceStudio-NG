@@ -118,6 +118,17 @@ int main(int argc, char** argv) {
     };
     CHECK(window.menuBar()->actions().size() == 9);
     CHECK(window.menuBar()->actions().back()->menu()->objectName() == "menu.application");
+    // Preferences owns language selection. The original Help toggle stays in
+    // the tree for original-record fidelity but must not be visible, nor the
+    // separator that preceded the rest of the Help menu.
+    QAction* languageToggle = command(MDS_CMD_TOGGLE_UI_LANGUAGE);
+    CHECK(languageToggle && !languageToggle->isVisible());
+    auto* helpMenu = window.findChild<QMenu*>("menu.help");
+    CHECK(helpMenu);
+    const auto helpActions = helpMenu->actions();
+    const auto toggleAt = std::find(helpActions.begin(), helpActions.end(), languageToggle);
+    CHECK(toggleAt != helpActions.end() && toggleAt + 1 != helpActions.end() &&
+          (*(toggleAt + 1))->isSeparator() && !(*(toggleAt + 1))->isVisible());
     const auto actions = window.findChildren<QAction*>().size();
     const auto menus = window.findChildren<QMenu*>().size();
     for (int cycle = 0; cycle < 3; ++cycle)
@@ -262,10 +273,6 @@ int main(int argc, char** argv) {
         CHECK(session.CanUndo() == undo && session.CanRedo() == redo);
     }
     CHECK(window.SetLanguage("en"));
-    command(MDS_CMD_TOGGLE_UI_LANGUAGE)->trigger();
-    CHECK(window.CurrentLanguage() == "ja");
-    command(MDS_CMD_TOGGLE_UI_LANGUAGE)->trigger();
-    CHECK(window.CurrentLanguage() == "en");
 
     // All selection commands preserve unrelated marks, including another model.
     CHECK(session.ImportModel(root / "pose.pmd", reason));

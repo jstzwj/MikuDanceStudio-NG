@@ -229,17 +229,10 @@ int main(int argc, char** argv) try {
         Check(restarted.CurrentLanguage() == "fr" && !restarted.isVisible(),
               "restart restores regional preference without showing window");
     }
-    for (int cycle = 0; cycle < 4; ++cycle) {
-        QPointer<QAction> originalToggle;
-        for (auto* action : window.findChildren<QAction*>())
-            if (action->property("mmdCommandId").toInt() == MDS_CMD_TOGGLE_UI_LANGUAGE)
-                originalToggle = action;
-        Check(bool(originalToggle), "original MMD language command");
-        const auto expected = window.CurrentLanguage() == "en" ? "ja" : "en";
-        originalToggle->trigger();
-        Check(originalToggle && window.CurrentLanguage() == expected,
-              "original language command retains its sender");
-    }
+    for (auto* action : window.findChildren<QAction*>())
+        if (action->property("mmdCommandId").toInt() == MDS_CMD_TOGGLE_UI_LANGUAGE)
+            Check(!action->isVisible(),
+                  "language selection lives in Preferences, not the Help menu");
     QPointer<QMenu> renderer = window.findChild<QMenu*>("menu.renderer");
     Check(bool(renderer), "renderer menu");
     for (auto* candidate : renderer->actions())

@@ -203,6 +203,26 @@ void EditorWindow::BuildMenus() {
                     [this, command = entry.command] { MenuCommand(command); });
         }
     }
+    // Language selection lives in Preferences. Keep the original command and
+    // its separator objects so the menu tree remains comparable with the
+    // original binary records, but do not show a second language switch in the
+    // Help menu.
+    if (auto* help = findChild<QMenu*>("menu.help")) {
+        bool hidden = false;
+        for (auto* action : help->actions()) {
+            if (action->property("mmdCommandId").toInt() == MDS_CMD_TOGGLE_UI_LANGUAGE) {
+                action->setVisible(false);
+                hidden = true;
+                continue;
+            }
+            if (hidden && action->isSeparator()) {
+                action->setVisible(false);
+                hidden = false;
+                continue;
+            }
+            hidden = false;
+        }
+    }
     // NG additions do not change the order/nesting of the original eight menus.
     auto* extensions = menuBar()->addMenu(language_.Text("menu.application"));
     extensions->setObjectName("menu.application");
