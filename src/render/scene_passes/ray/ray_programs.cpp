@@ -1,6 +1,8 @@
 #include "mikudancestudio/ray_render_passes.hpp"
 #include "ray_builtin_hlsl.hpp"
+#if defined(MIKUDANCESTUDIO_RAY_SPIRV)
 #include "ray_builtin_spirv.hpp"
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -21,12 +23,19 @@ constexpr std::uint32_t kStageVS = 1u;
 constexpr std::uint32_t kStagePS = 2u;
 constexpr std::uint32_t kStageVSPS = 3u;
 
-template <std::size_t N>
-std::vector<std::uint8_t> WordsToBytes(const std::uint32_t (&words)[N]) {
+template <std::size_t N> std::vector<std::uint8_t> WordsToBytes(const std::uint32_t (&words)[N]) {
     std::vector<std::uint8_t> out(N * sizeof(std::uint32_t));
     std::memcpy(out.data(), words, out.size());
     return out;
 }
+
+// SPIR-V modules are optional: DX11/DX12 and formats-only builds compile the
+// embedded HLSL and leave the Vulkan/Metal module empty.
+#if defined(MIKUDANCESTUDIO_RAY_SPIRV)
+#define MDS_RAY_SPIRV(name) WordsToBytes(rhi::spirv::name)
+#else
+#define MDS_RAY_SPIRV(name) std::vector<std::uint8_t>()
+#endif
 
 std::vector<ShaderVertexInput> FullscreenInputs() {
     return {
@@ -103,21 +112,35 @@ std::string_view HlslBytes(const unsigned char* data, std::size_t size) {
 
 // Pixel entry -> source file. Keep in sync with cmake/RaySpirvShaders.cmake.
 // Stage 1 is the fallback because it holds the forward/G-Buffer entries.
-enum class PixelSource { Stage1, Stage2, Stage3 };
+enum class PixelSource {
+    Stage1,
+    Stage2,
+    Stage3
+};
 
 PixelSource PixelSourceFor(const char* entry) {
-    static constexpr const char* kStage2[] = {
-        "SunShadowGenPS",      "ShadowBilateralBlurPS", "SSDOPassPS",
-        "SSDOBilateralBlurPS", "DeferredOpaquePS",      "SSSSStencilTestPS",
-        "SSSSBlurPS",          "SSSSAlbedoModulatePS",  "SSSSSpecularAddPS",
-        "DeferredTransparentPS", "TransparentForwardPS", "TransparentCompositePS",
-        "OutlineCompositePS",  "SSRConeTracePS",        "GaussianBlurPS",
-        "SSRCombinePS"};
-    static constexpr const char* kStage3[] = {
-        "BokehCoCPS",        "BokehHexBlur1PS",   "BokehHexGatherPS", "EyeLogLumPS",
-        "EyeAdaptPS",        "GlareDetectionPS",  "StarStreakPS",     "GhostGlareCompPS",
-        "HDRTonemappingPS",  "AntiAliasingPS",    "SMAAEdgeDetectionPS",
-        "SMAABlendingWeightPS", "SMAANeighborhoodBlendPS", "CopyPS"};
+    static constexpr const char* kStage2[] = {"SunShadowGenPS",       "ShadowBilateralBlurPS",
+                                              "SSDOPassPS",           "SSDOBilateralBlurPS",
+                                              "DeferredOpaquePS",     "SSSSStencilTestPS",
+                                              "SSSSBlurPS",           "SSSSAlbedoModulatePS",
+                                              "SSSSSpecularAddPS",    "DeferredTransparentPS",
+                                              "TransparentForwardPS", "TransparentCompositePS",
+                                              "OutlineCompositePS",   "SSRConeTracePS",
+                                              "GaussianBlurPS",       "SSRCombinePS"};
+    static constexpr const char* kStage3[] = {"BokehCoCPS",
+                                              "BokehHexBlur1PS",
+                                              "BokehHexGatherPS",
+                                              "EyeLogLumPS",
+                                              "EyeAdaptPS",
+                                              "GlareDetectionPS",
+                                              "StarStreakPS",
+                                              "GhostGlareCompPS",
+                                              "HDRTonemappingPS",
+                                              "AntiAliasingPS",
+                                              "SMAAEdgeDetectionPS",
+                                              "SMAABlendingWeightPS",
+                                              "SMAANeighborhoodBlendPS",
+                                              "CopyPS"};
     for (const char* name : kStage2)
         if (std::strcmp(entry, name) == 0)
             return PixelSource::Stage2;
@@ -203,9 +226,18 @@ Matrix4x4 RayLookAtLH(const std::array<float, 3>& eye, const std::array<float, 3
     x = RayNormalize3(x);
     const auto y = cross(z, x);
     Matrix4x4 r = RayIdentityMatrix();
-    r.m[0] = x[0];  r.m[1] = y[0];  r.m[2] = z[0];  r.m[3] = 0.0f;
-    r.m[4] = x[1];  r.m[5] = y[1];  r.m[6] = z[1];  r.m[7] = 0.0f;
-    r.m[8] = x[2];  r.m[9] = y[2];  r.m[10] = z[2]; r.m[11] = 0.0f;
+    r.m[0] = x[0];
+    r.m[1] = y[0];
+    r.m[2] = z[0];
+    r.m[3] = 0.0f;
+    r.m[4] = x[1];
+    r.m[5] = y[1];
+    r.m[6] = z[1];
+    r.m[7] = 0.0f;
+    r.m[8] = x[2];
+    r.m[9] = y[2];
+    r.m[10] = z[2];
+    r.m[11] = 0.0f;
     r.m[12] = -dot(x, eye);
     r.m[13] = -dot(y, eye);
     r.m[14] = -dot(z, eye);
@@ -235,7 +267,8 @@ Matrix4x4 RayOrthoLH(float width, float height, float zn, float zf) {
     return r;
 }
 
-Matrix4x4 RayOrthoOffCenterLH(float left, float right, float bottom, float top, float zn, float zf) {
+Matrix4x4 RayOrthoOffCenterLH(float left, float right, float bottom, float top, float zn,
+                              float zf) {
     Matrix4x4 r{};
     const float invW = 1.0f / (std::max)(right - left, 1e-4f);
     const float invH = 1.0f / (std::max)(top - bottom, 1e-4f);
@@ -289,13 +322,14 @@ bool RayComputeAnalyticLightShadowMatrix(const RayAnalyticLight& light, Matrix4x
         light.worldPosition[1] + dir[1] * 5.0f,
         light.worldPosition[2] + dir[2] * 5.0f,
     };
-    const std::array<float, 3> up =
-        (std::fabs(dir[1]) < 0.98f) ? std::array<float, 3>{0.0f, 1.0f, 0.0f}
-                                    : std::array<float, 3>{1.0f, 0.0f, 0.0f};
+    const std::array<float, 3> up = (std::fabs(dir[1]) < 0.98f)
+                                        ? std::array<float, 3>{0.0f, 1.0f, 0.0f}
+                                        : std::array<float, 3>{1.0f, 0.0f, 0.0f};
     outView = RayLookAtLH(light.worldPosition, at, up);
     const float outerCos = std::clamp(light.outerConeCos, 0.05f, 0.995f);
-    const float fovY =
-        (light.type == RayLightType::Spot) ? std::clamp(2.0f * std::acos(outerCos), 0.35f, 2.4f) : 1.5707963f;
+    const float fovY = (light.type == RayLightType::Spot)
+                           ? std::clamp(2.0f * std::acos(outerCos), 0.35f, 2.4f)
+                           : 1.5707963f;
     const float farZ = (std::max)(light.range, 2.0f);
     outProj = RayPerspectiveFovLH(fovY, 1.0f, 0.25f, farZ);
     outViewProj = RayMultiplyMatrix(outView, outProj);
@@ -333,7 +367,8 @@ void RayComputeSunCascades(const RaySceneInputs& scene, Matrix4x4& outLightView,
         };
         outLightView = RayLookAtLH(lightEye, lightAt, {0.0f, 1.0f, 0.0f});
         for (std::size_t c = 0; c < 4; ++c) {
-            const float ext = scene.config.cascadeExtents[c] > 0.1f ? scene.config.cascadeExtents[c] : 20.0f;
+            const float ext =
+                scene.config.cascadeExtents[c] > 0.1f ? scene.config.cascadeExtents[c] : 20.0f;
             outProj[c] = RayOrthoLH(ext, ext, scene.shadowNearZ, scene.shadowFarZ);
             outViewProj[c] = RayMultiplyMatrix(outLightView, outProj[c]);
         }
@@ -358,9 +393,9 @@ void RayComputeSunCascades(const RaySceneInputs& scene, Matrix4x4& outLightView,
     float prevSplit = (std::max)(scene.camera.nearZ, 0.5f);
 
     for (std::size_t c = 0; c < 4; ++c) {
-        const float nextSplit =
-            (scene.config.cascadeSplits[c] > prevSplit + 0.5f) ? scene.config.cascadeSplits[c]
-                                                               : (prevSplit + 16.0f * float(1u << c));
+        const float nextSplit = (scene.config.cascadeSplits[c] > prevSplit + 0.5f)
+                                    ? scene.config.cascadeSplits[c]
+                                    : (prevSplit + 16.0f * float(1u << c));
         std::array<float, 3> cornersL[8];
         std::array<float, 3> centerL{0.0f, 0.0f, 0.0f};
         int idx = 0;
@@ -369,7 +404,8 @@ void RayComputeSunCascades(const RaySceneInputs& scene, Matrix4x4& outLightView,
             const float hh = z * tanY;
             for (float sy : {-1.0f, 1.0f}) {
                 for (float sx : {-1.0f, 1.0f}) {
-                    const std::array<float, 3> wp = RayTransformPoint({sx * hw, sy * hh, z}, viewInv);
+                    const std::array<float, 3> wp =
+                        RayTransformPoint({sx * hw, sy * hh, z}, viewInv);
                     cornersL[idx] = RayTransformPoint(wp, outLightView);
                     centerL[0] += cornersL[idx][0];
                     centerL[1] += cornersL[idx][1];
@@ -450,10 +486,12 @@ bool RayProgramLibrary::Initialize(std::string& reason) {
 
     // 1. Fullscreen triangle mesh (PositionNormalUv layout, CW in NDC Y-up)
     {
-        struct V { float px, py, pz, nx, ny, nz, u, v; };
+        struct V {
+            float px, py, pz, nx, ny, nz, u, v;
+        };
         const V verts[3] = {
-            {-1.0f,  1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f},
-            { 3.0f,  1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 2.0f, 0.0f},
+            {-1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f},
+            {3.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 2.0f, 0.0f},
             {-1.0f, -3.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 2.0f},
         };
         const std::uint16_t idx[3] = {0, 1, 2};
@@ -523,8 +561,10 @@ bool RayProgramLibrary::Initialize(std::string& reason) {
             for (std::uint32_t x = 0; x < 64; ++x) {
                 const float u = (float(x) + 0.5f) / 64.0f; // normalized position along edge
                 const float distFromCenter = std::fabs(u - 0.5f) * 2.0f;
-                const float wPos = std::clamp((1.0f - distFromCenter) * 0.5f * (0.4f + 0.6f * v), 0.0f, 0.5f);
-                const float wNeg = std::clamp(distFromCenter * 0.5f * (0.4f + 0.6f * v), 0.0f, 0.5f);
+                const float wPos =
+                    std::clamp((1.0f - distFromCenter) * 0.5f * (0.4f + 0.6f * v), 0.0f, 0.5f);
+                const float wNeg =
+                    std::clamp(distFromCenter * 0.5f * (0.4f + 0.6f * v), 0.0f, 0.5f);
                 const std::size_t o = (std::size_t(y) * 64u + x) * 4u;
                 smaaArea[o + 0] = static_cast<std::uint8_t>(std::lround(wPos * 255.0f));
                 smaaArea[o + 1] = static_cast<std::uint8_t>(std::lround(wNeg * 255.0f));
@@ -557,23 +597,24 @@ bool RayProgramLibrary::Initialize(std::string& reason) {
         }
         td.width = 64;
         td.height = 16;
-        smaaSearchTex_ = Graphics::CreateTexture(td, {smaaSearch.data(), smaaSearch.size()}, reason);
+        smaaSearchTex_ =
+            Graphics::CreateTexture(td, {smaaSearch.data(), smaaSearch.size()}, reason);
         if (!smaaSearchTex_) {
             Shutdown();
             return false;
         }
     }
 
-    const auto fsVsBytes = WordsToBytes(rhi::spirv::ray_fullscreen_vs);
-    const auto meshVsBytes = WordsToBytes(rhi::spirv::ray_mesh_vs);
-    const auto outlineVsBytes = WordsToBytes(rhi::spirv::ray_outline_vs);
+    const auto fsVsBytes = MDS_RAY_SPIRV(ray_fullscreen_vs);
+    const auto meshVsBytes = MDS_RAY_SPIRV(ray_mesh_vs);
+    const auto outlineVsBytes = MDS_RAY_SPIRV(ray_outline_vs);
 
     auto makeProgram = [&](const char* name, const char* vsEntry,
                            const std::vector<std::uint8_t>& vsSpv, bool isMeshVs,
                            const char* psEntry, const std::vector<std::uint8_t>& psSpv,
                            std::uint32_t constStages, std::initializer_list<std::uint32_t> texSlots,
-                           std::initializer_list<std::uint32_t> sampSlots,
-                           std::uint32_t colorCount, bool frameConstants = false,
+                           std::initializer_list<std::uint32_t> sampSlots, std::uint32_t colorCount,
+                           bool frameConstants = false,
                            std::uint32_t frameConstStages = kStagePS) -> ProgramHandle {
         ProgramDesc pd;
         pd.name = name;
@@ -618,12 +659,12 @@ bool RayProgramLibrary::Initialize(std::string& reason) {
     // === Stage 1 Programs & Materials ===
     {
         auto pSky = makeProgram("ray_forward_sky", "FullscreenVS", fsVsBytes, false, "ForwardSkyPS",
-                                WordsToBytes(rhi::spirv::ray_forward_sky_ps), kStagePS, {0}, {2}, 1);
+                                MDS_RAY_SPIRV(ray_forward_sky_ps), kStagePS, {0}, {2}, 1);
         matForwardSky_ = makeMat(pSky, FullscreenRaster());
 
         auto pFwdMesh =
             makeProgram("ray_forward_mesh", "MeshVS", meshVsBytes, true, "ForwardMeshPS",
-                        WordsToBytes(rhi::spirv::ray_forward_mesh_ps), kStageVSPS, {0, 1}, {1, 2}, 1);
+                        MDS_RAY_SPIRV(ray_forward_mesh_ps), kStageVSPS, {0, 1}, {1, 2}, 1);
         RasterState rMesh;
         rMesh.depthTest = true;
         rMesh.depthWrite = true;
@@ -633,9 +674,9 @@ bool RayProgramLibrary::Initialize(std::string& reason) {
         rMesh.cull = CullMode::None;
         matForwardMeshDouble_ = makeMat(pFwdMesh, rMesh);
 
-        auto pGbOp = makeProgram("ray_gbuffer_opaque", "MeshVS", meshVsBytes, true, "GBufferOpaquePS",
-                                 WordsToBytes(rhi::spirv::ray_gbuffer_opaque_ps), kStageVSPS,
-                                 {0, 1, 2, 3, 4, 5, 6}, {2}, 4);
+        auto pGbOp = makeProgram("ray_gbuffer_opaque", "MeshVS", meshVsBytes, true,
+                                 "GBufferOpaquePS", MDS_RAY_SPIRV(ray_gbuffer_opaque_ps),
+                                 kStageVSPS, {0, 1, 2, 3, 4, 5, 6}, {2}, 4);
         RasterState rGbOp;
         rGbOp.depthTest = true;
         rGbOp.depthWrite = true;
@@ -646,7 +687,7 @@ bool RayProgramLibrary::Initialize(std::string& reason) {
         matGBufferOpaqueDouble_ = makeMat(pGbOp, rGbOp);
 
         auto pGbAl = makeProgram("ray_gbuffer_alpha", "MeshVS", meshVsBytes, true, "GBufferAlphaPS",
-                                 WordsToBytes(rhi::spirv::ray_gbuffer_alpha_ps), kStageVSPS,
+                                 MDS_RAY_SPIRV(ray_gbuffer_alpha_ps), kStageVSPS,
                                  {0, 1, 2, 3, 4, 5, 6}, {2}, 4);
         RasterState rGbAl;
         rGbAl.depthTest = true;
@@ -658,7 +699,7 @@ bool RayProgramLibrary::Initialize(std::string& reason) {
         matGBufferAlphaDouble_ = makeMat(pGbAl, rGbAl);
 
         auto pPssm = makeProgram("ray_pssm_cascade", "MeshVS", meshVsBytes, true, "PSSMCascadePS",
-                                 WordsToBytes(rhi::spirv::ray_pssm_cascade_ps), kStageVSPS, {0}, {2}, 1);
+                                 MDS_RAY_SPIRV(ray_pssm_cascade_ps), kStageVSPS, {0}, {2}, 1);
         RasterState rPssm;
         rPssm.depthTest = true;
         rPssm.depthWrite = true;
@@ -667,22 +708,20 @@ bool RayProgramLibrary::Initialize(std::string& reason) {
         matPSSM_ = makeMat(pPssm, rPssm);
 
         auto pVis = makeProgram("ray_ssao_vis", "MeshVS", meshVsBytes, true, "SSAOVisibilityPS",
-                                WordsToBytes(rhi::spirv::ray_ssao_visibility_ps), kStageVSPS, {0}, {2}, 1);
+                                MDS_RAY_SPIRV(ray_ssao_visibility_ps), kStageVSPS, {0}, {2}, 1);
         matSSAOVis_ = makeMat(pVis, rPssm);
 
-        auto pIbl = makeProgram("ray_ibl_probe", "FullscreenVS", fsVsBytes, false, "IBLProbeSinglePS",
-                                WordsToBytes(rhi::spirv::ray_ibl_probe_ps), kStagePS,
-                                {0, 1, 2, 3, 4}, {0, 2}, 1);
+        auto pIbl =
+            makeProgram("ray_ibl_probe", "FullscreenVS", fsVsBytes, false, "IBLProbeSinglePS",
+                        MDS_RAY_SPIRV(ray_ibl_probe_ps), kStagePS, {0, 1, 2, 3, 4}, {0, 2}, 1);
         matIBL_ = makeMat(pIbl, FullscreenRaster());
 
-        auto pMlOp =
-            makeProgram("ray_multi_light_opaque", "FullscreenVS", fsVsBytes, false, "MultiLightOpaquePS",
-                        WordsToBytes(rhi::spirv::ray_multi_light_opaque_ps), kStagePS,
-                        {0, 1, 2, 3, 5, 6}, {0, 1}, 2);
-        auto pMlAl =
-            makeProgram("ray_multi_light_alpha", "FullscreenVS", fsVsBytes, false, "MultiLightAlphaPS",
-                        WordsToBytes(rhi::spirv::ray_multi_light_alpha_ps), kStagePS,
-                        {0, 1, 2, 3, 5, 6}, {0, 1}, 1);
+        auto pMlOp = makeProgram("ray_multi_light_opaque", "FullscreenVS", fsVsBytes, false,
+                                 "MultiLightOpaquePS", MDS_RAY_SPIRV(ray_multi_light_opaque_ps),
+                                 kStagePS, {0, 1, 2, 3, 5, 6}, {0, 1}, 2);
+        auto pMlAl = makeProgram("ray_multi_light_alpha", "FullscreenVS", fsVsBytes, false,
+                                 "MultiLightAlphaPS", MDS_RAY_SPIRV(ray_multi_light_alpha_ps),
+                                 kStagePS, {0, 1, 2, 3, 5, 6}, {0, 1}, 1);
         RasterState rAdd = FullscreenRaster();
         rAdd.alphaBlend = true;
         rAdd.sourceBlend = BlendFactor::One;
@@ -690,12 +729,13 @@ bool RayProgramLibrary::Initialize(std::string& reason) {
         matMultiLightOpaque_ = makeMat(pMlOp, rAdd);
         matMultiLightAlpha_ = makeMat(pMlAl, rAdd);
 
-        auto pFog = makeProgram("ray_volumetric_fog", "FullscreenVS", fsVsBytes, false, "VolumetricFogPS",
-                                WordsToBytes(rhi::spirv::ray_volumetric_fog_ps), kStagePS, {0}, {0}, 1);
+        auto pFog =
+            makeProgram("ray_volumetric_fog", "FullscreenVS", fsVsBytes, false, "VolumetricFogPS",
+                        MDS_RAY_SPIRV(ray_volumetric_fog_ps), kStagePS, {0}, {0}, 1);
         matFog_ = makeMat(pFog, FullscreenRaster());
 
         auto pOutline = makeProgram("ray_outline", "OutlineVS", outlineVsBytes, true, "OutlinePS",
-                                    WordsToBytes(rhi::spirv::ray_outline_ps), kStageVSPS, {}, {}, 1);
+                                    MDS_RAY_SPIRV(ray_outline_ps), kStageVSPS, {}, {}, 1);
         RasterState rOut;
         rOut.depthTest = true;
         rOut.depthWrite = false;
@@ -706,34 +746,33 @@ bool RayProgramLibrary::Initialize(std::string& reason) {
 
     // === Stage 2 Programs & Materials ===
     {
-        auto pSunGen = makeProgram("ray_sun_shadow_gen", "FullscreenVS", fsVsBytes, false, "SunShadowGenPS",
-                                   WordsToBytes(rhi::spirv::ray_sun_shadow_gen_ps), kStagePS,
-                                   {0, 1, 2, 3, 4, 5}, {0}, 1);
+        auto pSunGen =
+            makeProgram("ray_sun_shadow_gen", "FullscreenVS", fsVsBytes, false, "SunShadowGenPS",
+                        MDS_RAY_SPIRV(ray_sun_shadow_gen_ps), kStagePS, {0, 1, 2, 3, 4, 5}, {0}, 1);
         matSunShadowGen_ = makeMat(pSunGen, FullscreenRaster());
 
-        auto pShBlur =
-            makeProgram("ray_shadow_blur", "FullscreenVS", fsVsBytes, false, "ShadowBilateralBlurPS",
-                        WordsToBytes(rhi::spirv::ray_shadow_blur_ps), kStagePS, {0, 1, 2}, {0}, 1);
+        auto pShBlur = makeProgram("ray_shadow_blur", "FullscreenVS", fsVsBytes, false,
+                                   "ShadowBilateralBlurPS", MDS_RAY_SPIRV(ray_shadow_blur_ps),
+                                   kStagePS, {0, 1, 2}, {0}, 1);
         matShadowBlur_ = makeMat(pShBlur, FullscreenRaster());
 
         auto pSsdo = makeProgram("ray_ssdo", "FullscreenVS", fsVsBytes, false, "SSDOPassPS",
-                                 WordsToBytes(rhi::spirv::ray_ssdo_ps), kStagePS, {0, 1, 2}, {0}, 1);
+                                 MDS_RAY_SPIRV(ray_ssdo_ps), kStagePS, {0, 1, 2}, {0}, 1);
         matSSDO_ = makeMat(pSsdo, FullscreenRaster());
 
         auto pSsdoBlur =
             makeProgram("ray_ssdo_blur", "FullscreenVS", fsVsBytes, false, "SSDOBilateralBlurPS",
-                        WordsToBytes(rhi::spirv::ray_ssdo_blur_ps), kStagePS, {0, 1}, {0}, 1);
+                        MDS_RAY_SPIRV(ray_ssdo_blur_ps), kStagePS, {0, 1}, {0}, 1);
         matSSDOBlur_ = makeMat(pSsdoBlur, FullscreenRaster());
 
-        auto pDefOp =
-            makeProgram("ray_deferred_opaque", "FullscreenVS", fsVsBytes, false, "DeferredOpaquePS",
-                        WordsToBytes(rhi::spirv::ray_deferred_opaque_ps), kStagePS,
-                        {0, 1, 2, 3, 4, 5, 6, 7, 8}, {0}, 2);
+        auto pDefOp = makeProgram("ray_deferred_opaque", "FullscreenVS", fsVsBytes, false,
+                                  "DeferredOpaquePS", MDS_RAY_SPIRV(ray_deferred_opaque_ps),
+                                  kStagePS, {0, 1, 2, 3, 4, 5, 6, 7, 8}, {0}, 2);
         matDeferredOpaque_ = makeMat(pDefOp, FullscreenRaster());
 
         auto pSsssSt =
             makeProgram("ray_ssss_stencil", "FullscreenVS", fsVsBytes, false, "SSSSStencilTestPS",
-                        WordsToBytes(rhi::spirv::ray_ssss_stencil_ps), 0, {0}, {0}, 1);
+                        MDS_RAY_SPIRV(ray_ssss_stencil_ps), 0, {0}, {0}, 1);
         RasterState rSt = FullscreenRaster();
         rSt.stencilEnable = true;
         rSt.stencilCompare = CompareOp::Always;
@@ -744,13 +783,14 @@ bool RayProgramLibrary::Initialize(std::string& reason) {
         rSt.colorWriteMask = 0; // Stencil-only write
         matSSSSStencil_ = makeMat(pSsssSt, rSt);
 
-        auto pSsssBlur = makeProgram("ray_ssss_blur", "FullscreenVS", fsVsBytes, false, "SSSSBlurPS",
-                                     WordsToBytes(rhi::spirv::ray_ssss_blur_ps), kStagePS, {0}, {0}, 1);
+        auto pSsssBlur =
+            makeProgram("ray_ssss_blur", "FullscreenVS", fsVsBytes, false, "SSSSBlurPS",
+                        MDS_RAY_SPIRV(ray_ssss_blur_ps), kStagePS, {0}, {0}, 1);
         matSSSSBlur_ = makeMat(pSsssBlur, FullscreenRaster());
 
         auto pSsssAlb =
             makeProgram("ray_ssss_albedo", "FullscreenVS", fsVsBytes, false, "SSSSAlbedoModulatePS",
-                        WordsToBytes(rhi::spirv::ray_ssss_albedo_ps), 0, {0, 1}, {0}, 1);
+                        MDS_RAY_SPIRV(ray_ssss_albedo_ps), 0, {0, 1}, {0}, 1);
         RasterState rMul = FullscreenRaster();
         rMul.alphaBlend = true;
         rMul.sourceBlend = BlendFactor::DestinationColor;
@@ -759,26 +799,25 @@ bool RayProgramLibrary::Initialize(std::string& reason) {
 
         auto pSsssSpec =
             makeProgram("ray_ssss_spec", "FullscreenVS", fsVsBytes, false, "SSSSSpecularAddPS",
-                        WordsToBytes(rhi::spirv::ray_ssss_spec_add_ps), 0, {0}, {0}, 1);
+                        MDS_RAY_SPIRV(ray_ssss_spec_add_ps), 0, {0}, {0}, 1);
         RasterState rAdd = FullscreenRaster();
         rAdd.alphaBlend = true;
         rAdd.sourceBlend = BlendFactor::One;
         rAdd.destinationBlend = BlendFactor::One;
         matSSSSSpecAdd_ = makeMat(pSsssSpec, rAdd);
 
-        auto pDefTr = makeProgram("ray_deferred_transparent", "FullscreenVS", fsVsBytes, false,
-                                  "DeferredTransparentPS",
-                                  WordsToBytes(rhi::spirv::ray_deferred_transparent_ps), kStagePS,
-                                  {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}, {0, 1}, 1);
+        auto pDefTr =
+            makeProgram("ray_deferred_transparent", "FullscreenVS", fsVsBytes, false,
+                        "DeferredTransparentPS", MDS_RAY_SPIRV(ray_deferred_transparent_ps),
+                        kStagePS, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}, {0, 1}, 1);
         matDeferredTransparent_ = makeMat(pDefTr, FullscreenRaster());
 
         // Hybrid transparency: forward-shaded transparent draws (premultiplied
         // color + coverage) and their resolve over the opaque scene.
-        auto pTransparentFwd =
-            makeProgram("ray_transparent_forward", "MeshVS", meshVsBytes, true,
-                        "TransparentForwardPS", WordsToBytes(rhi::spirv::ray_transparent_forward_ps),
-                        kStageVSPS, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13}, {0, 1, 2}, 1,
-                        true, kStagePS);
+        auto pTransparentFwd = makeProgram(
+            "ray_transparent_forward", "MeshVS", meshVsBytes, true, "TransparentForwardPS",
+            MDS_RAY_SPIRV(ray_transparent_forward_ps), kStageVSPS,
+            {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13}, {0, 1, 2}, 1, true, kStagePS);
         RasterState rTransparent;
         rTransparent.depthTest = true;
         rTransparent.depthWrite = false;
@@ -790,94 +829,97 @@ bool RayProgramLibrary::Initialize(std::string& reason) {
         rTransparent.cull = CullMode::None;
         matTransparentForwardDouble_ = makeMat(pTransparentFwd, rTransparent);
 
-        auto pTransparentComp =
-            makeProgram("ray_transparent_composite", "FullscreenVS", fsVsBytes, false,
-                        "TransparentCompositePS",
-                        WordsToBytes(rhi::spirv::ray_transparent_composite_ps), kStagePS,
-                        {0, 1, 2, 3, 4, 5}, {0}, 1);
+        auto pTransparentComp = makeProgram(
+            "ray_transparent_composite", "FullscreenVS", fsVsBytes, false, "TransparentCompositePS",
+            MDS_RAY_SPIRV(ray_transparent_composite_ps), kStagePS, {0, 1, 2, 3, 4, 5}, {0}, 1);
         matTransparentComposite_ = makeMat(pTransparentComp, FullscreenRaster());
 
         auto pOutComp =
             makeProgram("ray_outline_comp", "FullscreenVS", fsVsBytes, false, "OutlineCompositePS",
-                        WordsToBytes(rhi::spirv::ray_outline_composite_ps), kStagePS, {0, 1}, {0}, 1);
+                        MDS_RAY_SPIRV(ray_outline_composite_ps), kStagePS, {0, 1}, {0}, 1);
         matOutlineComposite_ = makeMat(pOutComp, FullscreenRaster());
 
-        auto pSsrTr = makeProgram("ray_ssr_trace", "FullscreenVS", fsVsBytes, false, "SSRConeTracePS",
-                                  WordsToBytes(rhi::spirv::ray_ssr_trace_ps), kStagePS,
-                                  {0, 1, 2, 3, 4}, {0, 1}, 1);
+        auto pSsrTr =
+            makeProgram("ray_ssr_trace", "FullscreenVS", fsVsBytes, false, "SSRConeTracePS",
+                        MDS_RAY_SPIRV(ray_ssr_trace_ps), kStagePS, {0, 1, 2, 3, 4}, {0, 1}, 1);
         matSSRTrace_ = makeMat(pSsrTr, FullscreenRaster());
 
-        auto pGauss = makeProgram("ray_gaussian_blur", "FullscreenVS", fsVsBytes, false, "GaussianBlurPS",
-                                  WordsToBytes(rhi::spirv::ray_gaussian_blur_ps), kStagePS, {0}, {1}, 1);
+        auto pGauss =
+            makeProgram("ray_gaussian_blur", "FullscreenVS", fsVsBytes, false, "GaussianBlurPS",
+                        MDS_RAY_SPIRV(ray_gaussian_blur_ps), kStagePS, {0}, {1}, 1);
         matGaussianBlur_ = makeMat(pGauss, FullscreenRaster());
 
-        auto pSsrComb = makeProgram("ray_ssr_combine", "FullscreenVS", fsVsBytes, false, "SSRCombinePS",
-                                    WordsToBytes(rhi::spirv::ray_ssr_combine_ps), 0, {0, 1, 2, 3}, {0, 1}, 1);
+        auto pSsrComb =
+            makeProgram("ray_ssr_combine", "FullscreenVS", fsVsBytes, false, "SSRCombinePS",
+                        MDS_RAY_SPIRV(ray_ssr_combine_ps), 0, {0, 1, 2, 3}, {0, 1}, 1);
         matSSRCombine_ = makeMat(pSsrComb, FullscreenRaster());
     }
 
     // === Stage 3 Programs & Materials ===
     {
         auto pCoc = makeProgram("ray_bokeh_coc", "FullscreenVS", fsVsBytes, false, "BokehCoCPS",
-                                WordsToBytes(rhi::spirv::ray_bokeh_coc_ps), kStagePS, {0, 1}, {0}, 1);
+                                MDS_RAY_SPIRV(ray_bokeh_coc_ps), kStagePS, {0, 1}, {0}, 1);
         matBokehCoC_ = makeMat(pCoc, FullscreenRaster());
 
         auto pHex1 =
             makeProgram("ray_bokeh_hex1", "FullscreenVS", fsVsBytes, false, "BokehHexBlur1PS",
-                        WordsToBytes(rhi::spirv::ray_bokeh_hex_blur1_ps), kStagePS, {0}, {1}, 2);
+                        MDS_RAY_SPIRV(ray_bokeh_hex_blur1_ps), kStagePS, {0}, {1}, 2);
         matBokehHexBlur1_ = makeMat(pHex1, FullscreenRaster());
 
         auto pHexG =
             makeProgram("ray_bokeh_gather", "FullscreenVS", fsVsBytes, false, "BokehHexGatherPS",
-                        WordsToBytes(rhi::spirv::ray_bokeh_hex_gather_ps), kStagePS, {0, 1, 2}, {0, 1}, 1);
+                        MDS_RAY_SPIRV(ray_bokeh_hex_gather_ps), kStagePS, {0, 1, 2}, {0, 1}, 1);
         matBokehHexGather_ = makeMat(pHexG, FullscreenRaster());
 
         auto pEyeLog = makeProgram("ray_eye_log", "FullscreenVS", fsVsBytes, false, "EyeLogLumPS",
-                                   WordsToBytes(rhi::spirv::ray_eye_log_lum_ps), 0, {0}, {1}, 1);
+                                   MDS_RAY_SPIRV(ray_eye_log_lum_ps), 0, {0}, {1}, 1);
         matEyeLogLum_ = makeMat(pEyeLog, FullscreenRaster());
 
         auto pEyeAd = makeProgram("ray_eye_adapt", "FullscreenVS", fsVsBytes, false, "EyeAdaptPS",
-                                  WordsToBytes(rhi::spirv::ray_eye_adapt_ps), kStagePS, {0, 1}, {0, 1}, 1);
+                                  MDS_RAY_SPIRV(ray_eye_adapt_ps), kStagePS, {0, 1}, {0, 1}, 1);
         matEyeAdapt_ = makeMat(pEyeAd, FullscreenRaster());
 
-        auto pGlare = makeProgram("ray_glare_detect", "FullscreenVS", fsVsBytes, false, "GlareDetectionPS",
-                                  WordsToBytes(rhi::spirv::ray_glare_detect_ps), kStagePS, {0}, {1}, 1);
+        auto pGlare =
+            makeProgram("ray_glare_detect", "FullscreenVS", fsVsBytes, false, "GlareDetectionPS",
+                        MDS_RAY_SPIRV(ray_glare_detect_ps), kStagePS, {0}, {1}, 1);
         matGlareDetect_ = makeMat(pGlare, FullscreenRaster());
 
-        auto pStar = makeProgram("ray_star_streak", "FullscreenVS", fsVsBytes, false, "StarStreakPS",
-                                 WordsToBytes(rhi::spirv::ray_star_streak_ps), kStagePS, {0}, {1}, 1);
+        auto pStar =
+            makeProgram("ray_star_streak", "FullscreenVS", fsVsBytes, false, "StarStreakPS",
+                        MDS_RAY_SPIRV(ray_star_streak_ps), kStagePS, {0}, {1}, 1);
         matStarStreak_ = makeMat(pStar, FullscreenRaster());
 
-        auto pGhost = makeProgram("ray_ghost_comp", "FullscreenVS", fsVsBytes, false, "GhostGlareCompPS",
-                                  WordsToBytes(rhi::spirv::ray_ghost_glare_comp_ps), kStagePS,
-                                  {0, 1, 2, 3}, {1}, 1);
+        auto pGhost =
+            makeProgram("ray_ghost_comp", "FullscreenVS", fsVsBytes, false, "GhostGlareCompPS",
+                        MDS_RAY_SPIRV(ray_ghost_glare_comp_ps), kStagePS, {0, 1, 2, 3}, {1}, 1);
         matGhostGlareComp_ = makeMat(pGhost, FullscreenRaster());
 
-        auto pTone = makeProgram("ray_hdr_tonemap", "FullscreenVS", fsVsBytes, false, "HDRTonemappingPS",
-                                 WordsToBytes(rhi::spirv::ray_hdr_tonemap_ps), kStagePS, {0, 1, 2}, {0, 1}, 1);
+        auto pTone =
+            makeProgram("ray_hdr_tonemap", "FullscreenVS", fsVsBytes, false, "HDRTonemappingPS",
+                        MDS_RAY_SPIRV(ray_hdr_tonemap_ps), kStagePS, {0, 1, 2}, {0, 1}, 1);
         matHDRTonemap_ = makeMat(pTone, FullscreenRaster());
 
         auto pAA = makeProgram("ray_aa", "FullscreenVS", fsVsBytes, false, "AntiAliasingPS",
-                               WordsToBytes(rhi::spirv::ray_aa_ps), kStagePS, {0, 1}, {1}, 1);
+                               MDS_RAY_SPIRV(ray_aa_ps), kStagePS, {0, 1}, {1}, 1);
         matAA_ = makeMat(pAA, FullscreenRaster());
 
-        auto pSmaaEdge = makeProgram("ray_smaa_edge", "FullscreenVS", fsVsBytes, false,
-                                     "SMAAEdgeDetectionPS", WordsToBytes(rhi::spirv::ray_smaa_edge_ps),
-                                     kStagePS, {0}, {0}, 1);
+        auto pSmaaEdge =
+            makeProgram("ray_smaa_edge", "FullscreenVS", fsVsBytes, false, "SMAAEdgeDetectionPS",
+                        MDS_RAY_SPIRV(ray_smaa_edge_ps), kStagePS, {0}, {0}, 1);
         matSmaaEdge_ = makeMat(pSmaaEdge, FullscreenRaster());
 
-        auto pSmaaWeight = makeProgram("ray_smaa_weight", "FullscreenVS", fsVsBytes, false,
-                                       "SMAABlendingWeightPS", WordsToBytes(rhi::spirv::ray_smaa_weight_ps),
-                                       kStagePS, {0, 1, 2}, {0, 1}, 1);
+        auto pSmaaWeight =
+            makeProgram("ray_smaa_weight", "FullscreenVS", fsVsBytes, false, "SMAABlendingWeightPS",
+                        MDS_RAY_SPIRV(ray_smaa_weight_ps), kStagePS, {0, 1, 2}, {0, 1}, 1);
         matSmaaWeight_ = makeMat(pSmaaWeight, FullscreenRaster());
 
         auto pSmaaBlend = makeProgram("ray_smaa_blend", "FullscreenVS", fsVsBytes, false,
-                                      "SMAANeighborhoodBlendPS", WordsToBytes(rhi::spirv::ray_smaa_blend_ps),
+                                      "SMAANeighborhoodBlendPS", MDS_RAY_SPIRV(ray_smaa_blend_ps),
                                       kStagePS, {0, 1}, {0, 1}, 1);
         matSmaaBlend_ = makeMat(pSmaaBlend, FullscreenRaster());
 
         auto pCopy = makeProgram("ray_copy", "FullscreenVS", fsVsBytes, false, "CopyPS",
-                                 WordsToBytes(rhi::spirv::ray_copy_ps), 0, {0}, {0}, 1);
+                                 MDS_RAY_SPIRV(ray_copy_ps), 0, {0}, {0}, 1);
         matCopy_ = makeMat(pCopy, FullscreenRaster());
     }
 
@@ -886,11 +928,11 @@ bool RayProgramLibrary::Initialize(std::string& reason) {
         !matSunShadowGen_ || !matShadowBlur_ || !matSSDO_ || !matSSDOBlur_ || !matDeferredOpaque_ ||
         !matSSSSStencil_ || !matSSSSBlur_ || !matSSSSAlbedo_ || !matSSSSSpecAdd_ ||
         !matDeferredTransparent_ || !matTransparentForward_ || !matTransparentComposite_ ||
-        !matOutlineComposite_ || !matSSRTrace_ || !matGaussianBlur_ ||
-        !matSSRCombine_ || !matBokehCoC_ || !matBokehHexBlur1_ || !matBokehHexGather_ ||
-        !matEyeLogLum_ || !matEyeAdapt_ || !matGlareDetect_ || !matStarStreak_ ||
-        !matGhostGlareComp_ || !matHDRTonemap_ || !matAA_ || !matSmaaEdge_ || !matSmaaWeight_ ||
-        !matSmaaBlend_ || !matCopy_) {
+        !matOutlineComposite_ || !matSSRTrace_ || !matGaussianBlur_ || !matSSRCombine_ ||
+        !matBokehCoC_ || !matBokehHexBlur1_ || !matBokehHexGather_ || !matEyeLogLum_ ||
+        !matEyeAdapt_ || !matGlareDetect_ || !matStarStreak_ || !matGhostGlareComp_ ||
+        !matHDRTonemap_ || !matAA_ || !matSmaaEdge_ || !matSmaaWeight_ || !matSmaaBlend_ ||
+        !matCopy_) {
         Shutdown();
         return false;
     }

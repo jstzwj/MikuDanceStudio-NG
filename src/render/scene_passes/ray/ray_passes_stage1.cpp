@@ -15,7 +15,8 @@ using namespace mikudancestudio::ray::detail;
 RayForwardBasePass::RayForwardBasePass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
                                        RayGraphHandles& handles,
                                        RenderGraphTextureHandle outputScnMap)
-    : lib_(lib), scene_(scene), handles_(handles), outputScnMap_(outputScnMap) {}
+    : lib_(lib), scene_(scene), handles_(handles), outputScnMap_(outputScnMap) {
+}
 
 void RayForwardBasePass::Setup(RenderGraphPassBuilder& builder) {
     builder.SetName("RayForwardBasePass");
@@ -75,7 +76,8 @@ void RayForwardBasePass::Execute(RenderGraphContext& context) {
 RayGBufferOpaquePass::RayGBufferOpaquePass(const RayProgramLibrary& lib,
                                            const RaySceneInputs& scene, RayGraphHandles& handles,
                                            std::array<RenderGraphTextureHandle, 4> outputs)
-    : lib_(lib), scene_(scene), handles_(handles), outputs_(outputs) {}
+    : lib_(lib), scene_(scene), handles_(handles), outputs_(outputs) {
+}
 
 void RayGBufferOpaquePass::Setup(RenderGraphPassBuilder& builder) {
     builder.SetName("RayGBufferOpaquePass");
@@ -107,8 +109,8 @@ void RayGBufferOpaquePass::Execute(RenderGraphContext& context) {
         c.matView = scene_.camera.view;
         c.matProj = scene_.camera.proj;
         SetViewportConstants(c, scene_.width, scene_.height);
-        SetVec4(c.param0, draw.material.albedo[0], draw.material.albedo[1],
-                draw.material.albedo[2], draw.material.albedo[3]);
+        SetVec4(c.param0, draw.material.albedo[0], draw.material.albedo[1], draw.material.albedo[2],
+                draw.material.albedo[3]);
         SetVec4(c.param1, draw.material.smoothness, draw.material.metalness,
                 draw.material.customDataA,
                 static_cast<float>(static_cast<int>(draw.material.shadingModel)));
@@ -136,7 +138,8 @@ void RayGBufferOpaquePass::Execute(RenderGraphContext& context) {
 RayGBufferAlphaPass::RayGBufferAlphaPass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
                                          RayGraphHandles& handles,
                                          std::array<RenderGraphTextureHandle, 4> outputs)
-    : lib_(lib), scene_(scene), handles_(handles), outputs_(outputs) {}
+    : lib_(lib), scene_(scene), handles_(handles), outputs_(outputs) {
+}
 
 void RayGBufferAlphaPass::Setup(RenderGraphPassBuilder& builder) {
     builder.SetName("RayGBufferAlphaPass");
@@ -171,8 +174,8 @@ void RayGBufferAlphaPass::Execute(RenderGraphContext& context) {
         c.matView = scene_.camera.view;
         c.matProj = scene_.camera.proj;
         SetViewportConstants(c, scene_.width, scene_.height);
-        SetVec4(c.param0, draw.material.albedo[0], draw.material.albedo[1],
-                draw.material.albedo[2], draw.material.albedo[3]);
+        SetVec4(c.param0, draw.material.albedo[0], draw.material.albedo[1], draw.material.albedo[2],
+                draw.material.albedo[3]);
         SetVec4(c.param1, draw.material.smoothness, draw.material.metalness,
                 draw.material.customDataA,
                 static_cast<float>(static_cast<int>(draw.material.shadingModel)));
@@ -212,11 +215,9 @@ void AddRayGBufferPasses(RenderGraph& graph, const RayProgramLibrary& lib,
 RayPSSMCascadePass::RayPSSMCascadePass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
                                        RayGraphHandles& handles, std::uint32_t cascadeIndex,
                                        RenderGraphTextureHandle outputTarget)
-    : lib_(lib),
-      scene_(scene),
-      handles_(handles),
-      cascadeIndex_(cascadeIndex < 4 ? cascadeIndex : 0),
-      outputTarget_(outputTarget) {}
+    : lib_(lib), scene_(scene), handles_(handles),
+      cascadeIndex_(cascadeIndex < 4 ? cascadeIndex : 0), outputTarget_(outputTarget) {
+}
 
 void RayPSSMCascadePass::Setup(RenderGraphPassBuilder& builder) {
     builder.SetName("RayPSSMCascadePass_" + std::to_string(cascadeIndex_));
@@ -265,12 +266,13 @@ void RayPSSMCascadePass::Execute(RenderGraphContext& context) {
 RaySSAOVisibilityPass::RaySSAOVisibilityPass(const RayProgramLibrary& lib,
                                              const RaySceneInputs& scene, RayGraphHandles& handles,
                                              RenderGraphTextureHandle outputTarget)
-    : lib_(lib), scene_(scene), handles_(handles), outputTarget_(outputTarget) {}
+    : lib_(lib), scene_(scene), handles_(handles), outputTarget_(outputTarget) {
+}
 
 void RaySSAOVisibilityPass::Setup(RenderGraphPassBuilder& builder) {
     builder.SetName("RaySSAOVisibilityPass");
-    handles_.ssaoVisibility = EnsureColor(builder, outputTarget_, scene_.width, scene_.height,
-                                          GraphicsFormat::R8Unorm);
+    handles_.ssaoVisibility =
+        EnsureColor(builder, outputTarget_, scene_.width, scene_.height, GraphicsFormat::R8Unorm);
     auto depthVis = builder.CreateTransientTexture(DepthDesc(scene_.width, scene_.height));
     builder.UseColorBuffer(handles_.ssaoVisibility, 0, LoadOp::Clear, StoreOp::Store,
                            Color{1, 1, 1, 1});
@@ -302,11 +304,9 @@ void RaySSAOVisibilityPass::Execute(RenderGraphContext& context) {
 RayIBLProbePass::RayIBLProbePass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
                                  RayGraphHandles& handles, bool alphaLayer,
                                  RenderGraphTextureHandle outputTarget)
-    : lib_(lib),
-      scene_(scene),
-      handles_(handles),
-      alphaLayer_(alphaLayer),
-      outputTarget_(outputTarget) {}
+    : lib_(lib), scene_(scene), handles_(handles), alphaLayer_(alphaLayer),
+      outputTarget_(outputTarget) {
+}
 
 void RayIBLProbePass::Setup(RenderGraphPassBuilder& builder) {
     builder.SetName(alphaLayer_ ? "RayIBLProbeAlphaPass" : "RayIBLProbePass");
@@ -358,7 +358,8 @@ void RayIBLProbePass::Execute(RenderGraphContext& context) {
 RayLightShadowPass::RayLightShadowPass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
                                        RayGraphHandles& handles, const RayAnalyticLight& light,
                                        RenderGraphTextureHandle outputTarget)
-    : lib_(lib), scene_(scene), handles_(handles), light_(light), outputTarget_(outputTarget) {}
+    : lib_(lib), scene_(scene), handles_(handles), light_(light), outputTarget_(outputTarget) {
+}
 
 void RayLightShadowPass::Setup(RenderGraphPassBuilder& builder) {
     builder.SetName("RayLightShadowPass");
@@ -403,12 +404,9 @@ RayMultiLightPass::RayMultiLightPass(const RayProgramLibrary& lib, const RayScen
                                      RayGraphHandles& handles, bool alphaLayer,
                                      RenderGraphTextureHandle outputDiffOrAlpha,
                                      RenderGraphTextureHandle outputSpec)
-    : lib_(lib),
-      scene_(scene),
-      handles_(handles),
-      alphaLayer_(alphaLayer),
-      outputDiffOrAlpha_(outputDiffOrAlpha),
-      outputSpec_(outputSpec) {}
+    : lib_(lib), scene_(scene), handles_(handles), alphaLayer_(alphaLayer),
+      outputDiffOrAlpha_(outputDiffOrAlpha), outputSpec_(outputSpec) {
+}
 
 void RayMultiLightPass::Setup(RenderGraphPassBuilder& builder) {
     builder.SetName(alphaLayer_ ? "RayMultiLightAlphaPass" : "RayMultiLightPass");
@@ -444,8 +442,9 @@ void RayMultiLightPass::Execute(RenderGraphContext& context) {
         for (std::size_t idx = 0; idx < scene_.extraLights.size(); ++idx) {
             const auto& l = scene_.extraLights[idx];
             if (l.enabled && l.intensity > 0.0f) {
-                TextureHandle ies = idx < scene_.lightIesTextures.size() ? scene_.lightIesTextures[idx]
-                                                                         : TextureHandle{};
+                TextureHandle ies = idx < scene_.lightIesTextures.size()
+                                        ? scene_.lightIesTextures[idx]
+                                        : TextureHandle{};
                 activeLights.push_back({l, ies});
             }
         }
@@ -510,7 +509,8 @@ void RayMultiLightPass::Execute(RenderGraphContext& context) {
 RayVolumetricFogPass::RayVolumetricFogPass(const RayProgramLibrary& lib,
                                            const RaySceneInputs& scene, RayGraphHandles& handles,
                                            RenderGraphTextureHandle outputTarget)
-    : lib_(lib), scene_(scene), handles_(handles), outputTarget_(outputTarget) {}
+    : lib_(lib), scene_(scene), handles_(handles), outputTarget_(outputTarget) {
+}
 
 void RayVolumetricFogPass::Setup(RenderGraphPassBuilder& builder) {
     builder.SetName("RayVolumetricFogPass");
@@ -545,7 +545,8 @@ void RayVolumetricFogPass::Execute(RenderGraphContext& context) {
 
 RayOutlinePass::RayOutlinePass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
                                RayGraphHandles& handles, RenderGraphTextureHandle outputTarget)
-    : lib_(lib), scene_(scene), handles_(handles), outputTarget_(outputTarget) {}
+    : lib_(lib), scene_(scene), handles_(handles), outputTarget_(outputTarget) {
+}
 
 void RayOutlinePass::Setup(RenderGraphPassBuilder& builder) {
     builder.SetName("RayOutlinePass");
@@ -567,16 +568,21 @@ void RayOutlinePass::Execute(RenderGraphContext& context) {
     for (const auto& draw : scene_.draws) {
         if (draw.transparent || !draw.material.drawOutline || !draw.mesh)
             continue;
+        // A pre-expanded MMD edge mesh already contains the exact vertex
+        // offsets (including PMX per-vertex scales); otherwise extrude the
+        // regular mesh by the material width.
+        const auto mesh = draw.outlineMesh ? draw.outlineMesh : draw.mesh;
+        const float extrusion = draw.outlineMesh ? 0.0f : draw.material.outlineWidth;
         RayPassConstants c{};
         c.matWorld = draw.world;
         c.matView = scene_.camera.view;
         c.matProj = scene_.camera.proj;
         SetViewportConstants(c, scene_.width, scene_.height);
         SetVec4(c.param0, draw.material.outlineColor[0], draw.material.outlineColor[1],
-                draw.material.outlineColor[2], draw.material.outlineWidth);
+                draw.material.outlineColor[2], extrusion);
         SetVec4(c.param1, draw.material.outlineOpacity, 0.0f, 0.0f, 0.0f);
         UploadConstants(cmd, c);
-        cmd.DrawMesh(draw.mesh, draw.world, lib_.OutlineMat());
+        cmd.DrawMesh(mesh, draw.world, lib_.OutlineMat());
     }
 }
 

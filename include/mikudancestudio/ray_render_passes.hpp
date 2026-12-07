@@ -48,10 +48,10 @@ struct alignas(16) RayFrameConstants {
     float skyZenith[4]{};
     float skyHorizon[4]{};
     float skyGround[4]{};
-    float skyParams[4]{}; // x = max range, y = rotation, z = exposure
-    float fogParams[4]{}; // density, height falloff, base height, max distance
-    float fogColor[4]{};  // rgb, w = Mie strength
-    float fogSun[4]{};    // world-space sun xyz, w = Mie G
+    float skyParams[4]{};         // x = max range, y = rotation, z = exposure
+    float fogParams[4]{};         // density, height falloff, base height, max distance
+    float fogColor[4]{};          // rgb, w = Mie strength
+    float fogSun[4]{};            // world-space sun xyz, w = Mie G
     float lightPosRange[4][4]{};  // view-space xyz, w = range
     float lightColorType[4][4]{}; // rgb * intensity, w = type
     float lightDirCone[4][4]{};   // view-space xyz, w = outer cone cos
@@ -61,8 +61,7 @@ struct alignas(16) RayFrameConstants {
     float lightShadowParams[4]{}; // x = has shadow, y = bias, z = texel
     float transparentMisc[4]{};   // tanHalfFovX, tanHalfFovY, fog enabled
 };
-static_assert(sizeof(RayFrameConstants) == 880,
-              "RayFrameConstants must match HLSL b1 layout");
+static_assert(sizeof(RayFrameConstants) == 880, "RayFrameConstants must match HLSL b1 layout");
 
 // Per-draw PBR material parameters consumed by Ray G-Buffer, PSSM, SSAO, and Outline passes.
 struct RayMaterialParams {
@@ -88,6 +87,10 @@ struct RayMaterialParams {
 
 struct RayMeshDraw {
     graphics::MeshHandle mesh{};
+    // Optional pre-expanded MMD edge geometry (same index buffer as `mesh`).
+    // When present the outline pass draws it verbatim in model space, so PMX
+    // per-vertex edge scales survive the GPU path.
+    graphics::MeshHandle outlineMesh{};
     graphics::Matrix4x4 world{};
     graphics::TextureHandle albedoTexture{};    // Falls back to white texture when unset
     graphics::TextureHandle matcapTexture{};    // Falls back to checker texture when unset
@@ -314,16 +317,15 @@ graphics::Matrix4x4 RayLookAtLH(const std::array<float, 3>& eye, const std::arra
                                 const std::array<float, 3>& up);
 graphics::Matrix4x4 RayPerspectiveFovLH(float fovYRadians, float aspect, float zn, float zf);
 graphics::Matrix4x4 RayOrthoLH(float width, float height, float zn, float zf);
-graphics::Matrix4x4 RayOrthoOffCenterLH(float left, float right, float bottom, float top,
-                                        float zn, float zf);
+graphics::Matrix4x4 RayOrthoOffCenterLH(float left, float right, float bottom, float top, float zn,
+                                        float zf);
 graphics::Matrix4x4 RayInverseRigid(const graphics::Matrix4x4& m);
 std::array<float, 2> RayHaltonJitterUv(std::uint32_t frameIndex, std::uint32_t width,
                                        std::uint32_t height);
 graphics::Matrix4x4 RayApplyProjectionJitter(const graphics::Matrix4x4& proj,
                                              const std::array<float, 2>& jitterUv);
 bool RayComputeAnalyticLightShadowMatrix(const RayAnalyticLight& light,
-                                         graphics::Matrix4x4& outView,
-                                         graphics::Matrix4x4& outProj,
+                                         graphics::Matrix4x4& outView, graphics::Matrix4x4& outProj,
                                          graphics::Matrix4x4& outViewProj);
 void RayComputeSunCascades(const RaySceneInputs& scene, graphics::Matrix4x4& outLightView,
                            std::array<graphics::Matrix4x4, 4>& outProj,
@@ -478,8 +480,7 @@ private:
 class RayOutlinePass final : public graphics::RenderGraphPass {
 public:
     RayOutlinePass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
-                   RayGraphHandles& handles,
-                   graphics::RenderGraphTextureHandle outputTarget = {});
+                   RayGraphHandles& handles, graphics::RenderGraphTextureHandle outputTarget = {});
     void Setup(graphics::RenderGraphPassBuilder& builder) override;
     void Execute(graphics::RenderGraphContext& context) override;
 
@@ -497,7 +498,11 @@ private:
 // Pass 9: Sun Shadow Reconstruction (4-cascade PCF + contact shadow + bilateral blur)
 class RaySunShadowPass final : public graphics::RenderGraphPass {
 public:
-    enum class SubStage { Generate, BlurX, BlurY };
+    enum class SubStage {
+        Generate,
+        BlurX,
+        BlurY
+    };
     RaySunShadowPass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
                      RayGraphHandles& handles, SubStage stage,
                      graphics::RenderGraphTextureHandle inputTex = {},
@@ -521,10 +526,13 @@ void AddRaySunShadowPasses(graphics::RenderGraph& graph, const RayProgramLibrary
 // Pass 10: SSDO Horizon Occlusion & Bent Normal + Bilateral Blur
 class RaySSDOPass final : public graphics::RenderGraphPass {
 public:
-    enum class SubStage { Compute, BlurX, BlurY };
-    RaySSDOPass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
-                RayGraphHandles& handles, SubStage stage,
-                graphics::RenderGraphTextureHandle inputTex = {},
+    enum class SubStage {
+        Compute,
+        BlurX,
+        BlurY
+    };
+    RaySSDOPass(const RayProgramLibrary& lib, const RaySceneInputs& scene, RayGraphHandles& handles,
+                SubStage stage, graphics::RenderGraphTextureHandle inputTex = {},
                 graphics::RenderGraphTextureHandle outputTarget = {});
     void Setup(graphics::RenderGraphPassBuilder& builder) override;
     void Execute(graphics::RenderGraphContext& context) override;
@@ -563,10 +571,15 @@ private:
 // Pass 12: Screen-Space Subsurface Scattering (Stencil + Jimenez Blur + Albedo Mod + Spec Add)
 class RaySSSSPass final : public graphics::RenderGraphPass {
 public:
-    enum class SubStage { StencilMark, BlurX, BlurY, AlbedoModulate, SpecularAdd };
-    RaySSSSPass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
-                RayGraphHandles& handles, SubStage stage,
-                graphics::RenderGraphTextureHandle inputTex = {},
+    enum class SubStage {
+        StencilMark,
+        BlurX,
+        BlurY,
+        AlbedoModulate,
+        SpecularAdd
+    };
+    RaySSSSPass(const RayProgramLibrary& lib, const RaySceneInputs& scene, RayGraphHandles& handles,
+                SubStage stage, graphics::RenderGraphTextureHandle inputTex = {},
                 graphics::RenderGraphTextureHandle outputTarget = {});
     void Setup(graphics::RenderGraphPassBuilder& builder) override;
     void Execute(graphics::RenderGraphContext& context) override;
@@ -652,10 +665,14 @@ void AddRayDeferredTransparentPasses(graphics::RenderGraph& graph, const RayProg
 // Pass 14: Screen-Space Reflections (Cone Trace + Half-Res Blur + Combine)
 class RaySSRPass final : public graphics::RenderGraphPass {
 public:
-    enum class SubStage { ConeTrace, BlurX, BlurY, Combine };
-    RaySSRPass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
-               RayGraphHandles& handles, SubStage stage,
-               graphics::RenderGraphTextureHandle inputA = {},
+    enum class SubStage {
+        ConeTrace,
+        BlurX,
+        BlurY,
+        Combine
+    };
+    RaySSRPass(const RayProgramLibrary& lib, const RaySceneInputs& scene, RayGraphHandles& handles,
+               SubStage stage, graphics::RenderGraphTextureHandle inputA = {},
                graphics::RenderGraphTextureHandle inputB = {},
                graphics::RenderGraphTextureHandle outputTarget = {});
     void Setup(graphics::RenderGraphPassBuilder& builder) override;
@@ -682,7 +699,11 @@ void AddRaySSRPasses(graphics::RenderGraph& graph, const RayProgramLibrary& lib,
 // Pass 15: Hexagonal Bokeh Depth of Field (CoC + Dual-Axis Blur + Hex Gather)
 class RayBokehDOFPass final : public graphics::RenderGraphPass {
 public:
-    enum class SubStage { CoC, HexBlur1, HexGather };
+    enum class SubStage {
+        CoC,
+        HexBlur1,
+        HexGather
+    };
     RayBokehDOFPass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
                     RayGraphHandles& handles, SubStage stage,
                     graphics::RenderGraphTextureHandle inputA = {},
@@ -710,7 +731,10 @@ void AddRayBokehDOFPasses(graphics::RenderGraph& graph, const RayProgramLibrary&
 // Pass 16: Eye Adaptation / Auto Exposure (16x16 LogLum + 1x1 Temporal Adapt)
 class RayEyeAdaptationPass final : public graphics::RenderGraphPass {
 public:
-    enum class SubStage { LogLuminance, Adapt };
+    enum class SubStage {
+        LogLuminance,
+        Adapt
+    };
     RayEyeAdaptationPass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
                          RayGraphHandles& handles, SubStage stage,
                          graphics::RenderGraphTextureHandle inputA = {},
@@ -820,7 +844,11 @@ private:
 // True 3-Pass LUT-based SMAA (EdgeDetection -> BlendingWeightCalculation -> NeighborhoodBlending)
 class RaySMAAPass final : public graphics::RenderGraphPass {
 public:
-    enum class SubStage : std::uint8_t { EdgeDetect = 0, BlendWeight = 1, NeighborhoodBlend = 2 };
+    enum class SubStage : std::uint8_t {
+        EdgeDetect = 0,
+        BlendWeight = 1,
+        NeighborhoodBlend = 2
+    };
     RaySMAAPass(const RayProgramLibrary& lib, const RaySceneInputs& scene, RayGraphHandles& handles,
                 SubStage stage, graphics::RenderGraphTextureHandle outputTarget = {});
     void Setup(graphics::RenderGraphPassBuilder& builder) override;

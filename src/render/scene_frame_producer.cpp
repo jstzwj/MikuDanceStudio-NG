@@ -384,10 +384,19 @@ struct SceneFrameProducer::Impl {
         float outlineScale = 0;
         std::uint32_t outlineDiffuse = 0;
         unsigned outlineMode = 0;
+        // Stable capability bit: material morphs that touch the tint cascade.
+        // The Ray path consumes only the evaluated colour/specular channels.
+        bool materialTintMorphs = false;
         ExtractTextureCache extractTextures;
         std::shared_ptr<const ModelReplayResource> cachedMainVertices;
         std::shared_ptr<const ModelReplayResource> cachedIndices;
-        explicit Model(std::uint64_t id) : submission(id + 16), extractTextures(id + 0x80000000ull) {}
+        // Outline geometry for renderer-agnostic consumers. It is rebuilt only
+        // when the pose or the camera-dependent MMD edge scale changes.
+        std::shared_ptr<const ModelReplayResource> cachedOutlineVertices;
+        float outlineDistance = 0.0f;
+        std::uint64_t outlinePublication = 0;
+        explicit Model(std::uint64_t id)
+            : submission(id + 16), extractTextures(id + 0x80000000ull) {}
     };
     struct Accessory {
         std::shared_ptr<const runtime::AccessoryResource> resource;
@@ -480,6 +489,25 @@ bool SceneFrameProducer::Load(const runtime::SceneRuntime& scene, const SceneRen
                         model->edgeMaterials[vertex] = unsigned(m);
                     }
                 }
+            // MMD tint morphs feed the texture/sphere/toon cascade that the
+            // Ray path does not consume. Record the capability once at load so
+            // a host keeps one renderer for the whole sequence instead of
+            // switching when a morph weight crosses zero.
+            for (const auto& morph : doc.morphs) {
+                if (morph.header.type != 8)
+                    continue;
+                for (const auto& offset : morph.offsets) {
+                    bool touchesTint = false;
+                    for (int c = 16; c < 28; ++c)
+                        touchesTint |= offset.values[c] != 0.0f;
+                    if (touchesTint) {
+                        model->materialTintMorphs = true;
+                        break;
+                    }
+                }
+                if (model->materialTintMorphs)
+                    break;
+            }
             if (!model->geometry->SetIndices(IndexFormat::UInt32, doc.indices.data(),
                                              doc.indices.size() * sizeof(std::int32_t)))
                 return Fail(reason, "model_indices");
@@ -1517,9 +1545,8 @@ bool SceneFrameProducer::Build(const runtime::SceneRuntime& scene,
     return Fail(reason, e.what());
 }
 bool SceneFrameProducer::ExtractScene(const runtime::SceneRuntime& scene,
-                                      const SceneRenderSettings& settings,
-                                      SceneRenderList& outList, std::string& reason,
-                                      bool includeGroundGrid) try {
+                                      const SceneRenderSettings& settings, SceneRenderList& outList,
+                                      std::string& reason, bool includeGroundGrid) try {
     outList = {};
     if (!impl_)
         return Fail(reason, "scene_producer_not_loaded");
@@ -1639,25 +1666,106 @@ bool SceneFrameProducer::ExtractScene(const runtime::SceneRuntime& scene,
         model.geometryPublication = snapshot->publication;
 
         const auto& geomSnap = model.geometry->Snapshot();
-        if (!model.cachedMainVertices ||
-            model.cachedMainVertices->key.id != geomSnap.main.key.id ||
+        if (!model.cachedMainVertices || model.cachedMainVertices->key.id != geomSnap.main.key.id ||
             model.cachedMainVertices->key.version != geomSnap.main.key.version) {
             model.cachedMainVertices = std::make_shared<ModelReplayResource>(geomSnap.main);
         }
-        if (!model.cachedIndices ||
-            model.cachedIndices->key.id != geomSnap.indices.key.id ||
+        if (!model.cachedIndices || model.cachedIndices->key.id != geomSnap.indices.key.id ||
             model.cachedIndices->key.version != geomSnap.indices.key.version) {
             model.cachedIndices = std::make_shared<ModelReplayResource>(geomSnap.indices);
         }
 
         const bool pmd = model.resource->SourceKind() == format::ModelKind::Pmd;
+        const auto& source = model.resource->Document();
         bool additive = false;
+        float modelEdgeScale = 1.0f;
+        std::uint32_t pmdEdgeDiffuse = 0xff000000u;
         if (doc) {
             for (const auto& record : doc->models)
                 if (record.slot == slot) {
                     additive = record.postLoadFlag != 0;
+                    modelEdgeScale = record.edgeScale;
+                    pmdEdgeDiffuse = record.pmdEdgeDiffuse;
                     break;
                 }
+        }
+
+        // MMD outline (edge) geometry. The fixed-function path extrudes these
+        // positions on the CPU; publish the same expansion so every consumer
+        // draws identical MMD edges (per-vertex PMX edge scales included).
+        const int requestedMode = settings.shadow.mode < 0
+                                      ? (session ? session->Pose().selfShadowMode : 0)
+                                      : settings.shadow.mode;
+        const bool viewportEffects =
+            !settings.editorModel || scene.Playing() || (doc && doc->timeline.editMode >= 2);
+        const int outlineMode =
+            viewportEffects && requestedMode > 0 && (!doc || (doc->selfShadowEnabled & 1))
+                ? requestedMode
+                : 0;
+        const Vec3 eye = frame.view.editorNavigation ? frame.view.editorEye
+                         : frame.scene.camera.parentModel >= 0
+                             ? frame.scene.camera.position
+                             : Vec3{0, 0, frame.scene.camera.distance};
+        Vec3 center{};
+        if (!snapshot->bones.empty()) {
+            const auto index = snapshot->bones.size() > 1 ? 1 : 0;
+            const auto* position = source.bones[index].fields.position;
+            center = TransformPoint({position[0], position[1], position[2]},
+                                    snapshot->bones[index].skin);
+        }
+        const Vec3 worldCenter = TransformPoint(center, frame.world);
+        const float dx = worldCenter[0] - eye[0], dy = worldCenter[1] - eye[1],
+                    dz = worldCenter[2] - eye[2];
+        const float edgeDistance = cpu_edge::DistanceScale(std::sqrt(dx * dx + dy * dy + dz * dz),
+                                                           frame.scene.camera.fov, modelEdgeScale);
+        const bool outlineAllowed = viewportEffects && !settings.display.wireframe && !additive &&
+                                    modelEdgeScale > 0 && !settings.display.Transparent(slot) &&
+                                    !(outlineMode && settings.display.hideModels) &&
+                                    std::isfinite(edgeDistance) && edgeDistance > 0;
+        bool wantsOutline = false;
+        for (const auto& material : snapshot->materials)
+            if (material.material.faceVertexCount > 0)
+                wantsOutline |=
+                    pmd ? material.material.flags != 0 : (material.material.flags & 16) != 0;
+        if (outlineAllowed && wantsOutline) {
+            const bool dirty =
+                !model.cachedOutlineVertices || model.outlinePublication != snapshot->publication ||
+                std::memcmp(&model.outlineDistance, &edgeDistance, sizeof(float)) != 0;
+            if (dirty) {
+                const std::size_t stride =
+                    32 + 16 * std::size_t(model.geometry->AdditionalUvCount());
+                std::vector<std::uint8_t> bytes(geomSnap.main.bytes.begin(),
+                                                geomSnap.main.bytes.end());
+                auto outline = std::make_shared<ModelReplayResource>(geomSnap.main);
+                outline->key.id = geomSnap.main.key.id + 3;
+                outline->key.version =
+                    model.cachedOutlineVertices ? model.cachedOutlineVertices->key.version + 1 : 1;
+                for (std::size_t v = 0; v < snapshot->vertices.size(); ++v) {
+                    const auto& posed = snapshot->vertices[v];
+                    const auto& original = source.vertices[v];
+                    auto* position = reinterpret_cast<float*>(bytes.data() + v * stride);
+                    // The portable PMD import stores "edge disabled" as a
+                    // zero vertex edge scale, matching the fixed-function path.
+                    const float offset =
+                        pmd && original.edgeScale == 0 ? -0.004999999888241291f : edgeDistance;
+                    const float vertexScale = pmd ? 1.0f : original.edgeScale;
+                    const float materialSize =
+                        pmd ? 1.0f : snapshot->materials[model.edgeMaterials[v]].material.edgeSize;
+                    for (unsigned c = 0; c < 3; ++c) {
+                        float amount = offset * posed.normal[c];
+                        if (!pmd) {
+                            amount *= vertexScale;
+                            amount *= materialSize;
+                        }
+                        position[c] = posed.position[c] + amount;
+                    }
+                }
+                outline->bytes = std::move(bytes);
+                outline->bytes.Seal();
+                model.cachedOutlineVertices = std::move(outline);
+                model.outlinePublication = snapshot->publication;
+                model.outlineDistance = edgeDistance;
+            }
         }
 
         unsigned first = 0;
@@ -1684,6 +1792,23 @@ bool SceneFrameProducer::ExtractScene(const runtime::SceneRuntime& scene,
                 item.material.shininess = pose.material.specularPower;
                 item.material.doubleSided = !pmd && (pose.material.flags & 1) != 0;
                 item.material.additive = additive;
+                item.material.materialTintMorphs = model.materialTintMorphs;
+                item.material.drawsOutline =
+                    outlineAllowed &&
+                    (pmd ? pose.material.flags != 0 : (pose.material.flags & 16) != 0);
+                if (item.material.drawsOutline) {
+                    item.outlineVertices = model.cachedOutlineVertices;
+                    if (pmd) {
+                        item.material.outlineColor = {float((pmdEdgeDiffuse >> 16) & 255u) / 255.0f,
+                                                      float((pmdEdgeDiffuse >> 8) & 255u) / 255.0f,
+                                                      float(pmdEdgeDiffuse & 255u) / 255.0f, 1.0f};
+                    } else {
+                        item.material.outlineColor = {
+                            pose.material.edgeColor[0], pose.material.edgeColor[1],
+                            pose.material.edgeColor[2],
+                            outlineMode ? 1.0f : pose.material.edgeColor[3]};
+                    }
+                }
                 item.material.toonTexture = model.extractTextures.Resolve(saved.textures[0]);
                 item.material.baseTexture = model.extractTextures.Resolve(saved.textures[1]);
                 item.material.sphereTexture = model.extractTextures.Resolve(saved.textures[2]);
@@ -1704,15 +1829,14 @@ bool SceneFrameProducer::ExtractScene(const runtime::SceneRuntime& scene,
         std::stable_sort(accessories.begin(), accessories.end(), [](const auto* a, const auto* b) {
             return a->order == b->order ? a->slot < b->slot : a->order < b->order;
         });
-        accessories.erase(std::unique(accessories.begin(), accessories.end(),
-                                      [](const auto* a, const auto* b) {
-                                          return a->order == b->order;
-                                      }),
-                          accessories.end());
+        accessories.erase(
+            std::unique(accessories.begin(), accessories.end(),
+                        [](const auto* a, const auto* b) { return a->order == b->order; }),
+            accessories.end());
         const auto& poses = session->Pose().accessories;
         for (const auto* item : accessories) {
-            const auto evaluated = std::find_if(poses.begin(), poses.end(),
-                                                [&](const auto& p) { return p.slot == item->slot; });
+            const auto evaluated = std::find_if(
+                poses.begin(), poses.end(), [&](const auto& p) { return p.slot == item->slot; });
             if (evaluated == poses.end())
                 return Fail(reason, "accessory_pose_missing");
             const auto& pose = *evaluated;
@@ -1731,14 +1855,12 @@ bool SceneFrameProducer::ExtractScene(const runtime::SceneRuntime& scene,
             if (!accessory.cachedMainVertices ||
                 accessory.cachedMainVertices->key.id != geomSnap.main.key.id ||
                 accessory.cachedMainVertices->key.version != geomSnap.main.key.version) {
-                accessory.cachedMainVertices =
-                    std::make_shared<ModelReplayResource>(geomSnap.main);
+                accessory.cachedMainVertices = std::make_shared<ModelReplayResource>(geomSnap.main);
             }
             if (!accessory.cachedIndices ||
                 accessory.cachedIndices->key.id != geomSnap.indices.key.id ||
                 accessory.cachedIndices->key.version != geomSnap.indices.key.version) {
-                accessory.cachedIndices =
-                    std::make_shared<ModelReplayResource>(geomSnap.indices);
+                accessory.cachedIndices = std::make_shared<ModelReplayResource>(geomSnap.indices);
             }
             for (std::size_t s = 0; s < accessory.resource->Subsets().size(); ++s) {
                 const auto& subset = accessory.resource->Subsets()[s];

@@ -50,12 +50,14 @@ function(mds_add_mme_tests)
         # Strict import must keep FX9 const/static declarations: host-writable
         # consts join the constant block, statics stay private shader text.
         add_executable(mme_legacy_const_test tests/mme_legacy_const_test.cpp)
-        target_link_libraries(mme_legacy_const_test PRIVATE mikudancestudio_mme_runtime)
+        target_link_libraries(mme_legacy_const_test PRIVATE mikudancestudio_mme_runtime
+            mikudancestudio_tool_process)
         add_test(NAME mme_legacy_const COMMAND mme_legacy_const_test "${MDS_DXC}"
             "${CMAKE_CURRENT_BINARY_DIR}/mme-legacy-const")
         set_tests_properties(mme_legacy_const PROPERTIES LABELS "p5;headless;portable" TIMEOUT 120)
         add_executable(mme_legacy_walls_test tests/mme_legacy_walls_test.cpp)
-        target_link_libraries(mme_legacy_walls_test PRIVATE mikudancestudio_mme_frontend)
+        target_link_libraries(mme_legacy_walls_test PRIVATE mikudancestudio_mme_frontend
+            mikudancestudio_tool_process)
         add_test(NAME mme_legacy_walls COMMAND mme_legacy_walls_test "${MDS_DXC}"
             "${CMAKE_CURRENT_BINARY_DIR}/mme-legacy-walls")
         set_tests_properties(mme_legacy_walls PROPERTIES LABELS "p5;headless;portable" TIMEOUT 120)

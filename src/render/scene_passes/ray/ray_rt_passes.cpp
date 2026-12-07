@@ -1,5 +1,7 @@
 #include "mikudancestudio/ray_rt_passes.hpp"
+#if defined(MIKUDANCESTUDIO_RAY_SPIRV)
 #include "ray_builtin_spirv.hpp"
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -9,15 +11,15 @@ namespace mikudancestudio::ray {
 namespace {
 
 struct alignas(16) RayRTParamsGpu {
-    float camEye[4]{};     // xyz = eye, w = tan(fovY * 0.5)
-    float camRight[4]{};   // xyz = right, w = aspect
-    float camUp[4]{};      // xyz = up, w = width
-    float camForward[4]{}; // xyz = forward, w = height
-    float sunDirInt[4]{};  // xyz = unit sun dir, w = intensity
-    float sunColor[4]{};   // rgb = color, w = exposure
-    float skyZenith[4]{};  // rgb = zenith, w = ibl intensity
-    float skyHorizon[4]{}; // rgb = horizon, w = ao radius
-    float skyGround[4]{};  // rgb = ground, w = shadow bias
+    float camEye[4]{};        // xyz = eye, w = tan(fovY * 0.5)
+    float camRight[4]{};      // xyz = right, w = aspect
+    float camUp[4]{};         // xyz = up, w = width
+    float camForward[4]{};    // xyz = forward, w = height
+    float sunDirInt[4]{};     // xyz = unit sun dir, w = intensity
+    float sunColor[4]{};      // rgb = color, w = exposure
+    float skyZenith[4]{};     // rgb = zenith, w = ibl intensity
+    float skyHorizon[4]{};    // rgb = horizon, w = ao radius
+    float skyGround[4]{};     // rgb = ground, w = shadow bias
     std::uint32_t flags[4]{}; // x = shadows, y = reflections, z = aoSamples, w = seed
 };
 
@@ -272,6 +274,7 @@ bool RayRTSceneResources::Build(const std::vector<RayRTMeshInput>& meshes, std::
         return false;
     }
 
+#if defined(MIKUDANCESTUDIO_RAY_SPIRV)
     pathProgram_ = CreateRayRTComputeProgram(
         "ray_rt_path_cs", "RayTracedPathCS",
         reinterpret_cast<const unsigned char*>(rhi::spirv::ray_rt_path_cs),
@@ -289,6 +292,13 @@ bool RayRTSceneResources::Build(const std::vector<RayRTMeshInput>& meshes, std::
         Release();
         return false;
     }
+#else
+    // Software ray tracing runs on a Vulkan ray-query host; without a SPIR-V
+    // backend there is no module to build.
+    reason = "ray_rt_requires_spirv_backend";
+    Release();
+    return false;
+#endif
 
     width_ = width;
     height_ = height;
@@ -389,7 +399,8 @@ RayRTGraphHandles ImportRayRTResources(graphics::RenderGraph& graph,
 
 RayTracedScenePass::RayTracedScenePass(const RayRTSceneResources& resources,
                                        RayRTGraphHandles handles)
-    : resources_(resources), handles_(handles) {}
+    : resources_(resources), handles_(handles) {
+}
 
 void RayTracedScenePass::Setup(graphics::RenderGraphPassBuilder& builder) {
     graphics::RenderGraphComputeBindings bindings;
@@ -403,11 +414,13 @@ void RayTracedScenePass::Setup(graphics::RenderGraphPassBuilder& builder) {
     builder.DispatchRayQuery(resources_.PathProgram(), bindings, gx, gy, 1u);
 }
 
-void RayTracedScenePass::Execute(graphics::RenderGraphContext&) {}
+void RayTracedScenePass::Execute(graphics::RenderGraphContext&) {
+}
 
 RayTracedShadowMaskPass::RayTracedShadowMaskPass(const RayRTSceneResources& resources,
                                                  RayRTGraphHandles handles)
-    : resources_(resources), handles_(handles) {}
+    : resources_(resources), handles_(handles) {
+}
 
 void RayTracedShadowMaskPass::Setup(graphics::RenderGraphPassBuilder& builder) {
     graphics::RenderGraphComputeBindings bindings;
@@ -421,6 +434,7 @@ void RayTracedShadowMaskPass::Setup(graphics::RenderGraphPassBuilder& builder) {
     builder.DispatchRayQuery(resources_.ShadowMaskProgram(), bindings, gx, gy, 1u);
 }
 
-void RayTracedShadowMaskPass::Execute(graphics::RenderGraphContext&) {}
+void RayTracedShadowMaskPass::Execute(graphics::RenderGraphContext&) {
+}
 
 } // namespace mikudancestudio::ray

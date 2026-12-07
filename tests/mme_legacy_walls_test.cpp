@@ -2,9 +2,9 @@
 // sampler budget, uniform parameters, compile arguments, border addressing and
 // pass-local sampler binding. Each case is a small FX9 fixture, not a Ray asset.
 #include "mikudancestudio/mme_frontend.hpp"
+#include "mikudancestudio/tool_process.hpp"
 #include "mme_legacy_api.h"
 #include <cstdio>
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -132,13 +132,28 @@ static bool CompilePass(const MmeLegacyProgram& program, const fs::path& dxc,
     for (const char* stage : {"vs", "ps"}) {
         const auto spv = output / ("wall_module." + std::string(stage) + ".spv");
         fs::remove(spv);
-        const std::string command = "\"" + dxc.u8string() + "\" -T " + stage +
-                                    "_6_0 -spirv -HV 2016 -E " +
-                                    (std::string(stage) == "vs" ? "mdsLegacyVS" : "mdsLegacyPS") +
-                                    " \"" + module.u8string() + "\" -Fo \"" + spv.u8string() + "\"";
-        if (std::system(command.c_str()) != 0 || !fs::is_regular_file(spv) ||
-            fs::file_size(spv) == 0)
+        // Shell-free invocation: cmd.exe mangles quoted command lines and
+        // POSIX quoting never works there, so both hosts use the production
+        // process helper instead.
+        mikudancestudio::platform::ToolWorkspace workspace;
+        std::string diagnostic;
+        const std::vector<std::string> arguments{"-T",
+                                                 std::string(stage) + "_6_0",
+                                                 "-spirv",
+                                                 "-HV",
+                                                 "2016",
+                                                 "-E",
+                                                 std::string(stage) == "vs" ? "mdsLegacyVS"
+                                                                            : "mdsLegacyPS",
+                                                 module.u8string(),
+                                                 "-Fo",
+                                                 spv.u8string()};
+        if (!mikudancestudio::platform::RunToolProcess(dxc, arguments, workspace, 120000,
+                                                       diagnostic) ||
+            !fs::is_regular_file(spv) || fs::file_size(spv) == 0) {
+            reason = diagnostic.empty() ? "dxc_" + std::string(stage) + "_failed" : diagnostic;
             return false;
+        }
     }
     return true;
 }

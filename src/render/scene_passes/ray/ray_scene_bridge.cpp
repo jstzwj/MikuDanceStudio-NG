@@ -279,6 +279,13 @@ bool TryBuildSoftwareRTFrame(BridgeRuntime& bridge, const render::SceneRenderLis
 
 } // namespace
 
+bool SupportsRayDefault(const render::SceneRenderList& sceneList) {
+    for (const auto& draw : sceneList.draws)
+        if (draw.material.additive || draw.material.materialTintMorphs)
+            return false;
+    return true;
+}
+
 SceneRenderPath ResolveSceneRenderPath(const SceneDisplayOptions& display) {
     if (const char* env = std::getenv("MDS_RENDER_PATH")) {
         std::string v(env);
@@ -524,6 +531,20 @@ bool BuildRaySceneFrame(const render::SceneRenderList& sceneList, const RayConfi
         RayMeshDraw md;
         md.mesh = meshHandle;
         md.world = ToMat4(item.world);
+        // MMD edge geometry arrives pre-expanded in the main vertex layout; the
+        // outline pass renders it verbatim (zero shader extrusion).
+        if (!accessory && item.material.drawsOutline && item.outlineVertices &&
+            !item.outlineVertices->bytes.empty()) {
+            ModelReplayDraw outlineDesc = drawDesc;
+            outlineDesc.vertices = item.outlineVertices->key;
+            outlineDesc.vertexCount =
+                static_cast<std::uint32_t>(item.outlineVertices->bytes.size() / vStride);
+            if (const MeshHandle outlineMesh = bridge.compiler.ImportExternalMesh(
+                    outlineDesc, item.outlineVertices, item.indices, meshReason)) {
+                importedMeshes.push_back(outlineMesh);
+                md.outlineMesh = outlineMesh;
+            }
+        }
         if (item.material.baseTexture)
             md.albedoTexture = importTex(item.material.baseTexture);
 
@@ -543,10 +564,23 @@ bool BuildRaySceneFrame(const render::SceneRenderList& sceneList, const RayConfi
         md.material.ssaoVisibility = 1.0f;
         md.material.doubleSided = item.material.doubleSided;
         md.material.castShadow = true;
-        md.material.drawOutline = scene.config.enableOutline && (alpha >= 0.99f);
-        md.material.outlineColor = scene.config.outlineColor;
-        md.material.outlineWidth = scene.config.outlineWidth;
-        md.material.outlineOpacity = scene.config.outlineOpacity;
+        md.material.drawOutline = scene.config.enableOutline && (alpha >= 0.99f) &&
+                                  (accessory || item.material.drawsOutline);
+        if (md.material.drawOutline) {
+            if (accessory || !item.material.drawsOutline) {
+                md.material.outlineColor = scene.config.outlineColor;
+                md.material.outlineWidth = scene.config.outlineWidth;
+                md.material.outlineOpacity = scene.config.outlineOpacity;
+            } else {
+                // PMX keeps its material edge colour; PMD shares the document
+                // outline colour that extraction already resolved.
+                md.material.outlineColor = {item.material.outlineColor[0],
+                                            item.material.outlineColor[1],
+                                            item.material.outlineColor[2]};
+                md.material.outlineOpacity = item.material.outlineColor[3];
+                md.material.outlineWidth = md.outlineMesh ? 0.0f : scene.config.outlineWidth;
+            }
+        }
 
         md.transparent = (alpha < 0.99f);
         const float emiLum = 0.299f * emi[0] + 0.587f * emi[1] + 0.114f * emi[2];

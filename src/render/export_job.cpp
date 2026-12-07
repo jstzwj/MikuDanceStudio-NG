@@ -154,27 +154,34 @@ bool RunExport(const ExportSnapshot& snapshot, const std::filesystem::path& buil
             !settings.display.transparentModels && !settings.video && !snapshot.assets.picture &&
             backend.device->BackendType() != rhi::Backend::Null &&
             backend.device->FormatFeatures(rhi::TextureFormat::Rgba16Float).render;
+        bool rayBuilt = false;
         if (useRayDefault) {
             render::SceneRenderList sceneList;
             if (!producer.ExtractScene(scene, settings, sceneList, reason))
                 return false;
-            std::filesystem::path hintPath;
-            if (!snapshot.assets.modelPaths.empty())
-                hintPath = snapshot.assets.modelPaths.begin()->second;
-            auto rayCfg = ray::ResolveRayConfig(settings.display, hintPath);
-            if (!settings.display.antialiasing)
-                rayCfg.aaMode = ray::RayAntiAliasingMode::Off;
-            if (!ray::BuildRaySceneFrame(sceneList, rayCfg, frame, reason))
-                return false;
-        } else {
+            // The Ray path cannot express every MMD material yet; keep the
+            // legacy pixels instead of silently dropping tint/additive state.
+            if (ray::SupportsRayDefault(sceneList)) {
+                std::filesystem::path hintPath;
+                if (!snapshot.assets.modelPaths.empty())
+                    hintPath = snapshot.assets.modelPaths.begin()->second;
+                auto rayCfg = ray::ResolveRayConfig(settings.display, hintPath);
+                if (!settings.display.antialiasing)
+                    rayCfg.aaMode = ray::RayAntiAliasingMode::Off;
+                if (!ray::BuildRaySceneFrame(sceneList, rayCfg, frame, reason))
+                    return false;
+                rayBuilt = true;
+            }
+        }
+        if (!rayBuilt) {
             rhi::RenderFrame base;
             if (!producer.BuildLegacy(scene, settings, base, reason))
                 return false;
-            if (!effects.Build(snapshot.effects, snapshot.effectRevision, scene, sources,
-                               settings, options, base, frame, reason))
+            if (!effects.Build(snapshot.effects, snapshot.effectRevision, scene, sources, settings,
+                               options, base, frame, reason))
                 return false;
         }
-        auto result = rhi::ApplyFrameMultisampling(frame, useRayDefault ? 1u : samples);
+        auto result = rhi::ApplyFrameMultisampling(frame, rayBuilt ? 1u : samples);
         if (result)
             result = renderer.Prepare(1, frame, prepared);
         if (result)

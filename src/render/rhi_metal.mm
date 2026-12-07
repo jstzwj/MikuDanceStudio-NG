@@ -478,6 +478,9 @@ public:
         r->generation = generation ? generation : 1;
         return true;
     }
+    bool MarkTargetInitialized(Handle h) override {
+        return Live() && !inFrame && passes.Description(h) && passes.MarkInitialized(h);
+    }
     bool EnsureModelTarget(const HistoryDesc& d) override {
         if (!Live() || inFrame || !ValidHistoryDesc(d) || d.samples != 1 || !d.color || !d.depth ||
             !d.stencil || d.width > 4096 || d.height > 4096)

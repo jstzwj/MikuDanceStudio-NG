@@ -222,6 +222,10 @@ if(MIKUDANCESTUDIO_RHI_VULKAN OR MIKUDANCESTUDIO_RHI_METAL)
     include(cmake/SpirvShaders.cmake)
     include(cmake/RaySpirvShaders.cmake)
     target_sources(mikudancestudio_ray_scene_passes PRIVATE "${MDS_RAY_SPIRV_HEADER}")
+    # Only these backends consume the embedded SPIR-V; DX11/DX12 and
+    # formats-only builds compile the same library from the HLSL header alone.
+    target_compile_definitions(mikudancestudio_ray_scene_passes PRIVATE
+        MIKUDANCESTUDIO_RAY_SPIRV=1)
 endif()
 if(MIKUDANCESTUDIO_RHI_VULKAN)
     include(cmake/VulkanShaders.cmake)

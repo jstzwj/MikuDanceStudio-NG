@@ -20,6 +20,13 @@ SceneRenderPath ResolveSceneRenderPath(const SceneDisplayOptions& display);
 RayConfig ResolveRayConfig(const SceneDisplayOptions& display,
                            const std::filesystem::path& sceneHintPath = {});
 
+// False when the list carries MMD material state the Ray-default path does
+// not express yet (additive material blending, material tint morphs). Hosts
+// that can build the Legacy path should fall back rather than drop those
+// pixels; the predicate is stable across a sequence, so the chosen renderer
+// never switches mid-export.
+bool SupportsRayDefault(const render::SceneRenderList& sceneList);
+
 // Primary entry point: compile a renderer-agnostic SceneRenderList directly
 // into the 19-pass Ray-MMD PBR RenderFrame (or Lavapipe Software RT output
 // when `config.enableSoftwareRT` is enabled and available), without building
@@ -30,7 +37,7 @@ bool BuildRaySceneFrame(const render::SceneRenderList& sceneList, const RayConfi
 // Compatibility bridge: extracts a SceneRenderList from an already-built legacy
 // RenderFrame and delegates to the primary SceneRenderList overload.
 bool BuildRaySceneFrame(const rhi::RenderFrame& legacyFrame, const RayConfig& config,
-                        std::uint32_t width, std::uint32_t height,
-                        rhi::RenderFrame& outFrame, std::string& reason);
+                        std::uint32_t width, std::uint32_t height, rhi::RenderFrame& outFrame,
+                        std::string& reason);
 
 } // namespace mikudancestudio::ray

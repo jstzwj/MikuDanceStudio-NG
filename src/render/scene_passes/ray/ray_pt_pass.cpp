@@ -1,5 +1,7 @@
 #include "mikudancestudio/ray_pt_passes.hpp"
+#if defined(MIKUDANCESTUDIO_RAY_SPIRV)
 #include "ray_builtin_spirv.hpp"
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -233,6 +235,7 @@ bool RayPTSceneResources::Build(const RayPTMesh& mesh, const std::vector<RayPTMa
         return false;
     }
 
+#if defined(MIKUDANCESTUDIO_RAY_SPIRV)
     program_ = CreateRayPTComputeProgram(
         reinterpret_cast<const unsigned char*>(rhi::spirv::ray_pt_path_cs),
         sizeof(rhi::spirv::ray_pt_path_cs), reason);
@@ -240,6 +243,13 @@ bool RayPTSceneResources::Build(const RayPTMesh& mesh, const std::vector<RayPTMa
         Release();
         return false;
     }
+#else
+    // The multi-bounce path tracer is a Vulkan ray-query feature; without a
+    // SPIR-V backend there is no module to build.
+    reason = "ray_pt_requires_spirv_backend";
+    Release();
+    return false;
+#endif
 
     width_ = width;
     height_ = height;

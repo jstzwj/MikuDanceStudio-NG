@@ -445,22 +445,28 @@ bool Viewport::PrepareFrame(unsigned w, unsigned h, std::string& reason) {
         const bool useRayDefault =
             ray::ResolveSceneRenderPath(settings.display) == SceneRenderPath::RayDefault &&
             session_.Effects().assignments.empty() && !settings.display.wireframe &&
-            !settings.display.transparentModels && !settings.video && !assets.picture &&
-            device && device->BackendType() != rhi::Backend::Null &&
+            !settings.display.transparentModels && !settings.video && !assets.picture && device &&
+            device->BackendType() != rhi::Backend::Null &&
             device->FormatFeatures(rhi::TextureFormat::Rgba16Float).render;
+        bool rayBuilt = false;
         if (useRayDefault) {
             render::SceneRenderList sceneList;
             if (!producer_.ExtractScene(session_.Runtime(), settings, sceneList, reason))
                 return false;
-            std::filesystem::path hintPath;
-            if (!assets.modelPaths.empty())
-                hintPath = assets.modelPaths.begin()->second;
-            auto rayCfg = ray::ResolveRayConfig(settings.display, hintPath);
-            if (!settings.display.antialiasing)
-                rayCfg.aaMode = ray::RayAntiAliasingMode::Off;
-            if (!ray::BuildRaySceneFrame(sceneList, rayCfg, cachedFrame_, reason))
-                return false;
-        } else {
+            // Fall back for MMD material state the Ray path does not express.
+            if (ray::SupportsRayDefault(sceneList)) {
+                std::filesystem::path hintPath;
+                if (!assets.modelPaths.empty())
+                    hintPath = assets.modelPaths.begin()->second;
+                auto rayCfg = ray::ResolveRayConfig(settings.display, hintPath);
+                if (!settings.display.antialiasing)
+                    rayCfg.aaMode = ray::RayAntiAliasingMode::Off;
+                if (!ray::BuildRaySceneFrame(sceneList, rayCfg, cachedFrame_, reason))
+                    return false;
+                rayBuilt = true;
+            }
+        }
+        if (!rayBuilt) {
             if (!producer_.BuildLegacy(session_.Runtime(), settings, cachedFrame_, reason))
                 return false;
             rhi::RenderFrame effected;
@@ -1043,19 +1049,25 @@ bool RenderImage(const runtime::SceneRuntime& scene, const editor::EditorAssets&
         !settings.display.transparentModels && !settings.video && !assets.picture &&
         backend.device->BackendType() != rhi::Backend::Null &&
         backend.device->FormatFeatures(rhi::TextureFormat::Rgba16Float).render;
+    bool rayBuilt = false;
     if (useRayDefault) {
         render::SceneRenderList sceneList;
         if (!producer.ExtractScene(scene, settings, sceneList, reason))
             return false;
-        std::filesystem::path hintPath;
-        if (!assets.modelPaths.empty())
-            hintPath = assets.modelPaths.begin()->second;
-        auto rayCfg = ray::ResolveRayConfig(settings.display, hintPath);
-        if (!settings.display.antialiasing)
-            rayCfg.aaMode = ray::RayAntiAliasingMode::Off;
-        if (!ray::BuildRaySceneFrame(sceneList, rayCfg, frame, reason))
-            return false;
-    } else {
+        // Fall back for MMD material state the Ray path does not express.
+        if (ray::SupportsRayDefault(sceneList)) {
+            std::filesystem::path hintPath;
+            if (!assets.modelPaths.empty())
+                hintPath = assets.modelPaths.begin()->second;
+            auto rayCfg = ray::ResolveRayConfig(settings.display, hintPath);
+            if (!settings.display.antialiasing)
+                rayCfg.aaMode = ray::RayAntiAliasingMode::Off;
+            if (!ray::BuildRaySceneFrame(sceneList, rayCfg, frame, reason))
+                return false;
+            rayBuilt = true;
+        }
+    }
+    if (!rayBuilt) {
         if (!producer.BuildLegacy(scene, settings, frame, reason))
             return false;
         render::SceneEffects effects;

@@ -2,10 +2,10 @@
 // consts become constant-block values, statics stay private shader text.
 #include "mikudancestudio/mme_frontend.hpp"
 #include "mikudancestudio/mme_runtime.hpp"
+#include "mikudancestudio/tool_process.hpp"
 #include "mme_legacy_api.h"
 #include <cmath>
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -19,10 +19,6 @@ namespace fs = std::filesystem;
 static void Check(bool value, const std::string& reason) {
     if (!value)
         throw std::runtime_error(reason);
-}
-static std::string Read(const fs::path& path) {
-    std::ifstream in(path, std::ios::binary);
-    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
 }
 static void Write(const fs::path& path, const std::string& text) {
     fs::create_directories(path.parent_path());
@@ -40,10 +36,6 @@ static std::string Trim(std::string text) {
     const auto at = text.find_last_not_of(" \t\r\n");
     return at == std::string::npos ? std::string{} : text.substr(0, at + 1);
 }
-static int Run(const std::string& command) {
-    return std::system(command.c_str());
-}
-
 static const char* kSource =
     "float4x4 Transform : WORLDVIEWPROJECTION;\n"
     "const float HostValue = 0.5;\n"
@@ -144,14 +136,25 @@ int main(int argc, char** argv) try {
     for (const char* stage : {"vs", "ps"}) {
         const auto spv = output / ("const_module." + std::string(stage) + ".spv");
         fs::remove(spv);
-        const std::string command =
-            "'" + dxc.u8string() + "' -T " + std::string(stage) + "_6_0 -spirv -HV 2016 -E " +
-            (std::string(stage) == "vs" ? "mdsLegacyVS" : "mdsLegacyPS") + " '" +
-            module.u8string() + "' -Fo '" + spv.u8string() + "' >'" +
-            (output / ("const_module." + std::string(stage) + ".log")).u8string() + "' 2>&1";
-        Check(Run(command) == 0 && fs::is_regular_file(spv) && fs::file_size(spv) > 0,
-              std::string(stage) + " compilation failed: " +
-                  Read(output / ("const_module." + std::string(stage) + ".log")));
+        // Shell-free invocation shared with the production shader compiler;
+        // std::system cannot quote for both cmd.exe and POSIX shells.
+        mikudancestudio::platform::ToolWorkspace workspace;
+        std::string diagnostic;
+        const std::vector<std::string> arguments{"-T",
+                                                 std::string(stage) + "_6_0",
+                                                 "-spirv",
+                                                 "-HV",
+                                                 "2016",
+                                                 "-E",
+                                                 std::string(stage) == "vs" ? "mdsLegacyVS"
+                                                                            : "mdsLegacyPS",
+                                                 module.u8string(),
+                                                 "-Fo",
+                                                 spv.u8string()};
+        Check(mikudancestudio::platform::RunToolProcess(dxc, arguments, workspace, 120000,
+                                                        diagnostic) &&
+                  fs::is_regular_file(spv) && fs::file_size(spv) > 0,
+              std::string(stage) + " compilation failed: " + diagnostic);
     }
 
     // D. Runtime view: the same declaration must be a settable instance value.

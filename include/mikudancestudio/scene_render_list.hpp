@@ -12,22 +12,13 @@ namespace mikudancestudio::render {
 // Renderer-agnostic camera snapshot produced from SceneRuntime + SceneRenderSettings.
 struct SceneCameraSnapshot {
     std::array<float, 16> view{
-        1, 0, 0, 0,
-        0, 1, 0, 0,
-        0, 0, 1, 0,
-        0, 0, 0, 1,
+        1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1,
     };
     std::array<float, 16> projection{
-        1, 0, 0, 0,
-        0, 1, 0, 0,
-        0, 0, 1, 0,
-        0, 0, 0, 1,
+        1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1,
     };
     std::array<float, 16> world{
-        1, 0, 0, 0,
-        0, 1, 0, 0,
-        0, 0, 1, 0,
-        0, 0, 0, 1,
+        1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1,
     };
     std::uint32_t width = 0;
     std::uint32_t height = 0;
@@ -53,6 +44,17 @@ struct SceneMaterialSnapshot {
     float shininess = 5.0f;
     bool doubleSided = false;
     bool additive = false;
+    // MMD outline (edge) intent. PMX materials carry their own edge colour and
+    // size; PMD materials share the document-wide outline colour. The expanded
+    // positions live in SceneDrawItem::outlineVertices, so consumers draw the
+    // same MMD geometry instead of re-deriving the extrusion.
+    bool drawsOutline = false;
+    std::array<float, 4> outlineColor{0.0f, 0.0f, 0.0f, 1.0f};
+    // The model defines MMD material morphs that change the texture / sphere /
+    // toon tint cascade. The Ray-default path does not consume that cascade
+    // yet, so a host that owns a Legacy producer can fall back instead of
+    // dropping it (and must do so for the whole sequence, not per frame).
+    bool materialTintMorphs = false;
     std::shared_ptr<const rhi::ModelReplayResource> baseTexture;
     std::shared_ptr<const rhi::ModelReplayResource> sphereTexture;
     std::shared_ptr<const rhi::ModelReplayResource> toonTexture;
@@ -65,13 +67,16 @@ struct SceneDrawItem {
     std::uint32_t sceneObject = 0;
     int sceneSubset = -1;
     std::array<float, 16> world{
-        1, 0, 0, 0,
-        0, 1, 0, 0,
-        0, 0, 1, 0,
-        0, 0, 0, 1,
+        1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1,
     };
     rhi::VertexLayout vertexLayout = rhi::VertexLayout::PositionNormalUv;
     std::shared_ptr<const rhi::ModelReplayResource> vertices;
+    // MMD outline geometry in `vertexLayout` with positions already expanded
+    // along the posed normals. Shared by every subset of the model; null when
+    // the model has no MMD edge. Consumers that draw the outline must use
+    // these bytes (or skip it) because per-vertex PMX edge scales cannot be
+    // reproduced from a single shader constant.
+    std::shared_ptr<const rhi::ModelReplayResource> outlineVertices;
     std::shared_ptr<const rhi::ModelReplayResource> indices;
     std::uint32_t firstIndex = 0;
     std::uint32_t indexCount = 0;
