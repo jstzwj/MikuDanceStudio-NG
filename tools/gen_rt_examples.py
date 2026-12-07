@@ -516,18 +516,20 @@ def build_scene2(root, objs):
         add_box(mesh, (0.0, 0.0, 0.0), (0.95, 0.05, 0.95), 0)
         emit_x(os.path.join(root, name), mesh.finish())
         pads.append(name)
-    # Colored emissive slabs on the floor.
+    # Colored glass slabs on the floor (Unity RedGlass/GreenGlass/BlueGlass):
+    # thick dielectric plates that tint the checker below instead of emitters.
     slabs = []
-    for name, color, half in [
-        ("slab_red.x", (1.0, 0.02, 0.02), (3.0, 0.06, 2.0)),
-        ("slab_green.x", (0.02, 1.0, 0.05), (3.0, 0.06, 2.0)),
-        ("slab_blue.x", (0.05, 0.1, 1.0), (3.0, 0.06, 2.0)),
-        ("slab_layer_r.x", (1.0, 0.0, 0.0), (3.0, 0.05, 2.0)),
-        ("slab_layer_g.x", (0.0, 1.0, 0.0), (3.0, 0.05, 2.0)),
-        ("slab_layer_b.x", (0.0, 0.0, 1.0), (3.0, 0.05, 2.0)),
+    for name, tint, half, alpha in [
+        ("slab_red.x", (1.0, 0.0, 0.0), (3.0, 0.06, 2.0), 0.55),
+        ("slab_green.x", (0.0, 1.0, 0.0), (3.0, 0.06, 2.0), 0.55),
+        ("slab_blue.x", (0.0, 0.0, 1.0), (3.0, 0.06, 2.0), 0.55),
+        ("slab_layer_r.x", (1.0, 0.0, 0.0), (3.0, 0.05, 2.0), 0.6),
+        ("slab_layer_g.x", (0.0, 1.0, 0.0), (3.0, 0.05, 2.0), 0.6),
+        ("slab_layer_b.x", (0.0, 0.0, 1.0), (3.0, 0.05, 2.0), 0.6),
     ]:
         mesh = Mesh()
-        mesh.materials.append(mat_emissive(color))
+        mesh.materials.append(mat_glass(tint, 1.5, power=128.0, alpha=alpha,
+                                        extinction=20.0))
         add_box(mesh, (0.0, 0.0, 0.0), half, 0)
         emit_x(os.path.join(root, name), mesh.finish())
         slabs.append(name)
@@ -539,11 +541,11 @@ def build_scene2(root, objs):
              "accessory file=steps_light.x pos=0,0,0 scale=0.1"]
     xs = [-8.4, -4.2, 0.0, 4.2, 8.4]
     for i in range(5):
-        lines.append(f"accessory file={frosted[i]} pos={xs[i]},-0.7,6.0 scale=0.09")
+        lines.append(f"accessory file={frosted[i]} pos={xs[i]},-0.7,6.0 scale=0.14")
     for i in range(5):
-        lines.append(f"accessory file={polished[i]} pos={xs[i]},-2.7,3.2 scale=0.09")
+        lines.append(f"accessory file={polished[i]} pos={xs[i]},-2.7,3.2 scale=0.14")
     for i in range(5):
-        lines.append(f"accessory file={orbs[i]} pos={xs[i]},-4.7,0.4 scale=0.13")
+        lines.append(f"accessory file={orbs[i]} pos={xs[i]},-4.7,0.4 scale=0.17")
         lines.append(f"accessory file={pads[i]} pos={xs[i]},-6.0,0.4 scale=0.1")
     lines.append("accessory file=slab_red.x pos=-5.5,-7.9,-1.5 scale=0.1")
     lines.append("accessory file=slab_green.x pos=1.5,-7.9,-1.5 scale=0.1")
