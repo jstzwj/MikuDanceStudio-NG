@@ -64,6 +64,10 @@ the raster back-face culling. Use `mds_rt_render --raster` to reproduce the
 editor preview offline. Metal spheres use gold/copper/chrome tints so they read
 as metal under the editor's flat IBL as well as in the path-traced stills.
 
+The glass scene uses a light grey checker (`checker_light.png`) to match the
+reference room tone; the frosted row also scatters diffusely (probability grows
+with roughness) so rough spheres render milky instead of clear.
+
 ## GPU rendering
 
 `mds_rt_render --gpu` renders the same converted scene through the

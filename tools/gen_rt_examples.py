@@ -369,6 +369,7 @@ def write_checker(path, size=512, squares=2, light=(214, 214, 214), dark=(96, 96
 # ---------------------------------------------------------------------------
 
 CHECKER = "checker.png"
+CHECKER_LIGHT = "checker_light.png"
 
 
 def mat_checker():
@@ -398,18 +399,19 @@ def mat_glass(tint, ior, power=128.0, alpha=0.35, extinction=2.0):
 # ---------------------------------------------------------------------------
 
 
-def build_room_and_steps(root, textured=True):
+def build_room_and_steps(root, textured=True, texture=CHECKER, suffix=""):
     mesh = Mesh()
-    mesh.materials.append(mat_checker() if textured else mat_white())
+    mesh.materials.append(Material((1.0, 1.0, 1.0), power=8, texture=texture)
+                          if textured else mat_white())
     add_open_room(mesh, (12.0, 8.0, 12.0), 0, uv_scale=1.0)
-    emit_x(os.path.join(root, "room_checker.x"), mesh.finish())
+    emit_x(os.path.join(root, f"room_checker{suffix}.x"), mesh.finish())
 
     steps = Mesh()
-    steps.materials.append(mat_checker())
+    steps.materials.append(Material((1.0, 1.0, 1.0), power=8, texture=texture))
     add_box(steps, (0.0, -7.0, 0.4), (10.0, 1.0, 1.8), 0, uv_scale=1.0)
     add_box(steps, (0.0, -5.0, 3.2), (10.0, 1.0, 1.8), 0, uv_scale=1.0)
     add_box(steps, (0.0, -3.0, 6.0), (10.0, 1.0, 1.8), 0, uv_scale=1.0)
-    emit_x(os.path.join(root, "steps.x"), steps.finish())
+    emit_x(os.path.join(root, f"steps{suffix}.x"), steps.finish())
 
 
 def build_scene1(root, objs):
@@ -467,7 +469,7 @@ tonemap_operator = aces
 
 
 def build_scene2(root, objs):
-    build_room_and_steps(root)
+    build_room_and_steps(root, texture=CHECKER_LIGHT, suffix="_light")
     # Frosted glass row.
     frosted = []
     for i, roughness in enumerate([0.0, 0.025, 0.05, 0.075, 0.1]):
@@ -500,8 +502,8 @@ def build_scene2(root, objs):
         emit_x(os.path.join(root, name), mesh.finish())
         orbs.append(name)
     ceiling = Mesh()
-    ceiling.materials.append(mat_emissive((1.2, 1.2, 1.2)))
-    ceiling.add_quad((-5.5, 0.0, -4.0), (5.5, 0.0, -4.0), (5.5, 0.0, 4.0), (-5.5, 0.0, 4.0),
+    ceiling.materials.append(mat_emissive((0.9, 0.9, 0.9)))
+    ceiling.add_quad((-7.0, 0.0, -5.0), (7.0, 0.0, -5.0), (7.0, 0.0, 5.0), (-7.0, 0.0, 5.0),
                      (0, -1, 0), [(0, 0), (1, 0), (1, 1), (0, 1)], 0)
     emit_x(os.path.join(root, "ceiling_light.x"), ceiling.finish())
     pads = []
@@ -532,9 +534,9 @@ def build_scene2(root, objs):
 
     lines = ["# 02_glass_orbs -- frosted/polished glass and colored emissive panels",
              "camera eye=0,0,0 target=0,0,0 distance=-16 fov=55",
-             "accessory file=room_checker.x pos=0,0,0 scale=0.1",
+             "accessory file=room_checker_light.x pos=0,0,0 scale=0.1",
              "accessory file=ceiling_light.x pos=0,7.9,0 scale=0.1",
-             "accessory file=steps.x pos=0,0,0 scale=0.1"]
+             "accessory file=steps_light.x pos=0,0,0 scale=0.1"]
     xs = [-8.4, -4.2, 0.0, 4.2, 8.4]
     for i in range(5):
         lines.append(f"accessory file={frosted[i]} pos={xs[i]},-0.7,6.0 scale=0.09")
@@ -555,12 +557,12 @@ def build_scene2(root, objs):
         stream.write("""# Studio environment; the colored panels and pads provide most of the light.\nrt_camera_eye = 0,1.0,-12.5\nrt_camera_target = 0,-1.0,2.0\nrt_camera_fov = 80
 sun_direction = 0.2, 0.95, -0.3
 sun_color = 1.0, 1.0, 1.0
-sun_intensity = 1.4
+sun_intensity = 1.0
 sky_zenith_color = 0.90, 0.92, 0.95
 sky_horizon_color = 0.86, 0.88, 0.90
 sky_ground_color = 0.66, 0.67, 0.69
-ibl_intensity = 1.2
-exposure = 1.3
+ibl_intensity = 1.0
+exposure = 0.95
 tonemap_operator = aces
 """)
 
@@ -698,6 +700,8 @@ def main():
     root = args.root
     os.makedirs(root, exist_ok=True)
     write_checker(os.path.join(root, CHECKER))
+    write_checker(os.path.join(root, CHECKER_LIGHT), light=(205, 205, 205),
+                  dark=(140, 140, 140))
     objs = {"teapot": args.teapot}
     build_scene1(root, objs)
     build_scene2(root, objs)

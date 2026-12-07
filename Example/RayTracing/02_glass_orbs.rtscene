@@ -1,8 +1,8 @@
 # 02_glass_orbs -- frosted/polished glass and colored emissive panels
 camera eye=0,0,0 target=0,0,0 distance=-16 fov=55
-accessory file=room_checker.x pos=0,0,0 scale=0.1
+accessory file=room_checker_light.x pos=0,0,0 scale=0.1
 accessory file=ceiling_light.x pos=0,7.9,0 scale=0.1
-accessory file=steps.x pos=0,0,0 scale=0.1
+accessory file=steps_light.x pos=0,0,0 scale=0.1
 accessory file=glass_frosted_0.x pos=-8.4,-0.7,6.0 scale=0.09
 accessory file=glass_frosted_1.x pos=-4.2,-0.7,6.0 scale=0.09
 accessory file=glass_frosted_2.x pos=0.0,-0.7,6.0 scale=0.09

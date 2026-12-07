@@ -611,7 +611,15 @@ Float3 TraceRadiance(const RtScene& scene, const Bvh& bvh,
         const Float3 outward = surface.normal;
         const Float3 facing = surface.frontFacing ? outward : Mul(outward, -1.0f);
 
-        if (material.transmission > 0.5f) {
+        // Frosted glass: rough dielectrics also scatter diffusely so a
+        // roughened sphere reads as milky instead of a clear lens. The chance
+        // grows with the authored roughness and is zero for polished glass.
+        bool scatterAsDiffuse = false;
+        if (material.transmission > 0.5f && material.roughness > 0.02f) {
+            const float frostChance = std::clamp(material.roughness * 3.0f, 0.0f, 0.85f);
+            scatterAsDiffuse = Random01(rng) < frostChance;
+        }
+        if (material.transmission > 0.5f && !scatterAsDiffuse) {
             if (bounces.transparent >= options.maxTransparentBounces)
                 break;
             // `entering` is true on the outside face of a closed dielectric.
