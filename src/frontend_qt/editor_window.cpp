@@ -1,6 +1,7 @@
 #include "editor_window.hpp"
 #include <QAbstractButton>
 #include <QDesktopServices>
+#include <QDir>
 #include <QFileInfo>
 #include "editor_canvas.hpp"
 #include "combo_items.hpp"
@@ -434,7 +435,9 @@ bool EditorWindow::ApplyPreferences(const PreferencesValues& values) {
 void EditorWindow::OpenSettingsFolder() {
     if (!settings_)
         return;
-    QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(settings_->path()).absolutePath()));
+    const auto folder = QFileInfo(settings_->path()).absolutePath();
+    QDir().mkpath(folder);
+    QDesktopServices::openUrl(QUrl::fromLocalFile(folder));
 }
 void EditorWindow::Texts() {
     setFont(EditorFont(language_.Code()));
