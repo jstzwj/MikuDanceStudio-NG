@@ -481,13 +481,13 @@ def build_scene1(root, objs):
     with open(os.path.join(root, "01_sphere_grid.rtscene"), "w", encoding="utf-8") as stream:
         stream.write("\n".join(lines) + "\n")
     with open(os.path.join(root, "01_sphere_grid.ray.txt"), "w", encoding="utf-8") as stream:
-        stream.write("""# Unity OpaqueTest: no Light components, the emissive ceiling is the key light.\nrt_camera_eye = 6.47,6.37,0\nrt_camera_target = -2.93,3.07,0\nrt_camera_fov = 60\nrt_emission_scale = 2.0
+        stream.write("""# Unity OpaqueTest: no Light components, the emissive ceiling is the key light.\nrt_camera_eye = 6.47,6.37,0\nrt_camera_target = -2.93,3.07,0\nrt_camera_fov = 60\nrt_emission_scale = 1.0
 sun_intensity = 0.0
 sky_zenith_color = 0.82, 0.85, 0.90
 sky_horizon_color = 0.74, 0.77, 0.82
 sky_ground_color = 0.50, 0.52, 0.55
 ibl_intensity = 0.6
-exposure = 1.2
+exposure = 0.95
 tonemap_operator = aces
 """)
 
@@ -538,13 +538,13 @@ def build_scene2(root, objs):
     with open(os.path.join(root, "02_glass_orbs.rtscene"), "w", encoding="utf-8") as stream:
         stream.write("\n".join(lines) + "\n")
     with open(os.path.join(root, "02_glass_orbs.ray.txt"), "w", encoding="utf-8") as stream:
-        stream.write("""# Unity GlassTest: emissive ceiling only, no Light components.\nrt_camera_eye = 9.45,7.52,0\nrt_camera_target = 0.05,4.22,0\nrt_camera_fov = 60\nrt_emission_scale = 2.0
+        stream.write("""# Unity GlassTest: emissive ceiling only, no Light components.\nrt_camera_eye = 9.45,7.52,0\nrt_camera_target = 0.05,4.22,0\nrt_camera_fov = 60\nrt_emission_scale = 1.0
 sun_intensity = 0.0
 sky_zenith_color = 0.82, 0.85, 0.90
 sky_horizon_color = 0.74, 0.77, 0.82
 sky_ground_color = 0.50, 0.52, 0.55
 ibl_intensity = 0.6
-exposure = 1.2
+exposure = 0.9
 tonemap_operator = aces
 """)
 

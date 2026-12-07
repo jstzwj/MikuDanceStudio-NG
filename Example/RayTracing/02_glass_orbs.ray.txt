@@ -2,11 +2,11 @@
 rt_camera_eye = 9.45,7.52,0
 rt_camera_target = 0.05,4.22,0
 rt_camera_fov = 60
-rt_emission_scale = 2.0
+rt_emission_scale = 1.0
 sun_intensity = 0.0
 sky_zenith_color = 0.82, 0.85, 0.90
 sky_horizon_color = 0.74, 0.77, 0.82
 sky_ground_color = 0.50, 0.52, 0.55
 ibl_intensity = 0.6
-exposure = 1.2
+exposure = 0.9
 tonemap_operator = aces
