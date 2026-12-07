@@ -584,7 +584,7 @@ def build_scene3(root, objs):
     shell = Mesh()
     shell.materials.append(mat_white())
     ox, oy, oz = hx + 0.4, 2 * hy + 0.4, hz + 0.4
-    fz = -oz
+    fz = -hz  # flush with the interior opening, no dark gap
     white_uv = [(0, 0), (1, 0), (1, 1), (0, 1)]
     shell.add_quad((-ox, -0.4, fz), (-hx, -0.4, fz), (-hx, oy, fz), (-ox, oy, fz),
                    (0, 0, -1), white_uv, 0)
