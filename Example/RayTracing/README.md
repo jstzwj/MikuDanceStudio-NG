@@ -45,14 +45,16 @@ uses a small, documented encoding that `mds_rt_render` decodes:
 |---|---|
 | `faceColor` | albedo, alpha < 0.99 marks a dielectric |
 | `power` | `smoothness * 128` (glass: `1 - roughness * 512`) |
-| `specular.rgb` (opaque) | metallic amount (replicated across RGB) |
+| `specular.r/g` (opaque) | metallic amount |
+| `specular.b` (opaque) | `(ior - 1) / 1.8` |
 | `specular.g` (glass) | `(ior - 1) / 1.8` |
+| `specular.b` (glass) | extinction coefficient / 20 |
 
 The sphere grid follows `OpaqueTest.unity`: the near row is
 `Smoothness1..5`, the middle row `Matallic1..5` and the far row `IOR1..5`,
-all white. Our opaque model has no per-material IOR channel, so the IOR row
-keeps the Unity `_Metallic 0.5` / `_Smoothness 0.5` look and only varies the
-index of refraction implicitly.
+all white. The far row sweeps the opaque dielectric IOR from 1.0 to 2.8, which
+drives the Fresnel F0 used by the specular lobe (the Unity `_Metallic 0.5`
+value would wash that out, so the row is authored as a dielectric).
 
 The raster Ray-MMD preview now decodes the same encoding for X accessories:
 `ray_scene_bridge` undoes the importer's 0.1 colour scale, derives metalness

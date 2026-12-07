@@ -718,8 +718,10 @@ Float3 TraceRadiance(const RtScene& scene, const Bvh& bvh,
             specularDirection =
                 Normalize(Lerp(diffuseDirection, specularDirection, material.smoothness));
             const Float3 nextDirection = doSpecular ? specularDirection : diffuseDirection;
+            const float dielectricF0 = ((1.0f - material.ior) / (1.0f + material.ior)) *
+                                       ((1.0f - material.ior) / (1.0f + material.ior));
             const Float3 specularColor =
-                Lerp(Float3{0.04f, 0.04f, 0.04f}, albedo, material.metallic);
+                Lerp(Float3{dielectricF0, dielectricF0, dielectricF0}, albedo, material.metallic);
             const Float3 weight = doSpecular ? specularColor : albedo;
             const float k = doSpecular ? (std::max)(specularChance, 1.0e-3f)
                                        : (std::max)(1.0f - specularChance, 1.0e-3f);

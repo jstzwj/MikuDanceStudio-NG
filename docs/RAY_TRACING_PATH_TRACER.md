@@ -65,15 +65,17 @@ The converter maps MMD material data to the path-tracer material:
 | accessory `materialAmbient` (or model `nativeDiffuse`) | albedo |
 | `emissive` (scaled) | emission |
 | `shininess / 64` | smoothness |
-| accessory `materialSpecular * 10` | metallic |
+| accessory `materialSpecular.r * 10` | metallic |
 | `nativeDiffuse.a < 0.99` | dielectric, `transmission = 1` |
-| accessory dielectric `specular.g * 1.8 + 1` | IOR |
+| accessory dielectric `specular.g * 1.8 + 1` | IOR (glass) |
+| accessory opaque `specular.b * 1.8 + 1` | IOR (dielectric F0) |
 | `1 - shininess / 128` | dielectric roughness |
 
 The example assets follow a small authoring convention so a single text `.x`
-file carries the full material: `power = smoothness * 128`, `specular.rgb` is
-the metallic value for opaque surfaces, and for glass `specular.g` encodes
-`(ior - 1) / 1.8`. This is documented in `Example/RayTracing/README.md`.
+file carries the full material: `power = smoothness * 128`; for opaque
+surfaces `specular.r/g` hold the metallic value and `specular.b` encodes
+`(ior - 1) / 1.8`; for glass `specular.g` encodes the IOR and `specular.b`
+the extinction coefficient / 20. This is documented in `Example/RayTracing/README.md`.
 
 ## Camera
 

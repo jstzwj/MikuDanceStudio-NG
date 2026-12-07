@@ -27,10 +27,14 @@ import sys
 
 
 class Material:
-    def __init__(self, diffuse, power=0.0, specular=(0.04, 0.04, 0.04),
-                 emissive=(0.0, 0.0, 0.0), texture=None, alpha=1.0):
+    def __init__(self, diffuse, power=0.0, specular=None,
+                 emissive=(0.0, 0.0, 0.0), texture=None, alpha=1.0,
+                 metallic=0.0, ior=1.5):
         self.diffuse = (diffuse[0], diffuse[1], diffuse[2], alpha)
         self.power = power
+        if specular is None:
+            # Opaque encoding: metallic in r/g, (ior - 1) / 1.8 in b.
+            specular = (metallic, metallic, max(0.0, (ior - 1.0) / 1.8))
         self.specular = specular
         self.emissive = emissive
         self.texture = texture
@@ -418,15 +422,16 @@ def build_scene1(root, objs):
     for row in range(3):
         for col in range(5):
             if row == 0:
-                smoothness, metallic = columns[col], 0.5
+                smoothness, metallic, ior = columns[col], 0.5, 1.5
             elif row == 1:
-                smoothness, metallic = 0.5, columns[col]
+                smoothness, metallic, ior = 0.5, columns[col], 1.5
             else:
-                smoothness, metallic = 0.5, 0.5
+                smoothness, metallic = 0.5, 0.0
+                ior = [1.0, 1.5, 2.0, 2.5, 2.8][col]
             name = f"sphere_{row}{col}.x"
             mesh = Mesh()
             mesh.materials.append(Material((1.0, 1.0, 1.0), power=128.0 * smoothness,
-                                           specular=(metallic, metallic, metallic)))
+                                           metallic=metallic, ior=ior))
             add_sphere(mesh, (0.0, 0.0, 0.0), 1.0, 0)
             emit_x(os.path.join(root, name), mesh.finish())
             variants.append(name)

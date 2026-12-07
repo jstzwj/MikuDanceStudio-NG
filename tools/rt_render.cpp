@@ -207,12 +207,16 @@ bool ConvertFrame(const rhi::RenderFrame& frame, const ray::RayConfig& config,
                                  std::max(0.0f, shader.emissive[2])};
             material.emissionScale = 5.0f;
             const float specularScale = accessory ? 10.0f : 1.0f;
-            const float specular = std::max(
-                {shader.materialSpecular[0] * specularScale, shader.materialSpecular[1] * specularScale,
-                 shader.materialSpecular[2] * specularScale});
+            // Opaque X materials encode metallic in specular.r/g and the index
+            // of refraction in specular.b as (ior - 1) / 1.8.
+            const float metallic =
+                shader.materialSpecular[0] * specularScale;
+            const float iorCode = shader.materialSpecular[2] * specularScale;
             material.smoothness = std::clamp(shader.shininess / 64.0f, 0.0f, 1.0f);
-            material.metallic = accessory ? std::clamp(specular, 0.0f, 1.0f) : 0.0f;
-            material.ior = 1.5f;
+            material.metallic = accessory ? std::clamp(metallic, 0.0f, 1.0f) : 0.0f;
+            material.ior = accessory
+                               ? std::clamp(1.0f + iorCode * 1.8f, 1.0f, 2.8f)
+                               : 1.5f;
             const float alpha = accessory ? shader.nativeDiffuse[3] : shader.nativeDiffuse[3];
             if (alpha < 0.99f) {
                 material.transmission = 1.0f;
