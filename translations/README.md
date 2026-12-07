@@ -9,7 +9,7 @@ and Vietnamese, matching Muffin's complete language list. The original English,
 Japanese and Simplified Chinese texts are preserved, including intentionally
 empty Japanese controls.
 
-- `mikudancestudio_<locale>.ts`: editable Qt Linguist catalogs, 773 IDs each.
+- `mikudancestudio_<locale>.ts`: editable Qt Linguist catalogs, 826 IDs each.
 - `messages.hpp`: generated ID/source declarations for extraction and English
   fallback. Stable IDs let original MMD numeric controls and generated dialog
   descriptions share the same Qt translation mechanism.
@@ -26,14 +26,18 @@ empty Japanese controls.
   Other Qt modules continue to use their upstream source text where untranslated.
 
 Open **File → Preferences… → Language** to select a native language name or
-**Follow system language**. Apply/OK updates the existing editor in place and
-saves the preference; Cancel discards the pending selection. Loading a model,
+**Follow system language**. Preferences also carries the persisted display
+toggles (anti-aliasing, mipmaps, wireframe, CPU saving), the render path, an
+optional Ray configuration file, the graphics backend and previous-folder
+memory. Apply/OK updates the existing editor in place and saves the preference;
+Cancel discards the pending selection. Loading a model,
 editing animation, undo history and GPU resources are unaffected. Regional
 locales resolve to the supported base language; Traditional Chinese locales
 resolve separately. Portuguese locales use the Brazilian Portuguese catalog.
 Unsupported system locales use English. Existing `language`
-settings remain compatible. The original MMD Japanese/English command remains
-available for original-command compatibility.
+settings remain compatible. The original MMD Japanese/English command remains in the menu tree for
+original-record compatibility, but its Help entry is hidden; Preferences owns
+the visible language selection.
 New-language button captions fit within the original control rectangles and
 expose their complete text as tooltips. The three original language profiles
 retain their qualified control font metrics.
