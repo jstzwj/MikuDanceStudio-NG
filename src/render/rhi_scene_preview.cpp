@@ -1,6 +1,16 @@
 #include "mikudancestudio/rhi_scene_preview.hpp"
 #include <algorithm>
 namespace mikudancestudio::rhi {
+
+namespace {
+// A resource that this scene lifetime retired earlier is being revived (for
+// example the fixed-id editor overlay disappearing across a model unload and
+// re-appearing after the next import). The frame is immutable, so the correct
+// recovery is a new scene lifetime and a fresh upload of the same CPU data.
+bool RetiredResourceVersion(const ModelReplayResult& result) {
+    return !result && result.reason.rfind("retired_resource_version", 0) == 0;
+}
+} // namespace
 ScenePreviewController::~ScenePreviewController() {
     Close();
 }
@@ -221,6 +231,12 @@ bool ScenePreviewController::Draw(const ModelReplayStream& source, RgbaImage* ac
                               v.maxDepth};
         }
     auto result = renderer->Prepare(1, stream, prepared, FrameOutput::Presentation);
+    if (RetiredResourceVersion(result)) {
+        if (!renderer->Unload(1))
+            return Fail("scene_lifetime_reset_failed");
+        hasScene = false;
+        result = renderer->Prepare(1, stream, prepared, FrameOutput::Presentation);
+    }
     CompletionToken token;
     if (result)
         hasScene = true;
@@ -273,6 +289,12 @@ bool ScenePreviewController::Draw(const RenderFrame& source, RgbaImage* acceptan
         final->description.height != description.height)
         return Fail("final_color_surface_extent_mismatch");
     auto result = renderer->Prepare(1, frame, prepared, FrameOutput::Presentation);
+    if (RetiredResourceVersion(result)) {
+        if (!renderer->Unload(1))
+            return Fail("scene_lifetime_reset_failed");
+        hasScene = false;
+        result = renderer->Prepare(1, frame, prepared, FrameOutput::Presentation);
+    }
     CompletionToken token;
     if (result)
         hasScene = true;

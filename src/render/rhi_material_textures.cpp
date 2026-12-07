@@ -104,9 +104,21 @@ std::filesystem::path ResolveCaseInsensitive(const std::filesystem::path& path) 
             current = std::move(exactMatch);
             continue;
         }
-        if (exactMatches > 1 || looseMatches != 1)
+        if (exactMatches > 1)
             return {};
-        current = std::move(looseMatch);
+        if (looseMatches == 1) {
+            current = std::move(looseMatch);
+            continue;
+        }
+        if (looseMatches > 1)
+            return {};
+        // No entry differs only by ASCII case. The host may still resolve the
+        // component as an alias (Windows 8.3 short names, junctions, macOS
+        // /var), so accept the direct path instead of losing the file.
+        const auto direct = current / part;
+        if (!std::filesystem::exists(direct, ec))
+            return {};
+        current = direct;
     }
     return std::filesystem::is_regular_file(current, ec) ? current : std::filesystem::path{};
 }
