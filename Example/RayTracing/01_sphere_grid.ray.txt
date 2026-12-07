@@ -1,16 +1,12 @@
-# White studio environment of the Unity OpaqueTest reference.
-rt_camera_eye = 0,1.4,-13.5
-rt_camera_target = 0,-2.6,3.0
-rt_camera_fov = 50
-sun_direction = 0.12, 0.42, -0.9
-sun_color = 1.0, 0.98, 0.96
-sun_intensity = 1.0
-sky_zenith_color = 0.94, 0.95, 0.96
-sky_horizon_color = 0.90, 0.91, 0.92
-sky_ground_color = 0.72, 0.73, 0.74
-ibl_intensity = 1.5
-exposure = 0.85
-enable_ssr = true
-ssr_intensity = 1.0
-ssr_min_smoothness = 0.05
+# Unity OpaqueTest: no Light components, the emissive ceiling is the key light.
+rt_camera_eye = 6.47,6.37,0
+rt_camera_target = -2.93,3.07,0
+rt_camera_fov = 60
+rt_emission_scale = 2.0
+sun_intensity = 0.0
+sky_zenith_color = 0.82, 0.85, 0.90
+sky_horizon_color = 0.74, 0.77, 0.82
+sky_ground_color = 0.50, 0.52, 0.55
+ibl_intensity = 0.6
+exposure = 1.2
 tonemap_operator = aces

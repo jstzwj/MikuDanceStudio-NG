@@ -1,19 +1,19 @@
-# 01_sphere_grid -- Unity OpaqueTest-style stepped checker room
+# 01_sphere_grid -- strict Unity OpaqueTest layout
 camera eye=0,0,0 target=0,0,0 distance=-14 fov=60
-accessory file=room_checker.x pos=0,0,0 scale=0.1
-accessory file=steps.x pos=0,0,0 scale=0.1
-accessory file=sphere_00.x pos=-8.4,-4.7,0.4 scale=0.13
-accessory file=sphere_01.x pos=-4.2,-4.7,0.4 scale=0.13
-accessory file=sphere_02.x pos=0.0,-4.7,0.4 scale=0.13
-accessory file=sphere_03.x pos=4.2,-4.7,0.4 scale=0.13
-accessory file=sphere_04.x pos=8.4,-4.7,0.4 scale=0.13
-accessory file=sphere_10.x pos=-8.4,-2.7,3.2 scale=0.13
-accessory file=sphere_11.x pos=-4.2,-2.7,3.2 scale=0.13
-accessory file=sphere_12.x pos=0.0,-2.7,3.2 scale=0.13
-accessory file=sphere_13.x pos=4.2,-2.7,3.2 scale=0.13
-accessory file=sphere_14.x pos=8.4,-2.7,3.2 scale=0.13
-accessory file=sphere_20.x pos=-8.4,-0.7,6.0 scale=0.13
-accessory file=sphere_21.x pos=-4.2,-0.7,6.0 scale=0.13
-accessory file=sphere_22.x pos=0.0,-0.7,6.0 scale=0.13
-accessory file=sphere_23.x pos=4.2,-0.7,6.0 scale=0.13
-accessory file=sphere_24.x pos=8.4,-0.7,6.0 scale=0.13
+accessory file=unity_room.x pos=0,0,0 scale=0.1
+accessory file=unity_ceiling.x pos=0,0,0 scale=0.1
+accessory file=sphere_smooth0.x pos=-4.64,2.93,-3.65 scale=0.075
+accessory file=sphere_smooth1.x pos=-4.64,2.93,-1.65 scale=0.075
+accessory file=sphere_smooth2.x pos=-4.64,2.93,0.3500000000000001 scale=0.075
+accessory file=sphere_smooth3.x pos=-4.64,2.93,2.35 scale=0.075
+accessory file=sphere_smooth4.x pos=-4.64,2.93,4.35 scale=0.075
+accessory file=sphere_metal0.x pos=-7.72,3.6,-3.65 scale=0.075
+accessory file=sphere_metal1.x pos=-7.72,3.6,-1.65 scale=0.075
+accessory file=sphere_metal2.x pos=-7.72,3.6,0.3500000000000001 scale=0.075
+accessory file=sphere_metal3.x pos=-7.72,3.6,2.35 scale=0.075
+accessory file=sphere_metal4.x pos=-7.72,3.6,4.35 scale=0.075
+accessory file=sphere_ior0.x pos=-4.78,2.04,-3.65 scale=0.075
+accessory file=sphere_ior1.x pos=-4.78,2.04,-1.65 scale=0.075
+accessory file=sphere_ior2.x pos=-4.78,2.04,0.3500000000000001 scale=0.075
+accessory file=sphere_ior3.x pos=-4.78,2.04,2.35 scale=0.075
+accessory file=sphere_ior4.x pos=-4.78,2.04,4.35 scale=0.075

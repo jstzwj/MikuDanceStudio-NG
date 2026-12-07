@@ -399,172 +399,152 @@ def mat_glass(tint, ior, power=128.0, alpha=0.35, extinction=2.0):
 # ---------------------------------------------------------------------------
 
 
-def build_room_and_steps(root, textured=True, texture=CHECKER, suffix=""):
-    mesh = Mesh()
-    mesh.materials.append(Material((1.0, 1.0, 1.0), power=8, texture=texture)
-                          if textured else mat_white())
-    add_open_room(mesh, (12.0, 8.0, 12.0), 0, uv_scale=1.0)
-    emit_x(os.path.join(root, f"room_checker{suffix}.x"), mesh.finish())
+def unity_uv(points, axis_u, axis_v, tile=1.0):
+    """Planar UVs in Unity world units, one checker square per `tile`."""
+    return [(p[axis_u] / tile, p[axis_v] / tile) for p in points]
 
-    steps = Mesh()
-    steps.materials.append(Material((1.0, 1.0, 1.0), power=8, texture=texture))
-    add_box(steps, (0.0, -7.0, 0.4), (10.0, 1.0, 1.8), 0, uv_scale=1.0)
-    add_box(steps, (0.0, -5.0, 3.2), (10.0, 1.0, 1.8), 0, uv_scale=1.0)
-    add_box(steps, (0.0, -3.0, 6.0), (10.0, 1.0, 1.8), 0, uv_scale=1.0)
-    emit_x(os.path.join(root, f"steps{suffix}.x"), steps.finish())
+
+def build_unity_room(root, checker_texture):
+    """Room and three step blocks measured from OpaqueTest/GlassTest.
+
+    Coordinates are Unity world units: floor 14x14 at y=-0.11, back wall at
+    x=-9.31, side walls at z=-5.83/6.51, ceiling 15x15 at y=9.47 and three
+    10x10x10 step cubes. `scale=0.1` on the accessories makes one authored
+    unit equal one MMD world unit.
+    """
+    mesh = Mesh()
+    mesh.materials.append(Material((1.0, 1.0, 1.0), power=8, texture=checker_texture))
+    # Floor.
+    floor = [(-10.22, -0.11, 7.33), (3.78, -0.11, 7.33),
+             (3.78, -0.11, -6.67), (-10.22, -0.11, -6.67)]
+    mesh.add_quad(*floor, (0, 1, 0), unity_uv(floor, 0, 2), 0)
+    # Back wall (x = -9.31).
+    back = [(-9.31, -3.54, 7.33), (-9.31, -3.54, -6.67),
+            (-9.31, 10.46, -6.67), (-9.31, 10.46, 7.33)]
+    mesh.add_quad(*back, (1, 0, 0), unity_uv(back, 2, 1), 0)
+    # Side walls (z = -5.83 and 6.51).
+    front = [(-9.38, -3.54, -5.83), (4.62, -3.54, -5.83),
+             (4.62, 10.46, -5.83), (-9.38, 10.46, -5.83)]
+    mesh.add_quad(*front, (0, 0, 1), unity_uv(front, 0, 1), 0)
+    side = [(-9.38, -3.54, 6.51), (4.62, -3.54, 6.51),
+            (4.62, 10.46, 6.51), (-9.38, 10.46, 6.51)]
+    mesh.add_quad(*side, (0, 0, -1), unity_uv(side, 0, 1), 0)
+    # Three 10x10x10 blocks forming the stepped platforms.
+    add_box(mesh, (-5.17, -4.10, 0.0), (5.0, 5.0, 5.0), 0, uv_scale=1.0)
+    add_box(mesh, (-7.50, -2.77, 0.0), (5.0, 5.0, 5.0), 0, uv_scale=1.0)
+    add_box(mesh, (-10.52, -1.08, 0.0), (5.0, 5.0, 5.0), 0, uv_scale=1.0)
+    emit_x(os.path.join(root, "unity_room.x"), mesh.finish())
+
+    ceiling = Mesh()
+    ceiling.materials.append(mat_emissive((1.84, 1.84, 1.84)))
+    quad = [(-10.49, 9.47, 7.85), (4.51, 9.47, 7.85),
+            (4.51, 9.47, -7.15), (-10.49, 9.47, -7.15)]
+    ceiling.add_quad(*quad, (0, -1, 0), [(0, 0), (1, 0), (1, 1), (0, 1)], 0)
+    emit_x(os.path.join(root, "unity_ceiling.x"), ceiling.finish())
 
 
 def build_scene1(root, objs):
-    build_room_and_steps(root)
-    # Unity OpaqueTest grid: near row uses Smoothness1..5, the middle row
-    # Matallic1..5 and the far row IOR1..5. All spheres are white; the metal
-    # row carries _Metallic 0..1 and the smoothness row _Smoothness 0..1.
-    columns = [0.0, 0.25, 0.5, 0.75, 1.0]
+    build_unity_room(root, CHECKER)
+    rows = [
+        # (row name, x, y, materials)
+        ("smooth", -4.64, 2.93, None),
+        ("metal", -7.72, 3.60, None),
+        ("ior", -4.78, 2.04, None),
+    ]
     variants = []
-    for row in range(3):
+    for row, (row_name, x, y, _) in enumerate(rows):
         for col in range(5):
-            if row == 0:
-                smoothness, metallic, ior = columns[col], 0.5, 1.5
-            elif row == 1:
-                smoothness, metallic, ior = 0.5, columns[col], 1.5
+            smoothness, metallic, ior = 0.5, 0.5, 1.5
+            if row_name == "smooth":
+                smoothness = [0.0, 0.25, 0.5, 0.75, 1.0][col]
+                metallic = 0.5
+            elif row_name == "metal":
+                metallic = [0.0, 0.25, 0.5, 0.75, 1.0][col]
+                smoothness = 0.5
             else:
-                smoothness, metallic = 0.5, 0.0
                 ior = [1.0, 1.5, 2.0, 2.5, 2.8][col]
-            name = f"sphere_{row}{col}.x"
+                smoothness = 0.5
+                metallic = 0.5
+            name = f"sphere_{row_name}{col}.x"
             mesh = Mesh()
             mesh.materials.append(Material((1.0, 1.0, 1.0), power=128.0 * smoothness,
                                            metallic=metallic, ior=ior))
             add_sphere(mesh, (0.0, 0.0, 0.0), 1.0, 0)
             emit_x(os.path.join(root, name), mesh.finish())
-            variants.append(name)
-    lines = ["# 01_sphere_grid -- Unity OpaqueTest-style stepped checker room",
+            variants.append((name, x, y, -3.65 + 2.0 * col))
+    lines = ["# 01_sphere_grid -- strict Unity OpaqueTest layout",
              "camera eye=0,0,0 target=0,0,0 distance=-14 fov=60",
-             "accessory file=room_checker.x pos=0,0,0 scale=0.1"]
-    lines.append("accessory file=steps.x pos=0,0,0 scale=0.1")
-    xs = [-8.4, -4.2, 0.0, 4.2, 8.4]
-    rows_z = [0.4, 3.2, 6.0]
-    rows_y = [-4.7, -2.7, -0.7]
-    for row in range(3):
-        for col in range(5):
-            name = variants[row * 5 + col]
-            lines.append(f"accessory file={name} pos={xs[col]},{rows_y[row]},{rows_z[row]} "
-                         f"scale=0.13")
+             "accessory file=unity_room.x pos=0,0,0 scale=0.1",
+             "accessory file=unity_ceiling.x pos=0,0,0 scale=0.1"]
+    for name, x, y, z in variants:
+        lines.append(f"accessory file={name} pos={x},{y},{z} scale=0.075")
     with open(os.path.join(root, "01_sphere_grid.rtscene"), "w", encoding="utf-8") as stream:
         stream.write("\n".join(lines) + "\n")
     with open(os.path.join(root, "01_sphere_grid.ray.txt"), "w", encoding="utf-8") as stream:
-        stream.write("""# White studio environment of the Unity OpaqueTest reference.\nrt_camera_eye = 0,1.4,-13.5\nrt_camera_target = 0,-2.6,3.0\nrt_camera_fov = 50
-sun_direction = 0.12, 0.42, -0.9
-sun_color = 1.0, 0.98, 0.96
-sun_intensity = 1.0
-sky_zenith_color = 0.94, 0.95, 0.96
-sky_horizon_color = 0.90, 0.91, 0.92
-sky_ground_color = 0.72, 0.73, 0.74
-ibl_intensity = 1.5
-exposure = 0.85
-enable_ssr = true
-ssr_intensity = 1.0
-ssr_min_smoothness = 0.05
+        stream.write("""# Unity OpaqueTest: no Light components, the emissive ceiling is the key light.\nrt_camera_eye = 6.47,6.37,0\nrt_camera_target = -2.93,3.07,0\nrt_camera_fov = 60\nrt_emission_scale = 2.0
+sun_intensity = 0.0
+sky_zenith_color = 0.82, 0.85, 0.90
+sky_horizon_color = 0.74, 0.77, 0.82
+sky_ground_color = 0.50, 0.52, 0.55
+ibl_intensity = 0.6
+exposure = 1.2
 tonemap_operator = aces
 """)
 
 
 def build_scene2(root, objs):
-    build_room_and_steps(root, texture=CHECKER_LIGHT, suffix="_light")
-    # Frosted glass row.
-    frosted = []
-    for i, roughness in enumerate([0.0, 0.025, 0.05, 0.075, 0.1]):
-        name = f"glass_frosted_{i}.x"
+    build_unity_room(root, CHECKER_LIGHT)
+    rows = [("rough", -7.72, 3.60), ("ior", -4.64, 2.93), ("absorb", -4.78, 2.04)]
+    variants = []
+    for row, (row_name, x, y) in enumerate(rows):
+        for col in range(5):
+            name = f"glass_{row_name}{col}.x"
+            mesh = Mesh()
+            if row_name == "rough":
+                roughness = [0.0, 0.025, 0.05, 0.075, 0.1][col]
+                mesh.materials.append(mat_glass((1.0, 1.0, 1.0), 1.5,
+                                                power=128.0 - roughness * 512.0,
+                                                extinction=0.0))
+            elif row_name == "ior":
+                mesh.materials.append(mat_glass((1.0, 1.0, 1.0),
+                                                [1.2, 1.4, 1.6, 1.8, 2.0][col],
+                                                extinction=1.0))
+            else:
+                mesh.materials.append(mat_glass((0.0, 0.82, 1.0), 1.7,
+                                                extinction=[0.0, 2.0, 4.0, 6.0, 8.0][col]))
+            add_sphere(mesh, (0.0, 0.0, 0.0), 1.0, 0)
+            emit_x(os.path.join(root, name), mesh.finish())
+            variants.append((name, x, y, -3.65 + 2.0 * col))
+    plates = []
+    for name, tint in [("plate_red.x", (1.0, 0.0, 0.0)),
+                       ("plate_green.x", (0.0, 1.0, 0.0)),
+                       ("plate_blue.x", (0.0, 0.0, 1.0))]:
         mesh = Mesh()
-        mesh.materials.append(mat_glass((1.0, 1.0, 1.0), 1.5, power=128.0 - roughness * 512.0,
-                                     extinction=0.0))
-        add_sphere(mesh, (0.0, 0.0, 0.0), 1.0, 0)
+        mesh.materials.append(mat_glass(tint, 1.5, alpha=0.55, extinction=20.0))
+        add_box(mesh, (0.0, 0.0, 0.0), (1.25, 0.05, 1.25), 0)
         emit_x(os.path.join(root, name), mesh.finish())
-        frosted.append(name)
-    # Polished glass with an IOR sweep.
-    polished = []
-    for i, ior in enumerate([1.2, 1.4, 1.6, 1.8, 2.0]):
-        name = f"glass_ior_{i}.x"
-        mesh = Mesh()
-        mesh.materials.append(mat_glass((1.0, 1.0, 1.0), ior, extinction=1.0))
-        add_sphere(mesh, (0.0, 0.0, 0.0), 1.0, 0)
-        emit_x(os.path.join(root, name), mesh.finish())
-        polished.append(name)
-    # Colored glass orbs sitting on emissive pads.
-    # Unity AbsorptionTest1..5: cyan glass with extinction 0..8.
-    extinctions = [0.0, 2.0, 4.0, 6.0, 8.0]
-    orbs = []
-    for i, extinction in enumerate(extinctions):
-        name = f"orb_tint_{i}.x"
-        mesh = Mesh()
-        mesh.materials.append(mat_glass((0.0, 0.82, 1.0), 1.7, power=128.0,
-                                        extinction=extinction))
-        add_sphere(mesh, (0.0, 0.0, 0.0), 1.0, 0)
-        emit_x(os.path.join(root, name), mesh.finish())
-        orbs.append(name)
-    ceiling = Mesh()
-    ceiling.materials.append(mat_emissive((0.9, 0.9, 0.9)))
-    ceiling.add_quad((-7.0, 0.0, -5.0), (7.0, 0.0, -5.0), (7.0, 0.0, 5.0), (-7.0, 0.0, 5.0),
-                     (0, -1, 0), [(0, 0), (1, 0), (1, 1), (0, 1)], 0)
-    emit_x(os.path.join(root, "ceiling_light.x"), ceiling.finish())
-    pads = []
-    pad_colors = [(0.35, 0.85, 1.0), (0.15, 0.75, 1.0), (0.05, 0.5, 1.0),
-                  (0.02, 0.3, 1.0), (0.0, 0.15, 1.0)]
-    for i, color in enumerate(pad_colors):
-        name = f"pad_{i}.x"
-        mesh = Mesh()
-        mesh.materials.append(mat_emissive(color))
-        add_box(mesh, (0.0, 0.0, 0.0), (0.95, 0.05, 0.95), 0)
-        emit_x(os.path.join(root, name), mesh.finish())
-        pads.append(name)
-    # Colored glass slabs on the floor (Unity RedGlass/GreenGlass/BlueGlass):
-    # thick dielectric plates that tint the checker below instead of emitters.
-    slabs = []
-    for name, tint, half, alpha in [
-        ("slab_red.x", (1.0, 0.0, 0.0), (3.0, 0.06, 2.0), 0.55),
-        ("slab_green.x", (0.0, 1.0, 0.0), (3.0, 0.06, 2.0), 0.55),
-        ("slab_blue.x", (0.0, 0.0, 1.0), (3.0, 0.06, 2.0), 0.55),
-        ("slab_layer_r.x", (1.0, 0.0, 0.0), (3.0, 0.05, 2.0), 0.6),
-        ("slab_layer_g.x", (0.0, 1.0, 0.0), (3.0, 0.05, 2.0), 0.6),
-        ("slab_layer_b.x", (0.0, 0.0, 1.0), (3.0, 0.05, 2.0), 0.6),
-    ]:
-        mesh = Mesh()
-        mesh.materials.append(mat_glass(tint, 1.5, power=128.0, alpha=alpha,
-                                        extinction=20.0))
-        add_box(mesh, (0.0, 0.0, 0.0), half, 0)
-        emit_x(os.path.join(root, name), mesh.finish())
-        slabs.append(name)
-
-    lines = ["# 02_glass_orbs -- frosted/polished glass and colored emissive panels",
-             "camera eye=0,0,0 target=0,0,0 distance=-16 fov=55",
-             "accessory file=room_checker_light.x pos=0,0,0 scale=0.1",
-             "accessory file=ceiling_light.x pos=0,7.9,0 scale=0.1",
-             "accessory file=steps_light.x pos=0,0,0 scale=0.1"]
-    xs = [-8.4, -4.2, 0.0, 4.2, 8.4]
-    for i in range(5):
-        lines.append(f"accessory file={frosted[i]} pos={xs[i]},-0.7,6.0 scale=0.14")
-    for i in range(5):
-        lines.append(f"accessory file={polished[i]} pos={xs[i]},-2.7,3.2 scale=0.14")
-    for i in range(5):
-        lines.append(f"accessory file={orbs[i]} pos={xs[i]},-4.7,0.4 scale=0.17")
-        lines.append(f"accessory file={pads[i]} pos={xs[i]},-6.0,0.4 scale=0.1")
-    lines.append("accessory file=slab_red.x pos=-5.5,-7.9,-1.5 scale=0.1")
-    lines.append("accessory file=slab_green.x pos=1.5,-7.9,-1.5 scale=0.1")
-    lines.append("accessory file=slab_blue.x pos=8.5,-7.9,-1.5 scale=0.1")
-    lines.append("accessory file=slab_layer_r.x pos=-10.5,-7.96,-1.2 scale=0.1")
-    lines.append("accessory file=slab_layer_g.x pos=-10.35,-7.86,-1.05 scale=0.1")
-    lines.append("accessory file=slab_layer_b.x pos=-10.2,-7.76,-0.9 scale=0.1")
+        plates.append(name)
+    lines = ["# 02_glass_orbs -- strict Unity GlassTest layout",
+             "camera eye=0,0,0 target=0,0,0 distance=-16 fov=60",
+             "accessory file=unity_room.x pos=0,0,0 scale=0.1",
+             "accessory file=unity_ceiling.x pos=0,0,0 scale=0.1"]
+    for name, x, y, z in variants:
+        lines.append(f"accessory file={name} pos={x},{y},{z} scale=0.075")
+    plate_positions = [(0.60, -1.11), (0.60, 1.81), (0.60, 4.77),
+                       (0.60, -4.33), (0.97, -4.33), (1.33, -4.33)]
+    for index, (y, z) in enumerate(plate_positions):
+        name = plates[index % 3]
+        lines.append(f"accessory file={name} pos=1.39,{y},{z} scale=0.1")
     with open(os.path.join(root, "02_glass_orbs.rtscene"), "w", encoding="utf-8") as stream:
         stream.write("\n".join(lines) + "\n")
     with open(os.path.join(root, "02_glass_orbs.ray.txt"), "w", encoding="utf-8") as stream:
-        stream.write("""# Studio environment; the colored panels and pads provide most of the light.\nrt_camera_eye = 0,1.0,-12.5\nrt_camera_target = 0,-1.0,2.0\nrt_camera_fov = 80
-sun_direction = 0.2, 0.95, -0.3
-sun_color = 1.0, 1.0, 1.0
-sun_intensity = 1.0
-sky_zenith_color = 0.90, 0.92, 0.95
-sky_horizon_color = 0.86, 0.88, 0.90
-sky_ground_color = 0.66, 0.67, 0.69
-ibl_intensity = 1.0
-exposure = 0.95
+        stream.write("""# Unity GlassTest: emissive ceiling only, no Light components.\nrt_camera_eye = 9.45,7.52,0\nrt_camera_target = 0.05,4.22,0\nrt_camera_fov = 60\nrt_emission_scale = 2.0
+sun_intensity = 0.0
+sky_zenith_color = 0.82, 0.85, 0.90
+sky_horizon_color = 0.74, 0.77, 0.82
+sky_ground_color = 0.50, 0.52, 0.55
+ibl_intensity = 0.6
+exposure = 1.2
 tonemap_operator = aces
 """)
 
