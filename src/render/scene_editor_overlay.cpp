@@ -6,6 +6,7 @@
 #include "mikudancestudio/text_encoding.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <limits>
 
@@ -79,9 +80,11 @@ bool SceneEditorOverlay::Load(const rhi::AssetSource& source, std::string& reaso
         reason.clear();
         return true;
     }
-    rhi::AtlasAsset atlas;
+    rhi::AtlasAsset atlas, font;
     if (!rhi::LoadAtlas(source, rhi::AssetId::HudSprites, atlas))
         return Fail(reason, "editor_overlay_atlas_unavailable");
+    if (!rhi::LoadAtlas(source, rhi::AssetId::SceneFont, font))
+        return Fail(reason, "editor_overlay_font_unavailable");
     std::vector<std::uint8_t> bytes;
     std::shared_ptr<const runtime::AccessoryResource> axis;
     if (!source.Read(rhi::AssetId::AxisMesh, bytes))
@@ -93,6 +96,10 @@ bool SceneEditorOverlay::Load(const rhi::AssetSource& source, std::string& reaso
     texture_.key = {base, 1};
     texture_.kind = rhi::ReplayResourceKind::Texture;
     texture_.texture.levels.push_back(std::move(atlas.image));
+    fontTexture_.key = {base + 7, 1};
+    fontTexture_.kind = rhi::ReplayResourceKind::Texture;
+    fontTexture_.texture.levels.push_back(std::move(font.image));
+    fontVertices_.key.id = base + 8;
     lines_.key.id = base + 1;
     lines_.vertexLayout = rhi::VertexLayout::PositionColor;
     sprites_.key.id = base + 2;
@@ -347,11 +354,48 @@ bool SceneEditorOverlay::Append(const runtime::SceneRuntime& scene,
             AppendSelectionBox(toolState.box[0], toolState.box[1], toolState.box[2],
                                toolState.box[3], appendLine);
     }
+    // Original information overlay: three-digit frames-per-second and the "fps"
+    // cell from the scene font atlas at the viewport's bottom-left. The host
+    // measures presented frames and clears the value when the toggle is off.
+    std::vector<SpriteVertex> text;
+    const auto textQuad = [&](float left, float top, float right, float bottom, float u0, float v0,
+                              float u1, float v1) {
+        const auto vertex = [&](float sx, float sy, float u, float v) -> SpriteVertex {
+            return {sx * 2.f / width - 1.f, 1.f - sy * 2.f / height, 0, 0, 0, 0, u, v};
+        };
+        for (const auto& v : {vertex(right, top, u1, v0), vertex(right, bottom, u1, v1),
+                              vertex(left, top, u0, v0), vertex(left, top, u0, v0),
+                              vertex(right, bottom, u1, v1), vertex(left, bottom, u0, v1)})
+            text.push_back(v);
+    };
+    if (settings.framesPerSecond != 0) {
+        const float fpsScale = float(width) * 1.2f / 1280.0f;
+        const float top = float(int(float(height) - 30.0f * fpsScale));
+        float x = 15.0f;
+        char value[8]{};
+        std::snprintf(value, sizeof(value), "%3u", (std::min)(settings.framesPerSecond, 999u));
+        for (const char* p = value; *p != '\0'; ++p) {
+            if (*p == ' ') {
+                x += 12.0f;
+                continue;
+            }
+            const float left = float(int(x * fpsScale));
+            const float u0 = float(16 * (*p - '0')) / 512.0f;
+            textQuad(left, top, left + 12.5f * fpsScale, top + 25.0f * fpsScale, u0,
+                     192.0f / 512.0f, (16.0f * (*p - '0') + 15.0f) / 512.0f, 223.0f / 512.0f);
+            x += 12.0f;
+        }
+        x += 4.0f;
+        const float left = float(int(x * fpsScale));
+        textQuad(left, top, left + 37.5f * fpsScale, top + 25.0f * fpsScale, 160.0f / 512.0f,
+                 192.0f / 512.0f, 207.0f / 512.0f, 223.0f / 512.0f);
+    }
     // The replay contract requires a pure clear to have no upload resources.
     // Drop leases only for that case and publish fresh versions on revival.
-    if (lines.empty() && sprites.empty() && axisPass.draws.empty() && gizmos.empty() &&
-        std::none_of(frame.passes.begin(), frame.passes.end(),
-                     [](const auto& p) { return !p.draws.empty(); })) {
+    if (lines.empty() && sprites.empty() && text.empty() && axisPass.draws.empty() &&
+        gizmos.empty() && std::none_of(frame.passes.begin(), frame.passes.end(), [](const auto& p) {
+            return !p.draws.empty();
+        })) {
         retired_ = true;
         const auto valid = ValidateRenderFrame(frame);
         if (!valid)
@@ -361,10 +405,11 @@ bool SceneEditorOverlay::Append(const runtime::SceneRuntime& scene,
     }
     if (retired_) {
         for (auto* resource : {&texture_, &lines_, &sprites_, &axisVertices_, &axisIndices_,
-                               &physicsVertices_, &physicsIndices_})
+                               &physicsVertices_, &physicsIndices_, &fontTexture_, &fontVertices_})
             if (resource->key.version == UINT64_MAX)
                 return Fail(reason, "editor_overlay_version_exhausted");
         ++texture_.key.version;
+        ++fontTexture_.key.version;
         if (!lines_.bytes.empty())
             ++lines_.key.version;
         if (!sprites_.bytes.empty())
@@ -373,9 +418,11 @@ bool SceneEditorOverlay::Append(const runtime::SceneRuntime& scene,
         ++axisIndices_.key.version;
         ++physicsVertices_.key.version;
         ++physicsIndices_.key.version;
+        if (!fontVertices_.bytes.empty())
+            ++fontVertices_.key.version;
         retired_ = false;
     }
-    if (!Publish(lines_, lines) || !Publish(sprites_, sprites))
+    if (!Publish(lines_, lines) || !Publish(sprites_, sprites) || !Publish(fontVertices_, text))
         return Fail(reason, "editor_overlay_version_exhausted");
     // A revived upload has a new version; update draws made before retirement handling.
     for (auto& draw : axisPass.draws) {
@@ -385,7 +432,8 @@ bool SceneEditorOverlay::Append(const runtime::SceneRuntime& scene,
     FramePass pass;
     pass.name = "editor_bone_overlay";
     pass.color = FrameAttachment{frame.finalColor, AttachmentLoad::Load};
-    const auto add = [&](const ModelReplayResource& resource, std::uint32_t count, bool textured) {
+    const auto add = [&](const ModelReplayResource& resource, std::uint32_t count, bool textured,
+                         const ModelReplayResource* atlas = nullptr, bool alphaTest = true) {
         ModelReplayDraw draw;
         draw.vertices = resource.key;
         draw.indexed = false;
@@ -395,10 +443,12 @@ bool SceneEditorOverlay::Append(const runtime::SceneRuntime& scene,
         p.vertexLayout = resource.vertexLayout;
         p.topology = textured ? PrimitiveTopology::TriangleList : PrimitiveTopology::LineList;
         if (textured) {
-            draw.textures[0] = texture_.key;
-            p.shader.alphaTest = true;
-            p.shader.alphaCompare = DepthComparison::GreaterEqual;
-            p.shader.alphaReference = 1;
+            draw.textures[0] = (atlas ? *atlas : texture_).key;
+            p.shader.alphaTest = alphaTest;
+            if (alphaTest) {
+                p.shader.alphaCompare = DepthComparison::GreaterEqual;
+                p.shader.alphaReference = 1;
+            }
             auto& stage = p.shader.layout.stages[0];
             stage.role = MaterialTextureRole::Base;
             stage.color = MaterialCombine::Modulate;
@@ -414,12 +464,17 @@ bool SceneEditorOverlay::Append(const runtime::SceneRuntime& scene,
         add(lines_, std::uint32_t(lines.size()), false);
     if (!sprites.empty())
         add(sprites_, std::uint32_t(sprites.size()), true);
+    if (!text.empty())
+        add(fontVertices_, std::uint32_t(text.size()), true, &fontTexture_, false);
     // Leases stay present even when draws disappear, including playback/unload.
     frame.resources.push_back(texture_);
+    frame.resources.push_back(fontTexture_);
     if (!lines_.bytes.empty())
         frame.resources.push_back(lines_);
     if (!sprites_.bytes.empty())
         frame.resources.push_back(sprites_);
+    if (!fontVertices_.bytes.empty())
+        frame.resources.push_back(fontVertices_);
     frame.resources.push_back(axisVertices_);
     frame.resources.push_back(axisIndices_);
     frame.resources.push_back(physicsVertices_);

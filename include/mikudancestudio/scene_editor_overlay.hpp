@@ -22,6 +22,7 @@ public:
 
 private:
     rhi::ModelReplayResource texture_, lines_, sprites_, axisVertices_, axisIndices_;
+    rhi::ModelReplayResource fontTexture_, fontVertices_;
     rhi::ModelReplayResource physicsVertices_, physicsIndices_;
     PhysicsGizmoRanges physicsRanges_{};
     std::uint32_t debugColor_ = 0xffff0000, pendingDebugColor_ = 0xffff0000;

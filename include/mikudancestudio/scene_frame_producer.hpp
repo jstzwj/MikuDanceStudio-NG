@@ -35,6 +35,9 @@ struct SceneRenderSettings {
     // Emit a depth-only shadow map (DepthStencil + Sampled) instead of the
     // legacy R32Float color shadow map.
     bool depthOnlySelfShadow = false;
+    // Editor information overlay: frames presented by the host in the last
+    // second. Zero hides it. The value never affects scene evaluation.
+    unsigned framesPerSecond = 0;
 };
 bool SceneViewInputs(const runtime::SceneRuntime&, const SceneRenderSettings&, ModelFrameInputs&,
                      std::string&);
@@ -61,8 +64,7 @@ public:
     // textures, camera, primary light, and optional ground grid) without
     // building legacy fixed-function passes, shadow maps, or CPU outline edges.
     bool ExtractScene(const runtime::SceneRuntime&, const SceneRenderSettings&,
-                      SceneRenderList& outList, std::string& reason,
-                      bool includeGroundGrid = true);
+                      SceneRenderList& outList, std::string& reason, bool includeGroundGrid = true);
     // Build the legacy MMD v9.32 fixed-function toon RenderFrame.
     bool BuildLegacy(const runtime::SceneRuntime& scene, const SceneRenderSettings& settings,
                      rhi::RenderFrame& frame, std::string& reason) {

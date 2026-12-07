@@ -306,6 +306,7 @@ bool Viewport::Render(std::string& reason, bool hiddenAcceptance) {
         return false;
     }
     if (Submissions() > submissions) {
+        SampleFrameRate();
         if (!effects_.Commit(reason)) {
             frameCached_ = false;
             effects_.Abandon();
@@ -395,6 +396,14 @@ bool Viewport::PrepareFrame(unsigned w, unsigned h, std::string& reason) {
     settings.height = h;
     settings.editorModel = session_.Selected().model;
     settings.display = session_.DisplayOptions();
+    const bool information = session_.Document().view.fpsOverlay != 0;
+    if (information && !informationWasOn_) {
+        fpsFrames_ = 0;
+        framesPerSecond_ = 0;
+        fpsClock_.restart();
+    }
+    informationWasOn_ = information;
+    settings.framesPerSecond = information ? framesPerSecond_ : 0;
     const auto request = session_.RequestVideo();
     if (videoIdentity_ != request.identity) {
         video_.Clear();
@@ -437,6 +446,7 @@ bool Viewport::PrepareFrame(unsigned w, unsigned h, std::string& reason) {
         cachedHeight_ != h || cachedSamples_ != samples ||
         cachedModel_ != session_.Selected().model || cachedBone_ != ActiveBone() ||
         cachedPlaying_ != session_.Playing() || cachedSelectedBones_ != session_.Selected().bones ||
+        (information && cachedFramesPerSecond_ != framesPerSecond_) ||
         cachedEditMode_ != session_.Document().timeline.editMode ||
         cachedCoordinateSystem_ != session_.CoordinateSystem() ||
         cachedToolOperation_ != toolOperation_ ||
@@ -501,6 +511,7 @@ bool Viewport::PrepareFrame(unsigned w, unsigned h, std::string& reason) {
         cachedAppearanceRevision_ = session_.AppearanceRevision();
         cachedUpdates_ = updates;
         cachedSamples_ = samples;
+        cachedFramesPerSecond_ = framesPerSecond_;
         rayPathActive_ = rayBuilt;
         cachedWidth_ = w;
         cachedHeight_ = h;
@@ -544,6 +555,22 @@ int Viewport::ToolAt(QPointF point) {
 std::uint64_t Viewport::Submissions() const {
     const auto* renderer = const_cast<rhi::ScenePreviewController&>(controller_).GetRenderer();
     return renderer ? renderer->Stats().submissions : 0;
+}
+void Viewport::SampleFrameRate() {
+    if (!fpsClock_.isValid())
+        fpsClock_.start();
+    ++fpsFrames_;
+    if (fpsClock_.elapsed() <= 1000)
+        return;
+    // Match the original one-second render-frame counter: the sampled frame is
+    // excluded, and cap-adjacent results snap to the nominal rate.
+    framesPerSecond_ = fpsFrames_ > 0 ? fpsFrames_ - 1 : 0;
+    if (framesPerSecond_ == 29)
+        framesPerSecond_ = 30;
+    else if (framesPerSecond_ == 59)
+        framesPerSecond_ = 60;
+    fpsFrames_ = 0;
+    fpsClock_.restart();
 }
 QPoint Viewport::DevicePoint(QPointF point) const {
     return {qRound(point.x() * devicePixelRatio()), qRound(point.y() * devicePixelRatio())};

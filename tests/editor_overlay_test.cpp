@@ -263,6 +263,45 @@ int main(int argc, char** argv) {
             CHECK(submit(frame, repeat) && repeat.bytes == actual.bytes);
             ++cases;
         }
+        // Information overlay: a host-provided frame rate adds exactly one font-
+        // textured draw (two digits plus the "fps" cell), and zero hides it.
+        CHECK(session.Edit(
+            "fps-overlay",
+            [](auto& doc, auto&) {
+                doc.view.fpsOverlay = 1;
+                return true;
+            },
+            reason));
+        settings.framesPerSecond = 42;
+        auto info = scene;
+        CHECK(overlay.Append(session.Runtime(), settings, session.Selected().bones, false, info,
+                             reason));
+        constexpr std::uint64_t fontId = 0x7000000000000007ull;
+        const auto infoPass =
+            std::find_if(info.passes.begin(), info.passes.end(),
+                         [](const auto& p) { return p.name == "editor_bone_overlay"; });
+        CHECK(infoPass != info.passes.end());
+        const auto fontDraw =
+            std::find_if(infoPass->draws.begin(), infoPass->draws.end(),
+                         [&](const auto& draw) { return draw.textures[0].id == fontId; });
+        CHECK(fontDraw != infoPass->draws.end() && fontDraw->drawVertexCount == 18);
+        CHECK(std::any_of(info.resources.begin(), info.resources.end(),
+                          [&](const auto& resource) { return resource.key.id == fontId; }));
+        CHECK(submit(info, actual));
+        settings.framesPerSecond = 0;
+        auto noInfo = scene;
+        CHECK(overlay.Append(session.Runtime(), settings, session.Selected().bones, false, noInfo,
+                             reason));
+        CHECK(std::none_of(noInfo.passes.back().draws.begin(), noInfo.passes.back().draws.end(),
+                           [&](const auto& draw) { return draw.textures[0].id == fontId; }));
+        CHECK(submit(noInfo, repeat) && actual.bytes != repeat.bytes);
+        CHECK(session.Edit(
+            "fps-off",
+            [](auto& doc, auto&) {
+                doc.view.fpsOverlay = 0;
+                return true;
+            },
+            reason));
         // White box feedback loads finalColor and preserves all upload lifetimes.
         render::ViewportTools tools;
         tools.selectionBox = true;

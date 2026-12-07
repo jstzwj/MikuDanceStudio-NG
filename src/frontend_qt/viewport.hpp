@@ -6,6 +6,7 @@
 #include "mikudancestudio/scene_effects.hpp"
 #include "relative_pointer.hpp"
 #include "background_video.hpp"
+#include <QElapsedTimer>
 #include <QWindow>
 #include <QImage>
 #include <functional>
@@ -110,6 +111,12 @@ private:
     bool frameCached_ = false;
     bool rayPathActive_ = false;
     bool profileFrame_ = false;
+    void SampleFrameRate();
+    QElapsedTimer fpsClock_;
+    unsigned fpsFrames_ = 0;
+    unsigned framesPerSecond_ = 0;
+    unsigned cachedFramesPerSecond_ = 0;
+    bool informationWasOn_ = false;
     FrameCpuTimings cpuTimings_;
     bool loadedAssets_ = false, pressed_ = false;
 #ifdef __ANDROID__
