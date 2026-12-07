@@ -1,7 +1,7 @@
 # 01_sphere_grid -- strict Unity OpaqueTest layout
 camera eye=0,0,0 target=0,0,0 distance=-14 fov=60
 accessory file=unity_room.x pos=0,0,0 scale=0.1
-accessory file=unity_ceiling.x pos=0,0,0 scale=0.1
+accessory file=unity_ceiling.x pos=-2.99,9.47,0.35 scale=0.1
 accessory file=sphere_smooth0.x pos=-4.0,2.98,-3.65 scale=0.075
 accessory file=sphere_smooth1.x pos=-4.0,2.98,-1.65 scale=0.075
 accessory file=sphere_smooth2.x pos=-4.0,2.98,0.3500000000000001 scale=0.075

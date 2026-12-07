@@ -437,8 +437,10 @@ def build_unity_room(root, checker_texture):
 
     ceiling = Mesh()
     ceiling.materials.append(mat_emissive((1.84, 1.84, 1.84)))
-    quad = [(-10.49, 9.47, 7.85), (4.51, 9.47, 7.85),
-            (4.51, 9.47, -7.15), (-10.49, 9.47, -7.15)]
+    # Authored around the origin so each scene can place it at the Unity
+    # ceiling position and scale it independently (0.1 = 100%, 0.08 = 80%).
+    quad = [(-7.5, 0.0, 7.5), (7.5, 0.0, 7.5),
+            (7.5, 0.0, -7.5), (-7.5, 0.0, -7.5)]
     ceiling.add_quad(*quad, (0, -1, 0), [(0, 0), (1, 0), (1, 1), (0, 1)], 0)
     emit_x(os.path.join(root, "unity_ceiling.x"), ceiling.finish())
 
@@ -475,7 +477,7 @@ def build_scene1(root, objs):
     lines = ["# 01_sphere_grid -- strict Unity OpaqueTest layout",
              "camera eye=0,0,0 target=0,0,0 distance=-14 fov=60",
              "accessory file=unity_room.x pos=0,0,0 scale=0.1",
-             "accessory file=unity_ceiling.x pos=0,0,0 scale=0.1"]
+             "accessory file=unity_ceiling.x pos=-2.99,9.47,0.35 scale=0.1"]
     for name, x, y, z in variants:
         lines.append(f"accessory file={name} pos={x},{y},{z} scale=0.075")
     with open(os.path.join(root, "01_sphere_grid.rtscene"), "w", encoding="utf-8") as stream:
@@ -527,7 +529,7 @@ def build_scene2(root, objs):
     lines = ["# 02_glass_orbs -- strict Unity GlassTest layout",
              "camera eye=0,0,0 target=0,0,0 distance=-16 fov=60",
              "accessory file=unity_room.x pos=0,0,0 scale=0.1",
-             "accessory file=unity_ceiling.x pos=0,0,0 scale=0.1"]
+             "accessory file=unity_ceiling.x pos=-2.99,9.47,0.35 scale=0.08"]
     for name, x, y, z in variants:
         lines.append(f"accessory file={name} pos={x},{y},{z} scale=0.075")
     plate_positions = [(-0.05, -1.11), (-0.05, 1.81), (-0.05, 4.77),
