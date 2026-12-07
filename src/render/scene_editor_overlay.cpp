@@ -99,6 +99,17 @@ bool SceneEditorOverlay::Load(const rhi::AssetSource& source, std::string& reaso
     fontTexture_.key = {base + 7, 1};
     fontTexture_.kind = rhi::ReplayResourceKind::Texture;
     fontTexture_.texture.levels.push_back(std::move(font.image));
+    // The original draws the light glyphs over a blue offset shadow, which is
+    // what keeps the readout legible on light viewport backgrounds.
+    fontShadow_.key = {base + 9, 1};
+    fontShadow_.kind = rhi::ReplayResourceKind::Texture;
+    fontShadow_.texture.levels = fontTexture_.texture.levels;
+    for (auto& image : fontShadow_.texture.levels)
+        for (std::size_t i = 0; i + 3 < image.pixels.size(); i += 4) {
+            image.pixels[i] = 0;
+            image.pixels[i + 1] = 0;
+            image.pixels[i + 2] = 255;
+        }
     fontVertices_.key.id = base + 8;
     lines_.key.id = base + 1;
     lines_.vertexLayout = rhi::VertexLayout::PositionColor;
@@ -358,6 +369,7 @@ bool SceneEditorOverlay::Append(const runtime::SceneRuntime& scene,
     // cell from the scene font atlas at the viewport's bottom-left. The host
     // measures presented frames and clears the value when the toggle is off.
     std::vector<SpriteVertex> text;
+    std::size_t textShadowVertices = 0;
     const auto textQuad = [&](float left, float top, float right, float bottom, float u0, float v0,
                               float u1, float v1) {
         const auto vertex = [&](float sx, float sy, float u, float v) -> SpriteVertex {
@@ -371,24 +383,32 @@ bool SceneEditorOverlay::Append(const runtime::SceneRuntime& scene,
     if (settings.framesPerSecond != 0) {
         const float fpsScale = float(width) * 1.2f / 1280.0f;
         const float top = float(int(float(height) - 30.0f * fpsScale));
-        float x = 15.0f;
-        char value[8]{};
-        std::snprintf(value, sizeof(value), "%3u", (std::min)(settings.framesPerSecond, 999u));
-        for (const char* p = value; *p != '\0'; ++p) {
-            if (*p == ' ') {
+        const auto buildText = [&](float offsetX, float offsetY) {
+            float x = 15.0f;
+            char value[8]{};
+            std::snprintf(value, sizeof(value), "%3u", (std::min)(settings.framesPerSecond, 999u));
+            for (const char* p = value; *p != '\0'; ++p) {
+                if (*p == ' ') {
+                    x += 12.0f;
+                    continue;
+                }
+                const float left = float(int(x * fpsScale)) + offsetX;
+                const float u0 = float(16 * (*p - '0')) / 512.0f;
+                textQuad(left, top + offsetY, left + 12.5f * fpsScale,
+                         top + offsetY + 25.0f * fpsScale, u0, 192.0f / 512.0f,
+                         (16.0f * (*p - '0') + 15.0f) / 512.0f, 223.0f / 512.0f);
                 x += 12.0f;
-                continue;
             }
-            const float left = float(int(x * fpsScale));
-            const float u0 = float(16 * (*p - '0')) / 512.0f;
-            textQuad(left, top, left + 12.5f * fpsScale, top + 25.0f * fpsScale, u0,
-                     192.0f / 512.0f, (16.0f * (*p - '0') + 15.0f) / 512.0f, 223.0f / 512.0f);
-            x += 12.0f;
-        }
-        x += 4.0f;
-        const float left = float(int(x * fpsScale));
-        textQuad(left, top, left + 37.5f * fpsScale, top + 25.0f * fpsScale, 160.0f / 512.0f,
-                 192.0f / 512.0f, 207.0f / 512.0f, 223.0f / 512.0f);
+            x += 4.0f;
+            const float left = float(int(x * fpsScale)) + offsetX;
+            textQuad(left, top + offsetY, left + 37.5f * fpsScale, top + offsetY + 25.0f * fpsScale,
+                     160.0f / 512.0f, 192.0f / 512.0f, 207.0f / 512.0f, 223.0f / 512.0f);
+        };
+        // The original paints the glyphs over a two-pixel blue offset shadow;
+        // this keeps the readout legible on light viewport backgrounds.
+        buildText(-2.0f * fpsScale, -2.0f * fpsScale);
+        textShadowVertices = text.size();
+        buildText(0, 0);
     }
     // The replay contract requires a pure clear to have no upload resources.
     // Drop leases only for that case and publish fresh versions on revival.
@@ -404,12 +424,14 @@ bool SceneEditorOverlay::Append(const runtime::SceneRuntime& scene,
         return true;
     }
     if (retired_) {
-        for (auto* resource : {&texture_, &lines_, &sprites_, &axisVertices_, &axisIndices_,
-                               &physicsVertices_, &physicsIndices_, &fontTexture_, &fontVertices_})
+        for (auto* resource :
+             {&texture_, &lines_, &sprites_, &axisVertices_, &axisIndices_, &physicsVertices_,
+              &physicsIndices_, &fontTexture_, &fontShadow_, &fontVertices_})
             if (resource->key.version == UINT64_MAX)
                 return Fail(reason, "editor_overlay_version_exhausted");
         ++texture_.key.version;
         ++fontTexture_.key.version;
+        ++fontShadow_.key.version;
         if (!lines_.bytes.empty())
             ++lines_.key.version;
         if (!sprites_.bytes.empty())
@@ -433,10 +455,12 @@ bool SceneEditorOverlay::Append(const runtime::SceneRuntime& scene,
     pass.name = "editor_bone_overlay";
     pass.color = FrameAttachment{frame.finalColor, AttachmentLoad::Load};
     const auto add = [&](const ModelReplayResource& resource, std::uint32_t count, bool textured,
-                         const ModelReplayResource* atlas = nullptr, bool alphaTest = true) {
+                         const ModelReplayResource* atlas = nullptr, bool alphaTest = true,
+                         std::uint32_t firstVertex = 0) {
         ModelReplayDraw draw;
         draw.vertices = resource.key;
         draw.indexed = false;
+        draw.firstVertex = firstVertex;
         draw.drawVertexCount = count;
         draw.pipeline = Pipeline(width, height);
         auto& p = draw.pipeline;
@@ -464,11 +488,17 @@ bool SceneEditorOverlay::Append(const runtime::SceneRuntime& scene,
         add(lines_, std::uint32_t(lines.size()), false);
     if (!sprites.empty())
         add(sprites_, std::uint32_t(sprites.size()), true);
-    if (!text.empty())
-        add(fontVertices_, std::uint32_t(text.size()), true, &fontTexture_, false);
+    if (!text.empty()) {
+        // Original order: light glyphs first, then the offset blue shadow over
+        // them, which leaves the characteristic white lower-right edge.
+        add(fontVertices_, std::uint32_t(text.size() - textShadowVertices), true, &fontTexture_,
+            false, std::uint32_t(textShadowVertices));
+        add(fontVertices_, std::uint32_t(textShadowVertices), true, &fontShadow_, false, 0);
+    }
     // Leases stay present even when draws disappear, including playback/unload.
     frame.resources.push_back(texture_);
     frame.resources.push_back(fontTexture_);
+    frame.resources.push_back(fontShadow_);
     if (!lines_.bytes.empty())
         frame.resources.push_back(lines_);
     if (!sprites_.bytes.empty())
