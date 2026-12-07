@@ -388,6 +388,13 @@ bool ReadAccessory(const std::filesystem::path& path,
 }
 }
 EditorSession::EditorSession() {
+#ifdef __ANDROID__
+    // The Android editor keeps the original MMD fixed-function renderer. The
+    // portable Ray RenderGraph is a desktop qualification: on phone-class
+    // software Vulkan its frame cost starves the shared Qt UI (accessibility
+    // and touch qualification time out), so mobile keeps the fast v0.0.2 path.
+    display_.renderPath = SceneRenderPath::Legacy;
+#endif
     std::string reason;
     if (!New(reason))
         throw std::runtime_error(reason);
