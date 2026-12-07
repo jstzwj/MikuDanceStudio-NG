@@ -429,6 +429,9 @@ public:
             MakeView(h, d.mips);
         return passes.Register(h, d) ? h : Handle{};
     }
+    bool MarkTargetInitialized(Handle h) override {
+        return Live() && !inFrame && passes.Description(h) && passes.MarkInitialized(h);
+    }
     bool BeginRenderPass(const RenderPassDesc& p) override {
         if (!Live() || !inFrame || !passes.Begin(p))
             return false;

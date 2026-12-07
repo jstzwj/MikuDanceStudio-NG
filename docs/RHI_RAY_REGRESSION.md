@@ -20,6 +20,29 @@ and A8. The optional SMAA path also declares A8L8. These need explicit
 capability and shader migration work before Ray can execute through the
 shared RHI.
 
+## Portable Ray pipeline on DX11/DX12
+
+The portable Ray RenderGraph runs through the shared RHI on every backend. Two
+backend gaps blocked it before:
+
+- Ray programs only carried SPIR-V, but DX11/DX12 consume HLSL (SPIR-V is for
+  Vulkan/Metal), so `ValidateShaderPipeline` rejected them with
+  `shader_format_not_supported`. `tools/embed_hlsl.py` now flattens
+  `ray_vertex.hlsl`, `ray_stage1..3.hlsl` with `ray_common.hlsli` into
+  `ray_builtin_hlsl.hpp` (`cmake/RayHlsl.cmake`), and `RayProgramLibrary` fills
+  both `ShaderModule.hlsl` and `ShaderModule.spirv`: DX11/DX12 compile SM5
+  HLSL at runtime, Vulkan keeps the build-time SPIR-V.
+- DX11/DX12 did not implement `MarkTargetInitialized`, so frames with
+  pre-initialized targets failed with `target_initialization_unsupported`.
+  Both backends now accept it through the shared `RenderPassState`.
+
+Verified with `miku-scene.pmm` (desktop Miku PMX, camera view): the deployment
+check at 96x64 exits 0 on DX11, DX12 and Vulkan with byte-identical PNGs
+(max channel delta 0), and an 880x661 DX11 export matches Vulkan. The DX11
+presented-swapchain readback also matches Vulkan; in the current remote
+session the child-window composition can still look white on screen, which is
+a session/compositing observation rather than a pipeline difference. Recheck
+on a console session when validating the window path.
 ## Hidden editor gate
 
 Set `MIKUDANCESTUDIO_RAY_TEST_EFFECT` to a local absolute `ray.fx` path when

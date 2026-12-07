@@ -1,4 +1,5 @@
 #include "mikudancestudio/ray_render_passes.hpp"
+#include "ray_builtin_hlsl.hpp"
 #include "ray_builtin_spirv.hpp"
 
 #include <algorithm>
@@ -7,6 +8,7 @@
 #include <cstring>
 #include <initializer_list>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace mikudancestudio::ray {
@@ -93,6 +95,48 @@ RasterState FullscreenRaster() {
     r.cull = CullMode::None;
     r.colorWriteMask = 0xFu;
     return r;
+}
+
+std::string_view HlslBytes(const unsigned char* data, std::size_t size) {
+    return {reinterpret_cast<const char*>(data), size};
+}
+
+// Pixel entry -> source file. Keep in sync with cmake/RaySpirvShaders.cmake.
+// Stage 1 is the fallback because it holds the forward/G-Buffer entries.
+enum class PixelSource { Stage1, Stage2, Stage3 };
+
+PixelSource PixelSourceFor(const char* entry) {
+    static constexpr const char* kStage2[] = {
+        "SunShadowGenPS",      "ShadowBilateralBlurPS", "SSDOPassPS",
+        "SSDOBilateralBlurPS", "DeferredOpaquePS",      "SSSSStencilTestPS",
+        "SSSSBlurPS",          "SSSSAlbedoModulatePS",  "SSSSSpecularAddPS",
+        "DeferredTransparentPS", "TransparentForwardPS", "TransparentCompositePS",
+        "OutlineCompositePS",  "SSRConeTracePS",        "GaussianBlurPS",
+        "SSRCombinePS"};
+    static constexpr const char* kStage3[] = {
+        "BokehCoCPS",        "BokehHexBlur1PS",   "BokehHexGatherPS", "EyeLogLumPS",
+        "EyeAdaptPS",        "GlareDetectionPS",  "StarStreakPS",     "GhostGlareCompPS",
+        "HDRTonemappingPS",  "AntiAliasingPS",    "SMAAEdgeDetectionPS",
+        "SMAABlendingWeightPS", "SMAANeighborhoodBlendPS", "CopyPS"};
+    for (const char* name : kStage2)
+        if (std::strcmp(entry, name) == 0)
+            return PixelSource::Stage2;
+    for (const char* name : kStage3)
+        if (std::strcmp(entry, name) == 0)
+            return PixelSource::Stage3;
+    return PixelSource::Stage1;
+}
+
+std::string_view PixelHlsl(const char* entry) {
+    switch (PixelSourceFor(entry)) {
+    case PixelSource::Stage2:
+        return HlslBytes(rhi::hlsl::ray_stage2_hlsl, rhi::hlsl::ray_stage2_hlsl_size);
+    case PixelSource::Stage3:
+        return HlslBytes(rhi::hlsl::ray_stage3_hlsl, rhi::hlsl::ray_stage3_hlsl_size);
+    case PixelSource::Stage1:
+        break;
+    }
+    return HlslBytes(rhi::hlsl::ray_stage1_hlsl, rhi::hlsl::ray_stage1_hlsl_size);
 }
 
 } // namespace
@@ -536,9 +580,12 @@ bool RayProgramLibrary::Initialize(std::string& reason) {
         pd.vertex.stage = ShaderStage::Vertex;
         pd.vertex.entry = vsEntry;
         pd.vertex.spirv = vsSpv;
+        pd.vertex.hlsl.assign(
+            HlslBytes(rhi::hlsl::ray_vertex_hlsl, rhi::hlsl::ray_vertex_hlsl_size));
         pd.pixel.stage = ShaderStage::Pixel;
         pd.pixel.entry = psEntry;
         pd.pixel.spirv = psSpv;
+        pd.pixel.hlsl.assign(PixelHlsl(psEntry));
         pd.inputs = isMeshVs ? MeshInputs() : FullscreenInputs();
         if (constStages)
             pd.bindings.push_back(ConstBinding(constStages));
