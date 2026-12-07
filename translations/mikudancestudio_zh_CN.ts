@@ -3285,5 +3285,81 @@ Please add body first.</source>
             <source>Video files (*.avi *.mp4 *.mov *.mkv *.webm)</source>
             <translation>视频文件 (*.avi *.mp4 *.mov *.mkv *.webm)</translation>
         </message>
+        <message id="preferences.display">
+            <source>Display</source>
+            <translation>显示</translation>
+        </message>
+        <message id="preferences.rendering">
+            <source>Rendering</source>
+            <translation>渲染</translation>
+        </message>
+        <message id="preferences.files">
+            <source>Files</source>
+            <translation>文件</translation>
+        </message>
+        <message id="preferences.antialiasing">
+            <source>Anti-aliasing</source>
+            <translation>抗锯齿</translation>
+        </message>
+        <message id="preferences.mipmaps">
+            <source>Mipmap (anisotropic)</source>
+            <translation>Mipmap（各向异性）</translation>
+        </message>
+        <message id="preferences.wireframe">
+            <source>Wire frame</source>
+            <translation>线框显示</translation>
+        </message>
+        <message id="preferences.lowpower">
+            <source>Save CPU power</source>
+            <translation>节省 CPU</translation>
+        </message>
+        <message id="preferences.renderpath">
+            <source>Render path:</source>
+            <translation>渲染路径：</translation>
+        </message>
+        <message id="preferences.renderpath.ray">
+            <source>Ray-MMD (default)</source>
+            <translation>Ray-MMD（默认）</translation>
+        </message>
+        <message id="preferences.renderpath.legacy">
+            <source>MMD fixed-function</source>
+            <translation>MMD 固定管线</translation>
+        </message>
+        <message id="preferences.rayconfig">
+            <source>Ray config file:</source>
+            <translation>Ray 配置文件：</translation>
+        </message>
+        <message id="preferences.browse">
+            <source>Browse…</source>
+            <translation>浏览…</translation>
+        </message>
+        <message id="preferences.clear">
+            <source>Clear</source>
+            <translation>清除</translation>
+        </message>
+        <message id="preferences.backend">
+            <source>Graphics backend:</source>
+            <translation>图形后端：</translation>
+        </message>
+        <message id="preferences.rememberfolders">
+            <source>Remember the previous folder</source>
+            <translation>记住上次打开的文件夹</translation>
+        </message>
+        <message id="preferences.opensettings">
+            <source>Open settings folder</source>
+            <translation>打开设置文件夹</translation>
+        </message>
+        <message id="preferences.defaults">
+            <source>Restore defaults</source>
+            <translation>恢复默认设置</translation>
+        </message>
+        <message id="preferences.rayconfig.title">
+            <source>Select Ray configuration</source>
+            <translation>选择 Ray 配置文件</translation>
+        </message>
+        <message id="preferences.rayconfig.filter">
+            <source>Ray configuration (*.txt);;All files (*)</source>
+            <translation>Ray 配置 (*.txt);;所有文件 (*)</translation>
+        </message>
     </context>
 </TS>

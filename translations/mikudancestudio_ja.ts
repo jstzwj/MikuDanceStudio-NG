@@ -3293,5 +3293,81 @@ Please add body first.</source>
             <source>Video files (*.avi *.mp4 *.mov *.mkv *.webm)</source>
             <translation>動画ファイル (*.avi *.mp4 *.mov *.mkv *.webm)</translation>
         </message>
+        <message id="preferences.display">
+            <source>Display</source>
+            <translation>表示</translation>
+        </message>
+        <message id="preferences.rendering">
+            <source>Rendering</source>
+            <translation>レンダリング</translation>
+        </message>
+        <message id="preferences.files">
+            <source>Files</source>
+            <translation>ファイル</translation>
+        </message>
+        <message id="preferences.antialiasing">
+            <source>Anti-aliasing</source>
+            <translation>アンチエイリアス</translation>
+        </message>
+        <message id="preferences.mipmaps">
+            <source>Mipmap (anisotropic)</source>
+            <translation>ミップマップ（異方性）</translation>
+        </message>
+        <message id="preferences.wireframe">
+            <source>Wire frame</source>
+            <translation>ワイヤーフレーム</translation>
+        </message>
+        <message id="preferences.lowpower">
+            <source>Save CPU power</source>
+            <translation>CPU 節約</translation>
+        </message>
+        <message id="preferences.renderpath">
+            <source>Render path:</source>
+            <translation>レンダリング経路:</translation>
+        </message>
+        <message id="preferences.renderpath.ray">
+            <source>Ray-MMD (default)</source>
+            <translation>Ray-MMD（既定）</translation>
+        </message>
+        <message id="preferences.renderpath.legacy">
+            <source>MMD fixed-function</source>
+            <translation>MMD 固定機能</translation>
+        </message>
+        <message id="preferences.rayconfig">
+            <source>Ray config file:</source>
+            <translation>Ray 設定ファイル:</translation>
+        </message>
+        <message id="preferences.browse">
+            <source>Browse…</source>
+            <translation>参照…</translation>
+        </message>
+        <message id="preferences.clear">
+            <source>Clear</source>
+            <translation>クリア</translation>
+        </message>
+        <message id="preferences.backend">
+            <source>Graphics backend:</source>
+            <translation>グラフィックスバックエンド:</translation>
+        </message>
+        <message id="preferences.rememberfolders">
+            <source>Remember the previous folder</source>
+            <translation>前回のフォルダーを記憶</translation>
+        </message>
+        <message id="preferences.opensettings">
+            <source>Open settings folder</source>
+            <translation>設定フォルダーを開く</translation>
+        </message>
+        <message id="preferences.defaults">
+            <source>Restore defaults</source>
+            <translation>既定に戻す</translation>
+        </message>
+        <message id="preferences.rayconfig.title">
+            <source>Select Ray configuration</source>
+            <translation>Ray 設定ファイルを選択</translation>
+        </message>
+        <message id="preferences.rayconfig.filter">
+            <source>Ray configuration (*.txt);;All files (*)</source>
+            <translation>Ray 設定 (*.txt);;すべてのファイル (*)</translation>
+        </message>
     </context>
 </TS>

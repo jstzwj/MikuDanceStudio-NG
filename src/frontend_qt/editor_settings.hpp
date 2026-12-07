@@ -10,6 +10,9 @@ struct EditorSettings {
     bool mipmaps = true, antialiasing = true, wireframe = false;
     bool rememberFolders = true;
     QStringList directories;
+    int backend = -1;   // rhi::Backend, -1 = platform default
+    int renderPath = 0; // SceneRenderPath, 0 = Ray-MMD, 1 = fixed-function
+    QString rayConfigPath;
     bool separate = false, alwaysOnTop = false;
     QByteArray separateGeometry;
     QSize separateSize{800, 657};
@@ -21,6 +24,7 @@ public:
     static EditorSettingsStore ForApplication();
     EditorSettings Load(QString& diagnostic) const;
     bool Save(const EditorSettings&, QString& diagnostic) const;
+    const QString& path() const { return path_; }
 
 private:
     QString path_;

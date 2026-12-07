@@ -3285,5 +3285,81 @@ Please add body first.</source>
             <source>Video files (*.avi *.mp4 *.mov *.mkv *.webm)</source>
             <translation>Видеофайлы (*.avi *.mp4 *.mov *.mkv *.webm)</translation>
         </message>
+        <message id="preferences.display">
+            <source>Display</source>
+            <translation>Отображение</translation>
+        </message>
+        <message id="preferences.rendering">
+            <source>Rendering</source>
+            <translation>Отрисовка</translation>
+        </message>
+        <message id="preferences.files">
+            <source>Files</source>
+            <translation>Файлы</translation>
+        </message>
+        <message id="preferences.antialiasing">
+            <source>Anti-aliasing</source>
+            <translation>Сглаживание</translation>
+        </message>
+        <message id="preferences.mipmaps">
+            <source>Mipmap (anisotropic)</source>
+            <translation>Мипмап (анизотропный)</translation>
+        </message>
+        <message id="preferences.wireframe">
+            <source>Wire frame</source>
+            <translation>Каркас</translation>
+        </message>
+        <message id="preferences.lowpower">
+            <source>Save CPU power</source>
+            <translation>Экономить CPU</translation>
+        </message>
+        <message id="preferences.renderpath">
+            <source>Render path:</source>
+            <translation>Путь отрисовки:</translation>
+        </message>
+        <message id="preferences.renderpath.ray">
+            <source>Ray-MMD (default)</source>
+            <translation>Ray-MMD (по умолчанию)</translation>
+        </message>
+        <message id="preferences.renderpath.legacy">
+            <source>MMD fixed-function</source>
+            <translation>MMD фиксированный конвейер</translation>
+        </message>
+        <message id="preferences.rayconfig">
+            <source>Ray config file:</source>
+            <translation>Файл конфигурации Ray:</translation>
+        </message>
+        <message id="preferences.browse">
+            <source>Browse…</source>
+            <translation>Обзор…</translation>
+        </message>
+        <message id="preferences.clear">
+            <source>Clear</source>
+            <translation>Очистить</translation>
+        </message>
+        <message id="preferences.backend">
+            <source>Graphics backend:</source>
+            <translation>Графический бэкенд:</translation>
+        </message>
+        <message id="preferences.rememberfolders">
+            <source>Remember the previous folder</source>
+            <translation>Запоминать последнюю папку</translation>
+        </message>
+        <message id="preferences.opensettings">
+            <source>Open settings folder</source>
+            <translation>Открыть папку настроек</translation>
+        </message>
+        <message id="preferences.defaults">
+            <source>Restore defaults</source>
+            <translation>Восстановить значения по умолчанию</translation>
+        </message>
+        <message id="preferences.rayconfig.title">
+            <source>Select Ray configuration</source>
+            <translation>Выбрать конфигурацию Ray</translation>
+        </message>
+        <message id="preferences.rayconfig.filter">
+            <source>Ray configuration (*.txt);;All files (*)</source>
+            <translation>Конфигурация Ray (*.txt);;Все файлы (*)</translation>
+        </message>
     </context>
 </TS>

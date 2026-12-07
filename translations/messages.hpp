@@ -1618,6 +1618,44 @@ inline constexpr TranslationMessage kTranslationMessages[] = {
     {QT_TRID_NOOP("background.video_load_title"), "Load background video"},
     //% "Video files (*.avi *.mp4 *.mov *.mkv *.webm)"
     {QT_TRID_NOOP("background.video_filter"), "Video files (*.avi *.mp4 *.mov *.mkv *.webm)"},
+    //% "Display"
+    {QT_TRID_NOOP("preferences.display"), "Display"},
+    //% "Rendering"
+    {QT_TRID_NOOP("preferences.rendering"), "Rendering"},
+    //% "Files"
+    {QT_TRID_NOOP("preferences.files"), "Files"},
+    //% "Anti-aliasing"
+    {QT_TRID_NOOP("preferences.antialiasing"), "Anti-aliasing"},
+    //% "Mipmap (anisotropic)"
+    {QT_TRID_NOOP("preferences.mipmaps"), "Mipmap (anisotropic)"},
+    //% "Wire frame"
+    {QT_TRID_NOOP("preferences.wireframe"), "Wire frame"},
+    //% "Save CPU power"
+    {QT_TRID_NOOP("preferences.lowpower"), "Save CPU power"},
+    //% "Render path:"
+    {QT_TRID_NOOP("preferences.renderpath"), "Render path:"},
+    //% "Ray-MMD (default)"
+    {QT_TRID_NOOP("preferences.renderpath.ray"), "Ray-MMD (default)"},
+    //% "MMD fixed-function"
+    {QT_TRID_NOOP("preferences.renderpath.legacy"), "MMD fixed-function"},
+    //% "Ray config file:"
+    {QT_TRID_NOOP("preferences.rayconfig"), "Ray config file:"},
+    //% "Browse…"
+    {QT_TRID_NOOP("preferences.browse"), "Browse…"},
+    //% "Clear"
+    {QT_TRID_NOOP("preferences.clear"), "Clear"},
+    //% "Graphics backend:"
+    {QT_TRID_NOOP("preferences.backend"), "Graphics backend:"},
+    //% "Remember the previous folder"
+    {QT_TRID_NOOP("preferences.rememberfolders"), "Remember the previous folder"},
+    //% "Open settings folder"
+    {QT_TRID_NOOP("preferences.opensettings"), "Open settings folder"},
+    //% "Restore defaults"
+    {QT_TRID_NOOP("preferences.defaults"), "Restore defaults"},
+    //% "Select Ray configuration"
+    {QT_TRID_NOOP("preferences.rayconfig.title"), "Select Ray configuration"},
+    //% "Ray configuration (*.txt);;All files (*)"
+    {QT_TRID_NOOP("preferences.rayconfig.filter"), "Ray configuration (*.txt);;All files (*)"},
 };
 struct EmptyTranslation { const char* id; const char* language; };
 inline constexpr EmptyTranslation kEmptyTranslations[] = {

@@ -3285,5 +3285,81 @@ Bitte zuerst einen Körper hinzufügen.</translation>
             <source>Video files (*.avi *.mp4 *.mov *.mkv *.webm)</source>
             <translation>Videodateien (*.avi *.mp4 *.mov *.mkv *.webm)</translation>
         </message>
+        <message id="preferences.display">
+            <source>Display</source>
+            <translation>Darstellung</translation>
+        </message>
+        <message id="preferences.rendering">
+            <source>Rendering</source>
+            <translation>Rendering</translation>
+        </message>
+        <message id="preferences.files">
+            <source>Files</source>
+            <translation>Dateien</translation>
+        </message>
+        <message id="preferences.antialiasing">
+            <source>Anti-aliasing</source>
+            <translation>Kantenglättung</translation>
+        </message>
+        <message id="preferences.mipmaps">
+            <source>Mipmap (anisotropic)</source>
+            <translation>Mipmap (anisotrop)</translation>
+        </message>
+        <message id="preferences.wireframe">
+            <source>Wire frame</source>
+            <translation>Drahtgitter</translation>
+        </message>
+        <message id="preferences.lowpower">
+            <source>Save CPU power</source>
+            <translation>CPU sparen</translation>
+        </message>
+        <message id="preferences.renderpath">
+            <source>Render path:</source>
+            <translation>Renderpfad:</translation>
+        </message>
+        <message id="preferences.renderpath.ray">
+            <source>Ray-MMD (default)</source>
+            <translation>Ray-MMD (Standard)</translation>
+        </message>
+        <message id="preferences.renderpath.legacy">
+            <source>MMD fixed-function</source>
+            <translation>MMD-Festfunktion</translation>
+        </message>
+        <message id="preferences.rayconfig">
+            <source>Ray config file:</source>
+            <translation>Ray-Konfigurationsdatei:</translation>
+        </message>
+        <message id="preferences.browse">
+            <source>Browse…</source>
+            <translation>Durchsuchen…</translation>
+        </message>
+        <message id="preferences.clear">
+            <source>Clear</source>
+            <translation>Löschen</translation>
+        </message>
+        <message id="preferences.backend">
+            <source>Graphics backend:</source>
+            <translation>Grafik-Backend:</translation>
+        </message>
+        <message id="preferences.rememberfolders">
+            <source>Remember the previous folder</source>
+            <translation>Vorherigen Ordner merken</translation>
+        </message>
+        <message id="preferences.opensettings">
+            <source>Open settings folder</source>
+            <translation>Einstellungsordner öffnen</translation>
+        </message>
+        <message id="preferences.defaults">
+            <source>Restore defaults</source>
+            <translation>Standard wiederherstellen</translation>
+        </message>
+        <message id="preferences.rayconfig.title">
+            <source>Select Ray configuration</source>
+            <translation>Ray-Konfiguration auswählen</translation>
+        </message>
+        <message id="preferences.rayconfig.filter">
+            <source>Ray configuration (*.txt);;All files (*)</source>
+            <translation>Ray-Konfiguration (*.txt);;Alle Dateien (*)</translation>
+        </message>
     </context>
 </TS>

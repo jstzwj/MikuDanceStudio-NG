@@ -5,6 +5,7 @@
 #include "audio.hpp"
 #include "file_dialog_history.hpp"
 #include "editor_settings.hpp"
+#include "preferences_dialog.hpp"
 #include "mikudancestudio/mmd_editor_layout.hpp"
 #include <QMainWindow>
 #include <QByteArray>
@@ -21,7 +22,6 @@ class GroundShadowDialog;
 class GravityDialog;
 class EnglishNameDialog;
 class ModelPhysicsDialog;
-class PreferencesDialog;
 class EffectDialog;
 class ExportDialog;
 class MobileEditor;
@@ -61,6 +61,9 @@ private:
     void TranslateStandardDialogs();
     void SaveSettings();
     void Preferences();
+    PreferencesValues ReadPreferences() const;
+    bool ApplyPreferences(const PreferencesValues&);
+    void OpenSettingsFolder();
     void Effects();
     void Export(bool video);
     std::filesystem::path assets_;

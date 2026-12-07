@@ -11,10 +11,12 @@
 #include <QStyleFactory>
 #include <QSettings>
 #include <QTemporaryDir>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QPushButton>
 #include <QDir>
+#include <QLineEdit>
 #include <QFile>
 #include <QSaveFile>
 #include <iostream>
@@ -219,6 +221,58 @@ int main(int argc, char** argv) try {
     Check(window.LanguageSelection() == "system" &&
               window.CurrentLanguage() == qt::Language::Resolve("system"),
           "system preference retains selection and resolves effective language");
+    auto* antialias = dialog->findChild<QCheckBox*>("preferences.antialiasing");
+    auto* mipmaps = dialog->findChild<QCheckBox*>("preferences.mipmaps");
+    auto* wireframe = dialog->findChild<QCheckBox*>("preferences.wireframe");
+    auto* lowPower = dialog->findChild<QCheckBox*>("preferences.lowpower");
+    auto* remember = dialog->findChild<QCheckBox*>("preferences.rememberfolders");
+    auto* renderPath = dialog->findChild<QComboBox*>("preferences.renderpath");
+    auto* rayConfig = dialog->findChild<QLineEdit*>("preferences.rayconfig");
+    auto* backend = dialog->findChild<QComboBox*>("preferences.backend");
+    auto* defaults = dialog->findChild<QPushButton*>("preferences.defaults");
+    Check(antialias && mipmaps && wireframe && lowPower && remember && renderPath && rayConfig &&
+              backend && defaults,
+          "display, rendering and file preference controls");
+    Check(backend->currentData().toInt() == int(window.RenderWindow()->Options().backend),
+          "backend mirrors the live viewport");
+    antialias->setChecked(!antialias->isChecked());
+    mipmaps->setChecked(!mipmaps->isChecked());
+    wireframe->setChecked(!wireframe->isChecked());
+    lowPower->setChecked(!lowPower->isChecked());
+    remember->setChecked(!remember->isChecked());
+    renderPath->setCurrentIndex(renderPath->findData(
+        session.DisplayOptions().renderPath == SceneRenderPath::RayDefault ? 1 : 0));
+    rayConfig->setText("/tmp/preferences-ray.txt");
+    buttons->button(QDialogButtonBox::Apply)->click();
+    Check(session.DisplayOptions().antialiasing == antialias->isChecked() &&
+              session.DisplayOptions().mipmaps == mipmaps->isChecked() &&
+              session.DisplayOptions().wireframe == wireframe->isChecked() &&
+              session.DisplayOptions().renderPath == (renderPath->currentData().toInt() == 1
+                                                          ? SceneRenderPath::Legacy
+                                                          : SceneRenderPath::RayDefault) &&
+              QString::fromStdString(session.DisplayOptions().rayConfigPath) ==
+                  "/tmp/preferences-ray.txt",
+          "display and rendering preferences apply to the session");
+    if (argc == 4) {
+        const auto stored = store.Load(diagnostic);
+        Check(stored.antialiasing == session.DisplayOptions().antialiasing &&
+                  stored.mipmaps == session.DisplayOptions().mipmaps &&
+                  stored.wireframe == session.DisplayOptions().wireframe &&
+                  stored.lowPower == lowPower->isChecked() &&
+                  stored.rememberFolders == remember->isChecked() &&
+                  stored.renderPath == int(session.DisplayOptions().renderPath) &&
+                  stored.rayConfigPath == "/tmp/preferences-ray.txt" &&
+                  stored.backend == backend->currentData().toInt(),
+              "preference controls persist");
+    }
+    defaults->click();
+    Check(antialias->isChecked() && mipmaps->isChecked() && !wireframe->isChecked() &&
+              renderPath->currentData().toInt() == 0 && rayConfig->text().isEmpty(),
+          "restore defaults stages values without applying them");
+    buttons->button(QDialogButtonBox::Cancel)->click();
+    Check(session.DisplayOptions().wireframe &&
+              session.DisplayOptions().renderPath == SceneRenderPath::Legacy,
+          "cancel after restore defaults keeps the applied session state");
     if (argc == 4) {
         auto saved = store.Load(diagnostic);
         Check(saved.language == "system", "persist system selection");

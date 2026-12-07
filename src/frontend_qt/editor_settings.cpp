@@ -30,6 +30,13 @@ void Validate(EditorSettings& settings) {
     for (auto& path : settings.directories)
         if (path.size() > 32768 || path.contains(QChar::Null))
             path.clear();
+    // rhi::Backend values up to Metal; -1 keeps the platform default.
+    if (settings.backend < -1 || settings.backend > 5)
+        settings.backend = -1;
+    if (settings.renderPath != 0 && settings.renderPath != 1)
+        settings.renderPath = 0;
+    if (settings.rayConfigPath.size() > 32768 || settings.rayConfigPath.contains(QChar::Null))
+        settings.rayConfigPath.clear();
 }
 
 enum class ReadState {
@@ -129,6 +136,9 @@ EditorSettings EditorSettingsStore::Load(QString& diagnostic) const {
     s.rememberFolders = object["rememberFolders"].toBool(s.rememberFolders);
     for (const auto directory : object["directories"].toArray())
         s.directories.push_back(directory.toString());
+    s.backend = object["backend"].toInt(s.backend);
+    s.renderPath = object["renderPath"].toInt(s.renderPath);
+    s.rayConfigPath = object["rayConfigPath"].toString(s.rayConfigPath);
     s.separate = object["separate"].toBool(s.separate);
     s.alwaysOnTop = object["alwaysOnTop"].toBool(s.alwaysOnTop);
     s.separateGeometry = QByteArray::fromBase64(object["geometry"].toString().toLatin1(),
@@ -172,6 +182,9 @@ bool EditorSettingsStore::Save(const EditorSettings& input, QString& diagnostic)
                                   {"wireframe", s.wireframe},
                                   {"rememberFolders", s.rememberFolders},
                                   {"directories", QJsonArray::fromStringList(s.directories)},
+                                  {"backend", s.backend},
+                                  {"renderPath", s.renderPath},
+                                  {"rayConfigPath", s.rayConfigPath},
                                   {"separate", s.separate},
                                   {"alwaysOnTop", s.alwaysOnTop},
                                   {"geometry", QString::fromLatin1(s.separateGeometry.toBase64())},

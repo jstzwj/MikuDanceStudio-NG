@@ -1,4 +1,7 @@
 #include "editor_window.hpp"
+#include <QAbstractButton>
+#include <QDesktopServices>
+#include <QFileInfo>
 #include "editor_canvas.hpp"
 #include "combo_items.hpp"
 #include "numeric_dialog.hpp"
@@ -153,24 +156,34 @@ EditorWindow::EditorWindow(std::filesystem::path assets, bool testing,
         widget->installEventFilter(this);
         controls_[spec.id] = widget;
     }
+    if (!settings_ && !testing_)
+        settings_.emplace(EditorSettingsStore::ForApplication());
+    bool haveSettings = false;
+    EditorSettings saved;
+    if (settings_) {
+        QString diagnostic;
+        saved = settings_->Load(diagnostic);
+        if (!diagnostic.isEmpty())
+            qWarning().noquote() << diagnostic;
+        haveSettings = true;
+    }
     rhi::BackendOptions options;
     options.backend = rhi::DefaultBackend();
     options.vulkanLibrary = qEnvironmentVariable("MDS_TEST_VULKAN_LIBRARY").toStdString();
     if (qEnvironmentVariable("MDS_GPU_DRIVER") == "software")
         options.driver = rhi::BackendDriver::Software;
+    if (haveSettings && saved.backend >= 0 && rhi::BackendAvailable(rhi::Backend(saved.backend)))
+        options.backend = rhi::Backend(saved.backend);
     CreateViewport(options);
-    if (!settings_ && !testing_)
-        settings_.emplace(EditorSettingsStore::ForApplication());
     bool startSeparate = false;
-    if (settings_) {
-        QString diagnostic;
-        const auto saved = settings_->Load(diagnostic);
-        if (!diagnostic.isEmpty())
-            qWarning().noquote() << diagnostic;
+    if (haveSettings) {
         lowPower_ = saved.lowPower;
         session_.SetMipmaps(saved.mipmaps);
         session_.SetAntialiasing(saved.antialiasing);
         session_.SetWireframe(saved.wireframe);
+        session_.SetRenderPath(saved.renderPath == 1 ? SceneRenderPath::Legacy
+                                                     : SceneRenderPath::RayDefault);
+        session_.SetRayConfigPath(saved.rayConfigPath.toStdString());
         fileHistory_.enabled = saved.rememberFolders;
         fileHistory_.Restore(saved.directories);
         language_.Set(saved.language);
@@ -318,6 +331,9 @@ void EditorWindow::SaveSettings() {
     settings.separateGeometry = separate_ ? separate_->saveGeometry() : separateGeometry_;
     settings.separateSize =
         separate_ && !separate_->isMaximized() ? separate_->size() : separateSize_;
+    settings.backend = viewport_ ? int(viewport_->Options().backend) : -1;
+    settings.renderPath = int(session_.DisplayOptions().renderPath);
+    settings.rayConfigPath = QString::fromStdString(session_.DisplayOptions().rayConfigPath);
     QString diagnostic;
     if (!settings_->Save(settings, diagnostic))
         qWarning().noquote() << diagnostic;
@@ -366,13 +382,59 @@ void EditorWindow::TranslateStandardDialogs() {
 void EditorWindow::Preferences() {
     if (!preferencesDialog_)
         preferencesDialog_ = new PreferencesDialog(
-            language_, [this](const QString& code) { return SetLanguage(code); }, this);
+            language_, [this] { return ReadPreferences(); },
+            [this](const PreferencesValues& values) { return ApplyPreferences(values); },
+            [this] { OpenSettingsFolder(); }, this);
     preferencesDialog_->Reset();
     if (!testing_ && isVisible()) {
         preferencesDialog_->show();
         preferencesDialog_->raise();
         preferencesDialog_->activateWindow();
     }
+}
+PreferencesValues EditorWindow::ReadPreferences() const {
+    PreferencesValues values;
+    values.language = language_.Selection();
+    const auto& display = session_.DisplayOptions();
+    values.antialiasing = display.antialiasing;
+    values.mipmaps = display.mipmaps;
+    values.wireframe = display.wireframe;
+    values.lowPower = lowPower_;
+    values.rememberFolders = fileHistory_.enabled;
+    values.renderPath = display.renderPath == SceneRenderPath::Legacy ? 1 : 0;
+    values.rayConfigPath = QString::fromStdString(display.rayConfigPath);
+    values.backend = viewport_ ? int(viewport_->Options().backend) : -1;
+    return values;
+}
+bool EditorWindow::ApplyPreferences(const PreferencesValues& values) {
+    if (values.backend >= 0 && viewport_ && int(viewport_->Options().backend) != values.backend) {
+        auto options = viewport_->Options();
+        options.backend = rhi::Backend(values.backend);
+        options.surface.reset();
+        CreateViewport(options);
+    }
+    lowPower_ = values.lowPower;
+    idleRenderState_ = 1;
+    if (auto* check = qobject_cast<QAbstractButton*>(Control(panel::kFrameVolumeCheckbox)))
+        check->setChecked(lowPower_);
+    session_.SetAntialiasing(values.antialiasing);
+    session_.SetMipmaps(values.mipmaps);
+    session_.SetWireframe(values.wireframe);
+    session_.SetRenderPath(values.renderPath == 1 ? SceneRenderPath::Legacy
+                                                  : SceneRenderPath::RayDefault);
+    session_.SetRayConfigPath(values.rayConfigPath.toStdString());
+    fileHistory_.enabled = values.rememberFolders;
+    SaveSettings();
+    RefreshMenus();
+    UpdateFrame();
+    // Language goes last: SetLanguage retranslates and resets this dialog from
+    // the live state, which now already contains the other applied values.
+    return SetLanguage(values.language);
+}
+void EditorWindow::OpenSettingsFolder() {
+    if (!settings_)
+        return;
+    QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(settings_->path()).absolutePath()));
 }
 void EditorWindow::Texts() {
     setFont(EditorFont(language_.Code()));
