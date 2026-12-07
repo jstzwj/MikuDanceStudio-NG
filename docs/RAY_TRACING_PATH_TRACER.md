@@ -43,6 +43,10 @@ the same model on the CPU so it runs on machines without a ray-tracing GPU:
   with bilinear repeat sampling.
 * The opaque/glass sampling above, with equivalent Russian roulette and bounce
   budgets.
+* Transparent shadows: shadow rays follow dielectrics and attenuate by
+  Beer-Lambert absorption over the geometric thickness, so colored glass tints
+  the light it transmits instead of blocking it.
+
 * Next-event estimation for the explicit directional sun, rectangular area
   lights and *emissive triangles* (a cumulative-area distribution over all
   emissive geometry). Primary hits and near-lossless specular bounces still add

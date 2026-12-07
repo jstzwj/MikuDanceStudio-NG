@@ -533,6 +533,44 @@ void BuildEmissiveTriangleLights(const RtScene& scene, std::vector<EmissiveTrian
     }
 }
 
+// Approximate transparent shadows: follow the shadow ray through dielectrics
+// and attenuate by Beer-Lambert absorption over the geometric thickness. This
+// produces colored shadows under colored glass without a caustic integrator.
+Float3 ShadowTransmittance(const RtScene& scene, const Bvh& bvh, const Float3& origin,
+                           const Float3& direction, float maxDistance) {
+    Float3 transmittance{1.0f, 1.0f, 1.0f};
+    Ray ray{origin, direction};
+    float remaining = maxDistance;
+    for (int step = 0; step < 8 && remaining > 1.0e-4f; ++step) {
+        Hit hit;
+        hit.t = kMaxDistance;
+        if (!bvh.Intersect(ray, hit) || hit.t >= remaining)
+            return transmittance;
+        const RtTriangle& tri = scene.triangles[hit.triangle];
+        const RtMaterial& material = scene.materials[tri.material];
+        if (material.transmission <= 0.5f)
+            return {0.0f, 0.0f, 0.0f};
+        const Float3 entry = Add(ray.origin, Mul(direction, hit.t));
+        Ray inside{Add(entry, Mul(direction, 1.0e-3f)), direction};
+        Hit exitHit;
+        exitHit.t = kMaxDistance;
+        float thickness = 0.05f;
+        if (bvh.Intersect(inside, exitHit) && exitHit.t < 4.0f)
+            thickness = exitHit.t;
+        for (int c = 0; c < 3; ++c) {
+            const float tint = Saturate(material.albedo[c]);
+            transmittance[c] *= std::exp(-(1.0f - tint) * thickness *
+                                        (std::max)(0.0f, material.extinction[c]));
+        }
+        if (MaxComponent(transmittance) <= 1.0e-4f)
+            return {0.0f, 0.0f, 0.0f};
+        const float advance = hit.t + thickness + 2.0e-3f;
+        remaining -= advance;
+        ray.origin = Add(ray.origin, Mul(direction, advance));
+    }
+    return transmittance;
+}
+
 Float3 SampleEmissiveLight(const RtScene& scene, const std::vector<EmissiveTriangle>& lights,
                            float totalArea, const Float3& position, const Float3& facing,
                            const Bvh& bvh, std::uint32_t& rng, Float3& toLight) {
@@ -561,16 +599,13 @@ Float3 SampleEmissiveLight(const RtScene& scene, const std::vector<EmissiveTrian
     const float surfaceCos = Dot(facing, toLight);
     if (lightCos <= 0.0f || surfaceCos <= 0.0f)
         return {0.0f, 0.0f, 0.0f};
-    Ray shadow;
-    shadow.origin = Add(position, Mul(facing, kRayBias));
-    shadow.direction = toLight;
-    Hit blocker;
-    blocker.t = kMaxDistance;
-    if (bvh.Intersect(shadow, blocker) && blocker.t < dist - 1.0e-3f)
+    const Float3 visibility = ShadowTransmittance(
+        scene, bvh, Add(position, Mul(facing, kRayBias)), toLight, dist - 1.0e-3f);
+    if (MaxComponent(visibility) <= 1.0e-4f)
         return {0.0f, 0.0f, 0.0f};
     const Float3 emission = Mul(material.emission, material.emissionScale);
     const float contribution = surfaceCos * lightCos * totalArea / (dist2 * kPi);
-    return Mul(emission, contribution);
+    return Mul(emission, Mul(visibility, contribution));
 }
 
 Float3 TraceRadiance(const RtScene& scene, const Bvh& bvh,
@@ -667,15 +702,15 @@ Float3 TraceRadiance(const RtScene& scene, const Bvh& bvh,
                 const Float3 L = Normalize(scene.sky.sunDirection);
                 const float nDotL = Dot(facing, L);
                 if (nDotL > 0.0f) {
-                    Ray shadow;
-                    shadow.origin = Add(surface.position, Mul(facing, kRayBias));
-                    shadow.direction = L;
-                    Hit blocker;
-                    blocker.t = kMaxDistance;
-                    if (!bvh.Intersect(shadow, blocker))
+                    const Float3 visibility = ShadowTransmittance(
+                        scene, bvh, Add(surface.position, Mul(facing, kRayBias)), L,
+                        kMaxDistance);
+                    if (MaxComponent(visibility) > 0.0f)
                         radiance = Add(radiance,
-                                       Mul(throughput, Mul(Mul(albedo, scene.sky.sunColor),
-                                                           scene.sky.sunIntensity * nDotL / kPi)));
+                                       Mul(throughput,
+                                           Mul(Mul(Mul(albedo, visibility),
+                                                   scene.sky.sunColor),
+                                               scene.sky.sunIntensity * nDotL / kPi)));
                 }
             }
             // Next-event estimation over emissive triangles (area lights).
@@ -704,17 +739,16 @@ Float3 TraceRadiance(const RtScene& scene, const Bvh& bvh,
                 const float surfaceCos = Dot(facing, toLight);
                 if (lightCos <= 0.0f || surfaceCos <= 0.0f)
                     continue;
-                Ray shadow;
-                shadow.origin = Add(surface.position, Mul(facing, kRayBias));
-                shadow.direction = toLight;
-                Hit blocker;
-                blocker.t = kMaxDistance;
-                if (bvh.Intersect(shadow, blocker) && blocker.t < dist - 1e-3f)
+                const Float3 visibility =
+                    ShadowTransmittance(scene, bvh, Add(surface.position, Mul(facing, kRayBias)),
+                                        toLight, dist - 1e-3f);
+                if (MaxComponent(visibility) <= 1.0e-4f)
                     continue;
                 const float area = Length(Cross(light.edgeU, light.edgeV));
                 const float contribution = area * lightCos * surfaceCos / (dist2 * kPi);
-                radiance =
-                    Add(radiance, Mul(throughput, Mul(Mul(albedo, light.emission), contribution)));
+                radiance = Add(radiance, Mul(throughput,
+                                             Mul(Mul(Mul(albedo, light.emission), visibility),
+                                                 contribution)));
             }
 
             const float fresnel = FresnelSchlick(1.0f, material.ior, ray.direction, facing);
