@@ -449,7 +449,10 @@ std::unique_ptr<GraphicsScene> GraphicsScene::Load(const GraphicsSceneDesc& desc
             std::string decoded;
             if (!text::DecodeCp932(raw, decoded))
                 decoded = raw;
-            const std::filesystem::path relative(decoded);
+            // PMM stores CP932/UTF-16 names; `decoded` is UTF-8. The narrow
+            // path constructor would reinterpret those bytes in the host ANSI
+            // code page on Windows, so decode explicitly.
+            const std::filesystem::path relative = std::filesystem::u8path(decoded);
             std::filesystem::path candidate = relative;
             if (relative.is_relative()) {
                 candidate = slots.sceneDirectory / relative;
@@ -494,7 +497,7 @@ std::unique_ptr<GraphicsScene> GraphicsScene::Load(const GraphicsSceneDesc& desc
             std::string decoded;
             if (!text::DecodeCp932(raw, decoded))
                 decoded = raw;
-            std::filesystem::path path = decoded;
+            std::filesystem::path path = std::filesystem::u8path(decoded);
             if (path.is_relative())
                 path = description.scenePath.parent_path() / path;
             impl->sources.accessories.emplace(accessory.slot, std::move(path));

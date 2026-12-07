@@ -194,9 +194,13 @@ add_test(NAME graphics_api_internal COMMAND graphics_api_internal_test)
 set_tests_properties(graphics_api_internal PROPERTIES LABELS "headless;portable;graphics")
 add_test(NAME graphics_api_permission
          COMMAND ${CMAKE_COMMAND}
-                 -DINCLUDE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/include
-                 -DCOMPILER=${CMAKE_CXX_COMPILER}
-                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/graphics_api_permission_test.cmake)
+                 "-DINCLUDE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/include"
+                 "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/graphics-api-permission"
+                 "-DGENERATOR=${CMAKE_GENERATOR}"
+                 "-DPLATFORM=${CMAKE_GENERATOR_PLATFORM}"
+                 "-DCOMPILER=${CMAKE_CXX_COMPILER}"
+                 "-DCOMPILER_ID=${CMAKE_CXX_COMPILER_ID}"
+                 -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/graphics_api_permission_test.cmake")
 set_tests_properties(graphics_api_permission PROPERTIES LABELS
                      "headless;portable;graphics;permission")
 add_executable(graphics_api_frame_test tests/graphics_api_frame_test.cpp)

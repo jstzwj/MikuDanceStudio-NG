@@ -143,7 +143,13 @@ int main(int argc, char** argv) {
                           target->description.samples == viewport.AntialiasSamples());
                 }
             }
-            CHECK(enabled ? resolves > 0 : resolves == 0);
+            // The Ray default pipeline resolves AA inside its own passes
+            // (FXAA/SMAA/TAA) and allocates no MSAA targets; the raster path
+            // owns the resolve contract. Both must honour the setting.
+            if (viewport.RayPathActive())
+                CHECK(resolves == 0);
+            else
+                CHECK(enabled ? resolves > 0 : resolves == 0);
             CHECK(session.Runtime().Counters().frames == frames);
         }
         const auto navigationFrames = session.Runtime().Counters().frames;

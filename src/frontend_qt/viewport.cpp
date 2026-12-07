@@ -489,7 +489,7 @@ bool Viewport::PrepareFrame(unsigned w, unsigned h, std::string& reason) {
                              session_.Playing(), cachedFrame_, reason, &tools))
             return false;
         const auto multisampled =
-            rhi::ApplyFrameMultisampling(cachedFrame_, useRayDefault ? 1u : samples);
+            rhi::ApplyFrameMultisampling(cachedFrame_, rayBuilt ? 1u : samples);
         if (!multisampled) {
             reason = multisampled.reason;
             return false;
@@ -501,6 +501,7 @@ bool Viewport::PrepareFrame(unsigned w, unsigned h, std::string& reason) {
         cachedAppearanceRevision_ = session_.AppearanceRevision();
         cachedUpdates_ = updates;
         cachedSamples_ = samples;
+        rayPathActive_ = rayBuilt;
         cachedWidth_ = w;
         cachedHeight_ = h;
         cachedModel_ = session_.Selected().model;

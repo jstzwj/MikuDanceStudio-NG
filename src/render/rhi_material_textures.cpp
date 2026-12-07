@@ -65,21 +65,17 @@ std::string AsciiLower(std::string text) {
 // letter case differs from the files on disk (e.g. "tex\\w.png" vs "tex/W.png").
 // Exact-case matches always win; fallback walks components case-insensitively
 // and fails closed on ambiguity.
+//
+// Directory entries are compared byte-for-byte instead of asking the host
+// filesystem whether a path exists: NTFS and APFS resolve wrong-case paths
+// successfully, which would make the exact/ambiguous contract depend on the
+// machine. Enumeration keeps the result identical on every platform.
 std::filesystem::path ResolveCaseInsensitive(const std::filesystem::path& path) {
     std::error_code ec;
-    if (std::filesystem::is_regular_file(path, ec))
-        return path;
-    std::filesystem::path current;
-    bool first = true;
+    std::filesystem::path current = path.has_root_path() ? path.root_path() : ".";
     for (const auto& part : path) {
-        if (first) {
-            first = false;
-            if (part.is_absolute() || part == path.root_name() || part == path.root_directory()) {
-                current = part;
-                continue;
-            }
-            current = ".";
-        }
+        if (part == path.root_name() || part == path.root_directory())
+            continue;
         const auto name = part.u8string();
         if (name.empty() || name == ".")
             continue;
@@ -87,28 +83,30 @@ std::filesystem::path ResolveCaseInsensitive(const std::filesystem::path& path) 
             current = current.parent_path();
             continue;
         }
-        const auto exact = current / part;
-        if (std::filesystem::exists(exact, ec)) {
-            current = exact;
-            continue;
-        }
         if (!std::filesystem::is_directory(current, ec))
             return {};
         const auto targetLower = AsciiLower(name);
-        std::filesystem::path matched;
-        int matches = 0;
+        std::filesystem::path exactMatch, looseMatch;
+        int exactMatches = 0, looseMatches = 0;
         for (const auto& entry : std::filesystem::directory_iterator(current, ec)) {
             if (ec)
                 return {};
-            if (AsciiLower(entry.path().filename().u8string()) == targetLower) {
-                matched = entry.path();
-                if (++matches > 1)
-                    return {};
+            const auto filename = entry.path().filename().u8string();
+            if (filename == name) {
+                exactMatch = entry.path();
+                ++exactMatches;
+            } else if (AsciiLower(filename) == targetLower) {
+                looseMatch = entry.path();
+                ++looseMatches;
             }
         }
-        if (matches != 1)
+        if (exactMatches == 1) {
+            current = std::move(exactMatch);
+            continue;
+        }
+        if (exactMatches > 1 || looseMatches != 1)
             return {};
-        current = std::move(matched);
+        current = std::move(looseMatch);
     }
     return std::filesystem::is_regular_file(current, ec) ? current : std::filesystem::path{};
 }
@@ -142,10 +140,10 @@ MaterialResourceStatus LoadMaterialTexture(const std::filesystem::path& director
         asset.sourcePath = absolute.lexically_normal();
     asset.identity = "file:" + asset.sourcePath.generic_u8string();
     const auto resolved = ResolveCaseInsensitive(asset.sourcePath);
-    if (!resolved.empty()) {
-        asset.sourcePath = resolved.lexically_normal();
-        asset.identity = "file:" + asset.sourcePath.generic_u8string();
-    }
+    if (resolved.empty())
+        return MaterialResourceStatus::Missing;
+    asset.sourcePath = resolved.lexically_normal();
+    asset.identity = "file:" + asset.sourcePath.generic_u8string();
     if (!File(asset.sourcePath, asset.content))
         return MaterialResourceStatus::Missing;
     asset.origin = TextureOrigin::ModelFile;
@@ -225,12 +223,13 @@ bool ToonTextureResolver::Load(const ToonRequest& request, MaterialTextureAsset&
         std::snprintf(name, sizeof(name), "toon%02u.bmp", slot);
         asset.sourcePath = sharedDirectory_ / name;
         const auto resolvedShared = ResolveCaseInsensitive(asset.sourcePath);
-        if (!resolvedShared.empty())
-            asset.sourcePath = resolvedShared.lexically_normal();
         asset.identity = "shared-toon:" + std::to_string(slot);
-        if (File(asset.sourcePath, asset.content)) {
-            asset.origin = TextureOrigin::SharedFile;
-            return true;
+        if (!resolvedShared.empty()) {
+            asset.sourcePath = resolvedShared.lexically_normal();
+            if (File(asset.sourcePath, asset.content)) {
+                asset.origin = TextureOrigin::SharedFile;
+                return true;
+            }
         }
         asset.fallback = true;
     }

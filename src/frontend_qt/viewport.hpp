@@ -39,6 +39,10 @@ public:
     VideoPreviewStats VideoStats() const { return video_.Stats(); }
     bool OutputLimits(QSize&, std::string&) const;
     unsigned AntialiasSamples() const;
+    // True when the last prepared frame came from the Ray default pipeline.
+    // That pipeline resolves antialiasing inside its own passes and therefore
+    // allocates no MSAA resolve attachments.
+    bool RayPathActive() const { return rayPathActive_; }
     std::function<void(QPoint, Qt::MouseButtons, Qt::KeyboardModifiers)> drag;
     std::function<void(int)> zoom;
     std::function<bool()> presentationBlocked;
@@ -104,6 +108,7 @@ private:
     int ActiveBone() const;
     int ToolAt(QPointF);
     bool frameCached_ = false;
+    bool rayPathActive_ = false;
     bool profileFrame_ = false;
     FrameCpuTimings cpuTimings_;
     bool loadedAssets_ = false, pressed_ = false;
