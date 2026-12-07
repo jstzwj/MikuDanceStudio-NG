@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <limits>
 #include <thread>
 
@@ -382,8 +383,13 @@ Float3 SampleSky(const RtScene& scene, const Float3& direction) {
     const Float3 d = Normalize(direction);
     if (sky.environmentTexture >= 0 &&
         std::size_t(sky.environmentTexture) < scene.environments.size()) {
-        return Mul(SampleEnvMap(scene.environments[std::size_t(sky.environmentTexture)], d),
-                   sky.intensity);
+        Float3 env = SampleEnvMap(scene.environments[std::size_t(sky.environmentTexture)], d);
+        // The reference HDRIs contain a very bright sun; clamping the sampled
+        // radiance keeps BSDF-sampled environment light from producing
+        // fireflies when the environment is lit without NEE.
+        for (int c = 0; c < 3; ++c)
+            env[c] = (std::min)(env[c], 8.0f);
+        return Mul(env, sky.intensity);
     }
     const float up = d[1];
     Float3 color = up >= 0.0f ? Lerp(sky.horizon, sky.zenith, std::pow(Saturate(up), 0.55f))
@@ -485,12 +491,96 @@ struct PathCounters {
     std::uint32_t opaque = 0, transparent = 0;
 };
 
-Float3 TraceRadiance(const RtScene& scene, const Bvh& bvh, Ray ray, std::uint32_t& rng,
-                     const RtRenderOptions& options) {
+// Emissive triangles are sampled as area lights so small panels converge
+// without requiring thousands of samples per pixel.
+struct EmissiveTriangle {
+    std::uint32_t index = 0;
+    Float3 normal{0.0f, 1.0f, 0.0f};
+    float area = 0.0f;
+    float cdf = 0.0f;
+};
+
+void BuildEmissiveTriangleLights(const RtScene& scene, std::vector<EmissiveTriangle>& lights,
+                                 float& totalArea) {
+    lights.clear();
+    totalArea = 0.0f;
+    for (std::size_t i = 0; i < scene.triangles.size(); ++i) {
+        const RtTriangle& tri = scene.triangles[i];
+        const RtMaterial& material = scene.materials[tri.material];
+        if (MaxComponent(Mul(material.emission, material.emissionScale)) <= 1.0e-6f)
+            continue;
+        const Float3 e1 = Sub(tri.position[1], tri.position[0]);
+        const Float3 e2 = Sub(tri.position[2], tri.position[0]);
+        const Float3 cross = Cross(e1, e2);
+        const float area = 0.5f * Length(cross);
+        if (area <= 1.0e-8f)
+            continue;
+        EmissiveTriangle light;
+        light.index = std::uint32_t(i);
+        light.normal = Div(cross, 2.0f * area);
+        light.area = area;
+        totalArea += area;
+        lights.push_back(light);
+    }
+    if (totalArea <= 0.0f) {
+        lights.clear();
+        return;
+    }
+    float running = 0.0f;
+    for (auto& light : lights) {
+        running += light.area / totalArea;
+        light.cdf = running;
+    }
+}
+
+Float3 SampleEmissiveLight(const RtScene& scene, const std::vector<EmissiveTriangle>& lights,
+                           float totalArea, const Float3& position, const Float3& facing,
+                           const Bvh& bvh, std::uint32_t& rng, Float3& toLight) {
+    const float xi = Random01(rng);
+    auto it = std::lower_bound(
+        lights.begin(), lights.end(), xi,
+        [](const EmissiveTriangle& light, float value) { return light.cdf < value; });
+    if (it == lights.end())
+        it = lights.end() - 1;
+    const RtTriangle& tri = scene.triangles[it->index];
+    const RtMaterial& material = scene.materials[tri.material];
+    const float r1 = Random01(rng), r2 = Random01(rng);
+    const float su = std::sqrt(r1);
+    const float b0 = 1.0f - su;
+    const float b1 = su * (1.0f - r2);
+    const float b2 = su * r2;
+    const Float3 point =
+        Add(Mul(tri.position[0], b0), Add(Mul(tri.position[1], b1), Mul(tri.position[2], b2)));
+    Float3 delta = Sub(point, position);
+    const float dist2 = Dot(delta, delta);
+    if (dist2 < 1.0e-8f)
+        return {0.0f, 0.0f, 0.0f};
+    const float dist = std::sqrt(dist2);
+    toLight = Div(delta, dist);
+    const float lightCos = std::abs(Dot(toLight, it->normal));
+    const float surfaceCos = Dot(facing, toLight);
+    if (lightCos <= 0.0f || surfaceCos <= 0.0f)
+        return {0.0f, 0.0f, 0.0f};
+    Ray shadow;
+    shadow.origin = Add(position, Mul(facing, kRayBias));
+    shadow.direction = toLight;
+    Hit blocker;
+    blocker.t = kMaxDistance;
+    if (bvh.Intersect(shadow, blocker) && blocker.t < dist - 1.0e-3f)
+        return {0.0f, 0.0f, 0.0f};
+    const Float3 emission = Mul(material.emission, material.emissionScale);
+    const float contribution = surfaceCos * lightCos * totalArea / (dist2 * kPi);
+    return Mul(emission, contribution);
+}
+
+Float3 TraceRadiance(const RtScene& scene, const Bvh& bvh,
+                     const std::vector<EmissiveTriangle>& emissiveLights, float emissiveArea,
+                     Ray ray, std::uint32_t& rng, const RtRenderOptions& options) {
     Float3 radiance{0.0f, 0.0f, 0.0f};
     Float3 throughput{1.0f, 1.0f, 1.0f};
     PathCounters bounces;
     bool primary = true;
+    bool lastSpecular = true;
     const float sunAngleCos = std::cos(scene.sky.sunAngularRadius);
     (void)sunAngleCos;
 
@@ -510,7 +600,8 @@ Float3 TraceRadiance(const RtScene& scene, const Bvh& bvh, Ray ray, std::uint32_
         // Unity accumulates payload.emission * throughput before updating the
         // path; NEE-based scenes skip secondary emissive hits to avoid double
         // counting (the light rectangles own their contribution).
-        if (primary || scene.areaLights.empty())
+        const bool specularEmission = lastSpecular && MaxComponent(throughput) <= 2.0f;
+        if (primary || specularEmission || (emissiveLights.empty() && scene.areaLights.empty()))
             radiance =
                 Add(radiance, Mul(throughput, Mul(material.emission, material.emissionScale)));
 
@@ -551,9 +642,12 @@ Float3 TraceRadiance(const RtScene& scene, const Bvh& bvh, Ray ray, std::uint32_
             }
             const float k = doRefraction ? (1.0f - fresnel) : fresnel;
             throughput = Div(Mul(throughput, transmittance), (std::max)(k, 1.0e-3f));
+            for (int c = 0; c < 3; ++c)
+                throughput[c] = (std::min)(throughput[c], 1.0f);
             ray.origin = Add(surface.position, Mul(n, doRefraction ? -kRayBias : kRayBias));
             ray.direction = Normalize(next);
             ++bounces.transparent;
+            lastSpecular = true;
             primary = false;
         } else {
             if (bounces.opaque >= options.maxOpaqueBounces)
@@ -575,6 +669,15 @@ Float3 TraceRadiance(const RtScene& scene, const Bvh& bvh, Ray ray, std::uint32_
                                        Mul(throughput, Mul(Mul(albedo, scene.sky.sunColor),
                                                            scene.sky.sunIntensity * nDotL / kPi)));
                 }
+            }
+            // Next-event estimation over emissive triangles (area lights).
+            if (!emissiveLights.empty()) {
+                Float3 toLight = {0.0f, 0.0f, 0.0f};
+                const Float3 contribution =
+                    SampleEmissiveLight(scene, emissiveLights, emissiveArea, surface.position,
+                                        facing, bvh, rng, toLight);
+                if (MaxComponent(contribution) > 0.0f)
+                    radiance = Add(radiance, Mul(throughput, Mul(albedo, contribution)));
             }
             // Next-event estimation over the explicit area lights.
             for (const auto& light : scene.areaLights) {
@@ -623,6 +726,9 @@ Float3 TraceRadiance(const RtScene& scene, const Bvh& bvh, Ray ray, std::uint32_
             throughput = Div(Mul(throughput, weight), k);
             ray.origin = Add(surface.position, Mul(facing, kRayBias));
             ray.direction = nextDirection;
+            lastSpecular = doSpecular;
+            for (int c = 0; c < 3; ++c)
+                throughput[c] = (std::min)(throughput[c], 32.0f);
             ++bounces.opaque;
             primary = false;
         }
@@ -671,6 +777,10 @@ bool RenderRtScene(const RtScene& scene, const RtRenderOptions& options,
     Bvh bvh;
     bvh.Build(scene.triangles);
 
+    std::vector<EmissiveTriangle> emissiveLights;
+    float emissiveArea = 0.0f;
+    BuildEmissiveTriangleLights(scene, emissiveLights, emissiveArea);
+
     const std::uint32_t width = options.width, height = options.height;
     outRgba.assign(std::size_t(width) * height * 4u, 0);
 
@@ -710,7 +820,8 @@ bool RenderRtScene(const RtScene& scene, const RtRenderOptions& options,
                             const float jy = Random01(rng);
                             Ray ray = CameraRay(basis, scene.camera, float(x) + jx, float(y) + jy,
                                                 width, height, rng);
-                            sum = Add(sum, TraceRadiance(scene, bvh, ray, rng, options));
+                            sum = Add(sum, TraceRadiance(scene, bvh, emissiveLights, emissiveArea,
+                                                         ray, rng, options));
                         }
                         Float3 color = Div(sum, float(options.samples));
                         color = Mul(color, options.exposure);

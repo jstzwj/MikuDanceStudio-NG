@@ -43,9 +43,11 @@ the same model on the CPU so it runs on machines without a ray-tracing GPU:
   with bilinear repeat sampling.
 * The opaque/glass sampling above, with equivalent Russian roulette and bounce
   budgets.
-* Next-event estimation for the explicit directional sun and rectangular area
-  lights, so emissive panels and a studio key light stay low noise. Emissive
-  geometry is still added on the primary hit.
+* Next-event estimation for the explicit directional sun, rectangular area
+  lights and *emissive triangles* (a cumulative-area distribution over all
+  emissive geometry). Primary hits and near-lossless specular bounces still add
+  emission; glass and rough-specular paths are clamped so a bright light seen
+  through a dielectric cannot produce fireflies.
 * Progressive accumulation over `samples` jittered paths per pixel, ACES
   tonemapping and sRGB output.
 

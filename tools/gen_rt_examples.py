@@ -465,10 +465,11 @@ def build_scene2(root, objs):
     build_room_and_steps(root)
     # Frosted glass row.
     frosted = []
-    for i, roughness in enumerate([0.0, 0.05, 0.10, 0.16, 0.22]):
+    for i, roughness in enumerate([0.0, 0.025, 0.05, 0.075, 0.1]):
         name = f"glass_frosted_{i}.x"
         mesh = Mesh()
-        mesh.materials.append(mat_glass((0.92, 0.96, 1.0), 1.5, power=128.0 - roughness * 512.0))
+        mesh.materials.append(mat_glass((1.0, 1.0, 1.0), 1.5, power=128.0 - roughness * 512.0,
+                                     extinction=0.0))
         add_sphere(mesh, (0.0, 0.0, 0.0), 1.0, 0)
         emit_x(os.path.join(root, name), mesh.finish())
         frosted.append(name)
@@ -477,18 +478,19 @@ def build_scene2(root, objs):
     for i, ior in enumerate([1.2, 1.4, 1.6, 1.8, 2.0]):
         name = f"glass_ior_{i}.x"
         mesh = Mesh()
-        mesh.materials.append(mat_glass((0.96, 0.98, 1.0), ior))
+        mesh.materials.append(mat_glass((1.0, 1.0, 1.0), ior, extinction=1.0))
         add_sphere(mesh, (0.0, 0.0, 0.0), 1.0, 0)
         emit_x(os.path.join(root, name), mesh.finish())
         polished.append(name)
     # Colored glass orbs sitting on emissive pads.
-    tints = [(0.55, 0.92, 1.0), (0.2, 0.85, 0.95), (0.08, 0.55, 0.95),
-             (0.05, 0.32, 0.95), (0.02, 0.16, 0.9)]
+    # Unity AbsorptionTest1..5: cyan glass with extinction 0..8.
+    extinctions = [0.0, 2.0, 4.0, 6.0, 8.0]
     orbs = []
-    for i, tint in enumerate(tints):
+    for i, extinction in enumerate(extinctions):
         name = f"orb_tint_{i}.x"
         mesh = Mesh()
-        mesh.materials.append(mat_glass(tint, 1.5, power=128.0))
+        mesh.materials.append(mat_glass((0.0, 0.82, 1.0), 1.7, power=128.0,
+                                        extinction=extinction))
         add_sphere(mesh, (0.0, 0.0, 0.0), 1.0, 0)
         emit_x(os.path.join(root, name), mesh.finish())
         orbs.append(name)
@@ -607,10 +609,13 @@ def build_scene3(root, objs):
                    (0, 0, 1), white_uv, 0)
     emit_x(os.path.join(root, "cornell_shell.x"), shell.finish())
 
-    # Ceiling light panel.
+    # Ceiling light panel. A single downward-facing quad keeps area-light
+    # sampling efficient (a closed emissive box wastes 5/6 samples on faces
+    # that the interior can never see).
     panel = Mesh()
     panel.materials.append(mat_emissive((3.95, 2.7505, 1.0134)))
-    add_box(panel, (0.0, 0.0, 0.0), (1.5, 0.06, 1.5), 0)
+    panel.add_quad((-0.9, 0.0, -0.9), (0.9, 0.0, -0.9), (0.9, 0.0, 0.9), (-0.9, 0.0, 0.9),
+                   (0, -1, 0), [(0, 0), (1, 0), (1, 1), (0, 1)], 0)
     emit_x(os.path.join(root, "light_panel.x"), panel.finish())
 
     # White pedestals.
