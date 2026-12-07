@@ -516,12 +516,12 @@ def build_scene2(root, objs):
             emit_x(os.path.join(root, name), mesh.finish())
             variants.append((name, x, y, -3.65 + 2.0 * col))
     plates = []
-    for name, tint in [("plate_red.x", (1.0, 0.0, 0.0)),
-                       ("plate_green.x", (0.0, 1.0, 0.0)),
-                       ("plate_blue.x", (0.0, 0.0, 1.0))]:
+    for name, tint in [("plate_red.x", (0.95, 0.28, 0.24)),
+                       ("plate_green.x", (0.28, 0.95, 0.30)),
+                       ("plate_blue.x", (0.25, 0.30, 0.95))]:
         mesh = Mesh()
-        mesh.materials.append(mat_glass(tint, 1.5, alpha=0.55, extinction=20.0))
-        add_box(mesh, (0.0, 0.0, 0.0), (1.25, 0.05, 1.25), 0)
+        mesh.materials.append(mat_glass(tint, 1.3, alpha=0.7, extinction=1.5))
+        add_box(mesh, (0.0, 0.0, 0.0), (1.25, 0.02, 1.25), 0)
         emit_x(os.path.join(root, name), mesh.finish())
         plates.append(name)
     lines = ["# 02_glass_orbs -- strict Unity GlassTest layout",
@@ -530,8 +530,8 @@ def build_scene2(root, objs):
              "accessory file=unity_ceiling.x pos=0,0,0 scale=0.1"]
     for name, x, y, z in variants:
         lines.append(f"accessory file={name} pos={x},{y},{z} scale=0.075")
-    plate_positions = [(0.60, -1.11), (0.60, 1.81), (0.60, 4.77),
-                       (0.60, -4.33), (0.97, -4.33), (1.33, -4.33)]
+    plate_positions = [(-0.05, -1.11), (-0.05, 1.81), (-0.05, 4.77),
+                       (0.30, -4.33), (0.60, -4.33), (0.90, -4.33)]
     for index, (y, z) in enumerate(plate_positions):
         name = plates[index % 3]
         lines.append(f"accessory file={name} pos=1.39,{y},{z} scale=0.1")
