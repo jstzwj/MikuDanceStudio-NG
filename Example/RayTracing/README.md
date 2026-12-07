@@ -6,7 +6,7 @@ Three PMM scenes reproducing the reference stills of
 | Scene | Reference | Contents |
 |---|---|---|
 | `01_sphere_grid.pmm` | `OpaqueTest.unity` | stepped checker room, 5x3 sphere grid, smoothness columns, metallic mirrors |
-| `02_glass_orbs.pmm` | `GlassTest.unity` | RoughnessTest / IORTest / AbsorptionTest rows, colored glass orbs over emissive pads, RGB slabs |
+| `02_glass_orbs.pmm` | `GlassTest.unity` | large ceiling light, RoughnessTest / IORTest / AbsorptionTest rows, colored glass orbs over emissive pads, RGB glass slabs on the floor |
 | `03_cornell_box.pmm` | `CornellBox.unity` | red/green Cornell box in a forest HDRI, single-quad ceiling light (NEE), glass teapot/spheres/rod |
 
 Each `.pmm` references the `.x` accessories in this same directory by bare file

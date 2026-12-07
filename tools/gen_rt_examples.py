@@ -499,6 +499,11 @@ def build_scene2(root, objs):
         add_sphere(mesh, (0.0, 0.0, 0.0), 1.0, 0)
         emit_x(os.path.join(root, name), mesh.finish())
         orbs.append(name)
+    ceiling = Mesh()
+    ceiling.materials.append(mat_emissive((1.2, 1.2, 1.2)))
+    ceiling.add_quad((-5.5, 0.0, -4.0), (5.5, 0.0, -4.0), (5.5, 0.0, 4.0), (-5.5, 0.0, 4.0),
+                     (0, -1, 0), [(0, 0), (1, 0), (1, 1), (0, 1)], 0)
+    emit_x(os.path.join(root, "ceiling_light.x"), ceiling.finish())
     pads = []
     pad_colors = [(0.35, 0.85, 1.0), (0.15, 0.75, 1.0), (0.05, 0.5, 1.0),
                   (0.02, 0.3, 1.0), (0.0, 0.15, 1.0)]
@@ -526,8 +531,9 @@ def build_scene2(root, objs):
         slabs.append(name)
 
     lines = ["# 02_glass_orbs -- frosted/polished glass and colored emissive panels",
-             "camera eye=0,0,0 target=0,0,0 distance=-14.5 fov=46",
+             "camera eye=0,0,0 target=0,0,0 distance=-16 fov=55",
              "accessory file=room_checker.x pos=0,0,0 scale=0.1",
+             "accessory file=ceiling_light.x pos=0,7.9,0 scale=0.1",
              "accessory file=steps.x pos=0,0,0 scale=0.1"]
     xs = [-8.4, -4.2, 0.0, 4.2, 8.4]
     for i in range(5):
@@ -537,24 +543,24 @@ def build_scene2(root, objs):
     for i in range(5):
         lines.append(f"accessory file={orbs[i]} pos={xs[i]},-4.7,0.4 scale=0.13")
         lines.append(f"accessory file={pads[i]} pos={xs[i]},-6.0,0.4 scale=0.1")
-    lines.append("accessory file=slab_red.x pos=-5.5,-7.9,-6.5 scale=0.1")
-    lines.append("accessory file=slab_green.x pos=1.5,-7.9,-6.5 scale=0.1")
-    lines.append("accessory file=slab_blue.x pos=8.5,-7.9,-6.5 scale=0.1")
-    lines.append("accessory file=slab_layer_r.x pos=-10.5,-7.96,-6.2 scale=0.1")
-    lines.append("accessory file=slab_layer_g.x pos=-10.35,-7.86,-6.05 scale=0.1")
-    lines.append("accessory file=slab_layer_b.x pos=-10.2,-7.76,-5.9 scale=0.1")
+    lines.append("accessory file=slab_red.x pos=-5.5,-7.9,-1.5 scale=0.1")
+    lines.append("accessory file=slab_green.x pos=1.5,-7.9,-1.5 scale=0.1")
+    lines.append("accessory file=slab_blue.x pos=8.5,-7.9,-1.5 scale=0.1")
+    lines.append("accessory file=slab_layer_r.x pos=-10.5,-7.96,-1.2 scale=0.1")
+    lines.append("accessory file=slab_layer_g.x pos=-10.35,-7.86,-1.05 scale=0.1")
+    lines.append("accessory file=slab_layer_b.x pos=-10.2,-7.76,-0.9 scale=0.1")
     with open(os.path.join(root, "02_glass_orbs.rtscene"), "w", encoding="utf-8") as stream:
         stream.write("\n".join(lines) + "\n")
     with open(os.path.join(root, "02_glass_orbs.ray.txt"), "w", encoding="utf-8") as stream:
-        stream.write("""# Studio environment; the colored panels and pads provide most of the light.\nrt_camera_eye = 0,1.2,-14.5\nrt_camera_target = 0,-4.2,2.2\nrt_camera_fov = 46
+        stream.write("""# Studio environment; the colored panels and pads provide most of the light.\nrt_camera_eye = 0,1.0,-12.5\nrt_camera_target = 0,-1.0,2.0\nrt_camera_fov = 80
 sun_direction = 0.2, 0.95, -0.3
 sun_color = 1.0, 1.0, 1.0
-sun_intensity = 0.8
+sun_intensity = 1.4
 sky_zenith_color = 0.90, 0.92, 0.95
 sky_horizon_color = 0.86, 0.88, 0.90
 sky_ground_color = 0.66, 0.67, 0.69
-ibl_intensity = 0.85
-exposure = 1.0
+ibl_intensity = 1.2
+exposure = 1.3
 tonemap_operator = aces
 """)
 
