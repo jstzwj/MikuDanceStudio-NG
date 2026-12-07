@@ -1,7 +1,7 @@
 # 02_glass_orbs -- strict Unity GlassTest layout
 camera eye=0,0,0 target=0,0,0 distance=-16 fov=60
 accessory file=unity_room.x pos=0,0,0 scale=0.1
-accessory file=unity_ceiling.x pos=-2.99,9.47,0.35 scale=0.08
+accessory file=unity_ceiling.x pos=-2.99,9.47,0.35 scale=0.064
 accessory file=glass_rough0.x pos=-8.0,4.67,-3.65 scale=0.075
 accessory file=glass_rough1.x pos=-8.0,4.67,-1.65 scale=0.075
 accessory file=glass_rough2.x pos=-8.0,4.67,0.3500000000000001 scale=0.075

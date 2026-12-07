@@ -529,7 +529,7 @@ def build_scene2(root, objs):
     lines = ["# 02_glass_orbs -- strict Unity GlassTest layout",
              "camera eye=0,0,0 target=0,0,0 distance=-16 fov=60",
              "accessory file=unity_room.x pos=0,0,0 scale=0.1",
-             "accessory file=unity_ceiling.x pos=-2.99,9.47,0.35 scale=0.08"]
+             "accessory file=unity_ceiling.x pos=-2.99,9.47,0.35 scale=0.064"]
     for name, x, y, z in variants:
         lines.append(f"accessory file={name} pos={x},{y},{z} scale=0.075")
     plate_positions = [(-0.05, -1.11), (-0.05, 1.81), (-0.05, 4.77),
