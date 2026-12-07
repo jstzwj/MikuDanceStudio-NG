@@ -651,7 +651,7 @@ Float3 TraceRadiance(const RtScene& scene, const Bvh& bvh,
         // grows with the authored roughness and is zero for polished glass.
         bool scatterAsDiffuse = false;
         if (material.transmission > 0.5f && material.roughness > 0.02f) {
-            const float frostChance = std::clamp(material.roughness * 3.0f, 0.0f, 0.85f);
+            const float frostChance = std::clamp(material.roughness * 1.2f, 0.0f, 0.5f);
             scatterAsDiffuse = Random01(rng) < frostChance;
         }
         if (material.transmission > 0.5f && !scatterAsDiffuse) {

@@ -520,7 +520,7 @@ def build_scene2(root, objs):
                        ("plate_green.x", (0.28, 0.95, 0.30)),
                        ("plate_blue.x", (0.25, 0.30, 0.95))]:
         mesh = Mesh()
-        mesh.materials.append(mat_glass(tint, 1.3, alpha=0.7, extinction=1.5))
+        mesh.materials.append(mat_glass(tint, 1.3, power=64.0, alpha=0.7, extinction=1.5))
         add_box(mesh, (0.0, 0.0, 0.0), (1.25, 0.02, 1.25), 0)
         emit_x(os.path.join(root, name), mesh.finish())
         plates.append(name)
