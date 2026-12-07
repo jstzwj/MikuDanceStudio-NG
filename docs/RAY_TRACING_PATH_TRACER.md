@@ -90,9 +90,11 @@ out/build/mds_rt_render Example/RayTracing/01_sphere_grid.pmm Example/RayTracing
 ```
 
 `mds_rt_render` options: `--width`, `--height`, `--samples`, `--seed`,
-`--threads`, `--bounces`, `--exposure`, `--gpu`, `--gpu-software`.
+`--threads`, `--bounces`, `--exposure`, `--gpu`, `--gpu-software`, `--raster`.
 `--gpu` renders the same converted scene through the VK_KHR_ray_query path
 tracer (add `--gpu-software` to require a software device such as Lavapipe).
+`--raster` renders the editor's Ray-MMD RenderGraph path through the portable
+RHI and is useful for checking what the viewport shows.
 
 Sidecar keys read by the offline renderer (in addition to the shared
 `RayConfig` keys):

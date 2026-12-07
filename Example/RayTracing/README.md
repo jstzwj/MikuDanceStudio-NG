@@ -48,9 +48,13 @@ uses a small, documented encoding that `mds_rt_render` decodes:
 | `specular.rgb` (opaque) | metallic amount (replicated across RGB) |
 | `specular.g` (glass) | `(ior - 1) / 1.8` |
 
-The raster Ray-MMD preview ignores these PBR meanings (it uses them as ordinary
-MMD specular values), so the editor preview is brighter/flatter than the path
-traced still. The path-traced still is the intended result.
+The raster Ray-MMD preview now decodes the same encoding for X accessories:
+`ray_scene_bridge` undoes the importer's 0.1 colour scale, derives metalness
+from the specular channel, and marks low-alpha accessories as glass. Quad
+winding is authored to match the supplied normals so the room interior survives
+the raster back-face culling. Use `mds_rt_render --raster` to reproduce the
+editor preview offline. Metal spheres use gold/copper/chrome tints so they read
+as metal under the editor's flat IBL as well as in the path-traced stills.
 
 ## GPU rendering
 

@@ -7,12 +7,16 @@
 // Usage:
 //   mds_rt_render <scene.pmm> <out.png> [--width N] [--height N] [--samples N]
 //                 [--seed N] [--threads N] [--exposure F] [--bounces N]
+//                 [--gpu | --gpu-software | --raster]
 #include "mikudancestudio/editor_session.hpp"
 #include "mikudancestudio/graphics_host.hpp"
 #include "mikudancestudio/pmm_scene_evaluation.hpp"
 #include "mikudancestudio/ray_config.hpp"
 #include "mikudancestudio/ray_pt_passes.hpp"
+#include "mikudancestudio/ray_scene_frame.hpp"
 #include "mikudancestudio/rhi_assets.hpp"
+#include "mikudancestudio/rhi_backend.hpp"
+#include "mikudancestudio/rhi_scene_renderer.hpp"
 #include "mikudancestudio/rt_scene.hpp"
 #include "mikudancestudio/scene_frame_producer.hpp"
 
@@ -44,6 +48,7 @@ struct Options {
     float exposure = 0.0f; // 0 = use the .ray.txt / default
     bool gpu = false;
     bool gpuSoftware = false;
+    bool raster = false;
 };
 
 bool Parse(int argc, char** argv, Options& options, std::string& reason) {
@@ -76,6 +81,8 @@ bool Parse(int argc, char** argv, Options& options, std::string& reason) {
         } else if (arg == "--gpu-software") {
             options.gpu = true;
             options.gpuSoftware = true;
+        } else if (arg == "--raster") {
+            options.raster = true;
         } else if (arg.rfind("--", 0) == 0) {
             reason = "unknown option " + arg;
             return false;
@@ -459,6 +466,43 @@ bool RenderGpu(const rt::RtScene& scene, const rt::RtRenderOptions& render, bool
     return read;
 }
 
+// Editor preview path: compile the Ray-MMD RenderGraph frame from the legacy
+// scene frame and render it through the portable RHI SceneRenderer.
+bool RenderRaster(const rhi::RenderFrame& legacyFrame, const ray::RayConfig& config,
+                  std::uint32_t width, std::uint32_t height, std::vector<std::uint8_t>& outRgba,
+                  std::string& reason) {
+    rhi::BackendOptions backendOptions;
+    backendOptions.backend = rhi::Backend::Vulkan;
+    auto backend = rhi::CreateOffscreenBackendDevice(width, height, backendOptions);
+    if (!backend) {
+        std::fprintf(stderr, "raster backend unavailable: %s\n", backend.reason.c_str());
+        return false;
+    }
+    rhi::RenderFrame rayFrame;
+    if (!ray::BuildRaySceneFrame(legacyFrame, config, width, height, rayFrame, reason)) {
+        std::fprintf(stderr, "BuildRaySceneFrame failed: %s\n", reason.c_str());
+        return false;
+    }
+    rhi::SceneRenderer renderer(*backend.device);
+    rhi::PreparedModelFrame prepared;
+    rhi::CompletionToken token;
+    auto result = renderer.Prepare(1, rayFrame, prepared);
+    if (result)
+        result = renderer.Submit(prepared, token);
+    if (!result) {
+        reason = result.reason;
+        std::fprintf(stderr, "raster submit failed: %s\n", reason.c_str());
+        return false;
+    }
+    rhi::AttachmentReadback readback;
+    if (!renderer.ReadTarget(1, rayFrame.finalColor, readback)) {
+        reason = "raster_readback_failed";
+        return false;
+    }
+    outRgba = std::move(readback.bytes);
+    return true;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -537,6 +581,24 @@ int main(int argc, char** argv) {
         if (!std::filesystem::is_regular_file(sidecar) ||
             !ray::LoadRayConfigFile(sidecar, config))
             ray::LoadRayConfigForScene(options.scene, config);
+    }
+
+    if (options.raster) {
+        std::fprintf(stderr, "rendering editor Ray-MMD path (raster)\n");
+        std::vector<std::uint8_t> pixels;
+        if (!RenderRaster(frame, config, options.width, options.height, pixels, reason)) {
+            std::fprintf(stderr, "raster render failed: %s\n", reason.c_str());
+            return 1;
+        }
+        std::filesystem::create_directories(options.output.parent_path());
+        if (!rt::WriteRtPng(options.output.string(), options.width, options.height, pixels,
+                            reason)) {
+            std::fprintf(stderr, "WritePng failed: %s\n", reason.c_str());
+            return 1;
+        }
+        std::printf("wrote %s (%ux%u, raster)\n", options.output.string().c_str(),
+                    options.width, options.height);
+        return 0;
     }
 
     rt::RtScene scene;

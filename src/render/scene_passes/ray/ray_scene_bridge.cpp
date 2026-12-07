@@ -183,8 +183,8 @@ bool TryBuildSoftwareRTFrame(BridgeRuntime& bridge, const render::SceneRenderLis
 
     // Add a subtle studio floor so contact shadows and glossy reflections appear even on standalone models.
     RayRTMeshInput floorMesh;
-    floorMesh.positions = {-120.0f, 0.0f, -120.0f, 120.0f, 0.0f, -120.0f,
-                           120.0f,  0.0f,  120.0f, -120.0f, 0.0f, 120.0f};
+    floorMesh.positions = {-120.0f, 0.0f, -120.0f, 120.0f,  0.0f, -120.0f,
+                           120.0f,  0.0f, 120.0f,  -120.0f, 0.0f, 120.0f};
     floorMesh.indices = {0, 2, 1, 0, 3, 2};
     floorMesh.albedo = {0.72f, 0.74f, 0.78f};
     floorMesh.roughness = 0.25f;
@@ -211,8 +211,7 @@ bool TryBuildSoftwareRTFrame(BridgeRuntime& bridge, const render::SceneRenderLis
     cam.target = {viewInv.m[12] + viewInv.m[8], viewInv.m[13] + viewInv.m[9],
                   viewInv.m[14] + viewInv.m[10]};
     cam.up = {viewInv.m[4], viewInv.m[5], viewInv.m[6]};
-    cam.fovYRadians =
-        (p5 > 1e-4f) ? (2.0f * std::atan(1.0f / p5)) : (30.0f * 3.14159265f / 180.0f);
+    cam.fovYRadians = (p5 > 1e-4f) ? (2.0f * std::atan(1.0f / p5)) : (30.0f * 3.14159265f / 180.0f);
 
     std::vector<std::uint8_t> rgba;
     {
@@ -454,8 +453,7 @@ bool BuildRaySceneFrame(const render::SceneRenderList& sceneList, const RayConfi
     scene.shadowFarZ = 240.0f;
     const float p0 = std::fabs(scene.camera.proj.m[0]);
     const float p5 = std::fabs(scene.camera.proj.m[5]);
-    scene.camera.tanHalfFovY =
-        (p5 > 1e-4f) ? (1.0f / p5) : std::tan(15.0f * 3.14159265f / 180.0f);
+    scene.camera.tanHalfFovY = (p5 > 1e-4f) ? (1.0f / p5) : std::tan(15.0f * 3.14159265f / 180.0f);
     scene.camera.tanHalfFovX =
         (p0 > 1e-4f) ? (1.0f / p0) : (scene.camera.tanHalfFovY * (float(width) / float(height)));
 
@@ -478,9 +476,21 @@ bool BuildRaySceneFrame(const render::SceneRenderList& sceneList, const RayConfi
     for (const auto& item : sceneList.draws) {
         if (!item.vertices || item.vertices->bytes.empty())
             continue;
-        const auto& dif = item.material.diffuse;
-        const auto& amb = item.material.ambient;
-        const auto& spc = item.material.specular;
+        // X accessories arrive through the DX9-compatible path with their
+        // material colours scaled by 0.1 (the original diffuse survives in
+        // ambient). Undo that scale so the Ray-MMD G-Buffer matches the
+        // path-traced and fixed-function appearance.
+        const bool accessory = item.sceneObject >= 257;
+        const float colorScale = accessory ? 10.0f : 1.0f;
+        std::array<float, 4> dif{};
+        std::array<float, 3> amb{};
+        std::array<float, 3> spc{};
+        for (int c = 0; c < 3; ++c) {
+            dif[c] = std::clamp(item.material.diffuse[c] * colorScale, 0.0f, 1.0f);
+            amb[c] = std::clamp(item.material.ambient[c] * colorScale, 0.0f, 1.0f);
+            spc[c] = std::clamp(item.material.specular[c] * colorScale, 0.0f, 1.0f);
+        }
+        dif[3] = item.material.diffuse[3];
         const auto& emi = item.material.emissive;
         const float power = item.material.shininess;
         const float alpha = std::clamp(dif[3], 0.0f, 1.0f);
@@ -526,10 +536,9 @@ bool BuildRaySceneFrame(const render::SceneRenderList& sceneList, const RayConfi
             std::clamp(0.22f + 0.095f * std::log2((std::max)(power, 1.0f)), 0.18f, 0.88f);
         md.material.smoothness =
             std::clamp(smoothFromPow * (0.75f + 0.35f * specLum), 0.15f, 0.90f);
-        md.material.metalness =
-            (specLum > 0.45f && power >= 18.0f)
-                ? std::clamp((specLum - 0.45f) * 0.75f, 0.0f, 0.60f)
-                : 0.0f;
+        md.material.metalness = (specLum > 0.45f && power >= 18.0f)
+                                    ? std::clamp((specLum - 0.45f) * 0.75f, 0.0f, 0.60f)
+                                    : 0.0f;
         md.material.specularF0 = {0.04f, 0.04f, 0.04f};
         md.material.ssaoVisibility = 1.0f;
         md.material.doubleSided = item.material.doubleSided;
@@ -543,7 +552,7 @@ bool BuildRaySceneFrame(const render::SceneRenderList& sceneList, const RayConfi
         const float emiLum = 0.299f * emi[0] + 0.587f * emi[1] + 0.114f * emi[2];
         if (md.transparent) {
             md.material.shadingModel = RayShadingModel::Default;
-            if (specLum > 0.35f && power >= 15.0f) {
+            if ((specLum > 0.35f && power >= 15.0f) || (accessory && alpha <= 0.6f)) {
                 md.material.shadingModel = RayShadingModel::Glass;
                 md.material.customDataA = 0.35f;
                 md.material.specularF0 = {0.06f, 0.06f, 0.06f};
@@ -561,6 +570,12 @@ bool BuildRaySceneFrame(const render::SceneRenderList& sceneList, const RayConfi
         } else {
             md.material.shadingModel = RayShadingModel::Default;
         }
+
+        // Accessory mirrors encode metallic in the X specular colour (10x
+        // scaled on import). Use the recovered luminance so chrome/mirror
+        // spheres render as metal instead of glossy dielectrics.
+        if (!md.transparent && accessory)
+            md.material.metalness = std::clamp((specLum - 0.15f) * 1.3f, 0.0f, 1.0f);
 
         auto applyOverride = [&](const RayMaterialOverride& ov) {
             if (ov.shadingModel)
@@ -684,9 +699,9 @@ bool BuildRaySceneFrame(const render::SceneRenderList& sceneList, const RayConfi
 
     if (!sceneList.groundGrid.lineDraws.empty()) {
         for (const auto& res : sceneList.groundGrid.resources) {
-            const bool exists = std::any_of(
-                compiled.resources.begin(), compiled.resources.end(),
-                [&](const ModelReplayResource& r) { return r.key.id == res->key.id; });
+            const bool exists =
+                std::any_of(compiled.resources.begin(), compiled.resources.end(),
+                            [&](const ModelReplayResource& r) { return r.key.id == res->key.id; });
             if (!exists)
                 compiled.resources.push_back(*res);
         }
@@ -723,8 +738,8 @@ bool BuildRaySceneFrame(const RenderFrame& legacyFrame, const RayConfig& inConfi
     list.camera.height = height;
     const auto defaultView =
         RayLookAtLH({0.0f, 10.0f, -45.0f}, {0.0f, 10.0f, 0.0f}, {0.0f, 1.0f, 0.0f});
-    const auto defaultProj =
-        RayPerspectiveFovLH(30.0f * 3.14159265f / 180.0f, float(width) / float(height), 0.5f, 1000.0f);
+    const auto defaultProj = RayPerspectiveFovLH(30.0f * 3.14159265f / 180.0f,
+                                                 float(width) / float(height), 0.5f, 1000.0f);
     std::memcpy(list.camera.view.data(), defaultView.m, sizeof(defaultView.m));
     std::memcpy(list.camera.projection.data(), defaultProj.m, sizeof(defaultProj.m));
 
@@ -759,7 +774,8 @@ bool BuildRaySceneFrame(const RenderFrame& legacyFrame, const RayConfig& inConfi
                 gd.pipeline.raster.depthTest = true;
                 gd.pipeline.raster.depthWrite = false;
                 gd.pipeline.raster.alphaBlend = false;
-                if (const auto it = legacyResources.find(gd.vertices.id); it != legacyResources.end())
+                if (const auto it = legacyResources.find(gd.vertices.id);
+                    it != legacyResources.end())
                     list.groundGrid.resources.push_back(it->second);
                 if (gd.indexed) {
                     if (const auto it = legacyResources.find(gd.indices.id);

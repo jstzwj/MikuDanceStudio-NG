@@ -55,6 +55,15 @@ class Mesh:
         self.faces.append((a, b, c, material))
 
     def add_quad(self, p0, p1, p2, p3, normal, uv, material):
+        # Keep the triangle winding consistent with the authored normal: the
+        # raster Ray-MMD preview culls back faces, while the path tracer is
+        # double-sided. A mismatched winding makes room interiors (and their
+        # reflections in metal) disappear in the editor preview.
+        geometric = normal3(p0, p1, p2)
+        if (geometric[0] * normal[0] + geometric[1] * normal[1] +
+                geometric[2] * normal[2]) < 0:
+            p1, p3 = p3, p1
+            uv = [uv[0], uv[3], uv[2], uv[1]]
         a = self.vertex(p0, normal, uv[0])
         b = self.vertex(p1, normal, uv[1])
         c = self.vertex(p2, normal, uv[2])
@@ -415,7 +424,18 @@ def build_scene1(root, objs):
                 metallic = 1.0
             name = f"sphere_{row}{col}.x"
             mesh = Mesh()
-            mesh.materials.append(Material((0.92, 0.92, 0.94), power=128.0 * smoothness,
+            if metallic > 0.5:
+                # Tinted metals read as metal even under the editor's plain IBL;
+                # pure silver looks like white plastic in the raster preview.
+                tint = {
+                    (1, 3): (1.00, 0.72, 0.28),  # gold
+                    (1, 4): (0.95, 0.48, 0.30),  # copper
+                    (2, 4): (0.58, 0.58, 0.62),  # chrome
+                }.get((row, col), (0.58, 0.58, 0.62))
+                albedo = tint
+            else:
+                albedo = (0.92, 0.92, 0.94)
+            mesh.materials.append(Material(albedo, power=128.0 * smoothness,
                                            specular=(metallic, metallic, metallic)))
             add_sphere(mesh, (0.0, 0.0, 0.0), 1.0, 0)
             emit_x(os.path.join(root, name), mesh.finish())
@@ -444,6 +464,9 @@ sky_horizon_color = 0.90, 0.91, 0.92
 sky_ground_color = 0.72, 0.73, 0.74
 ibl_intensity = 1.5
 exposure = 0.85
+enable_ssr = true
+ssr_intensity = 1.0
+ssr_min_smoothness = 0.05
 tonemap_operator = aces
 """)
 

@@ -10,4 +10,7 @@ sky_horizon_color = 0.90, 0.91, 0.92
 sky_ground_color = 0.72, 0.73, 0.74
 ibl_intensity = 1.5
 exposure = 0.85
+enable_ssr = true
+ssr_intensity = 1.0
+ssr_min_smoothness = 0.05
 tonemap_operator = aces
