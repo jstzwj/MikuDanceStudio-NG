@@ -3,6 +3,8 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
+#include <QFrame>
+#include <QScrollArea>
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -93,14 +95,25 @@ PreferencesDialog::PreferencesDialog(Language& language, std::function<Preferenc
     fileButtons->addStretch(1);
     filesLayout->addLayout(fileButtons);
 
-    auto* layout = new QVBoxLayout(this);
+    // The content is taller than a phone's landscape work area. Keep the
+    // action buttons outside a scrolling body so they never leave the screen.
+    auto* content = new QWidget(this);
+    auto* contentLayout = new QVBoxLayout(content);
+    contentLayout->setContentsMargins(0, 0, 0, 0);
     auto* form = new QFormLayout;
     form->addRow(label_, languages_);
-    layout->addLayout(form);
-    layout->addWidget(displayGroup_);
-    layout->addWidget(renderingGroup_);
-    layout->addWidget(filesGroup_);
-    layout->addWidget(description_);
+    contentLayout->addLayout(form);
+    contentLayout->addWidget(displayGroup_);
+    contentLayout->addWidget(renderingGroup_);
+    contentLayout->addWidget(filesGroup_);
+    contentLayout->addWidget(description_);
+    auto* scroll = new QScrollArea(this);
+    scroll->setObjectName("preferences.scroll");
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidget(content);
+    auto* layout = new QVBoxLayout(this);
+    layout->addWidget(scroll, 1);
     layout->addWidget(buttons_);
 
     connect(buttons_->button(QDialogButtonBox::Apply), &QPushButton::clicked, this,
@@ -204,7 +217,13 @@ void PreferencesDialog::Retranslate() {
     buttons_->button(QDialogButtonBox::Ok)->setText(language_.Text("preferences.ok"));
     buttons_->button(QDialogButtonBox::Cancel)->setText(language_.Text("preferences.cancel"));
     buttons_->button(QDialogButtonBox::Apply)->setText(language_.Text("preferences.apply"));
+#ifdef __ANDROID__
+    // The Activity owns the maximized window; a fixed 420dp minimum would be
+    // wider than a phone's landscape work area.
+    setMinimumWidth(320);
+#else
     setMinimumWidth(std::max(420, minimumSizeHint().width()));
     adjustSize();
+#endif
 }
 }
