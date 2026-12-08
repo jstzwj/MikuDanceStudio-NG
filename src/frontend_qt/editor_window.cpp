@@ -177,7 +177,7 @@ EditorWindow::EditorWindow(std::filesystem::path assets, bool testing,
             frameTimings_.write(
                 "backend,path,width,height,screen_hz,fps_limit,playing,cursor_s,"
                 "timer_interval_ms,present_interval_ms,scene_update_ms,pose_ms,physics_ms,"
-                "frame_build_ms,prepare_ms,submit_ms,present_ms,collect_ms,tick_ms,schedule_hit,reference_executor\n");
+                "frame_build_ms,prepare_ms,submit_ms,present_ms,collect_ms,tick_ms,schedule_hit,reference_executor,reference_spp\n");
         else
             qWarning() << "Frame timings:" << frameTimings_.errorString();
     }
@@ -323,6 +323,8 @@ void EditorWindow::RecordFrameTimings(double intervalMs, double updateMs, double
         << ',' << int(t.reusedSchedule) << ',';
     if (IsRayTracing(path) && !frame.passes.empty())
         csv << '"' << QString::fromStdString(frame.passes.front().name) << '"';
+    csv << ',';
+    if (IsRayTracing(path)) csv << viewport_->ReferenceSamples();
     csv << '\n';
 }
 bool EditorWindow::StartPlaybackAudio(bool reopen, std::string& reason) {

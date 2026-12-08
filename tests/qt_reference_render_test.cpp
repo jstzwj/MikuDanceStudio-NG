@@ -78,17 +78,20 @@ int main(int argc, char** argv) try {
     };
     auto empty = trace();
     const auto clean = exported();
+    require(viewport.ReferenceSamples() == 4, "first CPU preview batch");
     setInformation(true);
-    require(empty == trace(), "FPS preserves reference pixels");
+    trace();
+    require(viewport.ReferenceSamples() == 8, "FPS overlay preserves accumulated CPU samples");
     require(!clean.isNull() && clean == exported(), "still export omits viewport FPS");
-    const auto builds = viewport.FrameBuilds();
-    require(empty == trace() && viewport.FrameBuilds() == builds,
-            "reuse static reference with FPS");
     setInformation(false);
-    require(empty == trace(), "hide FPS");
+    trace();
+    require(viewport.ReferenceSamples() == 12, "hide FPS without resetting CPU history");
     require(session.Open(std::filesystem::u8path(argv[2]), reason), "open example");
     auto first = trace();
-    require(first != empty, "geometry visible");
+    require(viewport.ReferenceSamples() == 4 && first != empty, "new scene starts a new CPU film");
+    auto refined = first;
+    for (int i = 0; i < 16; ++i) refined = trace();
+    require(viewport.ReferenceSamples() == 68 && refined != first, "CPU refinement past 64 samples");
     session.SetRenderPath(SceneRenderPath::Legacy);
     require(viewport.PrepareFrame(96, 64, reason) &&
                 viewport.ActivePath() == SceneRenderPath::Legacy,
@@ -97,7 +100,25 @@ int main(int argc, char** argv) try {
     if (qEnvironmentVariableIsSet("MDS_TEST_REFERENCE_GPU")) {
         const auto cpuStill = exported().convertToFormat(QImage::Format_RGBA8888);
         const auto gpu = trace(SceneRenderPath::RayTracingGpu);
-        require(trace(SceneRenderPath::RayTracingGpu) != gpu, "stationary GPU preview refines");
+        auto gpuAt65 = gpu;
+        for (int i = 0; i < 16; ++i) gpuAt65 = trace(SceneRenderPath::RayTracingGpu);
+        require(viewport.ReferenceSamples() == 65 && gpuAt65 != gpu, "stationary GPU preview refines past 64");
+        auto gpuAt257 = gpuAt65;
+        for (int i = 0; i < 48; ++i) gpuAt257 = trace(SceneRenderPath::RayTracingGpu);
+        require(viewport.ReferenceSamples() == 257 && gpuAt257 != gpuAt65, "GPU refinement continues");
+        auto reference = gpuAt257;
+        for (int i = 0; i < 192; ++i) reference = trace(SceneRenderPath::RayTracingGpu);
+        require(viewport.ReferenceSamples() == 1025, "uninterrupted stationary refinement");
+        auto meanError = [&](const std::vector<std::uint8_t>& image) {
+            double error = 0;
+            for (size_t i = 0; i < image.size(); ++i)
+                if (i % 4 != 3) error += std::abs(int(image[i]) - reference[i]);
+            return error / (image.size() / 4 * 3);
+        };
+        const auto firstError = meanError(gpu), error65 = meanError(gpuAt65), error257 = meanError(gpuAt257);
+        std::printf("Cornell RGB MAE against 1025 spp, at 1 / 65 / 257 spp: %.3f / %.3f / %.3f\n",
+                    firstError, error65, error257);
+        require(firstError > error65 && error65 > error257, "static scene noise decreases");
         const auto gpuStill = exported().convertToFormat(QImage::Format_RGBA8888);
         require(gpu != empty && !gpuStill.isNull() && cpuStill.size() == gpuStill.size(),
                 "GPU model preview and still");
@@ -122,14 +143,23 @@ int main(int argc, char** argv) try {
                                   viewport.Options(),sequence,sink,{},reason) && received==2,
                 "GPU sequence export");
         setInformation(true);
-        require(trace(SceneRenderPath::RayTracingGpu) == gpu, "GPU FPS preserves pixels");
+        trace(SceneRenderPath::RayTracingGpu);
+        require(viewport.ReferenceSamples() == 1029, "GPU FPS overlay preserves sampling history");
         setInformation(false);
         require(first == trace(), "CPU reference after GPU");
+        require(session.Play(reason), "play static scene");
+        trace(SceneRenderPath::RayTracingGpu);
+        const unsigned playingSamples = viewport.ReferenceSamples();
+        require(session.Advance(1.0/30.0, reason), "advance static scene");
+        trace(SceneRenderPath::RayTracingGpu);
+        require(viewport.ReferenceSamples() == playingSamples + 4, "static playback accumulates across frames");
+        session.Pause();
     }
+    const auto beforeCamera = trace();
     auto camera = session.Runtime().Session()->Pose().camera;
     camera.rotation[1] += .35f;
     require(session.SetCamera(camera, reason), "edit camera");
-    require(first != trace(), "camera changes reference");
+    require(beforeCamera != trace() && viewport.ReferenceSamples() == 4, "camera resets CPU accumulation");
     return 0;
 } catch (const std::exception& e) {
     std::fprintf(stderr, "%s\n", e.what());

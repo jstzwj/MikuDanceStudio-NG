@@ -124,7 +124,7 @@ void Viewport::SetOptions(const rhi::BackendOptions& options) {
     producer_.ResetHistory();
     if (referenceJob_.valid())
         referenceCancel_->store(true);
-    gpuPreview_.reset();
+    referencePreview_.reset();
     previewPose_.reset();
     options_ = options;
     effects_.Reset();
@@ -452,7 +452,7 @@ bool Viewport::PrepareFrame(unsigned w, unsigned h, std::string& reason) {
     if (IsRayTracing(activePath_)) {
         frameCached_ = false;
         referenceFrame_ = {};
-        gpuPreview_.reset();
+        referencePreview_.reset();
         previewPose_.reset();
     }
     const auto request = session_.RequestVideo();
@@ -608,8 +608,10 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
     const QSize extent(int(settings.width), int(settings.height));
     const auto frameTime = session_.Runtime().Session()->Pose().frame;
     const auto path = ray::ResolveSceneRenderPath(settings.display);
-    const bool current = referencePath_ == path && cachedModel_ == session_.Selected().model &&
-                         referenceProject_ == session_.Path() && referenceExtent_ == extent &&
+    const bool compatible = referencePreview_ && referencePath_ == path &&
+                            referenceProject_ == session_.Path() && referenceExtent_ == extent &&
+                            referenceRayConfig_ == settings.display.rayConfigPath;
+    const bool current = compatible && cachedModel_ == session_.Selected().model &&
                          referenceRevision_ == session_.Revision() &&
                          referenceAppearance_ == session_.AppearanceRevision() &&
                          referencePlaying_ == session_.Playing();
@@ -618,15 +620,21 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
             (pressed_ || sceneDragMode_ || headerDragOperation_) && referenceExtent_ == extent &&
             referenceProject_ == session_.Path() && referenceAppearance_ == session_.AppearanceRevision() &&
             referencePlaying_ == session_.Playing() && cachedModel_ == session_.Selected().model;
-        if (!current && !draggingSameView)
-            referenceCancel_->store(true);
+        bool accept = current || (compatible && draggingSameView);
+        if (!accept && compatible && previewPose_ && !referenceCancel_->load()) {
+            render::SceneRenderList latest;
+            if (!producer_.ExtractScene(session_.Runtime(), settings, latest, reason, false))
+                return false;
+            accept = SameReferencePose(*previewPose_, latest);
+        }
+        if (!accept) referenceCancel_->store(true);
         if (referenceJob_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
             reason = "reference-render-pending";
             return false;
         }
         auto completed = referenceJob_.get();
         referencePoll_.stop();
-        if ((current || draggingSameView) && !referenceCancel_->load() &&
+        if (accept && !referenceCancel_->load() &&
             (session_.Playing() || !completed.error.empty() ||
              completed.frame.source.frame == frameTime)) {
             if (!completed.error.empty()) {
@@ -634,6 +642,7 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
                 return false;
             }
             frameCached_ = true;
+            referenceSamples_ = completed.samples;
             referenceFrame_ = std::move(completed.frame);
             activePath_ = path;
             ++frameBuilds_;
@@ -641,31 +650,26 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
             return true;
         }
     }
-    const bool gpu = path == SceneRenderPath::RayTracingGpu;
-    // Empty or accessory-only scenes have no simulated models moving at rest.
-    if (!gpu && frameCached_ && activePath_ == path && current &&
-        !session_.Playing() && session_.Assets().models.empty() &&
-        referenceFrame_.source.frame == frameTime)
-        return true;
     const auto updates = session_.Runtime().Counters().frames;
-    bool restart = !frameCached_ || !current || !previewPose_ ||
-                   referenceFrame_.source.frame != frameTime || session_.Playing();
-    std::shared_ptr<const render::SceneRenderList> pose = previewPose_;
-    if (!gpu || restart || (!session_.Assets().models.empty() && previewPoseUpdates_ != updates)) {
+    bool restart = !compatible || !frameCached_ || !previewPose_;
+    auto pose = previewPose_;
+    // A tick (including playback or a seek) can change the posed scene. The
+    // frame number itself is metadata and does not invalidate accumulated light.
+    if (restart || !current || referenceFrame_.source.frame != frameTime ||
+        (!session_.Assets().models.empty() && previewPoseUpdates_ != updates)) {
         auto latest = std::make_shared<render::SceneRenderList>();
         if (!producer_.ExtractScene(session_.Runtime(), settings, *latest, reason, false))
             return false;
-        if (gpu && !restart)
-            restart = !SameReferencePose(*pose, *latest);
+        restart = restart || !SameReferencePose(*pose, *latest);
         pose = std::move(latest);
     }
-    if (gpu) {
-        if (!gpuPreview_) gpuPreview_ = std::make_shared<rt::GpuPreview>();
-        previewPose_ = pose;
-        previewPoseUpdates_ = updates;
-        if (!restart && gpuPreview_->samples >= rt::GpuPreview::TargetSamples)
-            return true;
-    }
+    if (!compatible)
+        referencePreview_ = std::make_shared<rt::ReferencePreview>();
+    previewPose_ = pose;
+    previewPoseUpdates_ = updates;
+    if (!restart && referencePreview_->samples >= rt::ReferencePreview::MaxSamples)
+        return true;
+    referenceRayConfig_ = settings.display.rayConfigPath;
     referenceCancel_ = std::make_shared<std::atomic_bool>(false);
     referenceProject_ = session_.Path();
     cachedModel_ = session_.Selected().model;
@@ -678,7 +682,7 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
     auto backend = options_;
     backend.surface.reset();
     auto render = [pose, display = settings.display, project = session_.Path(), backend,
-                   preview = gpu ? gpuPreview_ : nullptr, restart, cancel = referenceCancel_] {
+                   preview = referencePreview_, restart, cancel = referenceCancel_] {
         ReferenceResult result;
         try {
             if (!render::TraceSceneFrame(*pose, display, project, render::ReferenceQuality::Preview,
@@ -686,6 +690,7 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
                                          preview.get(), restart) &&
                 result.error.empty())
                 result.error = "reference-render-failed";
+            result.samples = preview->samples;
         } catch (const std::exception& error) {
             result.error = error.what();
         }
@@ -702,6 +707,7 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
     if (!reason.empty())
         return false;
     frameCached_ = true;
+    referenceSamples_ = completed.samples;
     referenceFrame_ = std::move(completed.frame);
     activePath_ = path;
     ++frameBuilds_;

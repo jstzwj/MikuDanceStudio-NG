@@ -829,9 +829,18 @@ Float3 TraceRadiance(const RtScene& scene, const Bvh& bvh,
 
 } // namespace
 
-bool RenderRtScene(const RtScene& scene, const RtRenderOptions& options,
-                   std::vector<std::uint8_t>& outRgba, std::string& reason,
-                   const std::function<void(double)>& progress, const std::atomic_bool* cancelled) {
+namespace {
+struct PreparedScene {
+    Bvh bvh;
+    std::vector<EmissiveTriangle> emissiveLights;
+    float emissiveArea = 0;
+};
+struct FilmPixel {
+    Float3 sum{};
+    unsigned hits = 0;
+};
+bool PrepareTrace(const RtScene& scene, const RtRenderOptions& options, PreparedScene& prepared,
+                  std::string& reason) {
     if (!options.width || !options.height || !options.samples) {
         reason = "invalid_render_options";
         return false;
@@ -851,13 +860,16 @@ bool RenderRtScene(const RtScene& scene, const RtRenderOptions& options,
         }
     }
 
-    Bvh bvh;
-    bvh.Build(scene);
+    prepared.bvh.Build(scene);
+    BuildEmissiveTriangleLights(scene, prepared.emissiveLights, prepared.emissiveArea);
+    return true;
+}
 
-    std::vector<EmissiveTriangle> emissiveLights;
-    float emissiveArea = 0.0f;
-    BuildEmissiveTriangleLights(scene, emissiveLights, emissiveArea);
-
+bool RenderBatch(const RtScene& scene, const PreparedScene& prepared, const RtRenderOptions& options,
+                 unsigned firstSample, FilmPixel* film, std::vector<std::uint8_t>& outRgba,
+                 std::string& reason, const std::function<void(double)>& progress,
+                 const std::atomic_bool* cancelled) {
+    const unsigned totalSamples = firstSample + options.samples;
     const std::uint32_t width = options.width, height = options.height;
     outRgba.assign(std::size_t(width) * height * 4u, 0);
 
@@ -890,22 +902,25 @@ bool RenderRtScene(const RtScene& scene, const RtRenderOptions& options,
                 const std::uint32_t yEnd = (std::min)(ty + kTile, height);
                 for (std::uint32_t y = ty; y < yEnd; ++y) {
                     for (std::uint32_t x = tx; x < xEnd; ++x) {
-                        unsigned hits = 0;
-                        Float3 sum{0.0f, 0.0f, 0.0f};
+                        const std::size_t pixel = std::size_t(y) * width + x;
+                        FilmPixel sample = film ? film[pixel] : FilmPixel{};
+                        auto& sum = sample.sum;
+                        auto& hits = sample.hits;
                         for (std::uint32_t s = 0; s < options.samples; ++s) {
-                            std::uint32_t rng = HashPixel(x, y, s, options.seed);
+                            std::uint32_t rng = HashPixel(x, y, firstSample + s, options.seed);
                             const float jx = Random01(rng);
                             const float jy = Random01(rng);
                             Ray ray = CameraRay(basis, scene.camera, float(x) + jx, float(y) + jy,
                                                 width, height, rng);
                             bool covered = false;
-                            sum = Add(sum, TraceRadiance(scene, bvh, emissiveLights, emissiveArea,
+                            sum = Add(sum, TraceRadiance(scene, prepared.bvh, prepared.emissiveLights, prepared.emissiveArea,
                                                          ray, rng, options, covered));
                             hits += covered;
                         }
+                        if (film) film[pixel] = sample;
                         Float3 color =
                             Div(sum, float(options.transparentBackground ? std::max(1u, hits)
-                                                                         : options.samples));
+                                                                         : totalSamples));
                         color = Mul(color, options.exposure);
                         if (options.tonemap)
                             color = ACESFilmic(color);
@@ -915,7 +930,7 @@ bool RenderRtScene(const RtScene& scene, const RtRenderOptions& options,
                         outRgba[index + 2] = LinearToSrgbByte(color[2]);
                         outRgba[index + 3] =
                             options.transparentBackground
-                                ? std::uint8_t(std::lround(255.0 * hits / options.samples))
+                                ? std::uint8_t(std::lround(255.0 * hits / totalSamples))
                                 : 255;
                     }
                 }
@@ -947,6 +962,56 @@ bool RenderRtScene(const RtScene& scene, const RtRenderOptions& options,
     if (progress)
         progress(1.0);
     reason.clear();
+    return true;
+}
+
+} // namespace
+
+bool RenderRtScene(const RtScene& scene, const RtRenderOptions& options,
+                   std::vector<std::uint8_t>& outRgba, std::string& reason,
+                   const std::function<void(double)>& progress, const std::atomic_bool* cancelled) {
+    PreparedScene prepared;
+    return PrepareTrace(scene, options, prepared, reason) &&
+           RenderBatch(scene, prepared, options, 0, nullptr, outRgba, reason, progress, cancelled);
+}
+
+struct ReferencePreview::CpuState {
+    RtScene scene;
+    RtRenderOptions options;
+    PreparedScene prepared;
+    std::vector<FilmPixel> film;
+};
+
+bool AdvanceCpuPreview(ReferencePreview& preview, RtScene* newScene, const RtRenderOptions& options,
+                       std::vector<std::uint8_t>& rgba, std::string& reason,
+                       const std::atomic_bool* cancelled) {
+    if (newScene) {
+        preview.samples = 0;
+        preview.cpu = std::make_shared<ReferencePreview::CpuState>();
+        auto& state = *preview.cpu;
+        state.scene = std::move(*newScene);
+        state.options = options;
+        if (!PrepareTrace(state.scene, options, state.prepared, reason)) {
+            preview.cpu.reset();
+            return false;
+        }
+        state.film.resize(std::size_t(options.width) * options.height);
+    }
+    if (!preview.cpu || preview.cpu->options.width != options.width ||
+        preview.cpu->options.height != options.height || preview.samples >= ReferencePreview::MaxSamples) {
+        reason = "invalid CPU reference preview state";
+        return false;
+    }
+    auto& state = *preview.cpu;
+    auto batch = state.options;
+    batch.samples = std::min(4u, ReferencePreview::MaxSamples - preview.samples);
+    if (!RenderBatch(state.scene, state.prepared, batch, preview.samples, state.film.data(), rgba,
+                     reason, {}, cancelled)) {
+        preview.cpu.reset();
+        preview.samples = 0;
+        return false;
+    }
+    preview.samples += batch.samples;
     return true;
 }
 

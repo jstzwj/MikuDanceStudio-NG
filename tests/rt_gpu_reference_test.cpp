@@ -63,7 +63,7 @@ int main(int argc, char** argv) try {
         throw std::runtime_error(reason);
     if (preview.samples != 1 || !rt::RenderRtSceneGpu(scene, o, backend, gpu, name, reason) || refined != gpu)
         throw std::runtime_error("first preview differs from native-resolution one-sample render: " + reason);
-    o.samples = rt::GpuPreview::TargetSamples;
+    o.samples = 129; // Continue past the former 64-sample viewport cap.
     while (preview.samples < o.samples) {
         if (!rt::AdvanceGpuPreview(preview, nullptr, o, backend, refined, name, reason, nullptr))
             throw std::runtime_error(reason);

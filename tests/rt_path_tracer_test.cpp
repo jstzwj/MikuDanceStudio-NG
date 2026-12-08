@@ -172,6 +172,21 @@ int Run() {
     RtRenderOptions invalid;
     invalid.width = 0;
     CHECK(!RenderRtScene(scene, invalid, second, reason));
+    {
+        auto opts = options;
+        opts.width = 41;
+        opts.height = 29;
+        opts.samples = 68;
+        opts.transparentBackground = true;
+        auto posed = scene;
+        ReferencePreview preview;
+        CHECK(AdvanceCpuPreview(preview, &posed, opts, second, reason, nullptr));
+        while (preview.samples < opts.samples)
+            CHECK(AdvanceCpuPreview(preview, nullptr, opts, second, reason, nullptr));
+        std::vector<std::uint8_t> offline;
+        CHECK(RenderRtScene(scene, opts, offline, reason));
+        CHECK(preview.samples == opts.samples && second == offline);
+    }
     RtScene empty;
     CHECK(RenderRtScene(empty, options, second, reason));
     CHECK(second[3] == 255);

@@ -138,12 +138,19 @@ bool RenderRtSceneGpu(const RtScene&, const RtRenderOptions&, const rhi::Backend
                       const std::atomic_bool* cancelled = nullptr);
 
 // Owned by a single viewport. Each advance runs after the previous one completes.
-struct GpuPreview {
-    struct State;
-    std::shared_ptr<State> state;
-    unsigned samples = 0; // accumulated samples per physical viewport pixel
-    static constexpr unsigned TargetSamples = 64;
+struct ReferencePreview {
+    struct CpuState;
+    struct GpuState;
+    std::shared_ptr<CpuState> cpu;
+    std::shared_ptr<GpuState> gpu;
+    unsigned samples = 0;
+    // FP32 can represent every integer weight through 2^24.
+    static constexpr unsigned MaxSamples = 1u << 24;
 };
+using GpuPreview = ReferencePreview;
+// A new posed scene is moved into the CPU preview. Null continues the same film.
+bool AdvanceCpuPreview(ReferencePreview&, RtScene* newScene, const RtRenderOptions&,
+                       std::vector<std::uint8_t>&, std::string& reason, const std::atomic_bool* cancelled);
 bool AdvanceGpuPreview(GpuPreview&, const RtScene* newScene, const RtRenderOptions&,
                        const rhi::BackendOptions&, std::vector<std::uint8_t>&, std::string& engine,
                        std::string& reason, const std::atomic_bool* cancelled);

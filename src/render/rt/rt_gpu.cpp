@@ -690,7 +690,7 @@ std::unique_ptr<Worker> OpenWorker(const rhi::BackendOptions& backend, bool geom
 }
 } // namespace
 
-struct GpuPreview::State {
+struct ReferencePreview::GpuState {
     std::unique_ptr<Worker> worker;
     bool hasGeometry = false;
     unsigned width = 0, height = 0;
@@ -704,9 +704,9 @@ bool AdvanceGpuPreview(GpuPreview& preview, const RtScene* newScene, const RtRen
         const uint64_t pixels = uint64_t(options.width) * options.height;
         if (!pixels || pixels > UINT32_MAX / BytesPerFilmPixel)
             throw std::invalid_argument("invalid GPU preview dimensions");
-        if (!preview.state)
-            preview.state = std::make_shared<GpuPreview::State>();
-        auto& state = *preview.state;
+        if (!preview.gpu)
+            preview.gpu = std::make_shared<ReferencePreview::GpuState>();
+        auto& state = *preview.gpu;
         if (newScene) {
             preview.samples = 0;
             state.width = options.width;
@@ -721,11 +721,11 @@ bool AdvanceGpuPreview(GpuPreview& preview, const RtScene* newScene, const RtRen
         }
         if (!state.worker || state.width != options.width || state.height != options.height)
             throw std::logic_error("missing or resized GPU preview scene");
-        if (!newScene && preview.samples >= GpuPreview::TargetSamples)
+        if (!newScene && preview.samples >= ReferencePreview::MaxSamples)
             throw std::logic_error("GPU preview already converged");
         // Start with one path per physical pixel. Keep its radiance as the first
         // sample of the stationary view so refinement never restarts at sample zero.
-        const unsigned batch = newScene ? 1u : std::min(4u, GpuPreview::TargetSamples - preview.samples);
+        const unsigned batch = newScene ? 1u : std::min(4u, ReferencePreview::MaxSamples - preview.samples);
         const auto w = options.width, h = options.height;
         const unsigned strip = std::max(8u, 8u * (131072u / (8 * w * batch)));
         for (unsigned y = 0; y < h; y += strip) {
@@ -741,7 +741,7 @@ bool AdvanceGpuPreview(GpuPreview& preview, const RtScene* newScene, const RtRen
         reason.clear();
         return true;
     } catch (const std::exception& error) {
-        preview.state.reset();
+        preview.gpu.reset();
         preview.samples = 0;
         reason = error.what();
         return false;

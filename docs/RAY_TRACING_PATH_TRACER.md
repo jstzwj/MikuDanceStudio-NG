@@ -32,11 +32,14 @@ embed both DXIL variants. Vulkan builds embed the corresponding SPIR-V. Shader
 execution and floating-point rounding can produce differences from the CPU
 reference. Native Metal tracing is outside the current implementation.
 
-The CPU viewport uses four jittered samples per pixel. The GPU viewport traces
-one sample per physical pixel on the first frame and whenever the view changes. At rest
-it accumulates independent samples in a full-resolution linear-radiance buffer,
-up to 64 per pixel. Changes to the camera, pose, lighting or materials restart
-the accumulation. PNG stills and sequence exports use 64 samples per pixel, seed 1,
+Reference previews accumulate independent samples at native resolution before
+exposure, tonemapping and sRGB conversion. CPU starts with four samples per
+pixel and GPU with one. Both add four per update while the traced view is
+unchanged, including playback of a static pose. Camera, geometry, material,
+lighting, configuration or viewport-size changes start a new film. The timing
+CSV records the displayed sample count in `reference_spp`. The FP32 film stops
+at 16,777,216 samples per pixel, the largest consecutive integer weight it can
+represent exactly. PNG stills and sequence exports use 64 samples per pixel, seed 1,
 six opaque and eight transmissive bounces. To increase export quality, set
 `rt_reference_samples = 512` in the project's sibling `.ray.txt` or selected
 Ray config. Use the same dimensions, project, camera mode and frame for A/B.

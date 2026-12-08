@@ -56,6 +56,7 @@ public:
     std::function<render::PhysicsEditView()> physicsEdit;
     std::function<bool(unsigned, int, bool)> physicsDrag;
     std::uint64_t Submissions() const;
+    unsigned ReferenceSamples() const { return referenceSamples_; }
     std::uint64_t FrameBuilds() const { return frameBuilds_; }
     rhi::PreviewState PresentationState() const { return controller_.State(); }
     const std::string& EffectReport() const {
@@ -118,7 +119,10 @@ private:
     struct ReferenceResult {
         rhi::RenderFrame frame;
         std::string error;
+        unsigned samples = 0;
     };
+    unsigned referenceSamples_ = 0;
+    std::string referenceRayConfig_;
     rhi::RenderFrame referenceFrame_; // CPU trace before viewport composition.
     std::future<ReferenceResult> referenceJob_;
     QTimer referencePoll_;
@@ -128,7 +132,7 @@ private:
     std::uint64_t referenceRevision_ = 0, referenceAppearance_ = 0;
     SceneRenderPath referencePath_ = SceneRenderPath::RayTracing;
     bool referencePlaying_ = false;
-    std::shared_ptr<rt::GpuPreview> gpuPreview_;
+    std::shared_ptr<rt::ReferencePreview> referencePreview_;
     std::shared_ptr<const render::SceneRenderList> previewPose_;
     std::uint64_t previewPoseUpdates_ = 0;
     bool PrepareReference(const render::SceneRenderSettings&, std::string&);
