@@ -416,19 +416,38 @@ bool Viewport::PrepareFrame(unsigned w, unsigned h, std::string& reason) {
     settings.height = h;
     settings.editorModel = session_.Selected().model;
     settings.display = session_.DisplayOptions();
-    if (ray::ResolveSceneRenderPath(settings.display) == SceneRenderPath::RayTracing)
-        return PrepareReference(settings, reason);
-    if (referenceCancel_) referenceCancel_->store(true);
-    if (activePath_ == SceneRenderPath::RayTracing)
-        frameCached_ = false;
     const bool information = session_.Document().view.fpsOverlay != 0;
     if (information && !informationWasOn_) {
         fpsFrames_ = 0;
         framesPerSecond_ = 0;
         fpsClock_.restart();
     }
+    const bool informationChanged = informationWasOn_ != information ||
+                                    (information && cachedFramesPerSecond_ != framesPerSecond_);
     informationWasOn_ = information;
     settings.framesPerSecond = information ? framesPerSecond_ : 0;
+    if (ray::ResolveSceneRenderPath(settings.display) == SceneRenderPath::RayTracing) {
+        const auto builds = frameBuilds_;
+        if (!PrepareReference(settings, reason))
+            return false;
+        if (frameBuilds_ != builds || informationChanged) {
+            cachedFrame_ = referenceFrame_;
+            if (!overlay_.Append(session_.Runtime(), settings, {}, session_.Playing(), cachedFrame_,
+                                 reason, nullptr,
+                                 render::SceneEditorOverlay::Content::InformationOnly)) {
+                frameCached_ = false;
+                return false;
+            }
+            cachedFramesPerSecond_ = settings.framesPerSecond;
+        }
+        return true;
+    }
+    if (referenceCancel_)
+        referenceCancel_->store(true);
+    if (activePath_ == SceneRenderPath::RayTracing) {
+        frameCached_ = false;
+        referenceFrame_ = {};
+    }
     const auto request = session_.RequestVideo();
     if (videoIdentity_ != request.identity) {
         video_.Clear();
@@ -471,7 +490,7 @@ bool Viewport::PrepareFrame(unsigned w, unsigned h, std::string& reason) {
         cachedHeight_ != h || cachedSamples_ != samples ||
         cachedModel_ != session_.Selected().model || cachedBone_ != ActiveBone() ||
         cachedPlaying_ != session_.Playing() || cachedSelectedBones_ != session_.Selected().bones ||
-        (information && cachedFramesPerSecond_ != framesPerSecond_) ||
+        informationChanged ||
         cachedEditMode_ != session_.Document().timeline.editMode ||
         cachedCoordinateSystem_ != session_.CoordinateSystem() ||
         cachedToolOperation_ != toolOperation_ ||
@@ -578,7 +597,7 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
                 return false;
             }
             frameCached_ = true;
-            cachedFrame_ = std::move(completed.frame);
+            referenceFrame_ = std::move(completed.frame);
             activePath_ = SceneRenderPath::RayTracing;
             ++frameBuilds_;
             reason.clear();
@@ -588,7 +607,7 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
     // Empty or accessory-only scenes have no simulated models moving at rest.
     if (frameCached_ && activePath_ == SceneRenderPath::RayTracing && current &&
         !session_.Playing() && session_.Assets().models.empty() &&
-        cachedFrame_.source.frame == frameTime)
+        referenceFrame_.source.frame == frameTime)
         return true;
     render::SceneRenderList list;
     if (!producer_.ExtractScene(session_.Runtime(), settings, list, reason, false))
@@ -625,7 +644,7 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
     if (!reason.empty())
         return false;
     frameCached_ = true;
-    cachedFrame_ = std::move(completed.frame);
+    referenceFrame_ = std::move(completed.frame);
     activePath_ = SceneRenderPath::RayTracing;
     ++frameBuilds_;
     return true;

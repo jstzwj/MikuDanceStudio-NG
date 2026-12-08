@@ -136,7 +136,7 @@ bool SceneEditorOverlay::Append(const runtime::SceneRuntime& scene,
                                 const SceneRenderSettings& settings,
                                 const std::vector<std::uint32_t>& selected, bool playing,
                                 rhi::RenderFrame& frame, std::string& reason,
-                                const ViewportTools* tools) {
+                                const ViewportTools* tools, Content content) {
     if (!loaded_ || !settings.editorModel || !scene.Session() || !settings.width ||
         !settings.height || settings.width > INT32_MAX || settings.height > INT32_MAX)
         return Fail(reason, "editor_overlay_scene_unavailable");
@@ -147,10 +147,11 @@ bool SceneEditorOverlay::Append(const runtime::SceneRuntime& scene,
     std::vector<SpriteVertex> sprites;
     FramePass axisPass;
     auto toolState = tools ? *tools : ViewportTools{};
+    const bool showTools = content == Content::All;
     const bool physicsEditing = toolState.physicsEdit.edit != nullptr;
     std::vector<PhysicsGizmoDraw> gizmos;
     pendingDebugColor_ = debugColor_;
-    if ((settings.display.physicsBodies || physicsEditing) &&
+    if (showTools && (settings.display.physicsBodies || physicsEditing) &&
         !PhysicsGizmoDraws(scene, toolState.physicsEdit, debugColor_, gizmos, pendingDebugColor_,
                            reason))
         return false;
@@ -192,7 +193,7 @@ bool SceneEditorOverlay::Append(const runtime::SceneRuntime& scene,
         quad(left, top, right, bottom, u0, v0, u1, v1);
     };
     const auto slot = *settings.editorModel;
-    if (!playing && slot != 255) {
+    if (showTools && !playing && slot != 255) {
         const auto resource = scene.Resource(slot);
         const auto snapshot = scene.Snapshot(slot);
         const auto model = std::find_if(doc.models.begin(), doc.models.end(),
@@ -353,10 +354,10 @@ bool SceneEditorOverlay::Append(const runtime::SceneRuntime& scene,
                                  [&](int index, float v0, float v1) {
                                      marker(boneAt(index).screenX, boneAt(index).screenY, v0, v1);
                                  });
-    } else if (!playing && scene.Session()->Pose().camera.parentModel < 0) {
+    } else if (showTools && !playing && scene.Session()->Pose().camera.parentModel < 0) {
         marker(int(width / 2), int(height / 2), .35086f, .385463f, true);
     }
-    if (tools) {
+    if (showTools && tools) {
         toolState.camera = slot == 255;
         toolState.playing = playing;
         toolState.editMode = doc.timeline.editMode;
@@ -380,7 +381,8 @@ bool SceneEditorOverlay::Append(const runtime::SceneRuntime& scene,
                               vertex(right, bottom, u1, v1), vertex(left, bottom, u0, v1)})
             text.push_back(v);
     };
-    if (settings.framesPerSecond != 0) {
+    if (settings.framesPerSecond != 0 ||
+        (content == Content::InformationOnly && doc.view.fpsOverlay)) {
         const float fpsScale = float(width) * 1.2f / 1280.0f;
         const float top = float(int(float(height) - 30.0f * fpsScale));
         const auto buildText = [&](float offsetX, float offsetY) {

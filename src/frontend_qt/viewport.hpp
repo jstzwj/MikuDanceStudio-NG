@@ -119,6 +119,7 @@ private:
         rhi::RenderFrame frame;
         std::string error;
     };
+    rhi::RenderFrame referenceFrame_; // CPU trace before viewport composition.
     std::future<ReferenceResult> referenceJob_;
     QTimer referencePoll_;
     std::shared_ptr<std::atomic_bool> referenceCancel_;
