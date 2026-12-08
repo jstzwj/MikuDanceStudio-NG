@@ -20,7 +20,7 @@ struct PreferencesValues {
     bool wireframe = false;
     bool lowPower = false;
     bool rememberFolders = true;
-    int renderPath = 0; // SceneRenderPath: 0 Ray-MMD, 1 fixed-function
+    int renderPath = 0; // SceneRenderPath: 0 Ray-MMD, 1 fixed-function, 2 RayTracing
     QString rayConfigPath;
     int backend = -1; // rhi::Backend, -1 = platform default
 };

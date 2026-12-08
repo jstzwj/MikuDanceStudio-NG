@@ -69,6 +69,7 @@ PreferencesDialog::PreferencesDialog(Language& language, std::function<Preferenc
     renderPath_->setObjectName("preferences.renderpath");
     renderPath_->addItem(QString(), 0);
     renderPath_->addItem(QString(), 1);
+    renderPath_->addItem(QStringLiteral("RayTracing"), 2);
     backend_->setObjectName("preferences.backend");
     for (auto pair : {std::pair{rhi::Backend::D3D11, "DirectX 11"},
                       {rhi::Backend::D3D12, "DirectX 12"},

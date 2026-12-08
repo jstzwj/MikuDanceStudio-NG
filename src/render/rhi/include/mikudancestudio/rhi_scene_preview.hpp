@@ -9,6 +9,11 @@ enum class PreviewState {
     Blocked,
     Failed
 };
+// CPU wall time in milliseconds. Submit includes any backend acquisition wait.
+struct PreviewDrawTimings {
+    double prepareMs = 0, submitMs = 0, presentMs = 0, collectMs = 0;
+    std::int64_t presentCompletedNs = 0; // steady clock, set on successful Present
+};
 // Single render-thread controller. A platform host owns the actual window and
 // forwards its extent; this class owns device replacement and scene lifetime.
 // No legacy GPU objects, capture APIs or platform window types enter this layer.
@@ -31,7 +36,8 @@ public:
     bool Draw(const ModelReplayStream&, RgbaImage* acceptanceImage = nullptr);
     // Caller builds the final target at the current surface extent. Shadow
     // target dimensions and camera inputs are preserved, with no CPU readback.
-    bool Draw(const RenderFrame&, RgbaImage* acceptanceImage = nullptr);
+    bool Draw(const RenderFrame&, RgbaImage* acceptanceImage = nullptr,
+              PreviewDrawTimings* timings = nullptr);
     bool Unload();
     bool Close();
     void Block(const char* reason);
@@ -48,7 +54,7 @@ private:
     bool ReadyToDraw();
     bool SuspendUnavailableSurface();
     bool PrepareRetirement();
-    bool FinishDraw(RgbaImage*);
+    bool FinishDraw(RgbaImage*, PreviewDrawTimings* = nullptr);
     BackendDevice backend;
     std::unique_ptr<SceneRenderer> renderer;
     PreparedModelFrame prepared;

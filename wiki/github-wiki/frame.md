@@ -17,6 +17,7 @@ RenderFrame 是不可变 CPU 帧快照：目标、资源版本和有序 Pass 都
 | [`FrameGraphLifetime`](#framegraphlifetime) | 结构体 | 目标生命周期：按输出 Pass 索引记录首次/末次使用、是否被读，用于诊断和临时资源别名规划 |
 | [`FrameGraphOptions`](#framegraphoptions) | 结构体 | 帧图编译选项：是否重排独立 Pass、合并相邻 Pass、删除空 Pass、裁剪中间 Store，以及是否保留所有外部可见目标 |
 | [`FrameGraphPlan`](#framegraphplan) | 结构体 | 编译后的帧图计划：调度后的 `RenderFrame`、每个输出 Pass 的输入索引、依赖边、目标生命周期和统计 |
+| [`FrameGraphScheduleCache`](#framegraphschedulecache) | 类 | 逐帧匹配附件描述和读写依赖，复用调度顺序与生命周期统计 |
 | [`FrameGraphStats`](#framegraphstats) | 结构体 | 一次帧图编译的统计：输入/输出 Pass 数、删除/合并/重排数、依赖边数、最大同时存活目标数、别名候选和 Store 裁剪数 |
 | [`FramePass`](#framepass) | 结构体 | 一个有序渲染通道：颜色/深度附件、采样目标、绘制列表、MRT 颜色附件、显式 mip 生成或纹理拷贝操作 |
 | [`FrameTarget`](#frametarget) | 结构体 | 帧图中的渲染目标：id、RenderTextureDesc、可选跨帧历史清屏色和外部初始化标记 |
@@ -219,6 +220,46 @@ struct FrameGraphPlan
 | `edges` | `std::vector<FrameGraphEdge>` | - | - |
 | `lifetimes` | `std::vector<FrameGraphLifetime>` | - | - |
 | `stats` | `FrameGraphStats` | - | - |
+
+---
+
+### FrameGraphScheduleCache
+
+*类*
+
+逐帧匹配附件描述和读写依赖，复用调度顺序与生命周期统计。每次使用当前帧的绘制参数、上传快照和目标句柄。
+
+> Single-entry cache for ordered graphs. Owns only a structural key, pass indices and scheduling statistics. Dynamic draws and resources are rebound from the caller's frame. Options requiring transformations use the full compiler.
+
+```cpp
+class FrameGraphScheduleCache
+```
+
+来源：[`src/render/rhi/include/mikudancestudio/rhi_render_graph.hpp:59`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_render_graph.hpp#L59)
+
+**方法**
+
+<details><summary><code>ModelReplayResult Compile(RenderFrame&, const FrameGraphOptions&, FrameGraphStats&)</code></summary>
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `-` | `RenderFrame&` | - |
+| `-` | `const FrameGraphOptions&` | - |
+| `-` | `FrameGraphStats&` | - |
+
+```cpp
+auto result = frameGraphScheduleCache.Compile(renderFrame, frameGraphOptions, frameGraphStats);
+```
+
+</details>
+
+<details><summary><code>std::uint64_t Hits() const</code></summary>
+
+```cpp
+auto result = frameGraphScheduleCache.Hits();
+```
+
+</details>
 
 ---
 
@@ -891,7 +932,7 @@ ModelReplayResult CompileRenderGraph(const RenderFrame&, const FrameGraphOptions
 auto result = CompileRenderGraph(renderFrame, frameGraphOptions, frameGraphPlan);
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_render_graph.hpp:60`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_render_graph.hpp#L60)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_render_graph.hpp:75`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_render_graph.hpp#L75)
 
 ---
 
@@ -915,7 +956,7 @@ ModelReplayResult CompileRenderGraph(RenderFrame&, const FrameGraphOptions&, Fra
 auto result = CompileRenderGraph(renderFrame, frameGraphOptions, data);
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_render_graph.hpp:63`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_render_graph.hpp#L63)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_render_graph.hpp:78`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_render_graph.hpp#L78)
 
 ---
 

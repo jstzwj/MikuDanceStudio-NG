@@ -9,7 +9,8 @@ namespace mikudancestudio {
 // MMD v9.32 fixed-function toon pipeline.
 enum class SceneRenderPath : std::uint8_t {
     RayDefault = 0,
-    Legacy = 1
+    Legacy = 1,
+    RayTracing = 2
 };
 // Live display switches, separate from PMM tracks and undoable document state.
 struct SceneDisplayOptions {

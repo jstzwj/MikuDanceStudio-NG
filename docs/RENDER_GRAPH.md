@@ -536,3 +536,17 @@ ctest --test-dir build -R "graphics_render_graph|graphics_shader_program|graphic
 - 资源别名目前是同一帧内的临时句柄复用；跨帧池化仍由 `SceneRenderer` 的帧/回收机制负责。
 
 后续需要扩展 native pass 元数据，再在公共图暴露 native subpass；异步 compute 能力已通过 `SystemInfoSnapshot` / `GraphicsFeatures.asyncCompute` 报告，不支持时不会静默假装支持。
+## 编辑器窗口性能采样
+
+在 PowerShell 中设置 `MDS_FRAME_TIMINGS` 为 CSV 输出路径，再启动编辑器。编辑器启动时会覆盖该文件，关闭时写完剩余记录。
+
+```powershell
+$env:MDS_FRAME_TIMINGS = "$env:TEMP\mds-frame-times.csv"
+.\MikuDanceStudioNG.exe
+```
+
+每条记录对应一次由编辑器定时器驱动、成功呈现的帧。`path` 是实际使用的渲染路径。`fps_limit` 来自项目设置，`screen_hz` 来自当前窗口所在的屏幕。按 `playing` 区分静止与播放，跳过启动、切换模式和窗口大小变化时的样本。取连续样本的 `1000 / 平均 present_interval_ms` 可得到这段时间的窗口呈现速率。
+
+所有耗时均为 CPU 端的实际经过时间，单位为毫秒。`scene_update_ms` 包含轨道求值、模型姿势和物理更新。`pose_ms` 与 `physics_ms` 是其中的子项，后者包括刚体同步、Bullet 步进与回读。`frame_build_ms` 覆盖视口帧构建，`prepare_ms`、`submit_ms`、`present_ms`、`collect_ms` 分别记录渲染准备、提交、Present 调用和资源回收。后端可能在提交期间等待交换链图像。`tick_ms` 包含一次编辑器更新及同步绘制，`timer_interval_ms` 则包含相邻回调之间的时间。
+
+`schedule_hit` 为 1 表示这次 Ray 构帧复用了 RHI 调度计划。计划按当前帧的附件描述、读写关系和编译选项匹配，按声明序号比较跨帧目标。动画绘制数据和资源版本取自当前帧。启用 pass 合并或中间存储裁剪的图通过完整编译器处理。

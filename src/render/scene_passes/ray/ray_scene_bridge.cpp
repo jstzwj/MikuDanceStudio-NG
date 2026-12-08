@@ -291,6 +291,8 @@ SceneRenderPath ResolveSceneRenderPath(const SceneDisplayOptions& display) {
         std::string v(env);
         for (char& ch : v)
             ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        if (v == "raytracing")
+            return SceneRenderPath::RayTracing;
         if (v == "legacy" || v == "toon" || v == "mmd")
             return SceneRenderPath::Legacy;
         if (v == "ray" || v == "raydefault" || v == "default")
@@ -315,7 +317,9 @@ RayConfig ResolveRayConfig(const SceneDisplayOptions& display,
 }
 
 bool BuildRaySceneFrame(const render::SceneRenderList& sceneList, const RayConfig& inConfig,
-                        RenderFrame& outFrame, std::string& reason) {
+                        RenderFrame& outFrame, std::string& reason, bool* reusedSchedule) {
+    if (reusedSchedule)
+        *reusedSchedule = false;
     const std::uint32_t width = sceneList.camera.width;
     const std::uint32_t height = sceneList.camera.height;
     if (!width || !height) {
@@ -719,6 +723,8 @@ bool BuildRaySceneFrame(const render::SceneRenderList& sceneList, const RayConfi
     RenderFrame compiled;
     if (!bridge.compiler.CompileToRenderFrame(graph, importedMainDepth, 1u, 2u, compiled, reason))
         return false;
+    if (reusedSchedule)
+        *reusedSchedule = graph.Stats().reusedFrameSchedule;
     if (useTaa && importedTaaHistory) {
         for (auto& t : compiled.targets) {
             if (t.id == importedTaaHistory.value) {

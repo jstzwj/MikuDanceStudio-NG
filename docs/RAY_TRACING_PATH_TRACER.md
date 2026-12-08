@@ -4,6 +4,25 @@ This document describes the portable Monte-Carlo path tracer added for the
 RayTracing-unity scene reproductions, and records how the reference
 implementation works so the GPU implementation can stay faithful.
 
+## Editor reference renderer
+
+Choose **Preferences > Rendering > Render path > RayTracing**. The viewport traces
+the current PMM pose, camera and light on CPU worker threads. The selected
+graphics backend presents the result. The viewport uses four jittered samples
+per pixel. PNG stills and sequence exports use 64 samples per pixel, seed 1,
+six opaque and eight transmissive bounces. To increase export quality, set
+`rt_reference_samples = 512` in the project's sibling `.ray.txt` or selected
+Ray config. Use the same dimensions, project, camera mode and frame for A/B.
+The editor honors environment and emission settings from the sidecar. Only the
+standalone CLI uses its still-camera overrides.
+
+The reference covers scene geometry, base textures, direct and indirect lighting,
+reflection, refraction and emissive geometry. MMD toon ramps, outlines, sphere
+maps, custom MME effects, background media and editor guides are outside its
+material model. Its radiance clamping, approximate glass shadows, finite bounce
+budget and finite sampling affect comparisons. Exported PNGs contain tonemapped
+sRGB values. Enable alpha on sequence export to get straight coverage alpha.
+
 ## Reference implementation
 
 `D:/RayTracing-unity` (`Timroo/RayTracing-unity`, `main@64149ab`) is a Unity DXR
@@ -58,7 +77,7 @@ the same model on the CPU so it runs on machines without a ray-tracing GPU:
 `tools/rt_render.cpp` converts a PMM scene through the shared editor pipeline:
 
 ```
-PMM -> EditorSession -> SceneFrameProducer::BuildLegacy -> rhi::RenderFrame
+PMM -> EditorSession -> SceneFrameProducer::ExtractScene -> SceneRenderList
     -> world-space triangles + materials/textures + camera -> rt::RenderRtScene
 ```
 
@@ -66,11 +85,11 @@ The converter maps MMD material data to the path-tracer material:
 
 | Source | Path-tracer field |
 |---|---|
-| accessory `materialAmbient` (or model `nativeDiffuse`) | albedo |
-| `emissive` (scaled) | emission |
+| authored accessory diffuse (stored in ambient), or posed model diffuse RGB | albedo |
+| accessory emissive RGB (scaled) | emission |
 | `shininess / 64` | smoothness |
-| accessory `materialSpecular.r * 10` | metallic |
-| `nativeDiffuse.a < 0.99` | dielectric, `transmission = 1` |
+| authored accessory specular red | metallic |
+| accessory diffuse alpha < 0.99 | dielectric, `transmission = 1` |
 | accessory dielectric `specular.g * 1.8 + 1` | IOR (glass) |
 | accessory opaque `specular.b * 1.8 + 1` | IOR (dielectric F0) |
 | `1 - shininess / 128` | dielectric roughness |

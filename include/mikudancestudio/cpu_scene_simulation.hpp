@@ -26,10 +26,14 @@ struct CpuSimulationOps {
     int (*random)() = nullptr; // legacy rand(): integer in [0,32767]
     int (*randomFromContext)(void*) = nullptr;
 };
+struct CpuSimulationTimings {
+    double poseMs = 0, physicsMs = 0;
+};
 struct CpuSimulationContext {
     CpuModelSlots models{nullptr, 0};
     btDiscreteDynamicsWorld* world = nullptr; // one shared world; caller owns it
     CpuSimulationOps ops;
+    CpuSimulationTimings* timings = nullptr;
 };
 enum class CpuSimulationEvent : std::uint8_t {
     CatchupBeforeStep,

@@ -362,7 +362,7 @@ struct SceneRuntime::Impl {
                 item->second.physics->Execute(item->second.evaluation, phase);
         }
     }
-    CpuSimulationContext Context() {
+    CpuSimulationContext Context(CpuSimulationTimings* timings = nullptr) {
         return {{nullptr, 0, this},
                 world.world,
                 {Pose, Physics, [](float* o, const float* i) { cpu_model::Math{}.normalize(o, i); },
@@ -371,7 +371,8 @@ struct SceneRuntime::Impl {
                      auto& state = static_cast<Impl*>(context)->randomState;
                      state = state * 214013u + 2531011u;
                      return int((state >> 16) & 32767u);
-                 }}};
+                 }},
+                timings};
     }
     static void AdvanceTracks(void* context, CpuSimulationState& state, bool substep) {
         auto& self = *static_cast<Impl*>(context);
@@ -396,13 +397,13 @@ struct SceneRuntime::Impl {
         if (!substep)
             self.Gravity();
     }
-    bool Frame(float delta, std::string& reason) {
+    bool Frame(float delta, std::string& reason, CpuSimulationTimings* timings = nullptr) {
         CpuSimulationFrame frame;
         frame.deltaSeconds = delta;
         frame.playbackActive = playing;
         frame.frameCopyPending = physicsEditResource && items.count(physicsEditSlot) &&
                                  items.at(physicsEditSlot).resource == physicsEditResource;
-        if (failed || !RunCpuSimulationFrame(simulation, Context(), frame) || failed) {
+        if (failed || !RunCpuSimulationFrame(simulation, Context(timings), frame) || failed) {
             reason = failure.empty() ? "scene-simulation-failed" : failure;
             failed = true;
             return false;
@@ -657,7 +658,7 @@ bool SceneRuntime::Playing() const {
     return impl_ && impl_->playing;
 }
 bool SceneRuntime::Advance(float target, float delta, std::string& reason,
-                           format::PmmSceneApplication application) {
+                           format::PmmSceneApplication application, CpuSimulationTimings* timings) {
     double evaluatedFrame;
     if (!impl_ || impl_->failed || !impl_->playing || !std::isfinite(target) ||
         !std::isfinite(delta) || delta < 0 || target < impl_->simulation.cursorSeconds ||
@@ -667,21 +668,21 @@ bool SceneRuntime::Advance(float target, float delta, std::string& reason,
     }
     impl_->simulation.remainingSeconds = delta;
     impl_->trackApplication = application;
-    if (!RunCpuSimulationCatchup(impl_->simulation, impl_->Context(), target, -1,
+    if (!RunCpuSimulationCatchup(impl_->simulation, impl_->Context(timings), target, -1,
                                  {impl_.get(), Impl::AdvanceTracks, nullptr}) ||
         impl_->failed) {
         reason = impl_->failure;
         return false;
     }
-    return impl_->Frame(delta, reason);
+    return impl_->Frame(delta, reason, timings);
 }
-bool SceneRuntime::Tick(float delta, std::string& reason) {
+bool SceneRuntime::Tick(float delta, std::string& reason, CpuSimulationTimings* timings) {
     if (!impl_ || impl_->failed || !std::isfinite(delta) || delta < 0) {
         reason = "invalid-scene-delta";
         return false;
     }
     impl_->simulation.remainingSeconds = delta;
-    return impl_->Frame(delta, reason);
+    return impl_->Frame(delta, reason, timings);
 }
 void SceneRuntime::SetPhysicsEditModel(std::uint8_t slot, bool active) {
     if (impl_) {

@@ -136,7 +136,9 @@ struct BvhNode {
 
 class Bvh {
 public:
-    void Build(const std::vector<RtTriangle>& triangles) {
+    void Build(const RtScene& scene) {
+        scene_ = &scene;
+        const auto& triangles = scene.triangles;
         triangles_ = &triangles;
         order_.resize(triangles.size());
         for (std::uint32_t i = 0; i < order_.size(); ++i)
@@ -164,7 +166,7 @@ public:
 
     bool Empty() const { return triangles_ == nullptr || triangles_->empty(); }
 
-    bool Intersect(const Ray& ray, Hit& hit) const {
+    bool Intersect(const Ray& ray, Hit& hit, std::uint32_t seed = 0) const {
         if (nodes_.empty())
             return false;
         float best = hit.t;
@@ -192,7 +194,7 @@ public:
                 const std::uint32_t index = order_[node.start + i];
                 float t = 0.0f, u = 0.0f, v = 0.0f;
                 if (TriangleIntersect(ray, (*triangles_)[index], t, u, v) && t > 1e-5f &&
-                    t < best) {
+                    t < best && Covered(index, u, v, seed)) {
                     best = t;
                     hit.t = t;
                     hit.triangle = index;
@@ -214,6 +216,32 @@ public:
     }
 
 private:
+    bool Covered(std::uint32_t index, float u, float v, std::uint32_t seed) const {
+        const auto& tri = (*triangles_)[index];
+        const auto& mat = scene_->materials[tri.material];
+        float coverage = mat.opacity;
+        if (mat.texture >= 0 && std::size_t(mat.texture) < scene_->textures.size()) {
+            const auto& tex = scene_->textures[mat.texture];
+            if (tex.width && tex.height &&
+                tex.rgba.size() / 4 >= std::size_t(tex.width) * tex.height) {
+                auto coord = [&](int c, unsigned size) {
+                    const float uv =
+                        tri.uv[0][c] * (1.f - u - v) + tri.uv[1][c] * u + tri.uv[2][c] * v;
+                    return std::isfinite(uv)
+                               ? std::min(size - 1, unsigned((uv - std::floor(uv)) * size))
+                               : 0u;
+                };
+                const auto pixel =
+                    std::size_t(coord(1, tex.height)) * tex.width + coord(0, tex.width);
+                coverage *= tex.rgba[pixel * 4 + 3] / 255.f;
+            }
+        }
+        if (coverage >= 1.f)
+            return true;
+        seed ^= index * 0x9e3779b9u;
+        return Random01(seed) < coverage;
+    }
+
     static bool SlabTest(const BvhNode& node, const Ray& ray, const Float3& inv, float maxT) {
         float tmin = 0.0f, tmax = maxT;
         for (int c = 0; c < 3; ++c) {
@@ -301,6 +329,7 @@ private:
         return index;
     }
 
+    const RtScene* scene_ = nullptr;
     const std::vector<RtTriangle>* triangles_ = nullptr;
     std::vector<std::uint32_t> order_;
     std::vector<Float3> centroids_, boundsMin_, boundsMax_;
@@ -434,6 +463,12 @@ Ray CameraRay(const CameraBasis& basis, const RtCamera& camera, float px, float 
     Ray ray;
     ray.origin = camera.eye;
     ray.direction = dir;
+    if (camera.orthographicHalfHeight > 0) {
+        ray.origin = Add(camera.eye,
+                         Add(Mul(basis.right, ndcX * basis.aspect * camera.orthographicHalfHeight),
+                             Mul(basis.up, ndcY * camera.orthographicHalfHeight)));
+        ray.direction = basis.forward;
+    }
     return ray;
 }
 
@@ -537,14 +572,14 @@ void BuildEmissiveTriangleLights(const RtScene& scene, std::vector<EmissiveTrian
 // and attenuate by Beer-Lambert absorption over the geometric thickness. This
 // produces colored shadows under colored glass without a caustic integrator.
 Float3 ShadowTransmittance(const RtScene& scene, const Bvh& bvh, const Float3& origin,
-                           const Float3& direction, float maxDistance) {
+                           const Float3& direction, float maxDistance, std::uint32_t seed) {
     Float3 transmittance{1.0f, 1.0f, 1.0f};
     Ray ray{origin, direction};
     float remaining = maxDistance;
     for (int step = 0; step < 8 && remaining > 1.0e-4f; ++step) {
         Hit hit;
         hit.t = kMaxDistance;
-        if (!bvh.Intersect(ray, hit) || hit.t >= remaining)
+        if (!bvh.Intersect(ray, hit,seed) || hit.t >= remaining)
             return transmittance;
         const RtTriangle& tri = scene.triangles[hit.triangle];
         const RtMaterial& material = scene.materials[tri.material];
@@ -555,7 +590,7 @@ Float3 ShadowTransmittance(const RtScene& scene, const Bvh& bvh, const Float3& o
         Hit exitHit;
         exitHit.t = kMaxDistance;
         float thickness = 0.05f;
-        if (bvh.Intersect(inside, exitHit) && exitHit.t < 4.0f)
+        if (bvh.Intersect(inside, exitHit,seed) && exitHit.t < 4.0f)
             thickness = exitHit.t;
         for (int c = 0; c < 3; ++c) {
             const float tint = Saturate(material.albedo[c]);
@@ -600,7 +635,7 @@ Float3 SampleEmissiveLight(const RtScene& scene, const std::vector<EmissiveTrian
     if (lightCos <= 0.0f || surfaceCos <= 0.0f)
         return {0.0f, 0.0f, 0.0f};
     const Float3 visibility = ShadowTransmittance(
-        scene, bvh, Add(position, Mul(facing, kRayBias)), toLight, dist - 1.0e-3f);
+        scene, bvh, Add(position, Mul(facing, kRayBias)), toLight, dist - 1.0e-3f,rng);
     if (MaxComponent(visibility) <= 1.0e-4f)
         return {0.0f, 0.0f, 0.0f};
     const Float3 emission = Mul(material.emission, material.emissionScale);
@@ -610,7 +645,7 @@ Float3 SampleEmissiveLight(const RtScene& scene, const std::vector<EmissiveTrian
 
 Float3 TraceRadiance(const RtScene& scene, const Bvh& bvh,
                      const std::vector<EmissiveTriangle>& emissiveLights, float emissiveArea,
-                     Ray ray, std::uint32_t& rng, const RtRenderOptions& options) {
+                     Ray ray, std::uint32_t& rng, const RtRenderOptions& options, bool& covered) {
     Float3 radiance{0.0f, 0.0f, 0.0f};
     Float3 throughput{1.0f, 1.0f, 1.0f};
     PathCounters bounces;
@@ -621,13 +656,15 @@ Float3 TraceRadiance(const RtScene& scene, const Bvh& bvh,
 
     for (int step = 0; step < 1000; ++step) {
         Hit hit;
-        if (!bvh.Intersect(ray, hit)) {
+        if (!bvh.Intersect(ray, hit,rng)) {
+            if (primary && options.transparentBackground) break;
             if (scene.useSky)
                 radiance = Add(radiance, Mul(throughput, SampleSky(scene, ray.direction)));
             else
                 radiance = Add(radiance, Mul(throughput, scene.backgroundColor));
             break;
         }
+        covered = true;
         const Surface surface = MakeSurface(scene, ray, hit);
         const RtTriangle& tri = scene.triangles[hit.triangle];
         const RtMaterial& material = scene.materials[surface.material];
@@ -704,7 +741,7 @@ Float3 TraceRadiance(const RtScene& scene, const Bvh& bvh,
                 if (nDotL > 0.0f) {
                     const Float3 visibility = ShadowTransmittance(
                         scene, bvh, Add(surface.position, Mul(facing, kRayBias)), L,
-                        kMaxDistance);
+                        kMaxDistance,rng);
                     if (MaxComponent(visibility) > 0.0f)
                         radiance = Add(radiance,
                                        Mul(throughput,
@@ -741,7 +778,7 @@ Float3 TraceRadiance(const RtScene& scene, const Bvh& bvh,
                     continue;
                 const Float3 visibility =
                     ShadowTransmittance(scene, bvh, Add(surface.position, Mul(facing, kRayBias)),
-                                        toLight, dist - 1e-3f);
+                                        toLight, dist - 1e-3f,rng);
                 if (MaxComponent(visibility) <= 1.0e-4f)
                     continue;
                 const float area = Length(Cross(light.edgeU, light.edgeV));
@@ -794,13 +831,9 @@ Float3 TraceRadiance(const RtScene& scene, const Bvh& bvh,
 
 bool RenderRtScene(const RtScene& scene, const RtRenderOptions& options,
                    std::vector<std::uint8_t>& outRgba, std::string& reason,
-                   const std::function<void(double)>& progress) {
+                   const std::function<void(double)>& progress, const std::atomic_bool* cancelled) {
     if (!options.width || !options.height || !options.samples) {
         reason = "invalid_render_options";
-        return false;
-    }
-    if (scene.triangles.empty() || scene.materials.empty()) {
-        reason = "empty_scene";
         return false;
     }
     for (const auto& tri : scene.triangles) {
@@ -819,7 +852,7 @@ bool RenderRtScene(const RtScene& scene, const RtRenderOptions& options,
     }
 
     Bvh bvh;
-    bvh.Build(scene.triangles);
+    bvh.Build(scene);
 
     std::vector<EmissiveTriangle> emissiveLights;
     float emissiveArea = 0.0f;
@@ -849,7 +882,7 @@ bool RenderRtScene(const RtScene& scene, const RtRenderOptions& options,
         workers.emplace_back([&]() {
             for (;;) {
                 const std::uint32_t tile = nextTile.fetch_add(1, std::memory_order_relaxed);
-                if (tile >= tileCount)
+                if (tile >= tileCount || (cancelled && cancelled->load(std::memory_order_relaxed)))
                     break;
                 const std::uint32_t tx = (tile % tilesX) * kTile;
                 const std::uint32_t ty = (tile / tilesX) * kTile;
@@ -857,6 +890,7 @@ bool RenderRtScene(const RtScene& scene, const RtRenderOptions& options,
                 const std::uint32_t yEnd = (std::min)(ty + kTile, height);
                 for (std::uint32_t y = ty; y < yEnd; ++y) {
                     for (std::uint32_t x = tx; x < xEnd; ++x) {
+                        unsigned hits = 0;
                         Float3 sum{0.0f, 0.0f, 0.0f};
                         for (std::uint32_t s = 0; s < options.samples; ++s) {
                             std::uint32_t rng = HashPixel(x, y, s, options.seed);
@@ -864,10 +898,14 @@ bool RenderRtScene(const RtScene& scene, const RtRenderOptions& options,
                             const float jy = Random01(rng);
                             Ray ray = CameraRay(basis, scene.camera, float(x) + jx, float(y) + jy,
                                                 width, height, rng);
+                            bool covered = false;
                             sum = Add(sum, TraceRadiance(scene, bvh, emissiveLights, emissiveArea,
-                                                         ray, rng, options));
+                                                         ray, rng, options, covered));
+                            hits += covered;
                         }
-                        Float3 color = Div(sum, float(options.samples));
+                        Float3 color =
+                            Div(sum, float(options.transparentBackground ? std::max(1u, hits)
+                                                                         : options.samples));
                         color = Mul(color, options.exposure);
                         if (options.tonemap)
                             color = ACESFilmic(color);
@@ -875,7 +913,10 @@ bool RenderRtScene(const RtScene& scene, const RtRenderOptions& options,
                         outRgba[index + 0] = LinearToSrgbByte(color[0]);
                         outRgba[index + 1] = LinearToSrgbByte(color[1]);
                         outRgba[index + 2] = LinearToSrgbByte(color[2]);
-                        outRgba[index + 3] = 255;
+                        outRgba[index + 3] =
+                            options.transparentBackground
+                                ? std::uint8_t(std::lround(255.0 * hits / options.samples))
+                                : 255;
                     }
                 }
                 doneTiles.fetch_add(1, std::memory_order_relaxed);
@@ -892,13 +933,17 @@ bool RenderRtScene(const RtScene& scene, const RtRenderOptions& options,
                 progress(double(doneTiles.load()) / double(tileCount));
                 last = now;
             }
-            if (!alive)
+            if (!alive || (cancelled && cancelled->load()))
                 break;
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
         }
     }
     for (auto& worker : workers)
         worker.join();
+    if (cancelled && cancelled->load()) {
+        reason = "reference-render-cancelled";
+        return false;
+    }
     if (progress)
         progress(1.0);
     reason.clear();

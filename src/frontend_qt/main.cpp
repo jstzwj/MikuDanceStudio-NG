@@ -123,7 +123,7 @@ int DeploymentCheck(mikudancestudio::qt::EditorWindow& window, const QString& re
     }
     if (!qt::RenderImage(window.Session().Runtime(), window.Session().Assets(), assets, options,
                          testWidth, testHeight, image, reason, window.Session().DisplayOptions(),
-                         window.Session().Effects())) {
+                         window.Session().Effects(), window.Session().Path())) {
         return fail(4, "deployment render: " + QString::fromStdString(reason));
     }
     if (mmeCheck) {

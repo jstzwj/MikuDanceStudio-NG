@@ -1,8 +1,16 @@
 #include "mikudancestudio/rhi_scene_preview.hpp"
 #include <algorithm>
+#include <chrono>
 namespace mikudancestudio::rhi {
 
 namespace {
+using Clock = std::chrono::steady_clock;
+double ElapsedMs(Clock::time_point& start) {
+    const auto end = Clock::now();
+    const double ms = std::chrono::duration<double, std::milli>(end - start).count();
+    start = end;
+    return ms;
+}
 // A resource that this scene lifetime retired earlier is being revived (for
 // example the fixed-id editor overlay disappearing across a model unload and
 // re-appearing after the next import). The frame is immutable, so the correct
@@ -253,11 +261,23 @@ bool ScenePreviewController::Draw(const ModelReplayStream& source, RgbaImage* ac
     }
     return FinishDraw(acceptanceImage);
 }
-bool ScenePreviewController::FinishDraw(RgbaImage* acceptanceImage) {
+bool ScenePreviewController::FinishDraw(RgbaImage* acceptanceImage, PreviewDrawTimings* timings) {
     if (acceptanceImage &&
         !ReadBackendPresentation(options.backend, *backend.device, *acceptanceImage))
         return Fail("acceptance_readback_failed");
-    if (!backend.device->Present() || !renderer->Collect()) {
+    auto start = timings ? Clock::now() : Clock::time_point{};
+    const bool presented = backend.device->Present();
+    if (timings) {
+        timings->presentMs = ElapsedMs(start);
+        if (presented)
+            timings->presentCompletedNs =
+                std::chrono::duration_cast<std::chrono::nanoseconds>(start.time_since_epoch())
+                    .count();
+    }
+    const bool collected = presented && renderer->Collect();
+    if (timings && presented)
+        timings->collectMs = ElapsedMs(start);
+    if (!collected) {
         if (SuspendUnavailableSurface()) {
             return true;
         }
@@ -277,7 +297,11 @@ bool ScenePreviewController::Unload() {
         Block("waiting_for_scene");
     return true;
 }
-bool ScenePreviewController::Draw(const RenderFrame& source, RgbaImage* acceptanceImage) {
+bool ScenePreviewController::Draw(const RenderFrame& source, RgbaImage* acceptanceImage,
+                                  PreviewDrawTimings* timings) {
+    if (timings)
+        *timings = {};
+    auto start = timings ? Clock::now() : Clock::time_point{};
     if (!ReadyToDraw())
         return state == PreviewState::Suspended;
     auto frame = source;
@@ -298,15 +322,19 @@ bool ScenePreviewController::Draw(const RenderFrame& source, RgbaImage* acceptan
     CompletionToken token;
     if (result)
         hasScene = true;
+    if (timings)
+        timings->prepareMs = ElapsedMs(start);
     if (result)
         result = renderer->Submit(prepared, token);
+    if (timings)
+        timings->submitMs = ElapsedMs(start);
     hasPrepared = bool(result);
     if (!result) {
         if (SuspendUnavailableSurface())
             return true;
         return Fail(result.reason.c_str());
     }
-    return FinishDraw(acceptanceImage);
+    return FinishDraw(acceptanceImage, timings);
 }
 bool ScenePreviewController::Close() {
     bool okay = true;

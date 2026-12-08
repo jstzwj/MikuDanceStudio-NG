@@ -32,7 +32,8 @@ bool SupportsRayDefault(const render::SceneRenderList& sceneList);
 // when `config.enableSoftwareRT` is enabled and available), without building
 // or scraping a legacy fixed-function RenderFrame.
 bool BuildRaySceneFrame(const render::SceneRenderList& sceneList, const RayConfig& config,
-                        rhi::RenderFrame& outFrame, std::string& reason);
+                        rhi::RenderFrame& outFrame, std::string& reason,
+                        bool* reusedSchedule = nullptr);
 
 // Compatibility bridge: extracts a SceneRenderList from an already-built legacy
 // RenderFrame and delegates to the primary SceneRenderList overload.

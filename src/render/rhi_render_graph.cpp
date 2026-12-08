@@ -4,6 +4,7 @@
 #include <set>
 #include <tuple>
 #include <utility>
+#include <unordered_map>
 
 namespace mikudancestudio::rhi {
 namespace {
@@ -409,6 +410,47 @@ void ComputeLifetimes(const RenderFrame& frame, FrameGraphPlan& plan) {
     }
 }
 
+// Target handles can change on every import. Encode references by declaration
+// index so equivalent frames compare exactly, without retaining any handles.
+void BuildScheduleKey(const RenderFrame& frame, std::vector<std::uint64_t>& key) {
+    key.clear();
+    key.push_back(frame.targets.size());
+    std::unordered_map<std::uint64_t, std::uint64_t> indices;
+    for (const auto& target : frame.targets) {
+        indices.emplace(target.id, indices.size() + 1);
+        const auto& d = target.description;
+        key.insert(key.end(),
+                   {d.width, d.height, std::uint64_t(d.format), d.access, d.mips, d.layers,
+                    d.samples, target.initialized, target.history.has_value()});
+    }
+    const auto index = [&](std::uint64_t id) -> std::uint64_t {
+        if (!id)
+            return 0;
+        const auto it = indices.find(id);
+        return it == indices.end() ? UINT64_MAX : it->second;
+    };
+    const auto attachment = [&](const FrameAttachment& a) {
+        key.insert(key.end(), {index(a.target), index(a.resolve), std::uint64_t(a.load),
+                               std::uint64_t(a.store)});
+    };
+    key.insert(key.end(), {index(frame.finalColor), frame.shadowOnly, frame.passes.size()});
+    for (const auto& p : frame.passes) {
+        key.insert(key.end(), {EmptyPass(p), index(p.generateMips), p.copy.has_value(),
+                               p.color.has_value(), p.depthStencil.has_value(), p.colors.size()});
+        if (p.copy)
+            key.push_back(index(p.copy->destination));
+        if (p.color)
+            attachment(*p.color);
+        if (p.depthStencil)
+            attachment(*p.depthStencil);
+        for (const auto& a : p.colors)
+            attachment(a);
+        key.push_back(p.sampled.size());
+        for (const auto target : p.sampled)
+            key.push_back(index(target));
+    }
+}
+
 } // namespace
 
 ModelReplayResult CompileRenderGraph(const RenderFrame& frame, const FrameGraphOptions& options,
@@ -512,6 +554,60 @@ ModelReplayResult CompileRenderGraph(const RenderFrame& frame, const FrameGraphO
     plan.stats.edges = static_cast<std::uint32_t>(plan.edges.size());
     ComputeLifetimes(plan.frame, plan);
     return {true, 0, compiled.draws, "frame_graph_compiled"};
+}
+
+ModelReplayResult FrameGraphScheduleCache::Compile(RenderFrame& frame,
+                                                   const FrameGraphOptions& options,
+                                                   FrameGraphStats& stats) {
+    if (options.mergePasses || options.trimIntermediateStores || !options.preserveExternalTargets)
+        return CompileRenderGraph(frame, options, &stats);
+
+    BuildScheduleKey(frame, scratch_);
+    scratch_.insert(scratch_.end(), {options.reorder, options.cullEmptyPasses});
+    if (key_ != scratch_) {
+        FrameGraphPlan plan;
+        auto result = CompileRenderGraph(frame, options, plan);
+        if (result) {
+            key_.swap(scratch_);
+            schedule_ = std::move(plan.schedule);
+            stats = stats_ = plan.stats;
+            frame = std::move(plan.frame);
+        }
+        return result;
+    }
+
+    // The ordered steady state needs no pass or resource-table copies.
+    // Validate live uploads and draw bindings even on an exact topology hit.
+    ModelReplayResult valid;
+    if (!stats_.culledPasses && !stats_.reorderedPasses) {
+        valid = ValidateRenderFrame(frame);
+        if (!valid)
+            return valid;
+        PruneResources(frame);
+    } else {
+        RenderFrame work = frame;
+        if (stats_.culledPasses) {
+            work.passes.erase(std::remove_if(work.passes.begin(), work.passes.end(), EmptyPass),
+                              work.passes.end());
+            PruneResources(work);
+        }
+        valid = ValidateRenderFrame(work);
+        if (!valid)
+            return valid;
+        if (stats_.reorderedPasses) {
+            work.passes.clear();
+            for (const auto index : schedule_)
+                work.passes.push_back(frame.passes[index]);
+            valid = ValidateRenderFrame(work);
+            if (!valid)
+                return valid;
+        }
+        PruneResources(work);
+        frame = std::move(work);
+    }
+    stats = stats_;
+    ++hits_;
+    return {true, 0, valid.draws, "frame_graph_compiled"};
 }
 
 ModelReplayResult CompileRenderGraph(RenderFrame& frame, const FrameGraphOptions& options,

@@ -33,9 +33,10 @@ struct ExportSnapshot {
     SceneDisplayOptions display;
     std::uint64_t effectRevision = 0;
     std::filesystem::path sharedToons;
+    std::filesystem::path project;
 };
 inline ExportSnapshot CaptureExport(const editor::EditorSession& s) {
-    return {s.Document(), s.Assets(), s.Effects(), s.DisplayOptions(), s.EffectRevision()};
+    return {s.Document(), s.Assets(), s.Effects(), s.DisplayOptions(), s.EffectRevision(), {}, s.Path()};
 }
 struct ExportFrame {
     unsigned index = 0;

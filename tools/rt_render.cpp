@@ -99,252 +99,6 @@ bool Parse(int argc, char** argv, Options& options, std::string& reason) {
     return true;
 }
 
-struct Float3 {
-    float x = 0, y = 0, z = 0;
-};
-
-Float3 ToFloat3(const float* v) { return {v[0], v[1], v[2]}; }
-
-bool ConvertFrame(const rhi::RenderFrame& frame, const ray::RayConfig& config,
-                  std::uint32_t width, std::uint32_t height, rt::RtScene& scene,
-                  std::string& reason) {
-    std::unordered_map<std::uint64_t, const rhi::ModelReplayResource*> resources;
-    for (const auto& resource : frame.resources)
-        resources[resource.key.id] = &resource;
-
-    std::map<std::uint64_t, int> textureIndex; // resource id -> scene texture slot
-    auto findTexture = [&](std::uint64_t id) -> int {
-        if (!id)
-            return -1;
-        const auto existing = textureIndex.find(id);
-        if (existing != textureIndex.end())
-            return existing->second;
-        const auto found = resources.find(id);
-        if (found == resources.end() || !found->second ||
-            found->second->texture.levels.empty())
-            return -1;
-        const auto& level = found->second->texture.levels.front();
-        if (level.width == 0 || level.height == 0 || level.pixels.empty())
-            return -1;
-        rt::RtTexture texture;
-        texture.width = level.width;
-        texture.height = level.height;
-        texture.rgba = level.pixels;
-        scene.textures.push_back(std::move(texture));
-        const int index = int(scene.textures.size()) - 1;
-        textureIndex[id] = index;
-        return index;
-    };
-
-    bool cameraInitialized = false;
-    std::uint32_t triangleCount = 0;
-
-    for (const auto& pass : frame.passes) {
-        if (pass.copy || pass.generateMips)
-            continue;
-        for (const auto& draw : pass.draws) {
-            if (draw.sceneObject == 0 || draw.sceneAuxiliary.has_value() ||
-                draw.pipeline.shadow.mode == rhi::BuiltinShadowMode::Depth ||
-                draw.pipeline.vertexLayout == rhi::VertexLayout::PositionColor ||
-                draw.pipeline.topology != rhi::PrimitiveTopology::TriangleList)
-                continue;
-            const auto& shader = draw.pipeline.shader;
-            if (!cameraInitialized && shader.projection[5] != 0.0f) {
-                // D3DX-style row-major, row-vector view matrix.
-                const auto& v = shader.view;
-                const rt::Float3 right{v[0], v[4], v[8]};
-                const rt::Float3 up{v[1], v[5], v[9]};
-                const rt::Float3 forward{v[2], v[6], v[10]};
-                const rt::Float3 translation{v[12], v[13], v[14]};
-                rt::Float3 eye{
-                    -(translation[0] * right[0] + translation[1] * up[0] + translation[2] * forward[0]),
-                    -(translation[0] * right[1] + translation[1] * up[1] + translation[2] * forward[1]),
-                    -(translation[0] * right[2] + translation[1] * up[2] + translation[2] * forward[2]),
-                };
-                scene.camera.eye = eye;
-                scene.camera.target = {eye[0] + forward[0], eye[1] + forward[1],
-                                       eye[2] + forward[2]};
-                scene.camera.up = up;
-                const float tanHalf = 1.0f / shader.projection[5];
-                scene.camera.fovYRadians = 2.0f * std::atan(std::abs(tanHalf));
-                cameraInitialized = true;
-            }
-
-            const auto vertexIt = resources.find(draw.vertices.id);
-            if (vertexIt == resources.end() || !vertexIt->second ||
-                vertexIt->second->bytes.empty())
-                continue;
-            const std::size_t stride =
-                32u + rhi::AdditionalVertexUvs(draw.pipeline.vertexLayout) * 16u;
-            const std::size_t vertexCount = vertexIt->second->bytes.size() / stride;
-            if (vertexCount < 3)
-                continue;
-            const auto* vertices =
-                reinterpret_cast<const std::uint8_t*>(vertexIt->second->bytes.data());
-
-            const auto& diffuse = (shader.nativeDiffuse[3] > 0.005f) ? shader.nativeDiffuse
-                                                                     : shader.diffuse;
-            if (diffuse[3] <= 0.01f && shader.emissive[0] + shader.emissive[1] +
-                                               shader.emissive[2] <=
-                                               0.0f)
-                continue; // fully transparent and not emissive
-
-            rt::RtMaterial material;
-            // Accessory materials arrive through the DX9-compatible path: the
-            // diffuse and specular channels are scaled by 0.1 while the original
-            // diffuse is preserved in materialAmbient. Models keep nativeDiffuse.
-            const bool accessory = draw.sceneObject >= 257;
-            const float* baseColor = accessory ? shader.materialAmbient.data()
-                                               : (shader.nativeDiffuse[3] > 0.005f
-                                                      ? shader.nativeDiffuse.data()
-                                                      : shader.diffuse.data());
-            const float colorScale = accessory ? 1.0f : 1.0f;
-            material.albedo = {std::clamp(baseColor[0] * colorScale, 0.0f, 1.0f),
-                               std::clamp(baseColor[1] * colorScale, 0.0f, 1.0f),
-                               std::clamp(baseColor[2] * colorScale, 0.0f, 1.0f)};
-            material.emission = {std::max(0.0f, shader.emissive[0]),
-                                 std::max(0.0f, shader.emissive[1]),
-                                 std::max(0.0f, shader.emissive[2])};
-            material.emissionScale = 5.0f;
-            const float specularScale = accessory ? 10.0f : 1.0f;
-            // Opaque X materials encode metallic in specular.r/g and the index
-            // of refraction in specular.b as (ior - 1) / 1.8.
-            const float metallic =
-                shader.materialSpecular[0] * specularScale;
-            const float iorCode = shader.materialSpecular[2] * specularScale;
-            material.smoothness = std::clamp(shader.shininess / 64.0f, 0.0f, 1.0f);
-            material.metallic = accessory ? std::clamp(metallic, 0.0f, 1.0f) : 0.0f;
-            material.ior = accessory
-                               ? std::clamp(1.0f + iorCode * 1.8f, 1.0f, 2.8f)
-                               : 1.5f;
-            const float alpha = accessory ? shader.nativeDiffuse[3] : shader.nativeDiffuse[3];
-            if (alpha < 0.99f) {
-                material.transmission = 1.0f;
-                material.metallic = 0.0f;
-                material.roughness = std::clamp(1.0f - shader.shininess / 128.0f, 0.0f, 0.35f);
-                // specular.b encodes extinction / 20; zero keeps the default.
-                const float extinction =
-                    shader.materialSpecular[2] * specularScale * 20.0f;
-                material.extinction = {extinction > 0.05f ? extinction : 2.0f,
-                                       extinction > 0.05f ? extinction : 2.0f,
-                                       extinction > 0.05f ? extinction : 2.0f};
-                material.smoothness = 1.0f;
-                // Example dielectric assets encode the index of refraction in
-                // specular.g: ior = 1 + specular.g * 1.8.
-                material.ior = std::clamp(
-                    1.0f + shader.materialSpecular[1] * specularScale * 1.8f, 1.0f, 2.8f);
-            }
-            for (std::size_t stage = 0; stage < 3; ++stage) {
-                if (shader.layout.stages[stage].role == rhi::MaterialTextureRole::Base &&
-                    draw.textures[stage].id != 0) {
-                    material.texture = findTexture(draw.textures[stage].id);
-                    break;
-                }
-            }
-
-            const auto& world = shader.world;
-            auto transform = [&](const float* p) -> rt::Float3 {
-                return {p[0] * world[0] + p[1] * world[4] + p[2] * world[8] + world[12],
-                        p[0] * world[1] + p[1] * world[5] + p[2] * world[9] + world[13],
-                        p[0] * world[2] + p[1] * world[6] + p[2] * world[10] + world[14]};
-            };
-
-            std::vector<std::uint32_t> indices;
-            if (draw.indexed) {
-                const auto indexIt = resources.find(draw.indices.id);
-                if (indexIt == resources.end() || !indexIt->second ||
-                    indexIt->second->bytes.empty())
-                    continue;
-                const bool u32 = indexIt->second->indexFormat == rhi::IndexFormat::UInt32;
-                const std::size_t elementSize = u32 ? 4u : 2u;
-                const auto* bytes =
-                    reinterpret_cast<const std::uint8_t*>(indexIt->second->bytes.data());
-                const std::size_t total = indexIt->second->bytes.size() / elementSize;
-                for (std::uint32_t n = 0; n < draw.indexCount; ++n) {
-                    const std::size_t position = std::size_t(draw.firstIndex + n);
-                    if (position >= total)
-                        break;
-                    std::uint32_t index = 0;
-                    if (u32) {
-                        std::memcpy(&index, bytes + position * 4, 4);
-                    } else {
-                        std::uint16_t small = 0;
-                        std::memcpy(&small, bytes + position * 2, 2);
-                        index = small;
-                    }
-                    if (index < vertexCount)
-                        indices.push_back(index);
-                }
-            } else {
-                for (std::uint32_t n = 0; n < draw.drawVertexCount; ++n) {
-                    const std::uint32_t index = draw.firstVertex + n;
-                    if (index < vertexCount)
-                        indices.push_back(index);
-                }
-            }
-
-            const std::uint32_t materialIndex = std::uint32_t(scene.materials.size());
-            scene.materials.push_back(material);
-            for (std::size_t n = 0; n + 2 < indices.size(); n += 3) {
-                rt::RtTriangle triangle;
-                triangle.material = materialIndex;
-                for (int k = 0; k < 3; ++k) {
-                    const std::uint8_t* vertex = vertices + std::size_t(indices[n + k]) * stride;
-                    float position[3], normal[3], uv[2];
-                    std::memcpy(position, vertex, 12);
-                    std::memcpy(normal, vertex + 12, 12);
-                    std::memcpy(uv, vertex + 24, 8);
-                    const rt::Float3 p = transform(position);
-                    triangle.position[k] = p;
-                    const rt::Float3 nrm{normal[0] * world[0] + normal[1] * world[4] +
-                                             normal[2] * world[8],
-                                         normal[0] * world[1] + normal[1] * world[5] +
-                                             normal[2] * world[9],
-                                         normal[0] * world[2] + normal[1] * world[6] +
-                                             normal[2] * world[10]};
-                    const float length =
-                        std::sqrt(nrm[0] * nrm[0] + nrm[1] * nrm[1] + nrm[2] * nrm[2]);
-                    triangle.normal[k] = length > 1e-20f
-                                             ? rt::Float3{nrm[0] / length, nrm[1] / length,
-                                                          nrm[2] / length}
-                                             : rt::Float3{0.0f, 1.0f, 0.0f};
-                    triangle.uv[k] = {uv[0], uv[1]};
-                }
-                scene.triangles.push_back(triangle);
-                ++triangleCount;
-            }
-        }
-    }
-    if (!triangleCount) {
-        reason = "no_renderable_triangles";
-        return false;
-    }
-    if (!cameraInitialized) {
-        reason = "camera_not_found";
-        return false;
-    }
-
-    scene.sky.zenith = config.skyZenithColor;
-    scene.sky.horizon = config.skyHorizonColor;
-    scene.sky.ground = config.skyGroundColor;
-    scene.sky.intensity = std::max(0.0f, config.iblIntensity);
-    const float sunLength = std::sqrt(config.sunDirection[0] * config.sunDirection[0] +
-                                      config.sunDirection[1] * config.sunDirection[1] +
-                                      config.sunDirection[2] * config.sunDirection[2]);
-    if (sunLength > 1e-6f) {
-        scene.sky.sunDirection = {config.sunDirection[0] / sunLength,
-                                  config.sunDirection[1] / sunLength,
-                                  config.sunDirection[2] / sunLength};
-    }
-    scene.sky.sunColor = config.sunColor;
-    scene.sky.sunIntensity = std::max(0.0f, config.sunIntensity);
-    (void)width;
-    (void)height;
-    return true;
-}
-
-// GPU path: upload the converted CPU scene as a merged RayPTMesh and trace it
-// with the VK_KHR_ray_query compute pass.
 bool RenderGpu(const rt::RtScene& scene, const rt::RtRenderOptions& render, bool software,
                std::vector<std::uint8_t>& outRgba, std::string& reason) {
     using namespace mikudancestudio::graphics;
@@ -512,106 +266,6 @@ bool RenderRaster(const rhi::RenderFrame& legacyFrame, const ray::RayConfig& con
     return true;
 }
 
-// Minimal Radiance RGBE (.hdr) decoder with 2x2..8x8 box downsampling so the
-// committed environment maps stay small. Only the standard RLE layout used by
-// the Unity reference assets is supported.
-bool LoadRadianceHdr(const std::filesystem::path& path, rt::RtEnvMap& out,
-                     std::string& reason) {
-    std::ifstream stream(path, std::ios::binary);
-    if (!stream) {
-        reason = "env_map_open_failed";
-        return false;
-    }
-    std::string line;
-    bool rleFormat = false;
-    while (std::getline(stream, line)) {
-        if (!line.empty() && line.back() == '\r')
-            line.pop_back();
-        if (line.empty())
-            break;
-        if (line.rfind("FORMAT=", 0) == 0)
-            rleFormat = line.find("32-bit_rle_rgbe") != std::string::npos;
-    }
-    int height = 0, width = 0;
-    if (!std::getline(stream, line))
-        return reason = "env_map_resolution_missing", false;
-    if (std::sscanf(line.c_str(), "-Y %d +X %d", &height, &width) != 2 || width <= 0 ||
-        height <= 0) {
-        reason = "env_map_resolution_unsupported";
-        return false;
-    }
-    const int factor = (std::max)(1, width / 1024);
-    const int outWidth = width / factor;
-    const int outHeight = height / factor;
-    std::vector<double> sums(std::size_t(outWidth) * std::size_t(outHeight) * 3, 0.0);
-    std::vector<std::uint32_t> counts(std::size_t(outWidth) * std::size_t(outHeight), 0);
-    std::vector<std::uint8_t> scanline(std::size_t(width) * 4);
-    auto decodePixel = [&](const std::uint8_t* rgbe, int x, int y) {
-        if (rgbe[3] == 0)
-            return;
-        const float scale = std::ldexp(1.0f, int(rgbe[3]) - (128 + 8));
-        const int bx = (std::min)(x / factor, outWidth - 1);
-        const int by = (std::min)(y / factor, outHeight - 1);
-        const std::size_t block = std::size_t(by) * outWidth + std::size_t(bx);
-        const std::size_t offset = block * 3;
-        sums[offset + 0] += double(rgbe[0]) * scale;
-        sums[offset + 1] += double(rgbe[1]) * scale;
-        sums[offset + 2] += double(rgbe[2]) * scale;
-        ++counts[block];
-    };
-    for (int y = 0; y < height; ++y) {
-        std::uint8_t head[4] = {};
-        stream.read(reinterpret_cast<char*>(head), 4);
-        if (!stream)
-            return reason = "env_map_truncated", false;
-        const bool newRle = head[0] == 2 && head[1] == 2 && ((head[2] << 8) | head[3]) == width;
-        if (newRle) {
-            for (int c = 0; c < 4; ++c) {
-                int x = 0;
-                while (x < width) {
-                    std::uint8_t code = 0;
-                    stream.read(reinterpret_cast<char*>(&code), 1);
-                    if (code > 128) {
-                        const int run = code - 128;
-                        std::uint8_t value = 0;
-                        stream.read(reinterpret_cast<char*>(&value), 1);
-                        for (int k = 0; k < run && x < width; ++k)
-                            scanline[std::size_t(x++) * 4 + c] = value;
-                    } else {
-                        for (int k = 0; k < code && x < width; ++k) {
-                            std::uint8_t value = 0;
-                            stream.read(reinterpret_cast<char*>(&value), 1);
-                            scanline[std::size_t(x++) * 4 + c] = value;
-                        }
-                    }
-                }
-            }
-            for (int x = 0; x < width; ++x)
-                decodePixel(&scanline[std::size_t(x) * 4], x, y);
-        } else {
-            if (!rleFormat)
-                return reason = "env_map_legacy_format", false;
-            // Old flat format: the first pixel was already read into `head`.
-            decodePixel(head, 0, y);
-            for (int x = 1; x < width; ++x) {
-                std::uint8_t rgbe[4] = {};
-                stream.read(reinterpret_cast<char*>(rgbe), 4);
-                decodePixel(rgbe, x, y);
-            }
-        }
-    }
-    out.width = std::uint32_t(outWidth);
-    out.height = std::uint32_t(outHeight);
-    out.rgb.assign(std::size_t(outWidth) * std::size_t(outHeight) * 3, 0.0f);
-    for (std::size_t i = 0; i < counts.size(); ++i) {
-        const double inv = counts[i] ? 1.0 / double(counts[i]) : 0.0;
-        out.rgb[i * 3 + 0] = float(sums[i * 3 + 0] * inv);
-        out.rgb[i * 3 + 1] = float(sums[i * 3 + 1] * inv);
-        out.rgb[i * 3 + 2] = float(sums[i * 3 + 2] * inv);
-    }
-    return true;
-}
-
 } // namespace
 
 int main(int argc, char** argv) {
@@ -662,7 +316,7 @@ int main(int argc, char** argv) {
                                            format::PmmCameraInterpolation::Seek, camera)) {
             std::fprintf(stderr,
                          "pmm camera pos=(%.2f,%.2f,%.2f) rot=(%.2f,%.2f,%.2f) dist=%.2f "
-                         "fov=%d\n",
+                         "fov=%.1f\n",
                          camera.position[0], camera.position[1], camera.position[2],
                          camera.rotation[0], camera.rotation[1], camera.rotation[2],
                          camera.distance, camera.fov);
@@ -675,12 +329,6 @@ int main(int argc, char** argv) {
                      key.eye[0], key.eye[1], key.eye[2], key.target[0], key.target[1],
                      key.target[2], key.distance, key.fov);
     }
-    rhi::RenderFrame frame;
-    if (!producer.BuildLegacy(session.Runtime(), settings, frame, reason)) {
-        std::fprintf(stderr, "BuildLegacy failed: %s\n", reason.c_str());
-        return 1;
-    }
-
     ray::RayConfig config;
     {
         // Prefer `<scene-stem>.ray.txt` so the example stays readable, then fall
@@ -693,6 +341,13 @@ int main(int argc, char** argv) {
     }
 
     if (options.raster) {
+    rhi::RenderFrame frame;
+    if (!producer.BuildLegacy(session.Runtime(), settings, frame, reason)) {
+        std::fprintf(stderr, "BuildLegacy failed: %s\n", reason.c_str());
+        return 1;
+    }
+
+
         std::fprintf(stderr, "rendering editor Ray-MMD path (raster)\n");
         std::vector<std::uint8_t> pixels;
         if (!RenderRaster(frame, config, options.width, options.height, pixels, reason)) {
@@ -711,78 +366,14 @@ int main(int argc, char** argv) {
     }
 
     rt::RtScene scene;
-    if (!ConvertFrame(frame, config, options.width, options.height, scene, reason)) {
-        std::fprintf(stderr, "ConvertFrame failed: %s\n", reason.c_str());
+    render::SceneRenderList list;
+    auto sidecar = options.scene;
+    sidecar.replace_extension(".ray.txt");
+    if (!producer.ExtractScene(session.Runtime(), settings, list, reason, false) ||
+        !render::BuildReferenceScene(list, config, scene, reason) ||
+        !render::ReadReferenceSettings(sidecar, true, scene, reason)) {
+        std::fprintf(stderr, "reference scene: %s\n", reason.c_str());
         return 1;
-    }
-
-    // Optional explicit RT camera in the sidecar. The PMM camera keeps the
-    // editor preview, while this override lets offline stills frame the scene
-    // independently of MMD's orbit-camera conventions.
-    float emissionScale = 0.0f;
-    {
-        std::filesystem::path sidecar = options.scene;
-        sidecar.replace_extension(".ray.txt");
-        std::ifstream stream(sidecar);
-        std::string line;
-        while (std::getline(stream, line)) {
-            const auto comment = line.find('#');
-            if (comment != std::string::npos)
-                line.resize(comment);
-            const auto eq = line.find('=');
-            if (eq == std::string::npos)
-                continue;
-            auto key = line.substr(0, eq);
-            auto value = line.substr(eq + 1);
-            auto trim = [](std::string& text) {
-                while (!text.empty() && (text.back() == ' ' || text.back() == '\t' ||
-                                         text.back() == '\r'))
-                    text.pop_back();
-                std::size_t start = 0;
-                while (start < text.size() && (text[start] == ' ' || text[start] == '\t'))
-                    ++start;
-                text = text.substr(start);
-            };
-            trim(key);
-            trim(value);
-            auto parseVec = [](const std::string& text, rt::Float3& out) {
-                float a = 0, b = 0, c = 0;
-                char extra = 0;
-                if (std::sscanf(text.c_str(), "%f,%f,%f%c", &a, &b, &c, &extra) != 3)
-                    return false;
-                out = {a, b, c};
-                return true;
-            };
-            if (key == "rt_camera_eye")
-                parseVec(value, scene.camera.eye);
-            else if (key == "rt_camera_target")
-                parseVec(value, scene.camera.target);
-            else if (key == "rt_camera_fov")
-                scene.camera.fovYRadians =
-                    float(std::atof(value.c_str())) * 3.14159265f / 180.0f;
-            else if (key == "rt_camera_up")
-                parseVec(value, scene.camera.up);
-            else if (key == "rt_emission_scale")
-                emissionScale = float(std::atof(value.c_str()));
-            else if (key == "rt_env_map") {
-                std::filesystem::path envPath = value;
-                if (envPath.is_relative())
-                    envPath = sidecar.parent_path() / envPath;
-                rt::RtEnvMap envMap;
-                std::string envReason;
-                if (LoadRadianceHdr(envPath, envMap, envReason)) {
-                    scene.environments.push_back(std::move(envMap));
-                    scene.sky.environmentTexture = int(scene.environments.size()) - 1;
-                } else {
-                    std::fprintf(stderr, "rt_env_map '%s' failed: %s\n", envPath.string().c_str(),
-                                 envReason.c_str());
-                }
-            } else if (key == "rt_env_intensity")
-                scene.sky.intensity = float(std::atof(value.c_str()));
-        }
-        if (emissionScale > 0.0f)
-            for (auto& material : scene.materials)
-                material.emissionScale = emissionScale;
     }
 
     rt::RtRenderOptions render;

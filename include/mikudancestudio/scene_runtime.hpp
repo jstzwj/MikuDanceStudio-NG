@@ -45,8 +45,8 @@ public:
     void Pause();
     bool Playing() const;
     bool Advance(float absoluteSeconds, float deltaSeconds, std::string&,
-                 format::PmmSceneApplication = {});
-    bool Tick(float deltaSeconds, std::string&);
+                 format::PmmSceneApplication = {}, CpuSimulationTimings* = nullptr);
+    bool Tick(float deltaSeconds, std::string&, CpuSimulationTimings* = nullptr);
     // Native edit commands latch a reseat for the next simulation frame.
     // This does not rebuild the world or step it during command dispatch.
     void RequestPhysicsReset();

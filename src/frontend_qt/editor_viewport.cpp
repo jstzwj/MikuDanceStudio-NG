@@ -21,6 +21,8 @@ void EditorWindow::CreateViewport(const rhi::BackendOptions& options) {
     // by EditorSession; retiring the old controller never evaluates a frame.
     auto* next = new Viewport(session_, assets_);
     next->SetOptions(options);
+    next->SetFrameProfiling(frameTimings_.isOpen());
+    lastPresentNs_ = 0;
     auto* container = QWidget::createWindowContainer(next, separate_ ? separate_ : canvas_);
 #ifdef __ANDROID__
     container->setAccessibleName("Scene viewport");

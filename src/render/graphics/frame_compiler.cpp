@@ -119,6 +119,7 @@ struct BoundTexture {
 
 struct CompileState {
     rhi::RenderFrame frame;
+    const std::vector<rhi::ModelReplayResource>* lastProgramResources = nullptr;
     std::string reason;
     std::optional<std::size_t> pass;
     std::uint64_t colors[4]{};
@@ -316,13 +317,8 @@ bool AddResource(rhi::RenderFrame& frame, rhi::ModelReplayResource resource, std
         frame.resources.begin(), frame.resources.end(),
         [&](const rhi::ModelReplayResource& current) { return current.key.id == resource.key.id; });
     if (existing != frame.resources.end()) {
-        if (existing->key.id == resource.key.id && existing->key.version == resource.key.version &&
-            existing->kind == resource.kind && existing->vertexLayout == resource.vertexLayout &&
-            existing->indexFormat == resource.indexFormat &&
-            existing->bytes.data() == resource.bytes.data() &&
-            existing->bytes.size() == resource.bytes.size()) {
-            return true;
-        }
+        // SnapshotBytes equality already handles shared storage. A mutable
+        // data() lookup here would detach both snapshots just to compare them.
         if (existing->kind != resource.kind || existing->vertexLayout != resource.vertexLayout ||
             existing->indexFormat != resource.indexFormat || existing->bytes != resource.bytes) {
             reason = "resource_key_conflict";
@@ -626,9 +622,14 @@ bool ApplyDraw(CompileState& state, const RecordedCommand& command,
             state.reason = "program_resources_missing";
             return false;
         }
-        for (const auto& resource : *program->resources)
-            if (!AddResource(state.frame, resource, state.reason))
-                return false;
+        // Scene commands share an immutable upload table. The registry owns
+        // it throughout compilation and frame resources are only appended.
+        if (state.lastProgramResources != program->resources.get()) {
+            for (const auto& resource : *program->resources)
+                if (!AddResource(state.frame, resource, state.reason))
+                    return false;
+            state.lastProgramResources = program->resources.get();
+        }
         auto& pass = state.frame.passes[*state.pass];
         for (const auto& reference : program->draw.targetTextures) {
             if (reference.target && std::find(pass.sampled.begin(), pass.sampled.end(),

@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 // Portable (CPU) Monte-Carlo path tracer.
 //
 // The shading model and sampling strategy mirror the reference implementation in
@@ -46,6 +47,7 @@ struct RtMaterial {
     bool checker = false;
     float checkerScale = 1.0f;
     Float3 checkerColor{0.08f, 0.08f, 0.08f};
+    float opacity = 1.f; // Fractional surface coverage before BSDF evaluation.
 };
 
 struct RtTexture {
@@ -72,6 +74,7 @@ struct RtCamera {
     Float3 target{0.0f, 10.0f, 0.0f};
     Float3 up{0.0f, 1.0f, 0.0f};
     float fovYRadians = 0.5235987756f; // 30 degrees, MMD default
+    float orthographicHalfHeight = 0.0f;
 };
 
 // Procedural sky used when no environment texture is supplied. The sun disc is
@@ -126,7 +129,8 @@ struct RtRenderOptions {
 // Renders the scene into RGBA8 (sRGB). `progress` receives 0..1 sample progress.
 bool RenderRtScene(const RtScene& scene, const RtRenderOptions& options,
                    std::vector<std::uint8_t>& outRgba, std::string& reason,
-                   const std::function<void(double)>& progress = {});
+                   const std::function<void(double)>& progress = {},
+                   const std::atomic_bool* cancelled = nullptr);
 
 // Minimal PPM (P6, binary) writer for visual inspection without an image library.
 bool WriteRtPpm(const std::string& path, std::uint32_t width, std::uint32_t height,

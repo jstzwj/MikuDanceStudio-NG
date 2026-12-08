@@ -34,9 +34,6 @@ endif()
 
 # Portable CPU path tracer (reference implementation of the Unity
 # RayTracing-unity shading model; see docs/RAY_TRACING_PATH_TRACER.md).
-add_library(mikudancestudio_rt_scene STATIC "${MDS_SOURCE}/src/render/rt/rt_scene.cpp")
-target_include_directories(mikudancestudio_rt_scene PUBLIC "${MDS_SOURCE}/include")
-target_compile_features(mikudancestudio_rt_scene PUBLIC cxx_std_17)
 if(TARGET mikudancestudio_editor_core AND TARGET mikudancestudio_scene_render)
     add_executable(mds_rt_render "${MDS_SOURCE}/tools/rt_render.cpp")
     target_link_libraries(mds_rt_render PRIVATE mikudancestudio_rt_scene

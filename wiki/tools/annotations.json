@@ -995,6 +995,12 @@
     "rhi::FrameGraphStats": {
       "summary": "一次帧图编译的统计：输入/输出 Pass 数、删除/合并/重排数、依赖边数、最大同时存活目标数、别名候选和 Store 裁剪数。"
     },
+    "rhi::FrameGraphScheduleCache": {
+      "summary": "逐帧匹配附件描述和读写依赖，复用调度顺序与生命周期统计。每次使用当前帧的绘制参数、上传快照和目标句柄。"
+    },
+    "rhi::PreviewDrawTimings": {
+      "summary": "窗口绘制的 CPU 分段耗时（毫秒），包括准备、提交、Present 和资源回收。成功呈现时还记录单调时钟时间戳。"
+    },
     "rhi::FrameGraphPlan": {
       "summary": "编译后的帧图计划：调度后的 `RenderFrame`、每个输出 Pass 的输入索引、依赖边、目标生命周期和统计。失败时为空。"
     },

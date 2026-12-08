@@ -31,6 +31,8 @@
 #include <QScrollBar>
 #include <QDebug>
 #include <QSlider>
+#include <QTextStream>
+#include <QScreen>
 #include <cmath>
 
 namespace mikudancestudio::qt {
@@ -168,6 +170,17 @@ EditorWindow::EditorWindow(std::filesystem::path assets, bool testing,
             qWarning().noquote() << diagnostic;
         haveSettings = true;
     }
+    const QString tracePath = qEnvironmentVariable("MDS_FRAME_TIMINGS");
+    if (!tracePath.isEmpty()) {
+        frameTimings_.setFileName(tracePath);
+        if (frameTimings_.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text))
+            frameTimings_.write(
+                "backend,path,width,height,screen_hz,fps_limit,playing,cursor_s,"
+                "timer_interval_ms,present_interval_ms,scene_update_ms,pose_ms,physics_ms,"
+                "frame_build_ms,prepare_ms,submit_ms,present_ms,collect_ms,tick_ms,schedule_hit\n");
+        else
+            qWarning() << "Frame timings:" << frameTimings_.errorString();
+    }
     rhi::BackendOptions options;
     options.backend = rhi::DefaultBackend();
     options.vulkanLibrary = qEnvironmentVariable("MDS_TEST_VULKAN_LIBRARY").toStdString();
@@ -185,8 +198,7 @@ EditorWindow::EditorWindow(std::filesystem::path assets, bool testing,
         // -1 keeps the platform default (mobile stays on the original
         // fixed-function renderer); only an explicit choice overrides it.
         if (saved.renderPath >= 0)
-            session_.SetRenderPath(saved.renderPath == 1 ? SceneRenderPath::Legacy
-                                                         : SceneRenderPath::RayDefault);
+            session_.SetRenderPath(static_cast<SceneRenderPath>(saved.renderPath));
         session_.SetRayConfigPath(saved.rayConfigPath.toStdString());
         fileHistory_.enabled = saved.rememberFolders;
         fileHistory_.Restore(saved.directories);
@@ -223,7 +235,16 @@ void EditorWindow::Tick(double seconds) {
                               (physicsDialog_ && physicsDialog_->Active()));
     if (!idleRenderState_)
         return;
-    if (session_.Playing()) {
+    const bool playing = session_.Playing();
+    const double intervalMs = seconds * 1000.;
+    QElapsedTimer tick, update;
+    CpuSimulationTimings simulation;
+    const bool trace = frameTimings_.isOpen();
+    const auto submissions = trace ? viewport_->Submissions() : 0;
+    double updateMs = 0;
+    if (trace)
+        tick.start();
+    if (playing) {
         const auto position = audio_.ClockPosition();
         const auto audioError = audio_.Error();
         const auto videoError = viewport_->VideoFailure();
@@ -236,8 +257,14 @@ void EditorWindow::Tick(double seconds) {
             seconds = std::max(0., *position - session_.CursorSeconds());
         std::string reason;
         const auto epoch = session_.PlaybackEpoch();
-        if (seconds > 0 && !Result(session_.Advance(std::min(1., seconds), reason), reason))
+        if (trace)
+            update.start();
+        if (seconds > 0 &&
+            !Result(session_.Advance(std::min(1., seconds), reason, trace ? &simulation : nullptr),
+                    reason))
             session_.Pause();
+        if (trace)
+            updateMs = update.nsecsElapsed() / 1e6;
         if (session_.Playing() && session_.PlaybackEpoch() != epoch &&
             session_.Document().wave.enabled && !session_.Assets().wave.empty()) {
             if (session_.PlaybackAudioDisabled())
@@ -245,17 +272,51 @@ void EditorWindow::Tick(double seconds) {
             else if (!StartPlaybackAudio(false, reason))
                 StopForMediaFailure(reason);
         }
-        Refresh();
+        // Animation advances values and the timeline cursor. The widgets keep
+        // their geometry and stacking until an edit, resize or mode transition.
+        RefreshWidgets(!session_.Playing());
     } else {
         std::string reason;
-        if (!mediaInterrupted_ && !session_.TickIdle(std::min(1., seconds), reason)) {
+        if (trace)
+            update.start();
+        if (!mediaInterrupted_ &&
+            !session_.TickIdle(std::min(1., seconds), reason, trace ? &simulation : nullptr)) {
             // As with a failed render, retain the diagnostic without reopening
             // a modal dialog on every timer tick of a failed runtime.
             lastError_ = QString::fromUtf8(reason.c_str());
             return;
         }
+        if (trace)
+            updateMs = update.nsecsElapsed() / 1e6;
         UpdateFrame();
     }
+    if (trace && viewport_->Submissions() > submissions &&
+        viewport_->CpuTimings().draw.presentCompletedNs)
+        RecordFrameTimings(intervalMs, updateMs, tick.nsecsElapsed() / 1e6, simulation, playing);
+}
+
+void EditorWindow::RecordFrameTimings(double intervalMs, double updateMs, double tickMs,
+                                      const CpuSimulationTimings& simulation, bool playing) {
+    const auto& t = viewport_->CpuTimings();
+    const double presentInterval =
+        lastPresentNs_ ? (t.draw.presentCompletedNs - lastPresentNs_) / 1e6 : 0.;
+    lastPresentNs_ = t.draw.presentCompletedNs;
+    const auto& frame = viewport_->PreparedFrame();
+    const auto target = std::find_if(frame.targets.begin(), frame.targets.end(),
+                                     [&](const auto& item) { return item.id == frame.finalColor; });
+    QTextStream csv(&frameTimings_);
+    csv.setRealNumberNotation(QTextStream::FixedNotation);
+    csv.setRealNumberPrecision(4);
+    csv << int(viewport_->Options().backend) << ','
+        << (viewport_->ActivePath() == SceneRenderPath::RayTracing ? "raytracing" : viewport_->RayPathActive() ? "ray" : "legacy") << ','
+        << (target == frame.targets.end() ? 0 : target->description.width) << ','
+        << (target == frame.targets.end() ? 0 : target->description.height) << ','
+        << (viewport_->screen() ? viewport_->screen()->refreshRate() : 0.) << ',' << FrameLimit()
+        << ',' << int(playing) << ',' << session_.CursorSeconds() << ',' << intervalMs << ','
+        << presentInterval << ',' << updateMs << ',' << simulation.poseMs << ','
+        << simulation.physicsMs << ',' << t.build << ',' << t.draw.prepareMs << ','
+        << t.draw.submitMs << ',' << t.draw.presentMs << ',' << t.draw.collectMs << ',' << tickMs
+        << ',' << int(t.reusedSchedule) << '\n';
 }
 bool EditorWindow::StartPlaybackAudio(bool reopen, std::string& reason) {
     if (session_.PlaybackAudioDisabled() || !session_.Document().wave.enabled ||
@@ -405,7 +466,7 @@ PreferencesValues EditorWindow::ReadPreferences() const {
     values.wireframe = display.wireframe;
     values.lowPower = lowPower_;
     values.rememberFolders = fileHistory_.enabled;
-    values.renderPath = display.renderPath == SceneRenderPath::Legacy ? 1 : 0;
+    values.renderPath = int(display.renderPath);
     values.rayConfigPath = QString::fromStdString(display.rayConfigPath);
     values.backend = viewport_ ? int(viewport_->Options().backend) : -1;
     return values;
@@ -424,8 +485,7 @@ bool EditorWindow::ApplyPreferences(const PreferencesValues& values) {
     session_.SetAntialiasing(values.antialiasing);
     session_.SetMipmaps(values.mipmaps);
     session_.SetWireframe(values.wireframe);
-    session_.SetRenderPath(values.renderPath == 1 ? SceneRenderPath::Legacy
-                                                  : SceneRenderPath::RayDefault);
+    session_.SetRenderPath(static_cast<SceneRenderPath>(values.renderPath));
     session_.SetRayConfigPath(values.rayConfigPath.toStdString());
     fileHistory_.enabled = values.rememberFolders;
     SaveSettings();
@@ -466,6 +526,9 @@ void EditorWindow::RefreshFrameTimer() {
         timer_.setInterval(interval);
 }
 void EditorWindow::Refresh() {
+    RefreshWidgets(true);
+}
+void EditorWindow::RefreshWidgets(bool updateLayout) {
     idleRenderState_ = 1;
     refreshing_ = true;
     RefreshFrameTimer();
@@ -622,7 +685,10 @@ void EditorWindow::Refresh() {
     accessories->setCurrentIndex(accessories->findData(session_.Selected().accessory));
     RefreshPanels();
     RefreshScopes();
-    timeline_->Refresh();
+    if (updateLayout)
+        timeline_->Refresh();
+    else
+        timeline_->update();
     auto* curves = static_cast<QComboBox*>(Control(kInterpCurveCombo));
     const unsigned curveCount = session_.Selected().model == 255 ? 6 : 4;
     const int curveChannel = curves->count() == int(curveCount + 1) ? curves->currentIndex() : 3;
@@ -644,7 +710,8 @@ void EditorWindow::Refresh() {
     hs->setPageStep(std::max(1, (side_ - 100) / 13));
     auto* vs = qobject_cast<QScrollBar*>(Control(kTimelineVScroll));
     vs->setRange(0, std::max(0, timeline_->RowCount() - 1));
-    Layout();
+    if (updateLayout)
+        Layout();
     refreshing_ = false;
     UpdateFrame();
 }

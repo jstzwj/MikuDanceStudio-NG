@@ -1,5 +1,6 @@
 #include "mikudancestudio/cpu_scene_simulation.hpp"
 #include "btBulletDynamicsCommon.h"
+#include <chrono>
 #include "mikudancestudio/mmd_math.hpp"
 
 namespace mikudancestudio {
@@ -13,11 +14,32 @@ void Observe(CpuSimulationHooks h, const CpuSimulationState& s, CpuSimulationEve
     if (h.observe)
         h.observe(h.user, s, e, index, dt);
 }
+template <class F>
+void Measure(CpuSimulationTimings* timings, double CpuSimulationTimings::* field, F run) {
+    if (!timings) {
+        run();
+        return;
+    }
+    const auto start = std::chrono::steady_clock::now();
+    run();
+    timings->*field +=
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+}
+void Pose(const CpuSimulationContext& c, CpuPosePhase phase, int mode, int skip) {
+    Measure(c.timings, &CpuSimulationTimings::poseMs,
+            [&] { c.ops.pose(c.models, phase, mode, skip); });
+}
+void Physics(const CpuSimulationContext& c, CpuPhysicsModelPhase phase, CpuSlotOrder order,
+             int skip) {
+    Measure(c.timings, &CpuSimulationTimings::physicsMs,
+            [&] { c.ops.physics(c.models, phase, order, skip); });
+}
 void Step(const CpuSimulationContext& c, const CpuSimulationState& s, CpuSimulationHooks h,
           float dt, CpuSimulationEvent e, int index = 0) {
     // Observers run immediately before submission, as in the old trace shim.
     Observe(h, s, e, index, dt);
-    c.world->stepSimulation(dt, 10, kStep);
+    Measure(c.timings, &CpuSimulationTimings::physicsMs,
+            [&] { c.world->stepSimulation(dt, 10, kStep); });
 }
 int Random(const CpuSimulationContext& c){return c.ops.randomFromContext?c.ops.randomFromContext(c.models.context):c.ops.random();}
 void Gravity(CpuSimulationState& s, const CpuSimulationContext& c, float delta) {
@@ -75,9 +97,8 @@ bool RunCpuSimulationCatchup(CpuSimulationState& s, const CpuSimulationContext& 
             do {
                 if (h.advance)
                     h.advance(h.user, s, true);
-                c.ops.pose(c.models, CpuPosePhase::BeforePhysics, mode, skip);
-                c.ops.physics(c.models, CpuPhysicsModelPhase::KinematicSync, CpuSlotOrder::Forward,
-                              skip);
+                Pose(c, CpuPosePhase::BeforePhysics, mode, skip);
+                Physics(c, CpuPhysicsModelPhase::KinematicSync, CpuSlotOrder::Forward, skip);
                 Step(c, s, h, kStep, CpuSimulationEvent::CatchupBeforeStep);
                 s.remainingSeconds -= kStep;
                 s.cursorSeconds += kStep;
@@ -105,13 +126,13 @@ bool RunCpuSimulationFrame(CpuSimulationState& s, const CpuSimulationContext& c,
     if (f.accessoryEditing)
         return true;
 
-    c.ops.pose(c.models, CpuPosePhase::BeforePhysics, s.resetPending ? 0 : mode, -1);
+    Pose(c, CpuPosePhase::BeforePhysics, s.resetPending ? 0 : mode, -1);
     Observe(h, s, CpuSimulationEvent::BeforePose);
     const bool moved = s.bodiesMoved != 0, settle = s.resetPending != 0;
     const bool active = moved || settle || f.playbackActive;
     const bool run = mode == 1 || mode == 2 || (mode == 3 && active);
     if (run && !(f.skipIdleWorld && !active) && !f.frameCopyPending) {
-        c.ops.physics(c.models, CpuPhysicsModelPhase::KinematicSync, CpuSlotOrder::Forward, -1);
+        Physics(c, CpuPhysicsModelPhase::KinematicSync, CpuSlotOrder::Forward, -1);
         Observe(h, s, CpuSimulationEvent::KinematicSync);
         const float dt = moved && mode == 3       ? kStep
                          : f.overrideMainTimeStep ? f.mainTimeStep
@@ -122,8 +143,7 @@ bool RunCpuSimulationFrame(CpuSimulationState& s, const CpuSimulationContext& c,
         Observe(h, s, CpuSimulationEvent::Stepped);
         if (settle) {
             for (int n = 1; n <= 3; ++n) {
-                c.ops.physics(c.models, CpuPhysicsModelPhase::DynamicReseat, CpuSlotOrder::Forward,
-                              -1);
+                Physics(c, CpuPhysicsModelPhase::DynamicReseat, CpuSlotOrder::Forward, -1);
                 Observe(h, s, CpuSimulationEvent::SettleReseat, n);
                 Step(c, s, h, kStep, CpuSimulationEvent::SettleStep, n);
                 Observe(h, s, CpuSimulationEvent::Stepped, n);
@@ -131,11 +151,11 @@ bool RunCpuSimulationFrame(CpuSimulationState& s, const CpuSimulationContext& c,
             s.resetPending = 0;
         }
         Observe(h, s, CpuSimulationEvent::Settled);
-        c.ops.physics(c.models, CpuPhysicsModelPhase::Readback, CpuSlotOrder::Forward, -1);
+        Physics(c, CpuPhysicsModelPhase::Readback, CpuSlotOrder::Forward, -1);
         Observe(h, s, CpuSimulationEvent::Readback);
         s.bodiesMoved = 0;
     }
-    c.ops.pose(c.models, CpuPosePhase::AfterPhysics, mode, -1);
+    Pose(c, CpuPosePhase::AfterPhysics, mode, -1);
     Observe(h, s, CpuSimulationEvent::AfterPose);
     return true;
 }

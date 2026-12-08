@@ -1,5 +1,6 @@
 #pragma once
 #include "rhi_shader.hpp"
+#include <map>
 #include <string>
 namespace mikudancestudio::render {
 enum class SceneDrawFamily;
@@ -111,6 +112,10 @@ struct ModelReplayResult {
 // Does not mutate the device or the stream. No file-format/ABI serialization.
 ModelReplayResult ValidateModelReplay(const ModelReplayStream&);
 namespace detail {
+using ReplayResourceMap = std::map<ReplayResourceKey, const ModelReplayResource*>;
+const char* ReplayResourceError(const ModelReplayResource&);
+ModelReplayResult ValidatePassDraws(const std::vector<ModelReplayDraw>&, const ReplayResourceMap&,
+                                    const HistoryDesc&);
 // Internal geometry/pipeline validation after RenderFrame dependency validation.
 ModelReplayResult ValidateFrameReplay(const ModelReplayStream&);
 }

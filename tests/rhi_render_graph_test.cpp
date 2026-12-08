@@ -209,6 +209,42 @@ int main() {
     CHECK(!CompileRenderGraph(badInPlace, FrameGraphOptions{}));
     CHECK(badInPlace.passes.size() == invalid.passes.size());
 
+    FrameGraphScheduleCache cache;
+    FrameGraphOptions cachedOptions;
+    cachedOptions.mergePasses = cachedOptions.trimIntermediateStores = false;
+    cachedOptions.reorder = false;
+    FrameGraphStats cachedStats;
+    RenderFrame live;
+    live.targets = {Color(10), Color(20)};
+    live.finalColor = 20;
+    live.passes = {
+        Pass("source", 10, AttachmentLoad::Clear), {}, Pass("sink", 20, AttachmentLoad::Clear)};
+    live.passes.back().sampled = {10};
+    auto build = live;
+    CHECK(cache.Compile(build, cachedOptions, cachedStats) && cache.Hits() == 0);
+    CHECK(cachedStats.culledPasses == 1 && cachedStats.edges == 1);
+    live.targets[0].id = live.passes.front().color->target = live.passes.back().sampled[0] = 30;
+    live.passes.front().color->clear.red = 0.75f;
+    build = live;
+    CHECK(cache.Compile(build, cachedOptions, cachedStats) && cache.Hits() == 1);
+    CHECK(build.passes.size() == 2 && build.passes.front().color->clear.red == 0.75f);
+    CHECK(build.passes.back().sampled[0] == 30);
+    live.passes.back().sampled.clear();
+    build = live;
+    CHECK(cache.Compile(build, cachedOptions, cachedStats) && cache.Hits() == 1);
+    CHECK(cachedStats.edges == 0);
+    live.targets[0].description.width = 16;
+    build = live;
+    CHECK(cache.Compile(build, cachedOptions, cachedStats) && cache.Hits() == 1);
+    live.passes.pop_back();
+    live.finalColor = 30;
+    build = live;
+    CHECK(cache.Compile(build, cachedOptions, cachedStats) && cache.Hits() == 1);
+    build = live;
+    build.targets[0].id = 0;
+    CHECK(!cache.Compile(build, cachedOptions, cachedStats));
+    CHECK(cache.Compile(live, cachedOptions, cachedStats) && cache.Hits() == 2);
+
     std::puts("render graph: dependency edges, reorder, merge, store trim and culling passed");
     return 0;
 }

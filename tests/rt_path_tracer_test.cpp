@@ -168,12 +168,18 @@ int Run() {
     const std::size_t diffuseIndex = (std::size_t(62) * options.width + 48) * 4;
     CHECK(first[diffuseIndex + 0] >= first[diffuseIndex + 2]); // red >= blue
 
-    // Requires at least one triangle and rejects invalid options.
+    // Empty scenes render the environment or transparent black for a matte.
     RtRenderOptions invalid;
     invalid.width = 0;
     CHECK(!RenderRtScene(scene, invalid, second, reason));
     RtScene empty;
-    CHECK(!RenderRtScene(empty, options, second, reason));
+    CHECK(RenderRtScene(empty, options, second, reason));
+    CHECK(second[3] == 255);
+    options.transparentBackground = true;
+    CHECK(RenderRtScene(empty, options, second, reason));
+    CHECK(std::all_of(second.begin(), second.end(), [](auto x) { return x == 0; }));
+    std::atomic_bool cancelled{true};
+    CHECK(!RenderRtScene(scene, options, second, reason, {}, &cancelled));
 
     // PNG writer produces a valid signature.
     const auto path = std::filesystem::temp_directory_path() / "mds_rt_path_tracer_test.png";

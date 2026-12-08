@@ -11,7 +11,7 @@ struct EditorSettings {
     bool rememberFolders = true;
     QStringList directories;
     int backend = -1;    // rhi::Backend, -1 = platform default
-    int renderPath = -1; // SceneRenderPath, -1 = platform default, 0 = Ray-MMD, 1 = fixed-function
+    int renderPath = -1; // SceneRenderPath, -1 = platform default, 0 = Ray-MMD, 1 = fixed-function, 2 = RayTracing
     QString rayConfigPath;
     bool separate = false, alwaysOnTop = false;
     QByteArray separateGeometry;

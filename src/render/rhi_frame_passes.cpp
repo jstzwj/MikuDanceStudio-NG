@@ -10,42 +10,30 @@ const FrameTarget* Target(const RenderFrame& f, std::uint64_t id) {
             return &t;
     return nullptr;
 }
-ModelReplayStream Stream(const RenderFrame& f, const FramePass* pass) {
+}
+ModelReplayStream FlattenRenderFrame(const RenderFrame& f) {
     ModelReplayStream s;
     s.complete = true;
     s.source = f.source;
     s.resources = f.resources;
-    if (pass) {
-        if (pass->copy || !PrimaryAttachment(*pass))
-            return {};
-        const auto* t = Target(f, PrimaryAttachment(*pass)->target);
-        if (!t)
-            return {};
-        s.target.width = t->description.width;
-        s.target.height = t->description.height;
-    } else
-        for (const auto& t : f.targets) {
-            s.target.width = std::max(s.target.width, t.description.width);
-            s.target.height = std::max(s.target.height, t.description.height);
-        }
-    s.events.push_back({1, ModelReplayOp::Clear});
-    // A pass with no casters still clears/stores a valid shadow map. Global
-    // material resources belong to the other passes, not this clear-only stream.
-    if (pass && pass->draws.empty()) {
-        s.resources.clear();
-        return s;
+    for (const auto& t : f.targets) {
+        s.target.width = std::max(s.target.width, t.description.width);
+        s.target.height = std::max(s.target.height, t.description.height);
     }
+    std::size_t eventCount = 1 + f.resources.size();
+    for (const auto& p : f.passes)
+        eventCount += p.draws.size();
+    s.events.reserve(eventCount);
+    s.events.push_back({1, ModelReplayOp::Clear});
     for (const auto& r : f.resources) {
         ModelReplayEvent e;
         e.sequence = s.events.size() + 1;
         e.op = ModelReplayOp::PublishResource;
         e.resource = r.key;
-        s.events.push_back(e);
+        s.events.push_back(std::move(e));
     }
     for (const auto& p : f.passes) {
         if (p.generateMips || p.copy)
-            continue;
-        if (pass && &p != pass)
             continue;
         if (!PrimaryAttachment(p))
             return {};
@@ -63,14 +51,10 @@ ModelReplayStream Stream(const RenderFrame& f, const FramePass* pass) {
             if (e.draw.shader && !e.draw.shader->pipeline.viewport)
                 e.draw.shader->pipeline.viewport = ModelViewport{
                     0, 0, target->description.width, target->description.height, 0, 1};
-            s.events.push_back(e);
+            s.events.push_back(std::move(e));
         }
     }
     return s;
-}
-}
-ModelReplayStream FlattenRenderFrame(const RenderFrame& f) {
-    return Stream(f, nullptr);
 }
 ModelReplayResult ApplyFrameMultisampling(RenderFrame& frame, unsigned samples) {
     const auto fail = [](const char* why) { return ModelReplayResult{false, 0, 0, why}; };
@@ -167,7 +151,7 @@ ModelReplayResult ValidateRenderFrame(const RenderFrame& f) {
         }
     }
     std::set<std::uint64_t> resourceIds;
-    std::map<ReplayResourceKey, const ModelReplayResource*> resources;
+    detail::ReplayResourceMap resources;
     for (const auto& r : f.resources) {
         if (!resourceIds.insert(r.key.id).second)
             return fail("multiple_frame_resource_versions");
@@ -176,6 +160,7 @@ ModelReplayResult ValidateRenderFrame(const RenderFrame& f) {
     }
     std::size_t draws = 0;
     bool copies = false;
+    bool resourcesValidated = false;
     for (const auto& p : f.passes) {
         if (p.copy) {
             if (p.generateMips || p.color || p.depthStencil || !p.colors.empty() ||
@@ -263,6 +248,10 @@ ModelReplayResult ValidateRenderFrame(const RenderFrame& f) {
         }
         if (!state.Begin(native))
             return {false, 0, draws, state.Reason()};
+        const auto* primary = PrimaryAttachment(p);
+        const auto* target = primary ? Target(f, primary->target) : nullptr;
+        if (!target)
+            return fail("incomplete_stream");
         for (const auto& d : p.draws) {
             if (d.shader) {
                 const auto layout =
@@ -298,7 +287,7 @@ ModelReplayResult ValidateRenderFrame(const RenderFrame& f) {
                         return fail("invalid_or_undeclared_target_texture");
                 }
             if (d.pipeline.postProcess.mode != PostProcessMode::None &&
-                Target(f, PrimaryAttachment(p)->target)->description.format != TextureFormat::Rgba8)
+                target->description.format != TextureFormat::Rgba8)
                 return fail("postprocess_requires_rgba8");
             if ((d.pipeline.raster.depthTest || d.pipeline.stencil) && !p.depthStencil)
                 return fail("draw_requires_depth_attachment");
@@ -326,7 +315,17 @@ ModelReplayResult ValidateRenderFrame(const RenderFrame& f) {
             } else if (d.shadowTarget)
                 return fail("unexpected_shadow_target");
         }
-        const auto result = detail::ValidateFrameReplay(Stream(f, &p));
+        // All draw passes see the same immutable publications. Copy-only frames
+        // validate their copy sources above and have no replay draw resources.
+        if (!resourcesValidated && !p.draws.empty()) {
+            for (const auto& resource : f.resources)
+                if (const auto* error = detail::ReplayResourceError(resource))
+                    return fail(error);
+            resourcesValidated = true;
+        }
+        const auto& extent = target->description;
+        const auto result =
+            detail::ValidatePassDraws(p.draws, resources, {extent.width, extent.height});
         if (!result)
             return result;
         draws += result.draws;

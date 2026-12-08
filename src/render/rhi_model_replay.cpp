@@ -4,6 +4,206 @@
 #include <map>
 #include <set>
 namespace mikudancestudio::rhi {
+const char* detail::ReplayResourceError(const ModelReplayResource& r) {
+    if (!r.key.id || !r.key.version)
+        return "duplicate_or_invalid_resource_key";
+    if (r.kind == ReplayResourceKind::Texture) {
+        if (!r.bytes.empty() || r.texture.levels.empty() ||
+            (r.texture.generateMips && r.texture.levels.size() != 1))
+            return "invalid_texture";
+        unsigned w = r.texture.levels[0].width, h = r.texture.levels[0].height;
+        if (!w || !h || w > 16384 || h > 16384)
+            return "invalid_texture_size";
+        for (std::size_t i = 0; i < r.texture.levels.size(); ++i) {
+            const auto& level = r.texture.levels[i];
+            if (level.width != w || level.height != h ||
+                level.pixels.size() != std::uint64_t(w) * h * 4)
+                return "invalid_mip_data";
+            if (w == 1 && h == 1 && i + 1 < r.texture.levels.size())
+                return "excess_mips";
+            w = w > 1 ? w / 2 : 1;
+            h = h > 1 ? h / 2 : 1;
+        }
+    } else {
+        if (!r.texture.levels.empty() || r.bytes.empty() || r.bytes.size() > 0xffffffffu)
+            return "invalid_buffer";
+        if (r.kind == ReplayResourceKind::Vertices) {
+            const auto stride = ModelVertexStride(r.vertexLayout);
+            if (!stride || r.bytes.size() % stride)
+                return "invalid_vertex_layout";
+        } else if (r.kind == ReplayResourceKind::Indices) {
+            if ((r.indexFormat != IndexFormat::UInt16 && r.indexFormat != IndexFormat::UInt32) ||
+                r.bytes.size() % (r.indexFormat == IndexFormat::UInt16 ? 2 : 4))
+                return "invalid_index_format";
+        } else
+            return "unsupported_resource_kind";
+    }
+    return nullptr;
+}
+
+template <class Lookup>
+static std::string ValidateDraw(const ModelReplayDraw& d, const HistoryDesc& t,
+                                const std::optional<ModelViewport>& initializedRegion,
+                                bool frameTargets, const Lookup& get) {
+    const auto p = d.shader ? ShaderRasterAdapter(d.shader->pipeline) : d.pipeline;
+    if (d.shader) {
+        auto capabilities = GraphicsShaderProfile(true, true);
+        capabilities.maxColorAttachments = 4;
+        const auto check = ValidateShaderPipeline(d.shader->pipeline, capabilities);
+        if (!check)
+            return check.reason;
+        if (d.shadowTarget)
+            return "mixed_shader_bindings";
+        for (unsigned slot = 0; slot < 3; ++slot)
+            if (d.textures[slot].id || d.textures[slot].version || d.targetTextures[slot].target ||
+                d.targetTextures[slot].width || d.targetTextures[slot].height)
+                return "mixed_shader_bindings";
+        ShaderResourceBindings bindings;
+        bindings.constants = d.shader->constants;
+        bindings.samplers = d.shader->samplers;
+        std::vector<ShaderTextureInfo> infos;
+        for (const auto& texture : d.shader->textures) {
+            const auto& ref = texture.target;
+            ShaderTextureInfo info;
+            if (ref.target || ref.width || ref.height) {
+                if (!frameTargets)
+                    return "render_target_requires_frame";
+                if (!ref.target || !ref.width || !ref.height || texture.texture.id ||
+                    texture.texture.version)
+                    return "invalid_target_texture_binding";
+                info = {true, true, true, false, TextureFormat::Rgba8};
+            } else {
+                const auto* r = get(texture.texture, ReplayResourceKind::Texture);
+                if (r)
+                    info = {true, true, true, r->texture.srgb, TextureFormat::Rgba8};
+            }
+            bindings.textures.push_back({texture.slot, {unsigned(infos.size()), 1, 1}});
+            infos.push_back(info);
+        }
+        const auto bound = ValidateShaderBindings(d.shader->pipeline, bindings, [&](Handle h) {
+            return h.index < infos.size() ? infos[h.index] : ShaderTextureInfo{};
+        });
+        if (!bound)
+            return bound.reason;
+    }
+    if (!ValidPostProcess(p))
+        return "invalid_postprocess_pipeline";
+    if (!ValidBuiltinShadowState(p.shadow) ||
+        (p.shadow.mode != BuiltinShadowMode::None &&
+         (!ValidBuiltinShadowVertexLayout(p.shadow.mode, p.vertexLayout) ||
+          p.topology != PrimitiveTopology::TriangleList)))
+        return "invalid_builtin_shadow_pipeline";
+    const auto& s = p.shader;
+    const auto stride = ModelVertexStride(p.vertexLayout);
+    if (!stride)
+        return "unsupported_vertex_layout";
+    const auto arity = ModelPrimitiveArity(p.topology);
+    if (!arity)
+        return "unsupported_topology";
+    const auto viewport = p.viewport.value_or(ModelViewport{0, 0, t.width, t.height, 0, 1});
+    if (!ValidModelViewport(viewport, t.width, t.height))
+        return "invalid_viewport";
+    if (initializedRegion && !ContainsModelViewport(*initializedRegion, viewport))
+        return "draw_outside_initialized_region";
+    std::array<float, 4> color;
+    std::array<std::array<float, 4>, 3> samples{};
+    if (!ValidateMaterialShaderInputs(s) ||
+        !EvaluateMaterialTextureCascade(s.layout, {1, 1, 1, 1}, samples, color))
+        return "unsupported_shader_inputs";
+    if (unsigned(p.raster.depthCompare) > 7 || unsigned(p.raster.cull) > 2 ||
+        unsigned(p.raster.sourceBlend) > 10 || unsigned(p.raster.destinationBlend) > 10 ||
+        unsigned(p.sourceAlpha) > 10 || unsigned(p.destinationAlpha) > 10 ||
+        unsigned(p.colorOperation) < 1 || unsigned(p.colorOperation) > 5 ||
+        unsigned(p.alphaOperation) < 1 || unsigned(p.alphaOperation) > 5 || p.colorWriteMask > 15 ||
+        unsigned(p.stencilCompare) > 7 || unsigned(p.stencilFail) < 1 ||
+        unsigned(p.stencilFail) > 8 || unsigned(p.stencilDepthFail) < 1 ||
+        unsigned(p.stencilDepthFail) > 8 || unsigned(p.stencilPass) < 1 ||
+        unsigned(p.stencilPass) > 8)
+        return "unsupported_pipeline";
+    // D3D11 alpha factors cannot name RGB channels or source-alpha-saturate.
+    auto alphaFactor = [](BlendFactor b) {
+        return b != BlendFactor::SourceColor && b != BlendFactor::InvSourceColor &&
+               b != BlendFactor::DestinationColor && b != BlendFactor::InvDestinationColor &&
+               b != BlendFactor::SourceAlphaSaturate;
+    };
+    if (p.raster.alphaBlend &&
+        (!alphaFactor(p.separateAlpha ? p.sourceAlpha : p.raster.sourceBlend) ||
+         !alphaFactor(p.separateAlpha ? p.destinationAlpha : p.raster.destinationBlend)))
+        return "unsupported_alpha_blend";
+    auto v = get(d.vertices, ReplayResourceKind::Vertices);
+    if (!v)
+        return "missing_or_stale_geometry";
+    if (v->vertexLayout != p.vertexLayout)
+        return "vertex_layout_mismatch";
+    if (d.indexed) {
+        auto i = get(d.indices, ReplayResourceKind::Indices);
+        if (!i)
+            return "missing_or_stale_geometry";
+        if (d.firstVertex || d.drawVertexCount)
+            return "mixed_draw_ranges";
+        const unsigned step = i->indexFormat == IndexFormat::UInt16 ? 2 : 4;
+        if (!d.vertexCount || d.vertexCount > v->bytes.size() / stride || !d.indexCount ||
+            d.indexCount % arity || d.firstIndex > i->bytes.size() / step ||
+            d.indexCount > i->bytes.size() / step - d.firstIndex)
+            return "invalid_draw_range";
+        if (!i->bytes.IndicesFit(d.firstIndex, d.indexCount, step, d.vertexCount))
+            return "index_out_of_range";
+    } else {
+        if (d.indices.id || d.indices.version || d.firstIndex || d.indexCount || d.vertexCount)
+            return "mixed_draw_ranges";
+        if (!d.drawVertexCount || d.drawVertexCount % arity ||
+            d.firstVertex > v->bytes.size() / stride ||
+            d.drawVertexCount > v->bytes.size() / stride - d.firstVertex)
+            return "invalid_draw_range";
+    }
+    for (unsigned slot = 0; slot < 3; ++slot) {
+        const auto& target = d.targetTextures[slot];
+        if (target.target || target.width || target.height) {
+            if (!frameTargets)
+                return "render_target_requires_frame";
+            if (!target.target || !target.width || !target.height || d.textures[slot].id ||
+                d.textures[slot].version ||
+                s.layout.stages[slot].role == MaterialTextureRole::None || s.srgbSample[slot])
+                return "invalid_target_texture_binding";
+        }
+        if (s.layout.stages[slot].role != MaterialTextureRole::None) {
+            const auto& sampler = s.samplers[slot];
+            if (p.vertexLayout == VertexLayout::PositionColor &&
+                s.layout.stages[slot].coordinates != MaterialCoordinates::MeshUv0)
+                return "position_color_has_no_normal_coordinates";
+            if ((s.layout.stages[slot].coordinates == MaterialCoordinates::MeshUv1 &&
+                 !AdditionalVertexUvs(p.vertexLayout)) ||
+                sampler.maxAnisotropy > 16 ||
+                (sampler.mip == SamplerFilter::Anisotropic &&
+                 sampler.min != SamplerFilter::Anisotropic &&
+                 sampler.mag != SamplerFilter::Anisotropic))
+                return "unsupported_sampling";
+            auto texture =
+                target.target ? nullptr : get(d.textures[slot], ReplayResourceKind::Texture);
+            if (!target.target && (!texture || texture->texture.srgb != s.srgbSample[slot]))
+                return "missing_stale_or_mismatched_texture";
+        }
+    }
+    return {};
+}
+
+ModelReplayResult detail::ValidatePassDraws(const std::vector<ModelReplayDraw>& draws,
+                                            const ReplayResourceMap& resources,
+                                            const HistoryDesc& target) {
+    if (!ValidHistoryDesc(target) || target.width > 4096 || target.height > 4096)
+        return {false, 0, 0, "unsupported_target"};
+    const auto lookup = [&](ReplayResourceKey key, ReplayResourceKind kind) {
+        const auto it = resources.find(key);
+        return it != resources.end() && it->second->kind == kind ? it->second : nullptr;
+    };
+    for (std::size_t i = 0; i < draws.size(); ++i) {
+        const auto error = ValidateDraw(draws[i], target, std::nullopt, true, lookup);
+        if (!error.empty())
+            return {false, resources.size() + 2 + i, i, error};
+    }
+    return {true, 0, draws.size(), "validated"};
+}
+
 static ModelReplayResult ValidateReplay(const ModelReplayStream& stream, bool frameTargets) {
     ModelReplayResult out;
     auto fail = [&](const char* why) {
@@ -27,40 +227,10 @@ static ModelReplayResult ValidateReplay(const ModelReplayStream& stream, bool fr
         return fail("missing_initial_clear");
     std::map<ReplayResourceKey, const ModelReplayResource*> snapshots;
     for (const auto& r : stream.resources) {
-        if (!r.key.id || !r.key.version || !snapshots.emplace(r.key, &r).second)
+        if (!snapshots.emplace(r.key, &r).second)
             return fail("duplicate_or_invalid_resource_key");
-        if (r.kind == ReplayResourceKind::Texture) {
-            if (!r.bytes.empty() || r.texture.levels.empty() ||
-                (r.texture.generateMips && r.texture.levels.size() != 1))
-                return fail("invalid_texture");
-            unsigned w = r.texture.levels[0].width, h = r.texture.levels[0].height;
-            if (!w || !h || w > 16384 || h > 16384)
-                return fail("invalid_texture_size");
-            for (std::size_t i = 0; i < r.texture.levels.size(); ++i) {
-                const auto& level = r.texture.levels[i];
-                if (level.width != w || level.height != h ||
-                    level.pixels.size() != std::uint64_t(w) * h * 4)
-                    return fail("invalid_mip_data");
-                if (w == 1 && h == 1 && i + 1 < r.texture.levels.size())
-                    return fail("excess_mips");
-                w = w > 1 ? w / 2 : 1;
-                h = h > 1 ? h / 2 : 1;
-            }
-        } else {
-            if (!r.texture.levels.empty() || r.bytes.empty() || r.bytes.size() > 0xffffffffu)
-                return fail("invalid_buffer");
-            if (r.kind == ReplayResourceKind::Vertices) {
-                const auto stride = ModelVertexStride(r.vertexLayout);
-                if (!stride || r.bytes.size() % stride)
-                    return fail("invalid_vertex_layout");
-            } else if (r.kind == ReplayResourceKind::Indices) {
-                if ((r.indexFormat != IndexFormat::UInt16 &&
-                     r.indexFormat != IndexFormat::UInt32) ||
-                    r.bytes.size() % (r.indexFormat == IndexFormat::UInt16 ? 2 : 4))
-                    return fail("invalid_index_format");
-            } else
-                return fail("unsupported_resource_kind");
-        }
+        if (const auto* error = detail::ReplayResourceError(r))
+            return fail(error);
     }
     std::map<std::uint64_t, ReplayResourceKey> active;
     auto get = [&](ReplayResourceKey k, ReplayResourceKind kind) -> const ModelReplayResource* {
@@ -97,147 +267,9 @@ static ModelReplayResult ValidateReplay(const ModelReplayStream& stream, bool fr
         }
         if (event.op != ModelReplayOp::Draw)
             return fail("unsupported_event");
-        const auto& d = event.draw;
-        const auto p = d.shader ? ShaderRasterAdapter(d.shader->pipeline) : d.pipeline;
-        if (d.shader) {
-            auto capabilities = GraphicsShaderProfile(true, true);
-            capabilities.maxColorAttachments = 4;
-            const auto check = ValidateShaderPipeline(d.shader->pipeline, capabilities);
-            if (!check)
-                return fail(check.reason.c_str());
-            if (d.shadowTarget)
-                return fail("mixed_shader_bindings");
-            for (unsigned slot = 0; slot < 3; ++slot)
-                if (d.textures[slot].id || d.textures[slot].version ||
-                    d.targetTextures[slot].target || d.targetTextures[slot].width ||
-                    d.targetTextures[slot].height)
-                    return fail("mixed_shader_bindings");
-            ShaderResourceBindings bindings;
-            bindings.constants = d.shader->constants;
-            bindings.samplers = d.shader->samplers;
-            std::vector<ShaderTextureInfo> infos;
-            for (const auto& texture : d.shader->textures) {
-                const auto& ref = texture.target;
-                ShaderTextureInfo info;
-                if (ref.target || ref.width || ref.height) {
-                    if (!frameTargets)
-                        return fail("render_target_requires_frame");
-                    if (!ref.target || !ref.width || !ref.height || texture.texture.id ||
-                        texture.texture.version)
-                        return fail("invalid_target_texture_binding");
-                    info = {true, true, true, false, TextureFormat::Rgba8};
-                } else {
-                    const auto* r = get(texture.texture, ReplayResourceKind::Texture);
-                    if (r)
-                        info = {true, true, true, r->texture.srgb, TextureFormat::Rgba8};
-                }
-                bindings.textures.push_back({texture.slot, {unsigned(infos.size()), 1, 1}});
-                infos.push_back(info);
-            }
-            const auto bound = ValidateShaderBindings(d.shader->pipeline, bindings, [&](Handle h) {
-                return h.index < infos.size() ? infos[h.index] : ShaderTextureInfo{};
-            });
-            if (!bound)
-                return fail(bound.reason.c_str());
-        }
-        if (!ValidPostProcess(p))
-            return fail("invalid_postprocess_pipeline");
-        if (!ValidBuiltinShadowState(p.shadow) ||
-            (p.shadow.mode != BuiltinShadowMode::None &&
-             (!ValidBuiltinShadowVertexLayout(p.shadow.mode, p.vertexLayout) ||
-              p.topology != PrimitiveTopology::TriangleList)))
-            return fail("invalid_builtin_shadow_pipeline");
-        const auto& s = p.shader;
-        const auto stride = ModelVertexStride(p.vertexLayout);
-        if (!stride)
-            return fail("unsupported_vertex_layout");
-        const auto arity = ModelPrimitiveArity(p.topology);
-        if (!arity)
-            return fail("unsupported_topology");
-        const auto viewport = p.viewport.value_or(ModelViewport{0, 0, t.width, t.height, 0, 1});
-        if (!ValidModelViewport(viewport, t.width, t.height))
-            return fail("invalid_viewport");
-        if (stream.initializedRegion && !ContainsModelViewport(*stream.initializedRegion, viewport))
-            return fail("draw_outside_initialized_region");
-        std::array<float, 4> color;
-        std::array<std::array<float, 4>, 3> samples{};
-        if (!ValidateMaterialShaderInputs(s) ||
-            !EvaluateMaterialTextureCascade(s.layout, {1, 1, 1, 1}, samples, color))
-            return fail("unsupported_shader_inputs");
-        if (unsigned(p.raster.depthCompare) > 7 || unsigned(p.raster.cull) > 2 ||
-            unsigned(p.raster.sourceBlend) > 10 || unsigned(p.raster.destinationBlend) > 10 ||
-            unsigned(p.sourceAlpha) > 10 || unsigned(p.destinationAlpha) > 10 ||
-            unsigned(p.colorOperation) < 1 || unsigned(p.colorOperation) > 5 ||
-            unsigned(p.alphaOperation) < 1 || unsigned(p.alphaOperation) > 5 ||
-            p.colorWriteMask > 15 || unsigned(p.stencilCompare) > 7 ||
-            unsigned(p.stencilFail) < 1 || unsigned(p.stencilFail) > 8 ||
-            unsigned(p.stencilDepthFail) < 1 || unsigned(p.stencilDepthFail) > 8 ||
-            unsigned(p.stencilPass) < 1 || unsigned(p.stencilPass) > 8)
-            return fail("unsupported_pipeline");
-        // D3D11 alpha factors cannot name RGB channels or source-alpha-saturate.
-        auto alphaFactor = [](BlendFactor b) {
-            return b != BlendFactor::SourceColor && b != BlendFactor::InvSourceColor &&
-                   b != BlendFactor::DestinationColor && b != BlendFactor::InvDestinationColor &&
-                   b != BlendFactor::SourceAlphaSaturate;
-        };
-        if (p.raster.alphaBlend &&
-            (!alphaFactor(p.separateAlpha ? p.sourceAlpha : p.raster.sourceBlend) ||
-             !alphaFactor(p.separateAlpha ? p.destinationAlpha : p.raster.destinationBlend)))
-            return fail("unsupported_alpha_blend");
-        auto v = get(d.vertices, ReplayResourceKind::Vertices);
-        if (!v)
-            return fail("missing_or_stale_geometry");
-        if (v->vertexLayout != p.vertexLayout)
-            return fail("vertex_layout_mismatch");
-        if (d.indexed) {
-            auto i = get(d.indices, ReplayResourceKind::Indices);
-            if (!i)
-                return fail("missing_or_stale_geometry");
-            if (d.firstVertex || d.drawVertexCount)
-                return fail("mixed_draw_ranges");
-            const unsigned step = i->indexFormat == IndexFormat::UInt16 ? 2 : 4;
-            if (!d.vertexCount || d.vertexCount > v->bytes.size() / stride || !d.indexCount ||
-                d.indexCount % arity || d.firstIndex > i->bytes.size() / step ||
-                d.indexCount > i->bytes.size() / step - d.firstIndex)
-                return fail("invalid_draw_range");
-            if (!i->bytes.IndicesFit(d.firstIndex, d.indexCount, step, d.vertexCount))
-                return fail("index_out_of_range");
-        } else {
-            if (d.indices.id || d.indices.version || d.firstIndex || d.indexCount || d.vertexCount)
-                return fail("mixed_draw_ranges");
-            if (!d.drawVertexCount || d.drawVertexCount % arity ||
-                d.firstVertex > v->bytes.size() / stride ||
-                d.drawVertexCount > v->bytes.size() / stride - d.firstVertex)
-                return fail("invalid_draw_range");
-        }
-        for (unsigned slot = 0; slot < 3; ++slot) {
-            const auto& target = d.targetTextures[slot];
-            if (target.target || target.width || target.height) {
-                if (!frameTargets)
-                    return fail("render_target_requires_frame");
-                if (!target.target || !target.width || !target.height || d.textures[slot].id ||
-                    d.textures[slot].version ||
-                    s.layout.stages[slot].role == MaterialTextureRole::None || s.srgbSample[slot])
-                    return fail("invalid_target_texture_binding");
-            }
-            if (s.layout.stages[slot].role != MaterialTextureRole::None) {
-                const auto& sampler = s.samplers[slot];
-                if (p.vertexLayout == VertexLayout::PositionColor &&
-                    s.layout.stages[slot].coordinates != MaterialCoordinates::MeshUv0)
-                    return fail("position_color_has_no_normal_coordinates");
-                if ((s.layout.stages[slot].coordinates == MaterialCoordinates::MeshUv1 &&
-                     !AdditionalVertexUvs(p.vertexLayout)) ||
-                    sampler.maxAnisotropy > 16 ||
-                    (sampler.mip == SamplerFilter::Anisotropic &&
-                     sampler.min != SamplerFilter::Anisotropic &&
-                     sampler.mag != SamplerFilter::Anisotropic))
-                    return fail("unsupported_sampling");
-                auto texture =
-                    target.target ? nullptr : get(d.textures[slot], ReplayResourceKind::Texture);
-                if (!target.target && (!texture || texture->texture.srgb != s.srgbSample[slot]))
-                    return fail("missing_stale_or_mismatched_texture");
-            }
-        }
+        const auto check = ValidateDraw(event.draw, t, stream.initializedRegion, frameTargets, get);
+        if (!check.empty())
+            return fail(check.c_str());
         ++out.draws;
     }
     // A deliberately empty scene is one clear and no resources. Do not admit

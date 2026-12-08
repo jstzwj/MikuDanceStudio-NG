@@ -53,6 +53,21 @@ struct FrameGraphPlan {
     FrameGraphStats stats;
 };
 
+// Single-entry cache for ordered graphs. Owns only a structural key, pass
+// indices and scheduling statistics. Dynamic draws and resources are rebound
+// from the caller's frame. Options requiring transformations use the full compiler.
+class FrameGraphScheduleCache {
+public:
+    ModelReplayResult Compile(RenderFrame&, const FrameGraphOptions&, FrameGraphStats&);
+    std::uint64_t Hits() const { return hits_; }
+
+private:
+    std::vector<std::uint64_t> key_, scratch_;
+    std::vector<std::uint32_t> schedule_;
+    FrameGraphStats stats_;
+    std::uint64_t hits_ = 0;
+};
+
 // Compiles a frame into a dependency-scheduled, optionally merged frame. RAW,
 // WAR and WAW edges are derived from attachments, sampled targets, mip
 // generation and load operations. The result is validated with

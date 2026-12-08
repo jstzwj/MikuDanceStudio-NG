@@ -2415,7 +2415,7 @@ void EditorSession::Pause(bool refreshVideo) {
     if (refreshVideo && stopped && Document().timeline.editMode == 1 && !Assets().videoPath.empty())
         RefreshVideo();
 }
-bool EditorSession::TickIdle(double delta, std::string& reason) {
+bool EditorSession::TickIdle(double delta, std::string& reason, CpuSimulationTimings* timings) {
     if (playing_ || !std::isfinite(delta) || delta < 0 || delta > 1) {
         reason = "invalid-idle-delta-or-playback-active";
         return false;
@@ -2424,9 +2424,9 @@ bool EditorSession::TickIdle(double delta, std::string& reason) {
         reason.clear();
         return true;
     }
-    return runtime_->Tick(float(delta), reason);
+    return runtime_->Tick(float(delta), reason, timings);
 }
-bool EditorSession::Advance(double delta, std::string& reason) {
+bool EditorSession::Advance(double delta, std::string& reason, CpuSimulationTimings* timings) {
     if (!playing_)
         return true;
     if (!std::isfinite(delta) || delta < 0 || delta > 1) {
@@ -2453,7 +2453,7 @@ bool EditorSession::Advance(double delta, std::string& reason) {
     }
     const bool globals = AppliesGlobalTracks();
     const bool cameraActive = runtime_->Session()->Playback().camera.active;
-    if (!runtime_->Advance(float(cursor), float(delta), reason, PlaybackApplication()))
+    if (!runtime_->Advance(float(cursor), float(delta), reason, PlaybackApplication(), timings))
         return false;
     if (globals && cameraActive && !RefreshTrackedView(false, reason))
         return false;

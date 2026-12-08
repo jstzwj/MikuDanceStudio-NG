@@ -1,15 +1,14 @@
 #include "mikudancestudio/graphics_frame_compiler.hpp"
-#include "command_buffer_internal.hpp"
 #include "frame_compiler.hpp"
 #include "graphics_runtime.hpp"
 
-#include <algorithm>
 #include <unordered_map>
 
 namespace mikudancestudio::graphics {
 
 struct OfflineRenderGraphCompiler::Impl {
     std::shared_ptr<detail::GraphicsRuntime> runtime;
+    rhi::FrameGraphScheduleCache cache;
     std::uint64_t previousRuntimeId = 0;
     std::uint32_t activeDepth = 0;
 };
@@ -79,12 +78,16 @@ void RemapTargetIds(rhi::RenderFrame& frame,
     for (auto& target : frame.targets)
         target.id = mapId(target.id);
     for (auto& pass : frame.passes) {
+        const auto remapAttachment = [&](rhi::FrameAttachment& a) {
+            a.target = mapId(a.target);
+            a.resolve = mapId(a.resolve);
+        };
         if (pass.color)
-            pass.color->target = mapId(pass.color->target);
+            remapAttachment(*pass.color);
         for (auto& c : pass.colors)
-            c.target = mapId(c.target);
+            remapAttachment(c);
         if (pass.depthStencil)
-            pass.depthStencil->target = mapId(pass.depthStencil->target);
+            remapAttachment(*pass.depthStencil);
         for (auto& s : pass.sampled)
             s = mapId(s);
         if (pass.copy)
@@ -119,43 +122,31 @@ bool OfflineRenderGraphCompiler::CompileToRenderFrame(RenderGraph& graph,
         return false;
     }
     detail::RuntimeBindGuard guard(impl_->runtime);
-    auto* rt = impl_->runtime.get();
     CommandBuffer commands;
     RenderTextureHandle finalHandle{};
-    if (!graph.Compile(commands, finalHandle, reason))
+    detail::OfflineGraphOutput output{impl_->cache};
+    if (!graph.CompileImpl(commands, finalHandle, reason, &output))
         return false;
-
-    const auto* compiledCommands = detail::CommandBufferAccess::CompiledCommands(commands);
-    const auto* compiledRegistry = detail::CommandBufferAccess::CompiledRegistry(commands);
-    detail::FrameCommandStream stream;
-    const detail::FrameCommandStream* streamPtr = compiledCommands;
-    const detail::ResourceRegistry* regPtr = compiledRegistry;
-    if (!streamPtr) {
-        stream.buffers.push_back(detail::CommandBufferAccess::Capture(commands));
-        streamPtr = &stream;
-        regPtr = &rt->context->Registry();
+    if (output.frame.passes.empty()) {
+        reason = "offline_graph_requires_graphics_passes";
+        return false;
     }
-
-    detail::CompiledFrame compiled;
-    if (!detail::CompileFrame(*streamPtr, *regPtr, compiled, reason))
-        return false;
-
     std::unordered_map<std::uint64_t, std::uint64_t> remap;
     if (finalTargetId && finalHandle.value && finalHandle.value != finalTargetId)
         remap[finalHandle.value] = finalTargetId;
     if (depthTargetId && mainDepthHandle.value && mainDepthHandle.value != depthTargetId)
         remap[mainDepthHandle.value] = depthTargetId;
     if (!remap.empty())
-        RemapTargetIds(compiled.frame, remap);
+        RemapTargetIds(output.frame, remap);
     if (finalTargetId)
-        compiled.frame.finalColor = finalTargetId;
+        output.frame.finalColor = finalTargetId;
 
-    const auto check = rhi::ValidateRenderFrame(compiled.frame);
+    const auto check = rhi::ValidateRenderFrame(output.frame);
     if (!check) {
         reason = "compiled_graph_frame_invalid: " + check.reason;
         return false;
     }
-    outFrame = std::move(compiled.frame);
+    outFrame = std::move(output.frame);
     reason.clear();
     return true;
 }

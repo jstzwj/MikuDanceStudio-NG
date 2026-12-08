@@ -10,6 +10,8 @@
 #include <QWindow>
 #include <QImage>
 #include <functional>
+#include <future>
+#include <QTimer>
 namespace mikudancestudio::qt {
 render::SceneRenderSources EditorRenderSources(const editor::EditorAssets&);
 std::shared_ptr<const rhi::WindowSurfaceSource> QtSurface(QWindow&, std::string&);
@@ -18,7 +20,9 @@ void ResizeAndroidSurface(QWindow&, QSize);
 #endif
 unsigned SceneAntialiasSamples(const rhi::Device&);
 struct FrameCpuTimings {
-    double view = 0, assets = 0, scene = 0, overlay = 0;
+    double view = 0, assets = 0, scene = 0, overlay = 0, build = 0;
+    rhi::PreviewDrawTimings draw;
+    bool reusedSchedule = false;
 };
 class Viewport final : public QWindow {
 public:
@@ -43,7 +47,8 @@ public:
     // True when the last prepared frame came from the Ray default pipeline.
     // That pipeline resolves antialiasing inside its own passes and therefore
     // allocates no MSAA resolve attachments.
-    bool RayPathActive() const { return rayPathActive_; }
+    bool RayPathActive() const { return activePath_ == SceneRenderPath::RayDefault; }
+    SceneRenderPath ActivePath() const { return activePath_; }
     std::function<void(QPoint, Qt::MouseButtons, Qt::KeyboardModifiers)> drag;
     std::function<void(int)> zoom;
     std::function<bool()> presentationBlocked;
@@ -109,7 +114,19 @@ private:
     int ActiveBone() const;
     int ToolAt(QPointF);
     bool frameCached_ = false;
-    bool rayPathActive_ = false;
+    SceneRenderPath activePath_ = SceneRenderPath::Legacy;
+    struct ReferenceResult {
+        rhi::RenderFrame frame;
+        std::string error;
+    };
+    std::future<ReferenceResult> referenceJob_;
+    QTimer referencePoll_;
+    std::shared_ptr<std::atomic_bool> referenceCancel_;
+    std::filesystem::path referenceProject_;
+    QSize referenceExtent_;
+    std::uint64_t referenceRevision_ = 0, referenceAppearance_ = 0;
+    bool referencePlaying_ = false;
+    bool PrepareReference(const render::SceneRenderSettings&, std::string&);
     bool profileFrame_ = false;
     void SampleFrameRate();
     QElapsedTimer fpsClock_;
@@ -153,5 +170,6 @@ private:
 bool RenderImage(const runtime::SceneRuntime&, const editor::EditorAssets&,
                  const std::filesystem::path& builtins, const rhi::BackendOptions&, unsigned width,
                  unsigned height, QImage&, std::string&, const SceneDisplayOptions& = {},
-                 const editor::EffectDocument& = {});
+                 const editor::EffectDocument& = {}, const std::filesystem::path& project = {},
+                 std::optional<std::uint8_t> editorModel = {});
 }

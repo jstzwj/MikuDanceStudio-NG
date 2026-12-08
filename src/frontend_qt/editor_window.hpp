@@ -10,6 +10,7 @@
 #include <QMainWindow>
 #include <QByteArray>
 #include <QElapsedTimer>
+#include <QFile>
 #include <QChronoTimer>
 #include <QAction>
 #include <QPointer>
@@ -101,6 +102,10 @@ private:
     std::map<int, QAction*> menuActions_;
     ui::EditorLayoutOptions layout_;
     QChronoTimer timer_;
+    QFile frameTimings_;
+    qint64 lastPresentNs_ = 0;
+    void RecordFrameTimings(double intervalMs, double updateMs, double tickMs,
+                            const CpuSimulationTimings&, bool playing);
     QElapsedTimer clock_;
     bool testing_ = false, refreshing_ = false;
     bool lowPower_ = false;
@@ -127,6 +132,7 @@ private:
     void RetranslateMenus();
     void RefreshMenus();
     void RefreshFrameTimer();
+    void RefreshWidgets(bool updateLayout);
     void MenuCommand(int);
     void Texts();
     void EditField(int);

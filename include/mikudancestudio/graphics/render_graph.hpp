@@ -11,6 +11,7 @@ namespace mikudancestudio::graphics {
 
 namespace detail {
 class RenderGraphResolver;
+struct OfflineGraphOutput;
 }
 
 // Graph-local texture identity. Handles are only valid between Begin and End
@@ -106,6 +107,7 @@ struct RenderGraphStats {
     // dependency/barrier planning work already performed by the backend.
     std::uint32_t dependencyEdges = 0, mergedPasses = 0, trimmedStores = 0;
     std::uint32_t maxLiveTargets = 0;
+    bool reusedFrameSchedule = false;
 };
 
 class RenderGraph;
@@ -332,6 +334,9 @@ private:
     std::unique_ptr<Impl> impl_;
     friend class RenderGraphPassBuilder;
     friend class RenderGraphContext;
+    friend class OfflineRenderGraphCompiler;
+    bool CompileImpl(CommandBuffer&, RenderTextureHandle&, std::string&,
+                     detail::OfflineGraphOutput*);
 };
 
 struct SceneRenderTargets {

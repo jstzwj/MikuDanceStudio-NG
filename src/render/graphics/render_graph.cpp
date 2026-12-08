@@ -1014,6 +1014,11 @@ RenderTextureHandle RenderGraphContext::ResolveSampled(RenderGraphTextureHandle 
 
 bool RenderGraph::Compile(CommandBuffer& commands, RenderTextureHandle& finalTarget,
                           std::string& reason) {
+    return CompileImpl(commands, finalTarget, reason, nullptr);
+}
+
+bool RenderGraph::CompileImpl(CommandBuffer& commands, RenderTextureHandle& finalTarget,
+                              std::string& reason, detail::OfflineGraphOutput* offline) {
     finalTarget = {};
     if (!impl_) {
         reason = "render_graph_invalid";
@@ -1887,13 +1892,16 @@ bool RenderGraph::Compile(CommandBuffer& commands, RenderTextureHandle& finalTar
     graphOptions.cullEmptyPasses = true;
     graphOptions.trimIntermediateStores = impl_->options.trimIntermediateStores;
     graphOptions.preserveExternalTargets = true;
-    rhi::FrameGraphPlan plan;
-    const auto optimized = rhi::CompileRenderGraph(compiled.frame, graphOptions, plan);
+    rhi::FrameGraphStats scheduleStats;
+    const auto previousHits = offline ? offline->cache.Hits() : 0;
+    const auto optimized =
+        offline && !hasComputePass
+            ? offline->cache.Compile(compiled.frame, graphOptions, scheduleStats)
+            : rhi::CompileRenderGraph(compiled.frame, graphOptions, &scheduleStats);
     if (!optimized) {
         reason = optimized.reason;
         return false;
     }
-    compiled.frame = std::move(plan.frame);
     impl_->stats.compiledPasses = static_cast<std::uint32_t>(compiled.frame.passes.size());
     // Native-pass batches are the passes the renderer opens as one backend
     // render pass (Vulkan vkCmdBeginRendering / D3D11 OMSetRenderTargets).
@@ -1903,10 +1911,11 @@ bool RenderGraph::Compile(CommandBuffer& commands, RenderTextureHandle& finalTar
     for (const auto& pass : compiled.frame.passes)
         if (!pass.copy && !pass.generateMips)
             ++impl_->stats.nativePassBatches;
-    impl_->stats.dependencyEdges = static_cast<std::uint32_t>(plan.edges.size());
-    impl_->stats.mergedPasses = plan.stats.mergedPasses;
-    impl_->stats.trimmedStores = plan.stats.trimmedStores;
-    impl_->stats.maxLiveTargets = plan.stats.maxLiveTargets;
+    impl_->stats.reusedFrameSchedule = offline && offline->cache.Hits() != previousHits;
+    impl_->stats.dependencyEdges = scheduleStats.edges;
+    impl_->stats.mergedPasses = scheduleStats.mergedPasses;
+    impl_->stats.trimmedStores = scheduleStats.trimmedStores;
+    impl_->stats.maxLiveTargets = scheduleStats.maxLiveTargets;
 
     impl_->computeFences.clear();
     const auto logicalScene = impl_->sceneNamespace ? impl_->sceneNamespace : NextLogicalScene();
@@ -1946,6 +1955,13 @@ bool RenderGraph::Compile(CommandBuffer& commands, RenderTextureHandle& finalTar
         graphicsStep.graphics.target = finalResolved->second;
         steps.push_back(std::move(graphicsStep));
         detail::CommandBufferAccess::AttachCompiledSteps(commands, std::move(steps));
+        finalTarget = finalResolved->second;
+        reason.clear();
+        return true;
+    }
+
+    if (offline) {
+        offline->frame = std::move(compiled.frame);
         finalTarget = finalResolved->second;
         reason.clear();
         return true;

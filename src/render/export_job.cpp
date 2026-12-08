@@ -53,9 +53,10 @@ bool RunExport(const ExportSnapshot& snapshot, const std::filesystem::path& buil
         reason = "export-frame-sink-missing";
         return false;
     }
+    const bool reference = ray::ResolveSceneRenderPath(snapshot.display) == SceneRenderPath::RayTracing;
     const bool loadedVideo = !snapshot.assets.videoPath.empty();
     if ((snapshot.document.avi.enabled || (loadedVideo && !snapshot.assets.video.frozen.image)) &&
-        !video) {
+        !reference && !video) {
         reason = "export-background-video-source-missing";
         return false;
     }
@@ -83,10 +84,12 @@ bool RunExport(const ExportSnapshot& snapshot, const std::filesystem::path& buil
     if (!scene.Seek(0, reason) || !scene.StartPlayback(reason, application))
         return false;
     options.surface.reset();
-    auto backend = rhi::CreateOffscreenBackendDevice(spec.width, spec.height, options);
-    if (!backend) {
-        reason = backend.reason;
-        return false;
+    rhi::OffscreenBackendDevice backend;
+    std::unique_ptr<rhi::SceneRenderer> renderer;
+    if (!reference) {
+        backend=rhi::CreateOffscreenBackendDevice(spec.width,spec.height,options);
+        if (!backend) { reason=backend.reason; return false; }
+        renderer=std::make_unique<rhi::SceneRenderer>(*backend.device);
     }
     rhi::FileAssetSource files(builtins);
     SceneFrameProducer producer;
@@ -105,7 +108,7 @@ bool RunExport(const ExportSnapshot& snapshot, const std::filesystem::path& buil
     settings.width = spec.width;
     settings.height = spec.height;
     settings.display = snapshot.display;
-    if (loadedVideo && !snapshot.document.avi.enabled) {
+    if (!reference && loadedVideo && !snapshot.document.avi.enabled) {
         auto frozen = snapshot.assets.video.frozen;
         const auto seconds = snapshot.assets.video.seconds;
         if (!frozen.image && !video(seconds, frozen, [&] { return report(0); }, reason)) {
@@ -120,7 +123,7 @@ bool RunExport(const ExportSnapshot& snapshot, const std::filesystem::path& buil
         settings.video = frozen.image;
     }
     unsigned samples = 1;
-    if (snapshot.display.antialiasing) {
+    if (!reference && snapshot.display.antialiasing) {
         const auto mask =
             backend.device->FormatFeatures(rhi::TextureFormat::Rgba8).sampleCounts &
             backend.device->FormatFeatures(rhi::TextureFormat::DepthStencil).sampleCounts;
@@ -130,10 +133,24 @@ bool RunExport(const ExportSnapshot& snapshot, const std::filesystem::path& buil
                 break;
             }
     }
-    rhi::SceneRenderer renderer(*backend.device);
     rhi::PreparedModelFrame prepared;
     rhi::CompletionToken token;
     auto draw = [&](bool output, unsigned index, double seconds) {
+        if (reference) {
+            if (!output)
+                return true;
+            SceneRenderList list;
+            rhi::RenderFrame traced;
+            if (!producer.ExtractScene(scene, settings, list, reason, false) ||
+                !TraceSceneFrame(list, settings.display, snapshot.project, ReferenceQuality::Export,
+                                 traced, reason, spec.alpha == ExportAlpha::Straight))
+                return false;
+            const auto& pixels = traced.resources.front().texture.levels.front().pixels;
+            ExportFrame exported{index, timeline.TimestampUs(index),
+                                 timeline.TimestampUs(index + 1),
+                                 std::vector<std::uint8_t>(pixels.begin(), pixels.end())};
+            return sink(exported, reason);
+        }
         if (snapshot.document.avi.enabled) {
             media::VideoFrame decoded;
             if (!video(seconds, decoded, [&] { return report(index); }, reason)) {
@@ -183,9 +200,9 @@ bool RunExport(const ExportSnapshot& snapshot, const std::filesystem::path& buil
         }
         auto result = rhi::ApplyFrameMultisampling(frame, rayBuilt ? 1u : samples);
         if (result)
-            result = renderer.Prepare(1, frame, prepared);
+            result = renderer->Prepare(1, frame, prepared);
         if (result)
-            result = renderer.Submit(prepared, token);
+            result = renderer->Submit(prepared, token);
         if (!result) {
             effects.Abandon();
             reason = result.reason;
@@ -196,7 +213,7 @@ bool RunExport(const ExportSnapshot& snapshot, const std::filesystem::path& buil
             return false;
         if (output) {
             rhi::AttachmentReadback pixels;
-            if (!renderer.ReadTarget(1, frame.finalColor, pixels)) {
+            if (!renderer->ReadTarget(1, frame.finalColor, pixels)) {
                 reason = "export-readback-failed";
                 return false;
             }
@@ -214,7 +231,7 @@ bool RunExport(const ExportSnapshot& snapshot, const std::filesystem::path& buil
             if (!sink(exported, reason))
                 return false;
         }
-        if (!renderer.Collect()) {
+        if (!renderer->Collect()) {
             reason = "export-resource-collection-failed";
             return false;
         }

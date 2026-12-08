@@ -42,7 +42,7 @@ def header_path(header: str) -> Path:
 
 
 def header_rel(header: str) -> str:
-    return str(header_path(header).relative_to(ROOT))
+    return header_path(header).relative_to(ROOT).as_posix()
 WIKI = ROOT / "wiki"
 DATA_DIR = WIKI / "data"
 REFERENCE_DIR = WIKI / "reference"

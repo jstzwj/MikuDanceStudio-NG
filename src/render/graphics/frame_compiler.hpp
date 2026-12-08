@@ -1,9 +1,14 @@
 #pragma once
 #include "command_buffer_internal.hpp"
 #include "resource_registry.hpp"
-#include "mikudancestudio/rhi_frame_passes.hpp"
+#include "mikudancestudio/rhi_render_graph.hpp"
 
 namespace mikudancestudio::graphics::detail {
+
+struct OfflineGraphOutput {
+    rhi::FrameGraphScheduleCache& cache;
+    rhi::RenderFrame frame;
+};
 
 struct CompiledFrame {
     rhi::RenderFrame frame;

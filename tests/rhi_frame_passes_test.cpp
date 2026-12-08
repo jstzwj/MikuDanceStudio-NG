@@ -86,6 +86,8 @@ int main() {
     bad.passes[0].color.reset();
     bad.passes[0].depthStencil.reset();
     CHECK(!ValidateModelReplay(FlattenRenderFrame(bad)));
+    bad.passes[0].colors = {FrameAttachment{}};
+    CHECK(!ValidateRenderFrame(bad));
     auto sampled = sampling_fixture::Fixture(0, SamplerFilter::Linear, 1, SamplerAddress::Clamp, 1,
                                              false, false);
     sampled.resources.pop_back(); // no immutable material upload
@@ -99,6 +101,13 @@ int main() {
     CHECK(ValidateModelReplay(FlattenRenderFrame(sampled)).reason ==
           "render_target_requires_frame");
     auto rejected = sampled;
+    // A later pass must still check its draw against the published version.
+    rejected.passes.push_back(sampled.passes[1]);
+    ++rejected.passes.back().draws.front().vertices.version;
+    const auto stale = ValidateRenderFrame(rejected);
+    CHECK(stale.reason == "missing_or_stale_geometry" &&
+          stale.sequence == rejected.resources.size() + 2);
+    rejected = sampled;
     rejected.passes[1].draws[0].targetTextures[0].width = 18;
     CHECK(ValidateRenderFrame(rejected).reason == "invalid_or_undeclared_target_texture");
     rejected = sampled;

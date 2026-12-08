@@ -240,16 +240,14 @@ int main(int argc, char** argv) try {
     wireframe->setChecked(!wireframe->isChecked());
     lowPower->setChecked(!lowPower->isChecked());
     remember->setChecked(!remember->isChecked());
-    renderPath->setCurrentIndex(renderPath->findData(
-        session.DisplayOptions().renderPath == SceneRenderPath::RayDefault ? 1 : 0));
+    Check(renderPath->findText("RayTracing") >= 0, "reference renderer available");
+    renderPath->setCurrentIndex(renderPath->findData(int(SceneRenderPath::RayTracing)));
     rayConfig->setText("/tmp/preferences-ray.txt");
     buttons->button(QDialogButtonBox::Apply)->click();
     Check(session.DisplayOptions().antialiasing == antialias->isChecked() &&
               session.DisplayOptions().mipmaps == mipmaps->isChecked() &&
               session.DisplayOptions().wireframe == wireframe->isChecked() &&
-              session.DisplayOptions().renderPath == (renderPath->currentData().toInt() == 1
-                                                          ? SceneRenderPath::Legacy
-                                                          : SceneRenderPath::RayDefault) &&
+              session.DisplayOptions().renderPath == SceneRenderPath::RayTracing &&
               QString::fromStdString(session.DisplayOptions().rayConfigPath) ==
                   "/tmp/preferences-ray.txt",
           "display and rendering preferences apply to the session");
@@ -271,7 +269,7 @@ int main(int argc, char** argv) try {
           "restore defaults stages values without applying them");
     buttons->button(QDialogButtonBox::Cancel)->click();
     Check(session.DisplayOptions().wireframe &&
-              session.DisplayOptions().renderPath == SceneRenderPath::Legacy,
+              session.DisplayOptions().renderPath == SceneRenderPath::RayTracing,
           "cancel after restore defaults keeps the applied session state");
     if (argc == 4) {
         auto saved = store.Load(diagnostic);

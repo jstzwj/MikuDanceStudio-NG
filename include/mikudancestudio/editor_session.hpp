@@ -253,10 +253,10 @@ public:
     void CycleCoordinateSystem();
     bool Play(std::string&, bool resumeAtCursor = false);
     void Pause(bool refreshVideo = true);
-    bool Advance(double deltaSeconds, std::string&);
+    bool Advance(double deltaSeconds, std::string&, CpuSimulationTimings* = nullptr);
     // A paused display frame: update live poses/physics without moving the
     // timeline, marking the document dirty or creating history. Zero is a no-op.
-    bool TickIdle(double deltaSeconds, std::string&);
+    bool TickIdle(double deltaSeconds, std::string&, CpuSimulationTimings* = nullptr);
     bool Playing() const { return playing_; }
     double CursorSeconds() const { return cursorSeconds_; }
     std::uint64_t PlaybackEpoch() const { return playbackEpoch_; }

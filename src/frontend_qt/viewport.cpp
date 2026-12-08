@@ -64,6 +64,18 @@ unsigned Viewport::AntialiasSamples() const {
 Viewport::Viewport(editor::EditorSession& session, const std::filesystem::path& assets)
     : session_(session), builtins_(assets) {
     setObjectName("mmd.viewport");
+    referencePoll_.setInterval(30);
+    connect(&referencePoll_, &QTimer::timeout, this, [this] {
+        if (!referenceJob_.valid() || referenceJob_.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+            return;
+        referencePoll_.stop();
+        if (ray::ResolveSceneRenderPath(session_.DisplayOptions()) == SceneRenderPath::RayTracing) {
+            std::string reason;
+            Render(reason);
+        } else {
+            referenceJob_.get();
+        }
+    });
 #ifdef __ANDROID__
     setSurfaceType(QSurface::VulkanSurface);
     connect(qGuiApp, &QGuiApplication::applicationStateChanged, this,
@@ -86,6 +98,7 @@ Viewport::Viewport(editor::EditorSession& session, const std::filesystem::path& 
         options_.driver = rhi::BackendDriver::Software;
 }
 Viewport::~Viewport() {
+    if (referenceCancel_) referenceCancel_->store(true);
     changed = {};
     FinishToolDrag();
     FinishBoxSelection();
@@ -178,6 +191,7 @@ bool Viewport::ReloadTextures(std::string& reason) {
             return false;
     } else if (!producer_.Load(session_.Runtime(), EditorRenderSources(assets), builtins_, reason))
         return false;
+    if (referenceCancel_) referenceCancel_->store(true);
     loaded_ = assets;
     loaded_.video = {};
     loadedAssets_ = true;
@@ -270,8 +284,11 @@ bool Viewport::Render(std::string& reason, bool hiddenAcceptance) {
         reason.clear();
         return true;
     }
+    QElapsedTimer buildTimer;
+    if (profileFrame_)
+        buildTimer.start();
     if (!PrepareFrame(w, h, reason)) {
-        if (reason == "background-video-pending") {
+        if (reason == "background-video-pending" || reason == "reference-render-pending") {
             reason.clear();
             return true; // Never submit a previous seek's frame as the new time.
         }
@@ -286,7 +303,9 @@ bool Viewport::Render(std::string& reason, bool hiddenAcceptance) {
     }
     videoErrorPresented_ = false;
     const auto submissions = Submissions();
-    if (!controller_.Draw(cachedFrame_)) {
+    if (profileFrame_)
+        cpuTimings_.build = buildTimer.nsecsElapsed() / 1e6;
+    if (!controller_.Draw(cachedFrame_, nullptr, profileFrame_ ? &cpuTimings_.draw : nullptr)) {
         effects_.Abandon();
         frameCached_ = false;
 #ifdef __ANDROID__
@@ -378,6 +397,7 @@ bool Viewport::PrepareFrame(unsigned w, unsigned h, std::string& reason) {
         assets.videoPath != loaded_.videoPath) {
         if (!producer_.Load(session_.Runtime(), EditorRenderSources(assets), builtins_, reason))
             return false;
+        if (referenceCancel_) referenceCancel_->store(true);
         loaded_ = assets;
         loaded_.video = {};
         loadedAssets_ = true;
@@ -396,6 +416,11 @@ bool Viewport::PrepareFrame(unsigned w, unsigned h, std::string& reason) {
     settings.height = h;
     settings.editorModel = session_.Selected().model;
     settings.display = session_.DisplayOptions();
+    if (ray::ResolveSceneRenderPath(settings.display) == SceneRenderPath::RayTracing)
+        return PrepareReference(settings, reason);
+    if (referenceCancel_) referenceCancel_->store(true);
+    if (activePath_ == SceneRenderPath::RayTracing)
+        frameCached_ = false;
     const bool information = session_.Document().view.fpsOverlay != 0;
     if (information && !informationWasOn_) {
         fpsFrames_ = 0;
@@ -471,7 +496,8 @@ bool Viewport::PrepareFrame(unsigned w, unsigned h, std::string& reason) {
                 auto rayCfg = ray::ResolveRayConfig(settings.display, hintPath);
                 if (!settings.display.antialiasing)
                     rayCfg.aaMode = ray::RayAntiAliasingMode::Off;
-                if (!ray::BuildRaySceneFrame(sceneList, rayCfg, cachedFrame_, reason))
+                if (!ray::BuildRaySceneFrame(sceneList, rayCfg, cachedFrame_, reason,
+                                             profileFrame_ ? &cpuTimings_.reusedSchedule : nullptr))
                     return false;
                 rayBuilt = true;
             }
@@ -512,7 +538,7 @@ bool Viewport::PrepareFrame(unsigned w, unsigned h, std::string& reason) {
         cachedUpdates_ = updates;
         cachedSamples_ = samples;
         cachedFramesPerSecond_ = framesPerSecond_;
-        rayPathActive_ = rayBuilt;
+        activePath_ = rayBuilt ? SceneRenderPath::RayDefault : SceneRenderPath::Legacy;
         cachedWidth_ = w;
         cachedHeight_ = h;
         cachedModel_ = session_.Selected().model;
@@ -525,6 +551,83 @@ bool Viewport::PrepareFrame(unsigned w, unsigned h, std::string& reason) {
         frameCached_ = !history;
     }
     reason.clear();
+    return true;
+}
+bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std::string& reason) {
+    const QSize extent(int(settings.width), int(settings.height));
+    const auto frameTime = session_.Runtime().Session()->Pose().frame;
+    const bool current = cachedModel_ == session_.Selected().model &&
+                         referenceProject_ == session_.Path() && referenceExtent_ == extent &&
+                         referenceRevision_ == session_.Revision() &&
+                         referenceAppearance_ == session_.AppearanceRevision() &&
+                         referencePlaying_ == session_.Playing();
+    if (referenceJob_.valid()) {
+        if (!current)
+            referenceCancel_->store(true);
+        if (referenceJob_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+            reason = "reference-render-pending";
+            return false;
+        }
+        auto completed = referenceJob_.get();
+        referencePoll_.stop();
+        if (current && !referenceCancel_->load() &&
+            (session_.Playing() || !completed.error.empty() ||
+             completed.frame.source.frame == frameTime)) {
+            if (!completed.error.empty()) {
+                reason = std::move(completed.error);
+                return false;
+            }
+            frameCached_ = true;
+            cachedFrame_ = std::move(completed.frame);
+            activePath_ = SceneRenderPath::RayTracing;
+            ++frameBuilds_;
+            reason.clear();
+            return true;
+        }
+    }
+    // Empty or accessory-only scenes have no simulated models moving at rest.
+    if (frameCached_ && activePath_ == SceneRenderPath::RayTracing && current &&
+        !session_.Playing() && session_.Assets().models.empty() &&
+        cachedFrame_.source.frame == frameTime)
+        return true;
+    render::SceneRenderList list;
+    if (!producer_.ExtractScene(session_.Runtime(), settings, list, reason, false))
+        return false;
+    referenceCancel_ = std::make_shared<std::atomic_bool>(false);
+    referenceProject_ = session_.Path();
+    cachedModel_ = session_.Selected().model;
+    referenceExtent_ = extent;
+    referenceRevision_ = session_.Revision();
+    referenceAppearance_ = session_.AppearanceRevision();
+    referencePlaying_ = session_.Playing();
+    frameCached_ = false;
+    auto render = [list = std::move(list), display = settings.display, project = session_.Path(),
+                   cancel = referenceCancel_] {
+        ReferenceResult result;
+        try {
+            if (!render::TraceSceneFrame(list, display, project, render::ReferenceQuality::Preview,
+                                         result.frame, result.error, false, cancel.get()) &&
+                result.error.empty())
+                result.error = "reference-render-failed";
+        } catch (const std::exception& error) {
+            result.error = error.what();
+        }
+        return result;
+    };
+    if (isExposed()) {
+        referenceJob_ = std::async(std::launch::async, std::move(render));
+        referencePoll_.start();
+        reason = "reference-render-pending";
+        return false;
+    }
+    auto completed = render();
+    reason = std::move(completed.error);
+    if (!reason.empty())
+        return false;
+    frameCached_ = true;
+    cachedFrame_ = std::move(completed.frame);
+    activePath_ = SceneRenderPath::RayTracing;
+    ++frameBuilds_;
     return true;
 }
 int Viewport::ActiveBone() const {
@@ -1041,12 +1144,8 @@ void Viewport::wheelEvent(QWheelEvent* e) {
 bool RenderImage(const runtime::SceneRuntime& scene, const editor::EditorAssets& assets,
                  const std::filesystem::path& builtins, const rhi::BackendOptions& options,
                  unsigned width, unsigned height, QImage& image, std::string& reason,
-                 const SceneDisplayOptions& display, const editor::EffectDocument& effectDocument) {
-    auto backend = rhi::CreateOffscreenBackendDevice(width, height, options);
-    if (!backend) {
-        reason = backend.reason;
-        return false;
-    }
+                 const SceneDisplayOptions& display, const editor::EffectDocument& effectDocument,
+                 const std::filesystem::path& project, std::optional<std::uint8_t> editorModel) {
     rhi::FileAssetSource files(builtins);
     render::SceneFrameProducer producer;
     if (!producer.Load(scene, EditorRenderSources(assets), files, reason))
@@ -1055,6 +1154,25 @@ bool RenderImage(const runtime::SceneRuntime& scene, const editor::EditorAssets&
     settings.width = width;
     settings.height = height;
     settings.display = display;
+    settings.editorModel = editorModel;
+    if (ray::ResolveSceneRenderPath(display) == SceneRenderPath::RayTracing) {
+        render::SceneRenderList list;
+        rhi::RenderFrame traced;
+        if (!producer.ExtractScene(scene, settings, list, reason, false) ||
+            !render::TraceSceneFrame(list, display, project, render::ReferenceQuality::Export,
+                                     traced, reason))
+            return false;
+        const auto& pixels = traced.resources.front().texture.levels.front().pixels;
+        image =
+            QImage(pixels.data(), int(width), int(height), int(width * 4), QImage::Format_RGBA8888)
+                .copy();
+        return !image.isNull();
+    }
+    auto backend = rhi::CreateOffscreenBackendDevice(width, height, options);
+    if (!backend) {
+        reason = backend.reason;
+        return false;
+    }
     VideoDecoder video;
     if (scene.Session() && !assets.videoPath.empty()) {
         const bool visible = scene.Session()->Document().avi.enabled != 0;
