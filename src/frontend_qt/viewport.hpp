@@ -128,6 +128,9 @@ private:
     std::uint64_t referenceRevision_ = 0, referenceAppearance_ = 0;
     SceneRenderPath referencePath_ = SceneRenderPath::RayTracing;
     bool referencePlaying_ = false;
+    std::shared_ptr<rt::GpuPreview> gpuPreview_;
+    std::shared_ptr<const render::SceneRenderList> previewPose_;
+    std::uint64_t previewPoseUpdates_ = 0;
     bool PrepareReference(const render::SceneRenderSettings&, std::string&);
     bool profileFrame_ = false;
     void SampleFrameRate();

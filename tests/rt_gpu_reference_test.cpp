@@ -56,6 +56,21 @@ int main(int argc, char** argv) try {
         throw std::runtime_error("unexpected background or emissive hit");
     std::printf("%s -> %s; center RGBA %u %u %u %u\n", argv[1], name.c_str(), gpu[center],
                 gpu[center + 1], gpu[center + 2], gpu[center + 3]);
+    rt::GpuPreview preview;
+    o.samples = 1;
+    std::vector<uint8_t> refined;
+    if (!rt::AdvanceGpuPreview(preview, &scene, o, backend, refined, name, reason, nullptr))
+        throw std::runtime_error(reason);
+    if (preview.samples != 1 || !rt::RenderRtSceneGpu(scene, o, backend, gpu, name, reason) || refined != gpu)
+        throw std::runtime_error("first preview differs from native-resolution one-sample render: " + reason);
+    o.samples = rt::GpuPreview::TargetSamples;
+    while (preview.samples < o.samples) {
+        if (!rt::AdvanceGpuPreview(preview, nullptr, o, backend, refined, name, reason, nullptr))
+            throw std::runtime_error(reason);
+    }
+    if (!rt::RenderRtSceneGpu(scene, o, backend, gpu, name, reason) || refined != gpu)
+        throw std::runtime_error("progressive preview differs from the single render: " + reason);
+    o.samples = 5;
     scene.textures.front().rgba[3] = 0;
     if (!rt::RenderRtSceneGpu(scene, o, backend, gpu, name, reason) || gpu[center + 3] != 0)
         throw std::runtime_error("transparent texture: " + reason);

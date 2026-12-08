@@ -7,11 +7,11 @@
 #endif
 // Immutable scene rows are shared by inline ray query and compute BVH traversal.
 BIND(0) StructuredBuffer<float4> scene : register(t0);
-BIND(1) RWStructuredBuffer<float4> film : register(u0);
+BIND(1) RWStructuredBuffer<uint> film : register(u0);
 BIND(2) cbuffer DispatchParams : register(b0) {
     uint2 tileOrigin;
     uint tileWidth, sampleStart;
-    uint sampleCount, tileHeight, reserved0, reserved1;
+    uint sampleCount, tileHeight, filmPixels;
 };
 #ifdef MDS_RAY_QUERY
 BIND(3) RaytracingAccelerationStructure world : register(t1);
@@ -274,7 +274,12 @@ void ReferenceCS(uint3 id : SV_DispatchThreadID) {
     uint4 image = asuint(scene[12]);
     uint index = id.y*tileWidth + id.x;
     float4 sum = 0;
-    if (sampleStart) sum = film[index];
+    if (filmPixels) index = pixel.y * image.x + pixel.x;
+    // Packed display pixels come first so a preview needs only one RGBA8 readback.
+    uint radiance = (filmPixels ? filmPixels : tileWidth * tileHeight) + index * 4;
+    if (sampleStart) {
+        [unroll] for (uint c=0; c<4; ++c) sum[c] = asfloat(film[radiance+c]);
+    }
     [loop] for (uint s=sampleStart;s<sampleStart+sampleCount;++s) {
         uint rng = (pixel.x*1973u + pixel.y*9277u + (s+image.w)*26699u)|1u;
         float jx = Random01(rng), jy = Random01(rng);
@@ -284,12 +289,18 @@ void ReferenceCS(uint3 id : SV_DispatchThreadID) {
         float3 dir = ortho>0 ? scene[1].xyz : normalize(scene[1].xyz+offset*scene[0].w);
         sum += Trace(scene[0].xyz + offset*ortho, dir, rng);
     }
-    if (sampleStart+sampleCount == image.z) {
-        float3 x = max(0,sum.rgb * scene[3].w / (scene[7].w ? max(1,sum.a) : float(image.z)));
+    uint completed = sampleStart + sampleCount;
+    if (filmPixels || completed < image.z) {
+        [unroll] for (uint c=0; c<4; ++c) film[radiance+c] = asuint(sum[c]);
+    }
+    if (!filmPixels && completed < image.z) return;
+    if (filmPixels || completed == image.z) {
+        float3 x = max(0,sum.rgb * scene[3].w / (scene[7].w ? max(1,sum.a) : float(completed)));
         if (scene[6].w) x = saturate((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14));
         x = saturate(x);
         x = lerp(12.92*x,1.055*pow(x,1.0/2.4)-0.055,step(0.0031308,x));
-        sum = round(saturate(float4(x,scene[7].w ? sum.a/image.z : 1))*255);
+        sum = round(saturate(float4(x,scene[7].w ? sum.a/completed : 1))*255);
     }
-    film[index] = sum;
+    uint4 rgba = uint4(sum);
+    film[index] = rgba.x | (rgba.y << 8) | (rgba.z << 16) | (rgba.w << 24);
 }

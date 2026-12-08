@@ -1,4 +1,5 @@
 #include "viewport.hpp"
+#include "mikudancestudio/rt_scene.hpp"
 #include "mikudancestudio/background_placement.hpp"
 #include "mikudancestudio/ray_scene_frame.hpp"
 #include "mikudancestudio/rhi_vulkan.hpp"
@@ -64,7 +65,7 @@ unsigned Viewport::AntialiasSamples() const {
 Viewport::Viewport(editor::EditorSession& session, const std::filesystem::path& assets)
     : session_(session), builtins_(assets) {
     setObjectName("mmd.viewport");
-    referencePoll_.setInterval(30);
+    referencePoll_.setInterval(8);
     connect(&referencePoll_, &QTimer::timeout, this, [this] {
         if (!referenceJob_.valid() || referenceJob_.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
             return;
@@ -123,6 +124,8 @@ void Viewport::SetOptions(const rhi::BackendOptions& options) {
     producer_.ResetHistory();
     if (referenceJob_.valid())
         referenceCancel_->store(true);
+    gpuPreview_.reset();
+    previewPose_.reset();
     options_ = options;
     effects_.Reset();
     deviceError_.clear();
@@ -449,6 +452,8 @@ bool Viewport::PrepareFrame(unsigned w, unsigned h, std::string& reason) {
     if (IsRayTracing(activePath_)) {
         frameCached_ = false;
         referenceFrame_ = {};
+        gpuPreview_.reset();
+        previewPose_.reset();
     }
     const auto request = session_.RequestVideo();
     if (videoIdentity_ != request.identity) {
@@ -574,6 +579,31 @@ bool Viewport::PrepareFrame(unsigned w, unsigned h, std::string& reason) {
     reason.clear();
     return true;
 }
+// Runtime ticks may publish a fresh resource version even when the posed vertices
+// are identical. Only reuse radiance if the actual reference inputs still match.
+static bool SameReferencePose(const render::SceneRenderList& a, const render::SceneRenderList& b) {
+    if (a.draws.size() != b.draws.size() || a.camera.world != b.camera.world ||
+        a.camera.view != b.camera.view || a.camera.projection != b.camera.projection ||
+        a.light.enabled != b.light.enabled || a.light.direction != b.light.direction ||
+        a.light.color != b.light.color)
+        return false;
+    const auto meshEqual = [](const auto& x, const auto& y) {
+        return x == y || (x && y && x->indexFormat == y->indexFormat && x->bytes == y->bytes);
+    };
+    for (size_t i = 0; i < a.draws.size(); ++i) {
+        const auto& x = a.draws[i];
+        const auto& y = b.draws[i];
+        if (x.world != y.world || x.sceneObject != y.sceneObject || x.vertexLayout != y.vertexLayout ||
+            x.firstIndex != y.firstIndex || x.indexCount != y.indexCount ||
+            x.material.diffuse != y.material.diffuse || x.material.specular != y.material.specular ||
+            x.material.ambient != y.material.ambient || x.material.emissive != y.material.emissive || x.material.shininess != y.material.shininess ||
+            x.material.baseTexture != y.material.baseTexture || !meshEqual(x.vertices, y.vertices) ||
+            !meshEqual(x.indices, y.indices))
+            return false;
+    }
+    return true;
+}
+
 bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std::string& reason) {
     const QSize extent(int(settings.width), int(settings.height));
     const auto frameTime = session_.Runtime().Session()->Pose().frame;
@@ -584,7 +614,11 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
                          referenceAppearance_ == session_.AppearanceRevision() &&
                          referencePlaying_ == session_.Playing();
     if (referenceJob_.valid()) {
-        if (!current)
+        const bool draggingSameView = path == SceneRenderPath::RayTracingGpu && referencePath_ == path &&
+            (pressed_ || sceneDragMode_ || headerDragOperation_) && referenceExtent_ == extent &&
+            referenceProject_ == session_.Path() && referenceAppearance_ == session_.AppearanceRevision() &&
+            referencePlaying_ == session_.Playing() && cachedModel_ == session_.Selected().model;
+        if (!current && !draggingSameView)
             referenceCancel_->store(true);
         if (referenceJob_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
             reason = "reference-render-pending";
@@ -592,7 +626,7 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
         }
         auto completed = referenceJob_.get();
         referencePoll_.stop();
-        if (current && !referenceCancel_->load() &&
+        if ((current || draggingSameView) && !referenceCancel_->load() &&
             (session_.Playing() || !completed.error.empty() ||
              completed.frame.source.frame == frameTime)) {
             if (!completed.error.empty()) {
@@ -607,14 +641,31 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
             return true;
         }
     }
+    const bool gpu = path == SceneRenderPath::RayTracingGpu;
     // Empty or accessory-only scenes have no simulated models moving at rest.
-    if (frameCached_ && activePath_ == path && current &&
+    if (!gpu && frameCached_ && activePath_ == path && current &&
         !session_.Playing() && session_.Assets().models.empty() &&
         referenceFrame_.source.frame == frameTime)
         return true;
-    render::SceneRenderList list;
-    if (!producer_.ExtractScene(session_.Runtime(), settings, list, reason, false))
-        return false;
+    const auto updates = session_.Runtime().Counters().frames;
+    bool restart = !frameCached_ || !current || !previewPose_ ||
+                   referenceFrame_.source.frame != frameTime || session_.Playing();
+    std::shared_ptr<const render::SceneRenderList> pose = previewPose_;
+    if (!gpu || restart || (!session_.Assets().models.empty() && previewPoseUpdates_ != updates)) {
+        auto latest = std::make_shared<render::SceneRenderList>();
+        if (!producer_.ExtractScene(session_.Runtime(), settings, *latest, reason, false))
+            return false;
+        if (gpu && !restart)
+            restart = !SameReferencePose(*pose, *latest);
+        pose = std::move(latest);
+    }
+    if (gpu) {
+        if (!gpuPreview_) gpuPreview_ = std::make_shared<rt::GpuPreview>();
+        previewPose_ = pose;
+        previewPoseUpdates_ = updates;
+        if (!restart && gpuPreview_->samples >= rt::GpuPreview::TargetSamples)
+            return true;
+    }
     referenceCancel_ = std::make_shared<std::atomic_bool>(false);
     referenceProject_ = session_.Path();
     cachedModel_ = session_.Selected().model;
@@ -626,12 +677,13 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
     frameCached_ = false;
     auto backend = options_;
     backend.surface.reset();
-    auto render = [list = std::move(list), display = settings.display, project = session_.Path(),
-                   backend, cancel = referenceCancel_] {
+    auto render = [pose, display = settings.display, project = session_.Path(), backend,
+                   preview = gpu ? gpuPreview_ : nullptr, restart, cancel = referenceCancel_] {
         ReferenceResult result;
         try {
-            if (!render::TraceSceneFrame(list, display, project, render::ReferenceQuality::Preview,
-                                         result.frame, result.error, backend, false, cancel.get()) &&
+            if (!render::TraceSceneFrame(*pose, display, project, render::ReferenceQuality::Preview,
+                                         result.frame, result.error, backend, false, cancel.get(),
+                                         preview.get(), restart) &&
                 result.error.empty())
                 result.error = "reference-render-failed";
         } catch (const std::exception& error) {
@@ -692,7 +744,9 @@ void Viewport::SampleFrameRate() {
         return;
     // Match the original one-second render-frame counter: the sampled frame is
     // excluded, and cap-adjacent results snap to the nominal rate.
-    framesPerSecond_ = fpsFrames_ > 0 ? fpsFrames_ - 1 : 0;
+    framesPerSecond_ = IsRayTracing(activePath_)
+        ? unsigned(std::lround(1000.0 * fpsFrames_ / fpsClock_.elapsed()))
+        : (fpsFrames_ > 0 ? fpsFrames_ - 1 : 0);
     if (framesPerSecond_ == 29)
         framesPerSecond_ = 30;
     else if (framesPerSecond_ == 59)

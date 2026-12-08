@@ -12,6 +12,7 @@
 #include <cstring>
 #include <fstream>
 #include <limits>
+#include <mutex>
 #include <unordered_map>
 
 namespace mikudancestudio::render {
@@ -118,6 +119,44 @@ bool LoadRadianceHdr(const std::filesystem::path& path, rt::RtEnvMap& out, std::
     return true;
 }
 
+// A camera or pose change doesn't change the HDR pixels. Retain the last decoded
+// image and re-read it when the source file changes. No native device is shared.
+bool ReadEnvironment(const std::filesystem::path& path, rt::RtEnvMap& image, std::string& reason) {
+    struct Cache {
+        std::mutex mutex;
+        std::filesystem::path path;
+        std::filesystem::file_time_type modified{};
+        uintmax_t size = 0;
+        rt::RtEnvMap image;
+    };
+    static Cache cache;
+    std::error_code error;
+    const auto absolute = std::filesystem::absolute(path, error);
+    if (error)
+        return LoadRadianceHdr(path, image, reason);
+    const auto modified = std::filesystem::last_write_time(absolute, error);
+    if (error)
+        return LoadRadianceHdr(path, image, reason);
+    const auto size = std::filesystem::file_size(absolute, error);
+    if (error)
+        return LoadRadianceHdr(path, image, reason);
+    {
+        std::lock_guard lock(cache.mutex);
+        if (cache.path == absolute && cache.modified == modified && cache.size == size) {
+            image = cache.image;
+            return true;
+        }
+    }
+    if (!LoadRadianceHdr(absolute, image, reason))
+        return false;
+    std::lock_guard lock(cache.mutex);
+    cache.image = image;
+    cache.path = absolute;
+    cache.modified = modified;
+    cache.size = size;
+    return true;
+}
+
 rt::RtMaterial ReferenceMaterial(const SceneDrawItem& item) {
     const auto& m = item.material;
     rt::RtMaterial out;
@@ -204,7 +243,7 @@ bool ReadReferenceSettings(const std::filesystem::path& sidecar, bool useStillCa
                     envPath = sidecar.parent_path() / envPath;
                 rt::RtEnvMap envMap;
                 std::string envReason;
-                if (LoadRadianceHdr(envPath, envMap, envReason)) {
+                if (ReadEnvironment(envPath, envMap, envReason)) {
                     scene.environments.push_back(std::move(envMap));
                     scene.sky.environmentTexture = int(scene.environments.size()) - 1;
                 } else {
@@ -321,51 +360,61 @@ bool BuildReferenceScene(const SceneRenderList& list, const ray::RayConfig& conf
 
 bool TraceSceneFrame(const SceneRenderList& list, const SceneDisplayOptions& display,
                      const std::filesystem::path& project, ReferenceQuality quality,
-                     rhi::RenderFrame& result, std::string& reason, const rhi::BackendOptions& backend,
-                     bool transparent,
-                     const std::atomic_bool* cancelled) {
-    ray::RayConfig config;
-    std::filesystem::path sidecar;
-    auto explicitPath = display.rayConfigPath;
-    if (explicitPath.empty())
-        if (auto env = std::getenv("MDS_RAY_CONFIG"))
-            explicitPath = env;
-    if (!explicitPath.empty()) {
-        sidecar = std::filesystem::u8path(explicitPath);
-        if (!ray::LoadRayConfigFile(sidecar, config, &reason))
-            return false;
-    } else {
-        auto local = project;
-        if (!local.empty())
-            local.replace_extension(".ray.txt");
-        if (!local.empty() && std::filesystem::is_regular_file(local)) {
-            sidecar = local;
-            if (!ray::LoadRayConfigFile(local, config, &reason))
-                return false;
-        } else
-            ray::LoadRayConfigForScene(project, config, &sidecar);
-    }
-    unsigned samples = quality == ReferenceQuality::Preview ? 4 : 64;
-    rt::RtScene scene;
-    if (!BuildReferenceScene(list, config, scene, reason) ||
-        !ReadReferenceSettings(sidecar, false, scene, reason,
-                               quality == ReferenceQuality::Export ? &samples : nullptr))
-        return false;
+                     rhi::RenderFrame& result, std::string& reason,
+                     const rhi::BackendOptions& backend, bool transparent,
+                     const std::atomic_bool* cancelled, rt::GpuPreview* preview, bool restart) {
     rt::RtRenderOptions opts;
     opts.width = list.camera.width;
     opts.height = list.camera.height;
-    opts.samples = samples;
-    opts.transparentBackground = transparent;
-    opts.maxOpaqueBounces = 6;
-    opts.maxTransparentBounces = 8;
-    opts.exposure = config.exposure;
     std::vector<std::uint8_t> rgba;
     std::string engine = "RayTracing";
-    if (ray::ResolveSceneRenderPath(display) == SceneRenderPath::RayTracingGpu) {
-        if (!rt::RenderRtSceneGpu(scene, opts, backend, rgba, engine, reason, cancelled))
+    if (preview && !restart) {
+        if (!rt::AdvanceGpuPreview(*preview, nullptr, opts, backend, rgba, engine, reason,
+                                   cancelled))
             return false;
-    } else if (!rt::RenderRtScene(scene, opts, rgba, reason, {}, cancelled))
-        return false;
+    } else {
+        ray::RayConfig config;
+        std::filesystem::path sidecar;
+        auto explicitPath = display.rayConfigPath;
+        if (explicitPath.empty())
+            if (auto env = std::getenv("MDS_RAY_CONFIG"))
+                explicitPath = env;
+        if (!explicitPath.empty()) {
+            sidecar = std::filesystem::u8path(explicitPath);
+            if (!ray::LoadRayConfigFile(sidecar, config, &reason))
+                return false;
+        } else {
+            auto local = project;
+            if (!local.empty())
+                local.replace_extension(".ray.txt");
+            if (!local.empty() && std::filesystem::is_regular_file(local)) {
+                sidecar = local;
+                if (!ray::LoadRayConfigFile(local, config, &reason))
+                    return false;
+            } else
+                ray::LoadRayConfigForScene(project, config, &sidecar);
+        }
+        unsigned samples = quality == ReferenceQuality::Preview ? 4 : 64;
+        rt::RtScene scene;
+        if (!BuildReferenceScene(list, config, scene, reason) ||
+            !ReadReferenceSettings(sidecar, false, scene, reason,
+                                   quality == ReferenceQuality::Export ? &samples : nullptr))
+            return false;
+        opts.samples = samples;
+        opts.transparentBackground = transparent;
+        opts.maxOpaqueBounces = 6;
+        opts.maxTransparentBounces = 8;
+        opts.exposure = config.exposure;
+        if (preview) {
+            if (!rt::AdvanceGpuPreview(*preview, &scene, opts, backend, rgba, engine, reason,
+                                       cancelled))
+                return false;
+        } else if (ray::ResolveSceneRenderPath(display) == SceneRenderPath::RayTracingGpu) {
+            if (!rt::RenderRtSceneGpu(scene, opts, backend, rgba, engine, reason, cancelled))
+                return false;
+        } else if (!rt::RenderRtScene(scene, opts, rgba, reason, {}, cancelled))
+            return false;
+    }
     static std::atomic<std::uint64_t> version{1};
     rhi::ModelReplayResource upload;
     upload.key = {0x9100000000000001ull, version.fetch_add(1, std::memory_order_relaxed)};

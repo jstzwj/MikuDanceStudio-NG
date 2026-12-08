@@ -9,7 +9,7 @@
 #include <filesystem>
 #include <atomic>
 
-namespace mikudancestudio::rt { struct RtScene; }
+namespace mikudancestudio::rt { struct RtScene; struct GpuPreview; }
 
 namespace mikudancestudio::ray { struct RayConfig; }
 namespace mikudancestudio::render {
@@ -24,7 +24,8 @@ bool TraceSceneFrame(const SceneRenderList&, const SceneDisplayOptions&, const s
                      bool transparent = false, const std::atomic_bool* cancelled = nullptr);
 bool TraceSceneFrame(const SceneRenderList&, const SceneDisplayOptions&, const std::filesystem::path& project,
                      ReferenceQuality, rhi::RenderFrame&, std::string&, const rhi::BackendOptions&,
-                     bool transparent = false, const std::atomic_bool* cancelled = nullptr);
+                     bool transparent = false, const std::atomic_bool* cancelled = nullptr,
+                     rt::GpuPreview* preview = nullptr, bool restart = true);
 
 struct SceneRenderSources {
     std::map<std::uint8_t, std::filesystem::path> models, accessories;

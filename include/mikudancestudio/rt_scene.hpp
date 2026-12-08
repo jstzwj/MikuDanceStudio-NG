@@ -18,6 +18,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -135,6 +136,17 @@ bool RenderRtScene(const RtScene& scene, const RtRenderOptions& options,
 bool RenderRtSceneGpu(const RtScene&, const RtRenderOptions&, const rhi::BackendOptions&,
                       std::vector<std::uint8_t>& rgba, std::string& engine, std::string& reason,
                       const std::atomic_bool* cancelled = nullptr);
+
+// Owned by a single viewport. Each advance runs after the previous one completes.
+struct GpuPreview {
+    struct State;
+    std::shared_ptr<State> state;
+    unsigned samples = 0; // accumulated samples per physical viewport pixel
+    static constexpr unsigned TargetSamples = 64;
+};
+bool AdvanceGpuPreview(GpuPreview&, const RtScene* newScene, const RtRenderOptions&,
+                       const rhi::BackendOptions&, std::vector<std::uint8_t>&, std::string& engine,
+                       std::string& reason, const std::atomic_bool* cancelled);
 
 // Minimal PPM (P6, binary) writer for visual inspection without an image library.
 bool WriteRtPpm(const std::string& path, std::uint32_t width, std::uint32_t height,

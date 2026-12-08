@@ -17,7 +17,12 @@ paths for automated rendering. The original `raytracing` value selects CPU.
 | --- | --- |
 | DX12 | DXR 1.1 inline ray queries with BLAS/TLAS on supported devices, otherwise a compute shader traverses a triangle BVH. Older shader models use the D3D11 compute device. |
 | Vulkan | Inline ray queries when the device exposes acceleration structures and ray queries, otherwise Vulkan compute traverses the same scene. |
-| DX11 / DX9 on Windows | A hardware D3D11 feature-level 11.0 compute device traces the scene for either presenter. |
+| DX11 on Windows | A hardware D3D11 feature-level 11.0 compute device traces the scene. |
+
+The portable Qt editor exposes DX11, DX12 and Vulkan on Windows when built with
+those backends. Its build disables the DX9 adapter, and its device factory has
+no DX9 window presenter. The `dx9` case in `rt_gpu_reference_test` exercises the
+D3D11 compute fallback and checks the pixels read back from that device.
 
 The GPU worker owns its device independently of the window. It traces small tiles,
 accumulates linear radiance over bounded sample batches and returns straight RGBA
@@ -27,8 +32,11 @@ embed both DXIL variants. Vulkan builds embed the corresponding SPIR-V. Shader
 execution and floating-point rounding can produce differences from the CPU
 reference. Native Metal tracing is outside the current implementation.
 
-The viewport uses four jittered samples
-per pixel. PNG stills and sequence exports use 64 samples per pixel, seed 1,
+The CPU viewport uses four jittered samples per pixel. The GPU viewport traces
+one sample per physical pixel on the first frame and whenever the view changes. At rest
+it accumulates independent samples in a full-resolution linear-radiance buffer,
+up to 64 per pixel. Changes to the camera, pose, lighting or materials restart
+the accumulation. PNG stills and sequence exports use 64 samples per pixel, seed 1,
 six opaque and eight transmissive bounces. To increase export quality, set
 `rt_reference_samples = 512` in the project's sibling `.ray.txt` or selected
 Ray config. Use the same dimensions, project, camera mode and frame for A/B.

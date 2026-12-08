@@ -1,6 +1,7 @@
 #include "viewport.hpp"
 #include "mikudancestudio/export_job.hpp"
 #include <QApplication>
+#include <QElapsedTimer>
 #include <cstdio>
 #include <stdexcept>
 
@@ -17,6 +18,22 @@ int main(int argc, char** argv) try {
         if (!ok)
             throw std::runtime_error(std::string(label) + " " + reason);
     };
+    if (qEnvironmentVariableIsSet("MDS_TEST_REFERENCE_BENCH")) {
+        require(session.Open(std::filesystem::u8path(argv[2]), reason), "open benchmark scene");
+        session.SetRenderPath(SceneRenderPath::RayTracingGpu);
+        for (int i = 0; i < 6; ++i) {
+            if (i >= 3) {
+                auto camera = session.Runtime().Session()->Pose().camera;
+                camera.rotation[1] += .05f;
+                require(session.SetCamera(camera, reason), "rotate benchmark camera");
+            }
+            QElapsedTimer timer;
+            timer.start();
+            require(viewport.PrepareFrame(960, 540, reason), "trace benchmark scene");
+            std::printf("frame %d: %.1f ms\n", i, timer.nsecsElapsed() / 1.e6);
+        }
+        return 0;
+    }
     auto setInformation = [&](bool enabled) {
         require(session.Edit(
                     "information",
@@ -80,6 +97,7 @@ int main(int argc, char** argv) try {
     if (qEnvironmentVariableIsSet("MDS_TEST_REFERENCE_GPU")) {
         const auto cpuStill = exported().convertToFormat(QImage::Format_RGBA8888);
         const auto gpu = trace(SceneRenderPath::RayTracingGpu);
+        require(trace(SceneRenderPath::RayTracingGpu) != gpu, "stationary GPU preview refines");
         const auto gpuStill = exported().convertToFormat(QImage::Format_RGBA8888);
         require(gpu != empty && !gpuStill.isNull() && cpuStill.size() == gpuStill.size(),
                 "GPU model preview and still");
