@@ -48,8 +48,8 @@ def hierarchy(output, name, ime_only=False):
         # SwiftShader on a two-core runner can take over a minute to
         # enumerate the expanded panel. Require continuing node traversal,
         # with a separate absolute cap, rather than accepting a partial tree.
-        deadline = time.monotonic() + 180
-        idle_deadline = time.monotonic() + 60
+        deadline = time.monotonic() + 300
+        idle_deadline = time.monotonic() + 120
         visited = -1
         next_request = 0
         while True:

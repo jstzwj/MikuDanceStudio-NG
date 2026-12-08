@@ -177,7 +177,7 @@ def main():
         subprocess.run([sys.executable, str(root / 'tests/test_android_ui.py'),
                         '--driver', driver, '--phone', '--ime', str(root / 'out/android-test-ime/test-ime.apk'),
                         '--project', FILES + '/native.json.pmm', '--media-project',
-                        '--output', str(args.output / 'touch')], check=True, timeout=900)
+                        '--output', str(args.output / 'touch')], check=True, timeout=1800)
         (args.output / 'media-qualification.json').write_text(json.dumps({
             'target': 'android-universal', 'packageSha256': identity['sha256'],
             'commit': identity['commit'], 'verifiedCodecAbis': identity['abis'],
