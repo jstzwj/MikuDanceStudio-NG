@@ -1,4 +1,5 @@
 #include "viewport.hpp"
+#include "mikudancestudio/export_job.hpp"
 #include <QApplication>
 #include <cstdio>
 #include <stdexcept>
@@ -26,14 +27,15 @@ int main(int argc, char** argv) try {
                     reason),
                 "toggle information");
     };
-    auto trace = [&] {
-        session.SetRenderPath(SceneRenderPath::RayTracing);
+    auto trace = [&](SceneRenderPath path = SceneRenderPath::RayTracing) {
+        session.SetRenderPath(path);
         require(viewport.PrepareFrame(96, 64, reason), "prepare reference");
         const auto& frame = viewport.PreparedFrame();
         const bool info = session.Document().view.fpsOverlay;
-        require(viewport.ActivePath() == SceneRenderPath::RayTracing &&
+        require(viewport.ActivePath() == path &&
                     frame.passes.size() == (info ? 2u : 1u) &&
-                    frame.passes.front().name == "RayTracing" &&
+                    (path == SceneRenderPath::RayTracing ? frame.passes.front().name == "RayTracing"
+                                                        : frame.passes.front().name.find("RayTracing (GPU,") == 0) &&
                     frame.passes.front().copy.has_value(),
                 "reference pass");
         if (info) {
@@ -75,6 +77,37 @@ int main(int argc, char** argv) try {
                 viewport.ActivePath() == SceneRenderPath::Legacy,
             "switch to fixed");
     require(first == trace(), "repeat after switching back");
+    if (qEnvironmentVariableIsSet("MDS_TEST_REFERENCE_GPU")) {
+        const auto cpuStill = exported().convertToFormat(QImage::Format_RGBA8888);
+        const auto gpu = trace(SceneRenderPath::RayTracingGpu);
+        const auto gpuStill = exported().convertToFormat(QImage::Format_RGBA8888);
+        require(gpu != empty && !gpuStill.isNull() && cpuStill.size() == gpuStill.size(),
+                "GPU model preview and still");
+        double absoluteError = 0;
+        for (int y = 0; y < cpuStill.height(); ++y) {
+            for (int x = 0; x < cpuStill.width(); ++x) {
+                for (int c = 0; c < 3; ++c) {
+                    const int i = 4 * x + c;
+                    absoluteError += std::abs(int(cpuStill.constScanLine(y)[i]) - gpuStill.constScanLine(y)[i]);
+                }
+            }
+        }
+        std::printf("CPU/GPU still RGB mean absolute error: %.3f / 255\n",
+                    absoluteError / (3 * cpuStill.width() * cpuStill.height()));
+        render::ExportSettings sequence;
+        sequence.width=64; sequence.height=48; sequence.last=1;
+        unsigned received=0;
+        auto sink=[&](const render::ExportFrame& frame,std::string&) {
+            return frame.index==received++ && frame.rgba.size()==64*48*4;
+        };
+        require(render::RunExport(render::CaptureExport(session),std::filesystem::u8path(argv[1]),
+                                  viewport.Options(),sequence,sink,{},reason) && received==2,
+                "GPU sequence export");
+        setInformation(true);
+        require(trace(SceneRenderPath::RayTracingGpu) == gpu, "GPU FPS preserves pixels");
+        setInformation(false);
+        require(first == trace(), "CPU reference after GPU");
+    }
     auto camera = session.Runtime().Session()->Pose().camera;
     camera.rotation[1] += .35f;
     require(session.SetCamera(camera, reason), "edit camera");

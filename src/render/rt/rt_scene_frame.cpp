@@ -1,4 +1,5 @@
 #include "mikudancestudio/cpu_math.hpp"
+#include "mikudancestudio/rhi_backend.hpp"
 #include "mikudancestudio/rt_scene.hpp"
 #include "mikudancestudio/scene_frame_producer.hpp"
 #include "mikudancestudio/ray_scene_frame.hpp"
@@ -320,7 +321,8 @@ bool BuildReferenceScene(const SceneRenderList& list, const ray::RayConfig& conf
 
 bool TraceSceneFrame(const SceneRenderList& list, const SceneDisplayOptions& display,
                      const std::filesystem::path& project, ReferenceQuality quality,
-                     rhi::RenderFrame& result, std::string& reason, bool transparent,
+                     rhi::RenderFrame& result, std::string& reason, const rhi::BackendOptions& backend,
+                     bool transparent,
                      const std::atomic_bool* cancelled) {
     ray::RayConfig config;
     std::filesystem::path sidecar;
@@ -358,7 +360,11 @@ bool TraceSceneFrame(const SceneRenderList& list, const SceneDisplayOptions& dis
     opts.maxTransparentBounces = 8;
     opts.exposure = config.exposure;
     std::vector<std::uint8_t> rgba;
-    if (!rt::RenderRtScene(scene, opts, rgba, reason, {}, cancelled))
+    std::string engine = "RayTracing";
+    if (ray::ResolveSceneRenderPath(display) == SceneRenderPath::RayTracingGpu) {
+        if (!rt::RenderRtSceneGpu(scene, opts, backend, rgba, engine, reason, cancelled))
+            return false;
+    } else if (!rt::RenderRtScene(scene, opts, rgba, reason, {}, cancelled))
         return false;
     static std::atomic<std::uint64_t> version{1};
     rhi::ModelReplayResource upload;
@@ -380,7 +386,7 @@ bool TraceSceneFrame(const SceneRenderList& list, const SceneDisplayOptions& dis
                               rhi::TextureAccess::Sampled};
     frame.targets.push_back(target);
     rhi::FramePass pass;
-    pass.name = "RayTracing";
+    pass.name = std::move(engine);
     pass.copy = rhi::FrameCopy{upload.key, 1};
     frame.passes.push_back(std::move(pass));
     frame.resources.push_back(std::move(upload));
@@ -391,5 +397,13 @@ bool TraceSceneFrame(const SceneRenderList& list, const SceneDisplayOptions& dis
     }
     result = std::move(frame);
     return true;
+}
+bool TraceSceneFrame(const SceneRenderList& list, const SceneDisplayOptions& display,
+                     const std::filesystem::path& project, ReferenceQuality quality,
+                     rhi::RenderFrame& result, std::string& reason, bool transparent,
+                     const std::atomic_bool* cancelled) {
+    rhi::BackendOptions backend;
+    backend.backend = rhi::DefaultBackend();
+    return TraceSceneFrame(list, display, project, quality, result, reason, backend, transparent, cancelled);
 }
 } // namespace mikudancestudio::render

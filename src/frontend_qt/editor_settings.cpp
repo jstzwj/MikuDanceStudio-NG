@@ -34,7 +34,7 @@ void Validate(EditorSettings& settings) {
     // rhi::Backend values up to Metal; -1 keeps the platform default.
     if (settings.backend < -1 || settings.backend > 5)
         settings.backend = -1;
-    if (settings.renderPath < -1 || settings.renderPath > int(SceneRenderPath::RayTracing))
+    if (settings.renderPath < -1 || settings.renderPath > int(SceneRenderPath::RayTracingGpu))
         settings.renderPath = -1;
     if (settings.rayConfigPath.size() > 32768 || settings.rayConfigPath.contains(QChar::Null))
         settings.rayConfigPath.clear();

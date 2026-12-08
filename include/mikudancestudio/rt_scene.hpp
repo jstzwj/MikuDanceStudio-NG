@@ -14,14 +14,14 @@
 //   * environment sky radiance terminates escaping paths,
 //   * Russian roulette terminates low-throughput paths.
 //
-// The renderer is CPU only so it runs on machines without a ray-tracing capable
-// GPU; the Vulkan ray-query pass in ray_rt_passes uses the same model.
+// RenderRtScene is portable CPU code. The editor GPU entry point consumes the same scene.
 #include <array>
 #include <cstdint>
 #include <functional>
 #include <string>
 #include <vector>
 
+namespace mikudancestudio::rhi { struct BackendOptions; }
 namespace mikudancestudio::rt {
 
 using Float3 = std::array<float, 3>;
@@ -131,6 +131,10 @@ bool RenderRtScene(const RtScene& scene, const RtRenderOptions& options,
                    std::vector<std::uint8_t>& outRgba, std::string& reason,
                    const std::function<void(double)>& progress = {},
                    const std::atomic_bool* cancelled = nullptr);
+
+bool RenderRtSceneGpu(const RtScene&, const RtRenderOptions&, const rhi::BackendOptions&,
+                      std::vector<std::uint8_t>& rgba, std::string& engine, std::string& reason,
+                      const std::atomic_bool* cancelled = nullptr);
 
 // Minimal PPM (P6, binary) writer for visual inspection without an image library.
 bool WriteRtPpm(const std::string& path, std::uint32_t width, std::uint32_t height,

@@ -10,8 +10,12 @@ namespace mikudancestudio {
 enum class SceneRenderPath : std::uint8_t {
     RayDefault = 0,
     Legacy = 1,
-    RayTracing = 2
+    RayTracing = 2, // CPU reference, persisted by previous releases.
+    RayTracingGpu = 3
 };
+constexpr bool IsRayTracing(SceneRenderPath path) {
+    return path == SceneRenderPath::RayTracing || path == SceneRenderPath::RayTracingGpu;
+}
 // Live display switches, separate from PMM tracks and undoable document state.
 struct SceneDisplayOptions {
     SceneRenderPath renderPath = SceneRenderPath::RayDefault;

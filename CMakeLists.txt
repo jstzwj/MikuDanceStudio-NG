@@ -170,6 +170,7 @@ add_library(mikudancestudio_ray_scene_passes STATIC
     src/render/scene_passes/ray/ray_passes_stage1.cpp
     src/render/scene_passes/ray/ray_passes_stage2.cpp
     src/render/scene_passes/ray/ray_passes_stage3.cpp
+    src/render/rt/rt_gpu.cpp
     src/render/scene_passes/ray/ray_pt_pass.cpp
     src/render/scene_passes/ray/ray_rt_passes.cpp
     src/render/scene_passes/ray/ray_scene_bridge.cpp)
@@ -214,6 +215,30 @@ if(WIN32 AND MIKUDANCESTUDIO_RHI_D3D9)
     target_compile_definitions(mikudancestudio_rhi PUBLIC
         MIKUDANCESTUDIO_RHI_D3D9=1)
 endif()
+if(WIN32)
+    set(reference_sources "${PROJECT_SOURCE_DIR}/src/render/shaders")
+    get_filename_component(windows_kits "[HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows Kits\\Installed Roots;KitsRoot10]" ABSOLUTE)
+    find_program(reference_fxc fxc HINTS "${windows_kits}/bin/${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}/x64")
+    if(reference_fxc)
+        set(reference_dxbc "${CMAKE_CURRENT_BINARY_DIR}/generated/reference_dxbc.hpp")
+        add_custom_command(OUTPUT "${reference_dxbc}"
+            COMMAND "${reference_fxc}" /nologo /T cs_5_0 /E ReferenceCS /O3 /Vn reference_dxbc
+                /Fh "${reference_dxbc}" "${reference_sources}/reference_pt.hlsl"
+            DEPENDS "${reference_sources}/reference_pt.hlsl" "${reference_sources}/pt_sampling.hlsli" VERBATIM)
+        target_sources(mikudancestudio_ray_scene_passes PRIVATE "${reference_dxbc}")
+        target_compile_definitions(mikudancestudio_ray_scene_passes PRIVATE MDS_REFERENCE_DXBC=1)
+    else()
+        set(reference_hlsl "${CMAKE_CURRENT_BINARY_DIR}/generated/reference_hlsl.hpp")
+        add_custom_command(OUTPUT "${reference_hlsl}"
+            COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/embed_hlsl.py"
+                --output "${reference_hlsl}" --common "${reference_sources}/pt_sampling.hlsli"
+                "reference_cs=${reference_sources}/reference_pt.hlsl"
+            DEPENDS "${PROJECT_SOURCE_DIR}/tools/embed_hlsl.py" "${reference_sources}/pt_sampling.hlsli"
+                    "${reference_sources}/reference_pt.hlsl" VERBATIM)
+        target_sources(mikudancestudio_ray_scene_passes PRIVATE "${reference_hlsl}")
+    endif()
+    target_link_libraries(mikudancestudio_ray_scene_passes PRIVATE d3d11 d3dcompiler)
+endif()
 option(MIKUDANCESTUDIO_RHI_D3D11 "Build the isolated minimal DX11 lifecycle adapter" ON)
 option(MIKUDANCESTUDIO_RHI_D3D12 "Build the optional DX12 lifecycle and model adapter" ON)
 option(MIKUDANCESTUDIO_RHI_VULKAN "Build the optional Vulkan 1.3 offscreen adapter (requires SDK and DXC)" OFF)
@@ -226,6 +251,9 @@ if(MIKUDANCESTUDIO_RHI_VULKAN OR MIKUDANCESTUDIO_RHI_METAL)
     # formats-only builds compile the same library from the HLSL header alone.
     target_compile_definitions(mikudancestudio_ray_scene_passes PRIVATE
         MIKUDANCESTUDIO_RAY_SPIRV=1)
+endif()
+if(WIN32 AND MIKUDANCESTUDIO_RHI_D3D12)
+    include(cmake/ReferenceDxil.cmake)
 endif()
 if(MIKUDANCESTUDIO_RHI_VULKAN)
     include(cmake/VulkanShaders.cmake)

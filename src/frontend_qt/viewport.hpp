@@ -126,6 +126,7 @@ private:
     std::filesystem::path referenceProject_;
     QSize referenceExtent_;
     std::uint64_t referenceRevision_ = 0, referenceAppearance_ = 0;
+    SceneRenderPath referencePath_ = SceneRenderPath::RayTracing;
     bool referencePlaying_ = false;
     bool PrepareReference(const render::SceneRenderSettings&, std::string&);
     bool profileFrame_ = false;

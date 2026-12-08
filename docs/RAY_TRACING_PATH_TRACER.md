@@ -6,9 +6,28 @@ implementation works so the GPU implementation can stay faithful.
 
 ## Editor reference renderer
 
-Choose **Preferences > Rendering > Render path > RayTracing**. The viewport traces
-the current PMM pose, camera and light on CPU worker threads. The selected
-graphics backend presents the result. The viewport uses four jittered samples
+Under **Preferences > Rendering > Render path**, choose **RayTracing (CPU)** for
+the portable reference or **RayTracing (GPU)** for the GPU path tracer. Both
+consume the same posed PMM, camera, materials, textures, lights and export
+settings. Projects opened with the previous RayTracing preference retain the CPU
+reference. `MDS_RENDER_PATH=raytracing-cpu` and `raytracing-gpu` select the two
+paths for automated rendering. The original `raytracing` value selects CPU.
+
+| Presentation backend | GPU intersection implementation |
+| --- | --- |
+| DX12 | DXR 1.1 inline ray queries with BLAS/TLAS on supported devices, otherwise a compute shader traverses a triangle BVH. Older shader models use the D3D11 compute device. |
+| Vulkan | Inline ray queries when the device exposes acceleration structures and ray queries, otherwise Vulkan compute traverses the same scene. |
+| DX11 / DX9 on Windows | A hardware D3D11 feature-level 11.0 compute device traces the scene for either presenter. |
+
+The GPU worker owns its device independently of the window. It traces small tiles,
+accumulates linear radiance over bounded sample batches and returns straight RGBA
+to the viewport or export. An empty scene uses compute for its background. The
+`reference_executor` column in `MDS_FRAME_TIMINGS` records the selected executor. The DX12 build uses DXC to
+embed both DXIL variants. Vulkan builds embed the corresponding SPIR-V. Shader
+execution and floating-point rounding can produce differences from the CPU
+reference. Native Metal tracing is outside the current implementation.
+
+The viewport uses four jittered samples
 per pixel. PNG stills and sequence exports use 64 samples per pixel, seed 1,
 six opaque and eight transmissive bounces. To increase export quality, set
 `rt_reference_samples = 512` in the project's sibling `.ray.txt` or selected

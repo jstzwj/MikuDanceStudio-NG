@@ -291,7 +291,9 @@ SceneRenderPath ResolveSceneRenderPath(const SceneDisplayOptions& display) {
         std::string v(env);
         for (char& ch : v)
             ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-        if (v == "raytracing")
+        if (v == "raytracing-gpu")
+            return SceneRenderPath::RayTracingGpu;
+        if (v == "raytracing" || v == "raytracing-cpu")
             return SceneRenderPath::RayTracing;
         if (v == "legacy" || v == "toon" || v == "mmd")
             return SceneRenderPath::Legacy;

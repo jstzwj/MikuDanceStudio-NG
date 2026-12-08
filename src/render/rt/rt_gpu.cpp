@@ -1,0 +1,698 @@
+#include "mikudancestudio/rt_scene.hpp"
+#include "mikudancestudio/rhi_backend.hpp"
+#include "mikudancestudio/rhi_shader.hpp"
+#if defined(MIKUDANCESTUDIO_RAY_SPIRV)
+#include "ray_builtin_spirv.hpp"
+#endif
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <d3d11.h>
+#include <d3dcompiler.h>
+#include <wrl/client.h>
+#ifdef MDS_REFERENCE_DXBC
+#include "reference_dxbc.hpp"
+#else
+#include "reference_hlsl.hpp"
+#endif
+#ifdef MDS_REFERENCE_DXR
+#include <d3d12.h>
+#include "reference_compute_dxil.hpp"
+#include "reference_query_dxil.hpp"
+#endif
+#endif
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <limits>
+#include <numeric>
+#include <stdexcept>
+
+namespace mikudancestudio::rt {
+namespace {
+using Row = std::array<float, 4>;
+using Words = std::array<uint32_t, 4>;
+constexpr unsigned TileWidth = 256, TileHeight = 64;
+constexpr size_t FilmBytes = TileWidth * TileHeight * sizeof(Row);
+Row Bits(Words words) {
+    Row row;
+    std::memcpy(row.data(), words.data(), sizeof row);
+    return row;
+}
+Row Vector(Float3 v, float w = 0) {
+    return {v[0], v[1], v[2], w};
+}
+Float3 Difference(Float3 a, Float3 b) {
+    return {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
+}
+Float3 Cross(Float3 a, Float3 b) {
+    return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+}
+float Dot(Float3 a, Float3 b) {
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+Float3 Unit(Float3 a) {
+    const float n = std::sqrt(Dot(a, a));
+    return n > 1e-10f ? Float3{a[0] / n, a[1] / n, a[2] / n} : Float3{0, 0, 1};
+}
+uint32_t Offset(size_t n) {
+    if (n > UINT32_MAX / sizeof(Row))
+        throw std::length_error("GPU reference scene exceeds buffer size");
+    return uint32_t(n);
+}
+struct PackedScene {
+    std::vector<Row> rows = std::vector<Row>(15);
+    std::vector<Float3> vertices;
+};
+struct Bounds {
+    Float3 low, high;
+    Bounds() {
+        low.fill(std::numeric_limits<float>::max());
+        high.fill(-low[0]);
+    }
+    void Add(Float3 p) {
+        for (int c = 0; c < 3; ++c) {
+            low[c] = std::min(low[c], p[c]);
+            high[c] = std::max(high[c], p[c]);
+        }
+    }
+};
+// Preorder BVH. A miss jumps to the first node after the subtree, so threads
+// need neither a fixed-depth traversal stack nor a per-ray scratch buffer.
+void BuildNode(std::vector<Row>& rows, uint32_t base, const std::vector<Bounds>& bounds,
+               std::vector<uint32_t>::iterator first, std::vector<uint32_t>::iterator end) {
+    Bounds box;
+    for (auto it = first; it != end; ++it) {
+        box.Add(bounds[*it].low);
+        box.Add(bounds[*it].high);
+    }
+    const size_t node = rows.size();
+    rows.push_back(Vector(box.low));
+    rows.push_back(Vector(box.high));
+    uint32_t id = UINT32_MAX;
+    if (end - first == 1)
+        id = *first;
+    else {
+        const auto extent = Difference(box.high, box.low);
+        const auto axis = std::max_element(extent.begin(), extent.end()) - extent.begin();
+        auto mid = first + (end - first) / 2;
+        std::nth_element(first, mid, end, [&](uint32_t a, uint32_t b) {
+            return bounds[a].low[axis] + bounds[a].high[axis] <
+                   bounds[b].low[axis] + bounds[b].high[axis];
+        });
+        BuildNode(rows, base, bounds, first, mid);
+        BuildNode(rows, base, bounds, mid, end);
+    }
+    uint32_t escape = Offset((rows.size() - base) / 2);
+    std::memcpy(&rows[node][3], &id, 4);
+    std::memcpy(&rows[node + 1][3], &escape, 4);
+}
+
+PackedScene Pack(const RtScene& s, const RtRenderOptions& o, bool query) {
+    PackedScene data;
+    auto& rows = data.rows;
+    const auto forward = Unit(Difference(s.camera.target, s.camera.eye));
+    auto up = s.camera.up;
+    if (std::abs(Dot(up, forward)) > 0.999f)
+        up = {0, 0, 1};
+    const auto right = Unit(Cross(up, forward));
+    rows[0] = Vector(s.camera.eye, std::tan(s.camera.fovYRadians / 2));
+    rows[1] = Vector(forward, s.camera.orthographicHalfHeight);
+    rows[2] = Vector(right, float(o.width) / float(o.height));
+    rows[3] = Vector(Unit(Cross(forward, right)), o.exposure);
+    rows[4] = Vector(s.sky.zenith, s.sky.intensity);
+    rows[5] = Vector(s.sky.horizon, s.useSky);
+    rows[6] = Vector(s.sky.ground, o.tonemap);
+    rows[7] = Vector(s.backgroundColor, o.transparentBackground);
+    rows[8] = Vector(s.sky.sunDirection, s.sky.sunIntensity);
+    rows[9] = Vector(s.sky.sunColor);
+    const uint32_t triangles = Offset(rows.size());
+    std::vector<Bounds> bounds;
+    for (const auto& t : s.triangles) {
+        Bounds box;
+        for (unsigned i = 0; i < 3; ++i) {
+            rows.push_back(Vector(t.position[i], t.uv[i][0]));
+            rows.push_back(Vector(t.normal[i], t.uv[i][1]));
+            if (query)
+                data.vertices.push_back(t.position[i]);
+            else
+                box.Add(t.position[i]);
+        }
+        if (!query)
+            bounds.push_back(box);
+        if (t.material >= s.materials.size())
+            throw std::invalid_argument("invalid GPU reference material index");
+        rows.push_back(Bits({t.material, 0, 0, 0}));
+    }
+    std::vector<Words> textures(s.textures.size());
+    for (size_t i = 0; i < s.textures.size(); ++i) {
+        const auto& tex = s.textures[i];
+        const auto pixels = uint64_t(tex.width) * tex.height;
+        if (!pixels || pixels > tex.rgba.size() / 4)
+            continue;
+        const size_t offset = rows.size();
+        textures[i] = {Offset(offset), tex.width, tex.height, 0};
+        rows.resize(Offset(offset + (pixels + 3) / 4));
+        std::memcpy(rows.data() + offset, tex.rgba.data(), size_t(pixels) * 4);
+    }
+    const uint32_t materials = Offset(rows.size());
+    for (const auto& m : s.materials) {
+        rows.push_back(Vector(m.albedo, m.smoothness));
+        rows.push_back(Vector(m.emission, m.emissionScale));
+        rows.push_back({m.metallic, m.ior, m.transmission, m.roughness});
+        rows.push_back(Vector(m.extinction));
+        Words texture{};
+        if (m.texture >= 0 && size_t(m.texture) < textures.size())
+            texture = textures[m.texture];
+        texture[3] = m.checker;
+        rows.push_back(Bits(texture));
+        rows.push_back({0, 0, 0, m.opacity});
+        rows.push_back(Vector(m.checkerColor, m.checkerScale));
+    }
+    const uint32_t nodes = Offset(rows.size());
+    if (!bounds.empty()) {
+        std::vector<uint32_t> ids(bounds.size());
+        std::iota(ids.begin(), ids.end(), 0u);
+        BuildNode(rows, nodes, bounds, ids.begin(), ids.end());
+    }
+    Words env{Offset((rows.size() - nodes) / 2), Offset(rows.size()), 0, 0};
+    const int e = s.sky.environmentTexture;
+    if (e >= 0 && size_t(e) < s.environments.size()) {
+        const auto& map = s.environments[e];
+        const auto count = uint64_t(map.width) * map.height;
+        if (count && count <= map.rgb.size() / 3) {
+            env[2] = map.width;
+            env[3] = map.height;
+            for (size_t i = 0; i < count; ++i)
+                rows.push_back({map.rgb[3 * i], map.rgb[3 * i + 1], map.rgb[3 * i + 2], 0});
+        }
+    }
+    const uint32_t lights = Offset(rows.size());
+    for (const auto& l : s.areaLights) {
+        rows.push_back(Vector(l.corner));
+        rows.push_back(Vector(l.edgeU));
+        rows.push_back(Vector(l.edgeV));
+        auto area = Cross(l.edgeU, l.edgeV);
+        rows.push_back(Vector(l.emission, std::sqrt(Dot(area, area))));
+        rows.push_back(Vector(l.normal, l.doubleSided));
+    }
+    const uint32_t emitters = Offset(rows.size());
+    float totalArea = 0;
+    for (uint32_t id = 0; id < s.triangles.size(); ++id) {
+        const auto& tri = s.triangles[id];
+        const auto& m = s.materials[tri.material];
+        if (*std::max_element(m.emission.begin(), m.emission.end()) * m.emissionScale <= 1e-6f)
+            continue;
+        const auto n = Cross(Difference(tri.position[1], tri.position[0]),
+                             Difference(tri.position[2], tri.position[0]));
+        const float area = 0.5f * std::sqrt(Dot(n, n));
+        if (area <= 1e-8f)
+            continue;
+        totalArea += area;
+        auto entry = Bits({id, 0, 0, 0});
+        entry[1] = totalArea;
+        rows.push_back(entry);
+    }
+    rows[14] = Bits({emitters, Offset(rows.size() - emitters), 0, 0});
+    rows[14][2] = totalArea;
+    rows[10] = Bits({triangles, Offset(s.triangles.size()), materials, nodes});
+    rows[11] = Bits(env);
+    rows[12] = Bits({o.width, o.height, o.samples, o.seed});
+    rows[13] =
+        Bits({o.maxOpaqueBounces, o.maxTransparentBounces, lights, Offset(s.areaLights.size())});
+    Offset(rows.size());
+    return data;
+}
+
+struct DispatchParams {
+    uint32_t x, y, width, start, samples, height, pad0 = 0, pad1 = 0;
+};
+struct Worker {
+    bool query = false;
+    std::string name;
+    virtual ~Worker() = default;
+    virtual void Prepare(const PackedScene&) = 0;
+    virtual void Dispatch(const DispatchParams&) = 0;
+    virtual void Read(Row* output, size_t count) = 0;
+};
+
+#ifdef MIKUDANCESTUDIO_RAY_SPIRV
+class VulkanWorker final : public Worker {
+    rhi::OffscreenBackendDevice backend;
+    rhi::ComputeProgramDesc program;
+    rhi::ComputeBinding buffers[3]{};
+    rhi::ComputeAccelerationStructureBinding acceleration{};
+    rhi::Handle blas{};
+
+public:
+    VulkanWorker(rhi::BackendOptions options, bool allowQuery) {
+        options.surface.reset();
+        options.backend = rhi::Backend::Vulkan;
+        backend = rhi::CreateOffscreenBackendDevice(1, 1, options);
+        if (!backend)
+            throw std::runtime_error("Vulkan compute device: " + backend.reason);
+        const auto caps = backend.device->Features();
+        if (!caps.compute)
+            throw std::runtime_error("Vulkan device lacks compute");
+        query = allowQuery && caps.rayQuery;
+        if (caps.softwareDevice && options.driver != rhi::BackendDriver::Software)
+            throw std::runtime_error("Vulkan hardware compute adapter unavailable");
+        if (caps.softwareDevice)
+            name = query ? "RayTracing (software Vulkan Ray Query)"
+                         : "RayTracing (software Vulkan compute)";
+        else
+            name =
+                query ? "RayTracing (GPU, Vulkan Ray Query)" : "RayTracing (GPU, Vulkan compute)";
+    }
+    void Prepare(const PackedScene& p) override {
+        auto& device = *backend.device;
+        if (query) {
+            rhi::AccelerationStructureGeometry mesh{};
+            mesh.positions = p.vertices.front().data();
+            mesh.vertexCount = uint32_t(p.vertices.size());
+            blas = device.CreateBottomLevelAS(&mesh, 1);
+            if (!blas)
+                throw std::runtime_error("Vulkan BLAS build failed");
+            rhi::AccelerationStructureInstance instance{};
+            instance.blas = blas;
+            acceleration = {3, device.CreateTopLevelAS(&instance, 1)};
+            if (!acceleration.accelerationStructure)
+                throw std::runtime_error("Vulkan TLAS build failed");
+        }
+        auto shader = query ? rhi::spirv::reference_query_cs : rhi::spirv::reference_compute_cs;
+        const size_t bytes = query ? sizeof(rhi::spirv::reference_query_cs)
+                                   : sizeof(rhi::spirv::reference_compute_cs);
+        const auto* first = reinterpret_cast<const uint8_t*>(shader);
+        program.name = name;
+        program.module.entry = "ReferenceCS";
+        program.module.spirv.assign(first, first + bytes);
+        using K = rhi::ShaderBindingKind;
+        program.bindings = {{K::StorageBuffer, 0, 4},
+                            {K::StorageBuffer, 1, 4},
+                            {K::Constants, 2, 4, sizeof(DispatchParams)}};
+        if (query)
+            program.bindings.push_back({K::AccelerationStructure, 3, 4});
+        if (!device.PrepareComputeProgram(program))
+            throw std::runtime_error("Vulkan reference pipeline creation failed");
+        using U = rhi::BufferUsage;
+        buffers[0] = {
+            0, device.CreateBuffer({U::Storage, p.rows.size() * sizeof(Row)}, p.rows.data())};
+        buffers[1] = {1, device.CreateBuffer({U::Storage, FilmBytes})};
+        buffers[2] = {2, device.CreateBuffer({U::Uniform, sizeof(DispatchParams), true})};
+        if (!buffers[0].buffer || !buffers[1].buffer || !buffers[2].buffer)
+            throw std::runtime_error("Vulkan reference buffer allocation failed");
+    }
+    void Dispatch(const DispatchParams& p) override {
+        auto& device = *backend.device;
+        if (!device.Upload(buffers[2].buffer, 0, &p, sizeof p) ||
+            !device.DispatchCompute(program, buffers, 3, nullptr, 0, nullptr, 0, nullptr, 0,
+                                    (p.width + 7) / 8, (p.height + 7) / 8, 1,
+                                    query ? &acceleration : nullptr, query ? 1 : 0))
+            throw std::runtime_error("Vulkan reference dispatch failed");
+    }
+    void Read(Row* output, size_t count) override {
+        if (!backend.device->ReadBuffer(buffers[1].buffer, output, count * sizeof(Row)))
+            throw std::runtime_error("Vulkan reference readback failed");
+    }
+};
+#endif
+
+#ifdef _WIN32
+using Microsoft::WRL::ComPtr;
+void Check(HRESULT hr, const char* message) {
+    if (FAILED(hr))
+        throw std::runtime_error(std::string(message) + " (HRESULT " + std::to_string(hr) + ")");
+}
+class D3D11Worker final : public Worker {
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> context;
+    ComPtr<ID3D11ComputeShader> shader;
+    ComPtr<ID3D11Buffer> input, film, uniform, staging;
+    ComPtr<ID3D11ShaderResourceView> srv;
+    ComPtr<ID3D11UnorderedAccessView> uav;
+    void Buffer(ComPtr<ID3D11Buffer>& result, UINT bytes, UINT bind,
+                const void* initial = nullptr) {
+        D3D11_BUFFER_DESC desc{};
+        desc.ByteWidth = bytes;
+        desc.BindFlags = bind;
+        if (!bind) {
+            desc.Usage = D3D11_USAGE_STAGING;
+            desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        } else if (bind != D3D11_BIND_CONSTANT_BUFFER) {
+            desc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+            desc.StructureByteStride = sizeof(Row);
+        }
+        D3D11_SUBRESOURCE_DATA data{initial};
+        Check(device->CreateBuffer(&desc, initial ? &data : nullptr, &result),
+              "D3D11 reference buffer");
+    }
+
+public:
+    D3D11Worker() {
+        const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
+        Check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, &level, 1,
+                                D3D11_SDK_VERSION, &device, nullptr, &context),
+              "D3D11 compute device (feature level 11.0)");
+        name = "RayTracing (GPU, D3D11 compute)";
+    }
+    void Prepare(const PackedScene& p) override {
+#ifdef MDS_REFERENCE_DXBC
+        Check(device->CreateComputeShader(reference_dxbc, sizeof(reference_dxbc), nullptr, &shader),
+              "D3D11 reference shader");
+#else
+        static const auto bytecode = [] {
+            ComPtr<ID3DBlob> code, error;
+            HRESULT hr = D3DCompile(rhi::hlsl::reference_cs, sizeof(rhi::hlsl::reference_cs),
+                                    "reference_pt.hlsl", nullptr, nullptr, "ReferenceCS", "cs_5_0",
+                                    D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &error);
+            if (FAILED(hr) && error)
+                throw std::runtime_error(static_cast<const char*>(error->GetBufferPointer()));
+            Check(hr, "D3D11 reference shader compilation");
+            return code;
+        }();
+        Check(device->CreateComputeShader(bytecode->GetBufferPointer(), bytecode->GetBufferSize(),
+                                          nullptr, &shader),
+              "D3D11 reference shader");
+#endif
+        Buffer(input, UINT(p.rows.size() * sizeof(Row)), D3D11_BIND_SHADER_RESOURCE, p.rows.data());
+        Buffer(film, FilmBytes, D3D11_BIND_UNORDERED_ACCESS);
+        Buffer(uniform, sizeof(DispatchParams), D3D11_BIND_CONSTANT_BUFFER);
+        Buffer(staging, FilmBytes, 0);
+        Check(device->CreateShaderResourceView(input.Get(), nullptr, &srv), "D3D11 reference SRV");
+        Check(device->CreateUnorderedAccessView(film.Get(), nullptr, &uav), "D3D11 reference UAV");
+        context->CSSetShader(shader.Get(), nullptr, 0);
+        context->CSSetShaderResources(0, 1, srv.GetAddressOf());
+        context->CSSetUnorderedAccessViews(0, 1, uav.GetAddressOf(), nullptr);
+        context->CSSetConstantBuffers(0, 1, uniform.GetAddressOf());
+    }
+    void Dispatch(const DispatchParams& p) override {
+        context->UpdateSubresource(uniform.Get(), 0, nullptr, &p, 0, 0);
+        context->Dispatch((p.width + 7) / 8, (p.height + 7) / 8, 1);
+    }
+    void Read(Row* output, size_t count) override {
+        context->CopyResource(staging.Get(), film.Get());
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        Check(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped),
+              "D3D11 reference readback");
+        std::memcpy(output, mapped.pData, count * sizeof(Row));
+        context->Unmap(staging.Get(), 0);
+    }
+};
+#endif
+
+#ifdef MDS_REFERENCE_DXR
+class D3D12Worker final : public Worker {
+    using Resource = ComPtr<ID3D12Resource>;
+    ComPtr<ID3D12Device> device;
+    ComPtr<ID3D12Device5> rayDevice;
+    ComPtr<ID3D12CommandQueue> queue;
+    ComPtr<ID3D12CommandAllocator> allocator;
+    ComPtr<ID3D12GraphicsCommandList> list;
+    ComPtr<ID3D12Fence> fence;
+    ComPtr<ID3D12RootSignature> root;
+    ComPtr<ID3D12PipelineState> pipeline;
+    Resource scene, film, readback, blas, tlas;
+    UINT64 serial = 0;
+
+    Resource Buffer(UINT64 bytes, D3D12_HEAP_TYPE heap, D3D12_RESOURCE_STATES state,
+                    D3D12_RESOURCE_FLAGS flags = D3D12_RESOURCE_FLAG_NONE) {
+        D3D12_HEAP_PROPERTIES props{};
+        props.Type = heap;
+        props.CreationNodeMask = props.VisibleNodeMask = 1;
+        D3D12_RESOURCE_DESC d{};
+        d.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+        d.Width = bytes;
+        d.Height = 1;
+        d.DepthOrArraySize = 1;
+        d.MipLevels = 1;
+        d.SampleDesc.Count = 1;
+        d.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        d.Flags = flags;
+        Resource resource;
+        Check(device->CreateCommittedResource(&props, D3D12_HEAP_FLAG_NONE, &d, state, nullptr,
+                                              IID_PPV_ARGS(&resource)),
+              "D3D12 reference buffer");
+        return resource;
+    }
+    Resource Upload(const void* data, size_t bytes) {
+        auto resource = Buffer(bytes, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
+        void* mapped = nullptr;
+        D3D12_RANGE empty{};
+        Check(resource->Map(0, &empty, &mapped), "D3D12 upload mapping");
+        std::memcpy(mapped, data, bytes);
+        resource->Unmap(0, nullptr);
+        return resource;
+    }
+    void Submit() {
+        Check(list->Close(), "D3D12 reference command list");
+        ID3D12CommandList* commands[] = {list.Get()};
+        queue->ExecuteCommandLists(1, commands);
+        Check(queue->Signal(fence.Get(), ++serial), "D3D12 reference signal");
+        Check(fence->SetEventOnCompletion(serial, nullptr), "D3D12 reference fence");
+        Check(device->GetDeviceRemovedReason(), "D3D12 reference device");
+        Check(allocator->Reset(), "D3D12 reference allocator reset");
+        Check(list->Reset(allocator.Get(), nullptr), "D3D12 reference list reset");
+    }
+    void Barrier(ID3D12Resource* resource) {
+        D3D12_RESOURCE_BARRIER barrier{};
+        barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+        barrier.UAV.pResource = resource;
+        list->ResourceBarrier(1, &barrier);
+    }
+    void Transition(ID3D12Resource* resource, D3D12_RESOURCE_STATES from,
+                    D3D12_RESOURCE_STATES to) {
+        D3D12_RESOURCE_BARRIER barrier{};
+        barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        barrier.Transition = {resource, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, from, to};
+        list->ResourceBarrier(1, &barrier);
+    }
+    Resource BuildAS(const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS& inputs) {
+        D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO info{};
+        rayDevice->GetRaytracingAccelerationStructurePrebuildInfo(&inputs, &info);
+        if (!info.ResultDataMaxSizeInBytes)
+            throw std::runtime_error("D3D12 invalid acceleration geometry");
+        auto output = Buffer(info.ResultDataMaxSizeInBytes, D3D12_HEAP_TYPE_DEFAULT,
+                             D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE,
+                             D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+        auto scratch = Buffer(info.ScratchDataSizeInBytes, D3D12_HEAP_TYPE_DEFAULT,
+                              D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                              D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+        D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC desc{};
+        desc.Inputs = inputs;
+        desc.DestAccelerationStructureData = output->GetGPUVirtualAddress();
+        desc.ScratchAccelerationStructureData = scratch->GetGPUVirtualAddress();
+        ComPtr<ID3D12GraphicsCommandList4> rayList;
+        Check(list.As(&rayList), "D3D12 ray tracing command list");
+        rayList->BuildRaytracingAccelerationStructure(&desc, 0, nullptr);
+        Barrier(output.Get());
+        Submit();
+        return output;
+    }
+    void BuildWorld(const std::vector<Float3>& vertices) {
+        auto positions = Upload(vertices.data(), vertices.size() * sizeof(Float3));
+        D3D12_RAYTRACING_GEOMETRY_DESC mesh{};
+        mesh.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
+        mesh.Flags = D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
+        mesh.Triangles.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT;
+        mesh.Triangles.VertexCount = UINT(vertices.size());
+        mesh.Triangles.VertexBuffer = {positions->GetGPUVirtualAddress(), sizeof(Float3)};
+        D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS inputs{};
+        inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
+        inputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
+        inputs.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
+        inputs.NumDescs = 1;
+        inputs.pGeometryDescs = &mesh;
+        blas = BuildAS(inputs);
+        D3D12_RAYTRACING_INSTANCE_DESC instance{};
+        instance.Transform[0][0] = instance.Transform[1][1] = instance.Transform[2][2] = 1;
+        instance.InstanceMask = 255;
+        instance.AccelerationStructure = blas->GetGPUVirtualAddress();
+        auto instances = Upload(&instance, sizeof instance);
+        inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL;
+        inputs.InstanceDescs = instances->GetGPUVirtualAddress();
+        tlas = BuildAS(inputs);
+    }
+
+public:
+    explicit D3D12Worker(bool geometry) {
+        Check(D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)),
+              "D3D12 compute device");
+        D3D12_FEATURE_DATA_SHADER_MODEL sm{D3D_SHADER_MODEL_6_5};
+        Check(device->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &sm, sizeof sm),
+              "D3D12 shader model");
+        if (sm.HighestShaderModel < D3D_SHADER_MODEL_6_5)
+            throw std::runtime_error("D3D12 worker needs SM 6.5");
+        D3D12_FEATURE_DATA_D3D12_OPTIONS5 rt{};
+        query =
+            geometry &&
+            SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &rt, sizeof rt)) &&
+            rt.RaytracingTier >= D3D12_RAYTRACING_TIER_1_1 && SUCCEEDED(device.As(&rayDevice));
+        name = query ? "RayTracing (GPU, D3D12 DXR 1.1)" : "RayTracing (GPU, D3D12 compute)";
+        D3D12_COMMAND_QUEUE_DESC q{};
+        q.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+        Check(device->CreateCommandQueue(&q, IID_PPV_ARGS(&queue)), "D3D12 reference queue");
+        Check(device->CreateCommandAllocator(q.Type, IID_PPV_ARGS(&allocator)),
+              "D3D12 reference allocator");
+        Check(device->CreateCommandList(0, q.Type, allocator.Get(), nullptr, IID_PPV_ARGS(&list)),
+              "D3D12 reference list");
+        Check(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)),
+              "D3D12 reference fence");
+    }
+    void Prepare(const PackedScene& p) override {
+        D3D12_ROOT_PARAMETER params[4]{};
+        params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
+        params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
+        params[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+        params[2].Constants.Num32BitValues = sizeof(DispatchParams) / 4;
+        params[3].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
+        params[3].Descriptor.ShaderRegister = 1;
+        D3D12_ROOT_SIGNATURE_DESC desc{};
+        desc.NumParameters = query ? 4 : 3;
+        desc.pParameters = params;
+        ComPtr<ID3DBlob> serialized;
+        Check(
+            D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &serialized, nullptr),
+            "D3D12 root layout");
+        Check(device->CreateRootSignature(0, serialized->GetBufferPointer(),
+                                          serialized->GetBufferSize(), IID_PPV_ARGS(&root)),
+              "D3D12 reference root signature");
+        D3D12_COMPUTE_PIPELINE_STATE_DESC cs{};
+        cs.pRootSignature = root.Get();
+        cs.CS = {query ? reference_query_dxil : reference_compute_dxil,
+                 query ? sizeof(reference_query_dxil) : sizeof(reference_compute_dxil)};
+        Check(device->CreateComputePipelineState(&cs, IID_PPV_ARGS(&pipeline)),
+              "D3D12 reference compute pipeline");
+        const size_t bytes = p.rows.size() * sizeof(Row);
+        auto upload = Upload(p.rows.data(), bytes);
+        scene = Buffer(bytes, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COPY_DEST);
+        list->CopyBufferRegion(scene.Get(), 0, upload.Get(), 0, bytes);
+        Transition(scene.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+                   D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        Submit();
+        film = Buffer(FilmBytes, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                      D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+        readback = Buffer(FilmBytes, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST);
+        if (query)
+            BuildWorld(p.vertices);
+    }
+    void Dispatch(const DispatchParams& p) override {
+        list->SetPipelineState(pipeline.Get());
+        list->SetComputeRootSignature(root.Get());
+        list->SetComputeRootShaderResourceView(0, scene->GetGPUVirtualAddress());
+        list->SetComputeRootUnorderedAccessView(1, film->GetGPUVirtualAddress());
+        list->SetComputeRoot32BitConstants(2, sizeof(p) / 4, &p, 0);
+        if (query)
+            list->SetComputeRootShaderResourceView(3, tlas->GetGPUVirtualAddress());
+        list->Dispatch((p.width + 7) / 8, (p.height + 7) / 8, 1);
+        Barrier(film.Get());
+        Submit();
+    }
+    void Read(Row* output, size_t count) override {
+        const size_t bytes = count * sizeof(Row);
+        Transition(film.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                   D3D12_RESOURCE_STATE_COPY_SOURCE);
+        list->CopyBufferRegion(readback.Get(), 0, film.Get(), 0, bytes);
+        Transition(film.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE,
+                   D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        Submit();
+        void* mapped = nullptr;
+        D3D12_RANGE range{0, bytes};
+        Check(readback->Map(0, &range, &mapped), "D3D12 reference readback");
+        std::memcpy(output, mapped, bytes);
+        D3D12_RANGE written{};
+        readback->Unmap(0, &written);
+    }
+};
+#endif
+
+std::unique_ptr<Worker> OpenWorker(const rhi::BackendOptions& backend, bool geometry) {
+    if (backend.driver == rhi::BackendDriver::Software) {
+#ifdef MIKUDANCESTUDIO_RAY_SPIRV
+        // Explicit software Vulkan driver for validating the same SPIR-V in CI.
+        if (backend.backend == rhi::Backend::Vulkan)
+            return std::make_unique<VulkanWorker>(backend, geometry);
+#endif
+        throw std::runtime_error("GPU ray tracing requires a hardware graphics adapter");
+    }
+#ifdef MDS_REFERENCE_DXR
+    if (backend.backend == rhi::Backend::D3D12) {
+        try {
+            return std::make_unique<D3D12Worker>(geometry);
+        } catch (const std::runtime_error&) {
+            // Older D3D12 runtimes can still execute the SM5 BVH shader.
+            return std::make_unique<D3D11Worker>();
+        }
+    }
+#endif
+#ifdef _WIN32
+    if (backend.backend == rhi::Backend::D3D9 || backend.backend == rhi::Backend::D3D11)
+        return std::make_unique<D3D11Worker>();
+#endif
+#ifdef MIKUDANCESTUDIO_RAY_SPIRV
+    try {
+        return std::make_unique<VulkanWorker>(
+            backend, geometry && (backend.backend == rhi::Backend::D3D12 ||
+                                  backend.backend == rhi::Backend::Vulkan));
+    } catch (const std::runtime_error&) {
+#ifdef _WIN32
+        return std::make_unique<D3D11Worker>();
+#else
+        throw;
+#endif
+    }
+#elif defined(_WIN32)
+    return std::make_unique<D3D11Worker>();
+#else
+    throw std::runtime_error("GPU reference renderer requires a compute backend in this build");
+#endif
+}
+} // namespace
+
+bool RenderRtSceneGpu(const RtScene& scene, const RtRenderOptions& options,
+                      const rhi::BackendOptions& backend, std::vector<uint8_t>& rgba,
+                      std::string& engine, std::string& reason, const std::atomic_bool* cancelled) {
+    try {
+        auto checkCancel = [&] {
+            if (cancelled && cancelled->load(std::memory_order_relaxed))
+                throw std::runtime_error("reference-render-cancelled");
+        };
+        checkCancel();
+        const auto pixels = uint64_t(options.width) * options.height;
+        if (!pixels || pixels > SIZE_MAX / 4 || !options.samples)
+            throw std::invalid_argument("invalid GPU reference image dimensions or samples");
+        auto worker = OpenWorker(backend, !scene.triangles.empty());
+        worker->Prepare(Pack(scene, options, worker->query));
+        std::vector<uint8_t> result(size_t(pixels) * 4);
+        std::vector<Row> tile(TileWidth * TileHeight);
+        for (unsigned y = 0; y < options.height;) {
+            const auto height = std::min(TileHeight, options.height - y);
+            for (unsigned x = 0; x < options.width;) {
+                const auto width = std::min(TileWidth, options.width - x);
+                for (unsigned s = 0; s < options.samples;) {
+                    checkCancel();
+                    const auto batch = std::min(4u, options.samples - s);
+                    worker->Dispatch({x, y, width, s, batch, height});
+                    s += batch;
+                }
+                worker->Read(tile.data(), size_t(width) * height);
+                for (unsigned row = 0; row < height; ++row) {
+                    size_t dest = (size_t(y + row) * options.width + x) * 4;
+                    for (unsigned col = 0; col < width; ++col)
+                        for (float value : tile[row * width + col])
+                            result[dest++] = uint8_t(value);
+                }
+                x += width;
+            }
+            y += height;
+        }
+        engine = worker->name;
+        rgba.swap(result);
+        reason.clear();
+        return true;
+    } catch (const std::exception& error) {
+        reason = error.what();
+        return false;
+    }
+}
+} // namespace mikudancestudio::rt

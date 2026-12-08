@@ -177,7 +177,7 @@ EditorWindow::EditorWindow(std::filesystem::path assets, bool testing,
             frameTimings_.write(
                 "backend,path,width,height,screen_hz,fps_limit,playing,cursor_s,"
                 "timer_interval_ms,present_interval_ms,scene_update_ms,pose_ms,physics_ms,"
-                "frame_build_ms,prepare_ms,submit_ms,present_ms,collect_ms,tick_ms,schedule_hit\n");
+                "frame_build_ms,prepare_ms,submit_ms,present_ms,collect_ms,tick_ms,schedule_hit,reference_executor\n");
         else
             qWarning() << "Frame timings:" << frameTimings_.errorString();
     }
@@ -307,8 +307,12 @@ void EditorWindow::RecordFrameTimings(double intervalMs, double updateMs, double
     QTextStream csv(&frameTimings_);
     csv.setRealNumberNotation(QTextStream::FixedNotation);
     csv.setRealNumberPrecision(4);
+    const auto path = viewport_->ActivePath();
+    const char* pathName = viewport_->RayPathActive() ? "ray" : "legacy";
+    if (IsRayTracing(path))
+        pathName = path == SceneRenderPath::RayTracingGpu ? "raytracing-gpu" : "raytracing";
     csv << int(viewport_->Options().backend) << ','
-        << (viewport_->ActivePath() == SceneRenderPath::RayTracing ? "raytracing" : viewport_->RayPathActive() ? "ray" : "legacy") << ','
+        << pathName << ','
         << (target == frame.targets.end() ? 0 : target->description.width) << ','
         << (target == frame.targets.end() ? 0 : target->description.height) << ','
         << (viewport_->screen() ? viewport_->screen()->refreshRate() : 0.) << ',' << FrameLimit()
@@ -316,7 +320,10 @@ void EditorWindow::RecordFrameTimings(double intervalMs, double updateMs, double
         << presentInterval << ',' << updateMs << ',' << simulation.poseMs << ','
         << simulation.physicsMs << ',' << t.build << ',' << t.draw.prepareMs << ','
         << t.draw.submitMs << ',' << t.draw.presentMs << ',' << t.draw.collectMs << ',' << tickMs
-        << ',' << int(t.reusedSchedule) << '\n';
+        << ',' << int(t.reusedSchedule) << ',';
+    if (IsRayTracing(path) && !frame.passes.empty())
+        csv << '"' << QString::fromStdString(frame.passes.front().name) << '"';
+    csv << '\n';
 }
 bool EditorWindow::StartPlaybackAudio(bool reopen, std::string& reason) {
     if (session_.PlaybackAudioDisabled() || !session_.Document().wave.enabled ||

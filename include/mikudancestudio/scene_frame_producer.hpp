@@ -22,6 +22,9 @@ enum class ReferenceQuality { Preview, Export };
 bool TraceSceneFrame(const SceneRenderList&, const SceneDisplayOptions&, const std::filesystem::path& project,
                      ReferenceQuality, rhi::RenderFrame&, std::string&,
                      bool transparent = false, const std::atomic_bool* cancelled = nullptr);
+bool TraceSceneFrame(const SceneRenderList&, const SceneDisplayOptions&, const std::filesystem::path& project,
+                     ReferenceQuality, rhi::RenderFrame&, std::string&, const rhi::BackendOptions&,
+                     bool transparent = false, const std::atomic_bool* cancelled = nullptr);
 
 struct SceneRenderSources {
     std::map<std::uint8_t, std::filesystem::path> models, accessories;

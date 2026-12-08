@@ -69,7 +69,7 @@ Viewport::Viewport(editor::EditorSession& session, const std::filesystem::path& 
         if (!referenceJob_.valid() || referenceJob_.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
             return;
         referencePoll_.stop();
-        if (ray::ResolveSceneRenderPath(session_.DisplayOptions()) == SceneRenderPath::RayTracing) {
+        if (IsRayTracing(ray::ResolveSceneRenderPath(session_.DisplayOptions()))) {
             std::string reason;
             Render(reason);
         } else {
@@ -121,6 +121,8 @@ void Viewport::SetOptions(const rhi::BackendOptions& options) {
     frameCached_ = false;
     controller_.Close();
     producer_.ResetHistory();
+    if (referenceJob_.valid())
+        referenceCancel_->store(true);
     options_ = options;
     effects_.Reset();
     deviceError_.clear();
@@ -426,7 +428,7 @@ bool Viewport::PrepareFrame(unsigned w, unsigned h, std::string& reason) {
                                     (information && cachedFramesPerSecond_ != framesPerSecond_);
     informationWasOn_ = information;
     settings.framesPerSecond = information ? framesPerSecond_ : 0;
-    if (ray::ResolveSceneRenderPath(settings.display) == SceneRenderPath::RayTracing) {
+    if (IsRayTracing(ray::ResolveSceneRenderPath(settings.display))) {
         const auto builds = frameBuilds_;
         if (!PrepareReference(settings, reason))
             return false;
@@ -444,7 +446,7 @@ bool Viewport::PrepareFrame(unsigned w, unsigned h, std::string& reason) {
     }
     if (referenceCancel_)
         referenceCancel_->store(true);
-    if (activePath_ == SceneRenderPath::RayTracing) {
+    if (IsRayTracing(activePath_)) {
         frameCached_ = false;
         referenceFrame_ = {};
     }
@@ -575,7 +577,8 @@ bool Viewport::PrepareFrame(unsigned w, unsigned h, std::string& reason) {
 bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std::string& reason) {
     const QSize extent(int(settings.width), int(settings.height));
     const auto frameTime = session_.Runtime().Session()->Pose().frame;
-    const bool current = cachedModel_ == session_.Selected().model &&
+    const auto path = ray::ResolveSceneRenderPath(settings.display);
+    const bool current = referencePath_ == path && cachedModel_ == session_.Selected().model &&
                          referenceProject_ == session_.Path() && referenceExtent_ == extent &&
                          referenceRevision_ == session_.Revision() &&
                          referenceAppearance_ == session_.AppearanceRevision() &&
@@ -598,14 +601,14 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
             }
             frameCached_ = true;
             referenceFrame_ = std::move(completed.frame);
-            activePath_ = SceneRenderPath::RayTracing;
+            activePath_ = path;
             ++frameBuilds_;
             reason.clear();
             return true;
         }
     }
     // Empty or accessory-only scenes have no simulated models moving at rest.
-    if (frameCached_ && activePath_ == SceneRenderPath::RayTracing && current &&
+    if (frameCached_ && activePath_ == path && current &&
         !session_.Playing() && session_.Assets().models.empty() &&
         referenceFrame_.source.frame == frameTime)
         return true;
@@ -616,16 +619,19 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
     referenceProject_ = session_.Path();
     cachedModel_ = session_.Selected().model;
     referenceExtent_ = extent;
+    referencePath_ = path;
     referenceRevision_ = session_.Revision();
     referenceAppearance_ = session_.AppearanceRevision();
     referencePlaying_ = session_.Playing();
     frameCached_ = false;
+    auto backend = options_;
+    backend.surface.reset();
     auto render = [list = std::move(list), display = settings.display, project = session_.Path(),
-                   cancel = referenceCancel_] {
+                   backend, cancel = referenceCancel_] {
         ReferenceResult result;
         try {
             if (!render::TraceSceneFrame(list, display, project, render::ReferenceQuality::Preview,
-                                         result.frame, result.error, false, cancel.get()) &&
+                                         result.frame, result.error, backend, false, cancel.get()) &&
                 result.error.empty())
                 result.error = "reference-render-failed";
         } catch (const std::exception& error) {
@@ -645,7 +651,7 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
         return false;
     frameCached_ = true;
     referenceFrame_ = std::move(completed.frame);
-    activePath_ = SceneRenderPath::RayTracing;
+    activePath_ = path;
     ++frameBuilds_;
     return true;
 }
@@ -1174,12 +1180,12 @@ bool RenderImage(const runtime::SceneRuntime& scene, const editor::EditorAssets&
     settings.height = height;
     settings.display = display;
     settings.editorModel = editorModel;
-    if (ray::ResolveSceneRenderPath(display) == SceneRenderPath::RayTracing) {
+    if (IsRayTracing(ray::ResolveSceneRenderPath(display))) {
         render::SceneRenderList list;
         rhi::RenderFrame traced;
         if (!producer.ExtractScene(scene, settings, list, reason, false) ||
             !render::TraceSceneFrame(list, display, project, render::ReferenceQuality::Export,
-                                     traced, reason))
+                                     traced, reason, options))
             return false;
         const auto& pixels = traced.resources.front().texture.levels.front().pixels;
         image =

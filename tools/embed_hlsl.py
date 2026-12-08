@@ -25,7 +25,7 @@ for module in args.modules:
     if not name.isidentifier():
         raise ValueError(f'invalid symbol: {name}')
     text = Path(path).read_text(encoding='utf-8')
-    text = '\n'.join(line for line in text.splitlines() if 'ray_common.hlsli' not in line)
+    text = '\n'.join(line for line in text.splitlines() if f'#include "{Path(args.common).name}"' not in line)
     data = (common + '\n' + text).encode('utf-8')
     lines.append(f'inline constexpr unsigned char {name}[] = {{')
     for start in range(0, len(data), 24):

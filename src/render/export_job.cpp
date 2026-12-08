@@ -53,7 +53,7 @@ bool RunExport(const ExportSnapshot& snapshot, const std::filesystem::path& buil
         reason = "export-frame-sink-missing";
         return false;
     }
-    const bool reference = ray::ResolveSceneRenderPath(snapshot.display) == SceneRenderPath::RayTracing;
+    const bool reference = IsRayTracing(ray::ResolveSceneRenderPath(snapshot.display));
     const bool loadedVideo = !snapshot.assets.videoPath.empty();
     if ((snapshot.document.avi.enabled || (loadedVideo && !snapshot.assets.video.frozen.image)) &&
         !reference && !video) {
@@ -143,7 +143,7 @@ bool RunExport(const ExportSnapshot& snapshot, const std::filesystem::path& buil
             rhi::RenderFrame traced;
             if (!producer.ExtractScene(scene, settings, list, reason, false) ||
                 !TraceSceneFrame(list, settings.display, snapshot.project, ReferenceQuality::Export,
-                                 traced, reason, spec.alpha == ExportAlpha::Straight))
+                                 traced, reason, options, spec.alpha == ExportAlpha::Straight))
                 return false;
             const auto& pixels = traced.resources.front().texture.levels.front().pixels;
             ExportFrame exported{index, timeline.TimestampUs(index),
