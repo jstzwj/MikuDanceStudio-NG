@@ -5,10 +5,10 @@ installer, DMG installer, DEB or RPM. Android is the platform exception: it
 requires an APK. The old DX9 application's releases belong to the original
 MikuDanceStudio repository and no longer publish from NG.
 
-`VERSION` is the single editable product version, now `0.0.4`, with the format
+`VERSION` is the single editable product version, now `0.0.5`, with the format
 `major.minor.patch`. CMake, application/About/version output, Windows version
 resources, macOS bundle metadata, Conan and archive names read that file. The
-matching Git tag is `v0.0.4`. NG does not continue the old library's `10.xx`
+matching Git tag is `v0.0.5`. NG does not continue the old library's `10.xx`
 version sequence; MMD 9.32 remains the behavior reference.
 
 ## Release targets
@@ -147,9 +147,9 @@ development qualification packages deliberately use a different, temporary key.
 
 ```sh
 python tests/test_release_contract.py
-python scripts/release.py --tag v0.0.4
-git tag -a v0.0.4 -m "MikuDanceStudio-NG v0.0.4"
-git push origin v0.0.4
+python scripts/release.py --tag v0.0.5
+git tag -a v0.0.5 -m "MikuDanceStudio-NG v0.0.5"
+git push origin v0.0.5
 ```
 
 After the single tag workflow completes, verify the public Release's five
