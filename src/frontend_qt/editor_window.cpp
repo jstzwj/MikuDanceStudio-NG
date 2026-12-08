@@ -182,8 +182,11 @@ EditorWindow::EditorWindow(std::filesystem::path assets, bool testing,
         session_.SetMipmaps(saved.mipmaps);
         session_.SetAntialiasing(saved.antialiasing);
         session_.SetWireframe(saved.wireframe);
-        session_.SetRenderPath(saved.renderPath == 1 ? SceneRenderPath::Legacy
-                                                     : SceneRenderPath::RayDefault);
+        // -1 keeps the platform default (mobile stays on the original
+        // fixed-function renderer); only an explicit choice overrides it.
+        if (saved.renderPath >= 0)
+            session_.SetRenderPath(saved.renderPath == 1 ? SceneRenderPath::Legacy
+                                                         : SceneRenderPath::RayDefault);
         session_.SetRayConfigPath(saved.rayConfigPath.toStdString());
         fileHistory_.enabled = saved.rememberFolders;
         fileHistory_.Restore(saved.directories);

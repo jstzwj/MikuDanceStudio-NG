@@ -115,6 +115,11 @@ PreferencesDialog::PreferencesDialog(Language& language, std::function<Preferenc
     connect(defaultsButton_, &QPushButton::clicked, this, [this] {
         auto defaults = PreferencesValues{};
         defaults.backend = int(rhi::DefaultBackend());
+#ifdef __ANDROID__
+        // Restoring defaults must not opt the emulator into the desktop Ray
+        // pipeline; the original fixed-function path is the mobile default.
+        defaults.renderPath = 1;
+#endif
         Populate(defaults);
     });
     connect(openSettingsButton_, &QPushButton::clicked, this, [this] {

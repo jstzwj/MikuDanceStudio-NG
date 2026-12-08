@@ -497,14 +497,18 @@ bool SceneEditorOverlay::Append(const runtime::SceneRuntime& scene,
     }
     // Leases stay present even when draws disappear, including playback/unload.
     frame.resources.push_back(texture_);
-    frame.resources.push_back(fontTexture_);
-    frame.resources.push_back(fontShadow_);
     if (!lines_.bytes.empty())
         frame.resources.push_back(lines_);
     if (!sprites_.bytes.empty())
         frame.resources.push_back(sprites_);
-    if (!fontVertices_.bytes.empty())
-        frame.resources.push_back(fontVertices_);
+    // The information text is the only consumer of the font atlas. Keeping it
+    // out of ordinary frames avoids copying and uploading it while it is off.
+    if (!text.empty()) {
+        frame.resources.push_back(fontTexture_);
+        frame.resources.push_back(fontShadow_);
+        if (!fontVertices_.bytes.empty())
+            frame.resources.push_back(fontVertices_);
+    }
     frame.resources.push_back(axisVertices_);
     frame.resources.push_back(axisIndices_);
     frame.resources.push_back(physicsVertices_);
