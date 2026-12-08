@@ -4,7 +4,9 @@
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFrame>
+#include <QGuiApplication>
 #include <QScrollArea>
+#include <QScreen>
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -37,7 +39,14 @@ PreferencesDialog::PreferencesDialog(Language& language, std::function<Preferenc
     setObjectName("preferences");
 #ifdef __ANDROID__
     setWindowFlags(Qt::Window);
-    setWindowState(Qt::WindowMaximized);
+    // Keep part of the editor window visible behind the modal settings page.
+    // A full-screen window makes Android report the editor's accessibility
+    // root as absent after the dialog closes until another input event.
+    if (const auto* screen = QGuiApplication::primaryScreen()) {
+        const QSize available = screen->availableGeometry().size();
+        setMaximumSize(available);
+        resize(qMin(available.width() - 64, 720), qMin(available.height() - 64, 760));
+    }
 #endif
     setWindowFlag(Qt::WindowContextHelpButtonHint, false);
     setWindowModality(Qt::WindowModal);
