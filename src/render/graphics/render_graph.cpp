@@ -1282,8 +1282,7 @@ bool RenderGraph::CompileImpl(CommandBuffer& commands, RenderTextureHandle& fina
     if (hasComputePass && hasComputeAfterGraphics) {
         const auto logicalScene =
             impl_->sceneNamespace ? impl_->sceneNamespace : NextLogicalScene();
-        const auto renderScene =
-            impl_->sceneNamespace ? impl_->sceneNamespace : NextRenderScene();
+        const auto renderScene = impl_->sceneNamespace ? impl_->sceneNamespace : NextRenderScene();
 
         struct Run {
             bool isCompute = false;

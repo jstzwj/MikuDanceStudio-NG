@@ -274,8 +274,8 @@ public:
     // Import an existing acceleration structure (TLAS) for ray-query passes.
     RenderGraphAccelerationStructureHandle
     ImportAccelerationStructure(AccelerationStructureHandle accelerationStructure);
-    AccelerationStructureHandle
-    ResolveAccelerationStructure(RenderGraphAccelerationStructureHandle accelerationStructure) const;
+    AccelerationStructureHandle ResolveAccelerationStructure(
+        RenderGraphAccelerationStructureHandle accelerationStructure) const;
     // Graph-owned transient buffer. Allocated immediately and destroyed with
     // the graph; the caller must keep the graph alive until submitted work
     // completes.

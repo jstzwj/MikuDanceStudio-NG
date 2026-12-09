@@ -9,22 +9,32 @@
 #include <filesystem>
 #include <atomic>
 
-namespace mikudancestudio::rt { struct RtScene; struct ReferencePreview; }
+namespace mikudancestudio::rt {
+struct RtScene;
+struct ReferencePreview;
+}
 
-namespace mikudancestudio::ray { struct RayConfig; }
+namespace mikudancestudio::ray {
+struct RayConfig;
+}
 namespace mikudancestudio::render {
 
 // The reference renderer consumes a posed snapshot and the actual viewport camera.
 bool BuildReferenceScene(const SceneRenderList&, const ray::RayConfig&, rt::RtScene&, std::string&);
-bool ReadReferenceSettings(const std::filesystem::path& sidecar, bool useStillCamera,
-                           rt::RtScene&, std::string&, unsigned* exportSamples = nullptr);
-enum class ReferenceQuality { Preview, Export };
-bool TraceSceneFrame(const SceneRenderList&, const SceneDisplayOptions&, const std::filesystem::path& project,
-                     ReferenceQuality, rhi::RenderFrame&, std::string&,
-                     bool transparent = false, const std::atomic_bool* cancelled = nullptr);
-bool TraceSceneFrame(const SceneRenderList&, const SceneDisplayOptions&, const std::filesystem::path& project,
-                     ReferenceQuality, rhi::RenderFrame&, std::string&, const rhi::BackendOptions&,
-                     bool transparent = false, const std::atomic_bool* cancelled = nullptr,
+bool ReadReferenceSettings(const std::filesystem::path& sidecar, bool useStillCamera, rt::RtScene&,
+                           std::string&, unsigned* exportSamples = nullptr);
+enum class ReferenceQuality {
+    Preview,
+    Export
+};
+bool TraceSceneFrame(const SceneRenderList&, const SceneDisplayOptions&,
+                     const std::filesystem::path& project, ReferenceQuality, rhi::RenderFrame&,
+                     std::string&, bool transparent = false,
+                     const std::atomic_bool* cancelled = nullptr);
+bool TraceSceneFrame(const SceneRenderList&, const SceneDisplayOptions&,
+                     const std::filesystem::path& project, ReferenceQuality, rhi::RenderFrame&,
+                     std::string&, const rhi::BackendOptions&, bool transparent = false,
+                     const std::atomic_bool* cancelled = nullptr,
                      rt::ReferencePreview* preview = nullptr, bool restart = true);
 
 struct SceneRenderSources {

@@ -240,7 +240,9 @@ int main(int argc, char** argv) try {
     wireframe->setChecked(!wireframe->isChecked());
     lowPower->setChecked(!lowPower->isChecked());
     remember->setChecked(!remember->isChecked());
-    Check(renderPath->findText("RayTracing (CPU)") >= 0 && renderPath->findText("RayTracing (GPU)") >= 0, "reference renderer available");
+    Check(renderPath->findText("RayTracing (CPU)") >= 0 &&
+              renderPath->findText("RayTracing (GPU)") >= 0,
+          "reference renderer available");
     renderPath->setCurrentIndex(renderPath->findData(int(SceneRenderPath::RayTracing)));
     rayConfig->setText("/tmp/preferences-ray.txt");
     buttons->button(QDialogButtonBox::Apply)->click();

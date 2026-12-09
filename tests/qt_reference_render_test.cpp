@@ -49,10 +49,10 @@ int main(int argc, char** argv) try {
         require(viewport.PrepareFrame(96, 64, reason), "prepare reference");
         const auto& frame = viewport.PreparedFrame();
         const bool info = session.Document().view.fpsOverlay;
-        require(viewport.ActivePath() == path &&
-                    frame.passes.size() == (info ? 2u : 1u) &&
-                    (path == SceneRenderPath::RayTracing ? frame.passes.front().name == "RayTracing"
-                                                        : frame.passes.front().name.find("RayTracing (GPU,") == 0) &&
+        require(viewport.ActivePath() == path && frame.passes.size() == (info ? 2u : 1u) &&
+                    (path == SceneRenderPath::RayTracing
+                         ? frame.passes.front().name == "RayTracing"
+                         : frame.passes.front().name.find("RayTracing (GPU,") == 0) &&
                     frame.passes.front().copy.has_value(),
                 "reference pass");
         if (info) {
@@ -71,9 +71,11 @@ int main(int argc, char** argv) try {
     setInformation(false);
     auto exported = [&] {
         QImage image;
-        require(qt::RenderImage(session.Runtime(), session.Assets(), std::filesystem::u8path(argv[1]),
-                                viewport.Options(), 96, 64, image, reason, session.DisplayOptions(),
-                                session.Effects(), session.Path(), session.Selected().model), "export reference still");
+        require(qt::RenderImage(session.Runtime(), session.Assets(),
+                                std::filesystem::u8path(argv[1]), viewport.Options(), 96, 64, image,
+                                reason, session.DisplayOptions(), session.Effects(), session.Path(),
+                                session.Selected().model),
+                "export reference still");
         return image;
     };
     auto empty = trace();
@@ -90,8 +92,10 @@ int main(int argc, char** argv) try {
     auto first = trace();
     require(viewport.ReferenceSamples() == 4 && first != empty, "new scene starts a new CPU film");
     auto refined = first;
-    for (int i = 0; i < 16; ++i) refined = trace();
-    require(viewport.ReferenceSamples() == 68 && refined != first, "CPU refinement past 64 samples");
+    for (int i = 0; i < 16; ++i)
+        refined = trace();
+    require(viewport.ReferenceSamples() == 68 && refined != first,
+            "CPU refinement past 64 samples");
     session.SetRenderPath(SceneRenderPath::Legacy);
     require(viewport.PrepareFrame(96, 64, reason) &&
                 viewport.ActivePath() == SceneRenderPath::Legacy,
@@ -101,21 +105,28 @@ int main(int argc, char** argv) try {
         const auto cpuStill = exported().convertToFormat(QImage::Format_RGBA8888);
         const auto gpu = trace(SceneRenderPath::RayTracingGpu);
         auto gpuAt65 = gpu;
-        for (int i = 0; i < 16; ++i) gpuAt65 = trace(SceneRenderPath::RayTracingGpu);
-        require(viewport.ReferenceSamples() == 65 && gpuAt65 != gpu, "stationary GPU preview refines past 64");
+        for (int i = 0; i < 16; ++i)
+            gpuAt65 = trace(SceneRenderPath::RayTracingGpu);
+        require(viewport.ReferenceSamples() == 65 && gpuAt65 != gpu,
+                "stationary GPU preview refines past 64");
         auto gpuAt257 = gpuAt65;
-        for (int i = 0; i < 48; ++i) gpuAt257 = trace(SceneRenderPath::RayTracingGpu);
-        require(viewport.ReferenceSamples() == 257 && gpuAt257 != gpuAt65, "GPU refinement continues");
+        for (int i = 0; i < 48; ++i)
+            gpuAt257 = trace(SceneRenderPath::RayTracingGpu);
+        require(viewport.ReferenceSamples() == 257 && gpuAt257 != gpuAt65,
+                "GPU refinement continues");
         auto reference = gpuAt257;
-        for (int i = 0; i < 192; ++i) reference = trace(SceneRenderPath::RayTracingGpu);
+        for (int i = 0; i < 192; ++i)
+            reference = trace(SceneRenderPath::RayTracingGpu);
         require(viewport.ReferenceSamples() == 1025, "uninterrupted stationary refinement");
         auto meanError = [&](const std::vector<std::uint8_t>& image) {
             double error = 0;
             for (size_t i = 0; i < image.size(); ++i)
-                if (i % 4 != 3) error += std::abs(int(image[i]) - reference[i]);
+                if (i % 4 != 3)
+                    error += std::abs(int(image[i]) - reference[i]);
             return error / (image.size() / 4 * 3);
         };
-        const auto firstError = meanError(gpu), error65 = meanError(gpuAt65), error257 = meanError(gpuAt257);
+        const auto firstError = meanError(gpu), error65 = meanError(gpuAt65),
+                   error257 = meanError(gpuAt257);
         std::printf("Cornell RGB MAE against 1025 spp, at 1 / 65 / 257 spp: %.3f / %.3f / %.3f\n",
                     firstError, error65, error257);
         require(firstError > error65 && error65 > error257, "static scene noise decreases");
@@ -127,20 +138,24 @@ int main(int argc, char** argv) try {
             for (int x = 0; x < cpuStill.width(); ++x) {
                 for (int c = 0; c < 3; ++c) {
                     const int i = 4 * x + c;
-                    absoluteError += std::abs(int(cpuStill.constScanLine(y)[i]) - gpuStill.constScanLine(y)[i]);
+                    absoluteError +=
+                        std::abs(int(cpuStill.constScanLine(y)[i]) - gpuStill.constScanLine(y)[i]);
                 }
             }
         }
         std::printf("CPU/GPU still RGB mean absolute error: %.3f / 255\n",
                     absoluteError / (3 * cpuStill.width() * cpuStill.height()));
         render::ExportSettings sequence;
-        sequence.width=64; sequence.height=48; sequence.last=1;
-        unsigned received=0;
-        auto sink=[&](const render::ExportFrame& frame,std::string&) {
-            return frame.index==received++ && frame.rgba.size()==64*48*4;
+        sequence.width = 64;
+        sequence.height = 48;
+        sequence.last = 1;
+        unsigned received = 0;
+        auto sink = [&](const render::ExportFrame& frame, std::string&) {
+            return frame.index == received++ && frame.rgba.size() == 64 * 48 * 4;
         };
-        require(render::RunExport(render::CaptureExport(session),std::filesystem::u8path(argv[1]),
-                                  viewport.Options(),sequence,sink,{},reason) && received==2,
+        require(render::RunExport(render::CaptureExport(session), std::filesystem::u8path(argv[1]),
+                                  viewport.Options(), sequence, sink, {}, reason) &&
+                    received == 2,
                 "GPU sequence export");
         setInformation(true);
         trace(SceneRenderPath::RayTracingGpu);
@@ -150,16 +165,18 @@ int main(int argc, char** argv) try {
         require(session.Play(reason), "play static scene");
         trace(SceneRenderPath::RayTracingGpu);
         const unsigned playingSamples = viewport.ReferenceSamples();
-        require(session.Advance(1.0/30.0, reason), "advance static scene");
+        require(session.Advance(1.0 / 30.0, reason), "advance static scene");
         trace(SceneRenderPath::RayTracingGpu);
-        require(viewport.ReferenceSamples() == playingSamples + 4, "static playback accumulates across frames");
+        require(viewport.ReferenceSamples() == playingSamples + 4,
+                "static playback accumulates across frames");
         session.Pause();
     }
     const auto beforeCamera = trace();
     auto camera = session.Runtime().Session()->Pose().camera;
     camera.rotation[1] += .35f;
     require(session.SetCamera(camera, reason), "edit camera");
-    require(beforeCamera != trace() && viewport.ReferenceSamples() == 4, "camera resets CPU accumulation");
+    require(beforeCamera != trace() && viewport.ReferenceSamples() == 4,
+            "camera resets CPU accumulation");
     return 0;
 } catch (const std::exception& e) {
     std::fprintf(stderr, "%s\n", e.what());

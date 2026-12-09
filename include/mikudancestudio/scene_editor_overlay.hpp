@@ -9,7 +9,10 @@ namespace mikudancestudio::render {
 // Pure clear-only frames release leases and require new versions on revival.
 class SceneEditorOverlay final {
 public:
-    enum class Content { All, InformationOnly };
+    enum class Content {
+        All,
+        InformationOnly
+    };
     bool Load(const rhi::AssetSource&, std::string&);
     bool Append(const runtime::SceneRuntime&, const SceneRenderSettings&,
                 const std::vector<std::uint32_t>& selected, bool playing, rhi::RenderFrame&,

@@ -361,7 +361,8 @@ bool TraceSceneFrame(const SceneRenderList& list, const SceneDisplayOptions& dis
                      const std::filesystem::path& project, ReferenceQuality quality,
                      rhi::RenderFrame& result, std::string& reason,
                      const rhi::BackendOptions& backend, bool transparent,
-                     const std::atomic_bool* cancelled, rt::ReferencePreview* preview, bool restart) {
+                     const std::atomic_bool* cancelled, rt::ReferencePreview* preview,
+                     bool restart) {
     rt::RtRenderOptions opts;
     opts.width = list.camera.width;
     opts.height = list.camera.height;
@@ -370,11 +371,13 @@ bool TraceSceneFrame(const SceneRenderList& list, const SceneDisplayOptions& dis
     const bool gpu = ray::ResolveSceneRenderPath(display) == SceneRenderPath::RayTracingGpu;
     auto advance = [&](rt::RtScene* scene) {
         if (gpu)
-            return rt::AdvanceGpuPreview(*preview, scene, opts, backend, rgba, engine, reason, cancelled);
+            return rt::AdvanceGpuPreview(*preview, scene, opts, backend, rgba, engine, reason,
+                                         cancelled);
         return rt::AdvanceCpuPreview(*preview, scene, opts, rgba, reason, cancelled);
     };
     if (preview && !restart) {
-        if (!advance(nullptr)) return false;
+        if (!advance(nullptr))
+            return false;
     } else {
         ray::RayConfig config;
         std::filesystem::path sidecar;
@@ -409,7 +412,8 @@ bool TraceSceneFrame(const SceneRenderList& list, const SceneDisplayOptions& dis
         opts.maxTransparentBounces = 8;
         opts.exposure = config.exposure;
         if (preview) {
-            if (!advance(&scene)) return false;
+            if (!advance(&scene))
+                return false;
         } else if (gpu) {
             if (!rt::RenderRtSceneGpu(scene, opts, backend, rgba, engine, reason, cancelled))
                 return false;
@@ -454,6 +458,7 @@ bool TraceSceneFrame(const SceneRenderList& list, const SceneDisplayOptions& dis
                      const std::atomic_bool* cancelled) {
     rhi::BackendOptions backend;
     backend.backend = rhi::DefaultBackend();
-    return TraceSceneFrame(list, display, project, quality, result, reason, backend, transparent, cancelled);
+    return TraceSceneFrame(list, display, project, quality, result, reason, backend, transparent,
+                           cancelled);
 }
 } // namespace mikudancestudio::render

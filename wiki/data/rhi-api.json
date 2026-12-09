@@ -1345,7 +1345,7 @@
       "key": "rhi::CompileRenderGraph",
       "kind": "function",
       "kindLabel": "函数",
-      "line": 78,
+      "line": 77,
       "name": "CompileRenderGraph",
       "namespace": "mikudancestudio::rhi",
       "notes": [],
@@ -1370,7 +1370,7 @@
       "seeAlso": [],
       "signature": "ModelReplayResult CompileRenderGraph(RenderFrame&, const FrameGraphOptions&, FrameGraphStats* = nullptr)",
       "slug": "fn-rhi-compilerendergraph-1",
-      "sourceUrl": "https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_render_graph.hpp#L78",
+      "sourceUrl": "https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_render_graph.hpp#L77",
       "summary": "编译帧图：从附件/采样/mip/load 推导 RAW/WAR/WAW 依赖，按依赖拓扑调度，可选合并 Pass、裁剪无用 Store 和删除不可达 Pass，最后用 `ValidateRenderFrame` 校验输出。",
       "template": ""
     },

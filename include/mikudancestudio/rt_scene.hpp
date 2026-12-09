@@ -22,7 +22,9 @@
 #include <string>
 #include <vector>
 
-namespace mikudancestudio::rhi { struct BackendOptions; }
+namespace mikudancestudio::rhi {
+struct BackendOptions;
+}
 namespace mikudancestudio::rt {
 
 using Float3 = std::array<float, 3>;
@@ -150,7 +152,8 @@ struct ReferencePreview {
 using GpuPreview = ReferencePreview;
 // A new posed scene is moved into the CPU preview. Null continues the same film.
 bool AdvanceCpuPreview(ReferencePreview&, RtScene* newScene, const RtRenderOptions&,
-                       std::vector<std::uint8_t>&, std::string& reason, const std::atomic_bool* cancelled);
+                       std::vector<std::uint8_t>&, std::string& reason,
+                       const std::atomic_bool* cancelled);
 bool AdvanceGpuPreview(GpuPreview&, const RtScene* newScene, const RtRenderOptions&,
                        const rhi::BackendOptions&, std::vector<std::uint8_t>&, std::string& engine,
                        std::string& reason, const std::atomic_bool* cancelled);

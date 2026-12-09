@@ -311,8 +311,7 @@ void EditorWindow::RecordFrameTimings(double intervalMs, double updateMs, double
     const char* pathName = viewport_->RayPathActive() ? "ray" : "legacy";
     if (IsRayTracing(path))
         pathName = path == SceneRenderPath::RayTracingGpu ? "raytracing-gpu" : "raytracing";
-    csv << int(viewport_->Options().backend) << ','
-        << pathName << ','
+    csv << int(viewport_->Options().backend) << ',' << pathName << ','
         << (target == frame.targets.end() ? 0 : target->description.width) << ','
         << (target == frame.targets.end() ? 0 : target->description.height) << ','
         << (viewport_->screen() ? viewport_->screen()->refreshRate() : 0.) << ',' << FrameLimit()
@@ -324,7 +323,8 @@ void EditorWindow::RecordFrameTimings(double intervalMs, double updateMs, double
     if (IsRayTracing(path) && !frame.passes.empty())
         csv << '"' << QString::fromStdString(frame.passes.front().name) << '"';
     csv << ',';
-    if (IsRayTracing(path)) csv << viewport_->ReferenceSamples();
+    if (IsRayTracing(path))
+        csv << viewport_->ReferenceSamples();
     csv << '\n';
 }
 bool EditorWindow::StartPlaybackAudio(bool reopen, std::string& reason) {

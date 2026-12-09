@@ -36,7 +36,8 @@ struct ExportSnapshot {
     std::filesystem::path project;
 };
 inline ExportSnapshot CaptureExport(const editor::EditorSession& s) {
-    return {s.Document(), s.Assets(), s.Effects(), s.DisplayOptions(), s.EffectRevision(), {}, s.Path()};
+    return {s.Document(),       s.Assets(), s.Effects(), s.DisplayOptions(),
+            s.EffectRevision(), {},         s.Path()};
 }
 struct ExportFrame {
     unsigned index = 0;

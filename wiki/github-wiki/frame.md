@@ -956,7 +956,7 @@ ModelReplayResult CompileRenderGraph(RenderFrame&, const FrameGraphOptions&, Fra
 auto result = CompileRenderGraph(renderFrame, frameGraphOptions, data);
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_render_graph.hpp:78`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_render_graph.hpp#L78)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_render_graph.hpp:77`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_render_graph.hpp#L77)
 
 ---
 

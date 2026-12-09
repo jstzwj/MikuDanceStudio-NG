@@ -136,7 +136,8 @@ PrimitiveIt SplitPrimitives(const std::vector<Bounds>& bounds, PrimitiveIt first
     for (int i = 0; i < groups - 1; ++i) {
         left.Add(boxes[i]);
         const double cost = boundary(i + 1) * left.HalfArea() + rightCost[i];
-        if (cost < best || (cost == best && std::abs(i + 1 - groups / 2) < std::abs(split - groups / 2))) {
+        if (cost < best ||
+            (cost == best && std::abs(i + 1 - groups / 2) < std::abs(split - groups / 2))) {
             split = i + 1;
             best = cost;
         }
@@ -782,7 +783,8 @@ bool AdvanceGpuPreview(GpuPreview& preview, const RtScene* newScene, const RtRen
             throw std::logic_error("GPU preview already converged");
         // Start with one path per physical pixel. Keep its radiance as the first
         // sample of the stationary view so refinement never restarts at sample zero.
-        const unsigned batch = newScene ? 1u : std::min(4u, ReferencePreview::MaxSamples - preview.samples);
+        const unsigned batch =
+            newScene ? 1u : std::min(4u, ReferencePreview::MaxSamples - preview.samples);
         const auto w = options.width, h = options.height;
         const unsigned strip = std::max(8u, 8u * (131072u / (8 * w * batch)));
         for (unsigned y = 0; y < h; y += strip) {

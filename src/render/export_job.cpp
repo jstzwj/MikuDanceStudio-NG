@@ -87,9 +87,12 @@ bool RunExport(const ExportSnapshot& snapshot, const std::filesystem::path& buil
     rhi::OffscreenBackendDevice backend;
     std::unique_ptr<rhi::SceneRenderer> renderer;
     if (!reference) {
-        backend=rhi::CreateOffscreenBackendDevice(spec.width,spec.height,options);
-        if (!backend) { reason=backend.reason; return false; }
-        renderer=std::make_unique<rhi::SceneRenderer>(*backend.device);
+        backend = rhi::CreateOffscreenBackendDevice(spec.width, spec.height, options);
+        if (!backend) {
+            reason = backend.reason;
+            return false;
+        }
+        renderer = std::make_unique<rhi::SceneRenderer>(*backend.device);
     }
     rhi::FileAssetSource files(builtins);
     SceneFrameProducer producer;

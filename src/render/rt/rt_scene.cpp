@@ -585,7 +585,7 @@ Float3 ShadowTransmittance(const RtScene& scene, const Bvh& bvh, const Float3& o
     for (int step = 0; step < 8 && remaining > 1.0e-4f; ++step) {
         Hit hit;
         hit.t = kMaxDistance;
-        if (!bvh.Intersect(ray, hit,seed) || hit.t >= remaining)
+        if (!bvh.Intersect(ray, hit, seed) || hit.t >= remaining)
             return transmittance;
         const RtTriangle& tri = scene.triangles[hit.triangle];
         const RtMaterial& material = scene.materials[tri.material];
@@ -598,12 +598,12 @@ Float3 ShadowTransmittance(const RtScene& scene, const Bvh& bvh, const Float3& o
         Hit exitHit;
         exitHit.t = kMaxDistance;
         float thickness = 0.05f;
-        if (bvh.Intersect(inside, exitHit,seed) && exitHit.t < 4.0f)
+        if (bvh.Intersect(inside, exitHit, seed) && exitHit.t < 4.0f)
             thickness = exitHit.t;
         for (int c = 0; c < 3; ++c) {
             const float tint = Saturate(material.albedo[c]);
-            transmittance[c] *= std::exp(-(1.0f - tint) * thickness *
-                                        (std::max)(0.0f, material.extinction[c]));
+            transmittance[c] *=
+                std::exp(-(1.0f - tint) * thickness * (std::max)(0.0f, material.extinction[c]));
         }
         if (MaxComponent(transmittance) <= 1.0e-4f)
             return {0.0f, 0.0f, 0.0f};
@@ -648,8 +648,8 @@ Float3 SampleEmissiveLight(const RtScene& scene, const std::vector<EmissiveTrian
     const Float3 origin = Add(position, Mul(facing, kRayBias));
     const Float3 shadow = Sub(point, origin);
     bool crossedGlass = false;
-    const Float3 visibility = ShadowTransmittance(
-        scene, bvh, origin, Normalize(shadow), Length(shadow) - 1.0e-3f, rng, &crossedGlass);
+    const Float3 visibility = ShadowTransmittance(scene, bvh, origin, Normalize(shadow),
+                                                  Length(shadow) - 1.0e-3f, rng, &crossedGlass);
     if (MaxComponent(visibility) <= 1.0e-4f)
         return {0.0f, 0.0f, 0.0f};
     const Float3 emission = Mul(material.emission, material.emissionScale);
@@ -676,8 +676,9 @@ Float3 TraceRadiance(const RtScene& scene, const Bvh& bvh,
 
     for (int step = 0; step < 1000; ++step) {
         Hit hit;
-        if (!bvh.Intersect(ray, hit,rng)) {
-            if (primary && options.transparentBackground) break;
+        if (!bvh.Intersect(ray, hit, rng)) {
+            if (primary && options.transparentBackground)
+                break;
             if (scene.useSky)
                 radiance = Add(radiance, Mul(throughput, SampleSky(scene, ray.direction)));
             else
@@ -694,8 +695,8 @@ Float3 TraceRadiance(const RtScene& scene, const Bvh& bvh,
         if (primary || specularEmission || (emissiveLights.empty() && scene.areaLights.empty()))
             radiance = Add(radiance, Mul(throughput, emission));
         else if (!lastSpecular && diffusePdf > 0.f && MaxComponent(emission) > 1.0e-6f) {
-            const float scaledPdf = diffusePdf * emissiveArea *
-                                    std::abs(Dot(ray.direction, surface.geometricNormal));
+            const float scaledPdf =
+                diffusePdf * emissiveArea * std::abs(Dot(ray.direction, surface.geometricNormal));
             const float misWeight = scaledPdf / (hit.t * hit.t + scaledPdf);
             radiance = Add(radiance, Mul(throughput, Mul(emission, misWeight)));
         }
@@ -761,14 +762,13 @@ Float3 TraceRadiance(const RtScene& scene, const Bvh& bvh,
                 const float nDotL = Dot(facing, L);
                 if (nDotL > 0.0f) {
                     const Float3 visibility = ShadowTransmittance(
-                        scene, bvh, Add(surface.position, Mul(facing, kRayBias)), L,
-                        kMaxDistance,rng);
+                        scene, bvh, Add(surface.position, Mul(facing, kRayBias)), L, kMaxDistance,
+                        rng);
                     if (MaxComponent(visibility) > 0.0f)
-                        radiance = Add(radiance,
-                                       Mul(throughput,
-                                           Mul(Mul(Mul(albedo, visibility),
-                                                   scene.sky.sunColor),
-                                               scene.sky.sunIntensity * nDotL / kPi)));
+                        radiance =
+                            Add(radiance, Mul(throughput,
+                                              Mul(Mul(Mul(albedo, visibility), scene.sky.sunColor),
+                                                  scene.sky.sunIntensity * nDotL / kPi)));
                 }
             }
             const float fresnel = FresnelSchlick(1.0f, material.ior, ray.direction, facing);
@@ -800,14 +800,14 @@ Float3 TraceRadiance(const RtScene& scene, const Bvh& bvh,
                     continue;
                 const Float3 visibility =
                     ShadowTransmittance(scene, bvh, Add(surface.position, Mul(facing, kRayBias)),
-                                        toLight, dist - 1e-3f,rng);
+                                        toLight, dist - 1e-3f, rng);
                 if (MaxComponent(visibility) <= 1.0e-4f)
                     continue;
                 const float area = Length(Cross(light.edgeU, light.edgeV));
                 const float contribution = area * lightCos * surfaceCos / (dist2 * kPi);
-                radiance = Add(radiance, Mul(throughput,
-                                             Mul(Mul(Mul(albedo, light.emission), visibility),
-                                                 contribution)));
+                radiance =
+                    Add(radiance, Mul(throughput, Mul(Mul(Mul(albedo, light.emission), visibility),
+                                                      contribution)));
             }
 
             const bool doSpecular = Random01(rng) < specularChance;
@@ -885,10 +885,10 @@ bool PrepareTrace(const RtScene& scene, const RtRenderOptions& options, Prepared
     return true;
 }
 
-bool RenderBatch(const RtScene& scene, const PreparedScene& prepared, const RtRenderOptions& options,
-                 unsigned firstSample, FilmPixel* film, std::vector<std::uint8_t>& outRgba,
-                 std::string& reason, const std::function<void(double)>& progress,
-                 const std::atomic_bool* cancelled) {
+bool RenderBatch(const RtScene& scene, const PreparedScene& prepared,
+                 const RtRenderOptions& options, unsigned firstSample, FilmPixel* film,
+                 std::vector<std::uint8_t>& outRgba, std::string& reason,
+                 const std::function<void(double)>& progress, const std::atomic_bool* cancelled) {
     const unsigned totalSamples = firstSample + options.samples;
     const std::uint32_t width = options.width, height = options.height;
     outRgba.assign(std::size_t(width) * height * 4u, 0);
@@ -933,11 +933,13 @@ bool RenderBatch(const RtScene& scene, const PreparedScene& prepared, const RtRe
                             Ray ray = CameraRay(basis, scene.camera, float(x) + jx, float(y) + jy,
                                                 width, height, rng);
                             bool covered = false;
-                            sum = Add(sum, TraceRadiance(scene, prepared.bvh, prepared.emissiveLights, prepared.emissiveArea,
-                                                         ray, rng, options, covered));
+                            sum = Add(sum, TraceRadiance(
+                                               scene, prepared.bvh, prepared.emissiveLights,
+                                               prepared.emissiveArea, ray, rng, options, covered));
                             hits += covered;
                         }
-                        if (film) film[pixel] = sample;
+                        if (film)
+                            film[pixel] = sample;
                         Float3 color =
                             Div(sum, float(options.transparentBackground ? std::max(1u, hits)
                                                                          : totalSamples));
@@ -1018,7 +1020,8 @@ bool AdvanceCpuPreview(ReferencePreview& preview, RtScene* newScene, const RtRen
         state.film.resize(std::size_t(options.width) * options.height);
     }
     if (!preview.cpu || preview.cpu->options.width != options.width ||
-        preview.cpu->options.height != options.height || preview.samples >= ReferencePreview::MaxSamples) {
+        preview.cpu->options.height != options.height ||
+        preview.samples >= ReferencePreview::MaxSamples) {
         reason = "invalid CPU reference preview state";
         return false;
     }

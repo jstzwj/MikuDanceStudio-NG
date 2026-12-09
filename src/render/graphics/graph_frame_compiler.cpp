@@ -111,12 +111,9 @@ void RemapTargetIds(rhi::RenderFrame& frame,
 
 } // namespace
 
-bool OfflineRenderGraphCompiler::CompileToRenderFrame(RenderGraph& graph,
-                                                      RenderTextureHandle mainDepthHandle,
-                                                      std::uint64_t finalTargetId,
-                                                      std::uint64_t depthTargetId,
-                                                      rhi::RenderFrame& outFrame,
-                                                      std::string& reason) {
+bool OfflineRenderGraphCompiler::CompileToRenderFrame(
+    RenderGraph& graph, RenderTextureHandle mainDepthHandle, std::uint64_t finalTargetId,
+    std::uint64_t depthTargetId, rhi::RenderFrame& outFrame, std::string& reason) {
     if (!impl_ || !impl_->runtime || !impl_->runtime->context) {
         reason = "offline_compiler_not_active";
         return false;

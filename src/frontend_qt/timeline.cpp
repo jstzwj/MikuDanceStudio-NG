@@ -175,8 +175,8 @@ void Timeline::paintEvent(QPaintEvent*) {
     // the remaining 13 pixels, even when its line box is taller than the row.
     constexpr int labelHeight = 13;
     const auto metrics = p.fontMetrics();
-    const int baseline = labelHeight - metrics.descent() -
-                         std::max(0, (labelHeight - metrics.height()) / 2);
+    const int baseline =
+        labelHeight - metrics.descent() - std::max(0, (labelHeight - metrics.height()) / 2);
     for (int i = 0; i < int(rows_.size()) - rowScroll_ && 16 + i * 14 < height(); ++i) {
         const auto& row = rows_[rowScroll_ + i];
         const auto y = 16 + i * 14;

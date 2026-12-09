@@ -22,8 +22,8 @@ FrameTarget Color(std::uint64_t id) {
     target.description.height = 8;
     target.description.format = TextureFormat::Rgba8;
     target.description.access = std::uint32_t(TextureAccess::ColorAttachment) |
-                                 std::uint32_t(TextureAccess::Sampled) |
-                                 std::uint32_t(TextureAccess::CopySource);
+                                std::uint32_t(TextureAccess::Sampled) |
+                                std::uint32_t(TextureAccess::CopySource);
     return target;
 }
 
@@ -70,8 +70,7 @@ int main() {
     CHECK(plan.stats.mergedPasses == 1);
     CHECK(plan.stats.reorderedPasses >= 1);
     CHECK(plan.stats.edges == 1);
-    CHECK(plan.edges[0].producer == 0 && plan.edges[0].consumer == 2 &&
-          plan.edges[0].target == 1);
+    CHECK(plan.edges[0].producer == 0 && plan.edges[0].consumer == 2 && plan.edges[0].target == 1);
     CHECK(ValidateRenderFrame(plan.frame));
 
     // Empty passes are culled before validation, so an otherwise valid frame
@@ -134,8 +133,7 @@ int main() {
                                    std::uint32_t(TextureAccess::CopySource);
     mips.targets = {mipTarget, Color(2)};
     mips.finalColor = 2;
-    mips.passes = {Pass("base", 1, AttachmentLoad::Clear),
-                   Pass("mips", 1, AttachmentLoad::Load)};
+    mips.passes = {Pass("base", 1, AttachmentLoad::Clear), Pass("mips", 1, AttachmentLoad::Load)};
     mips.passes[1].color.reset();
     mips.passes[1].generateMips = 1;
     mips.passes.push_back(Pass("rewrite", 2, AttachmentLoad::Clear));

@@ -19,6 +19,12 @@ python scripts/format_sources.py --check
 python scripts/format_sources.py --changed HEAD
 python scripts/format_sources.py --check --changed HEAD
 
+# Check exactly what git commit will record, including partially staged files
+python scripts/format_sources.py --check --staged
+
+# Enable the same check at commit time for this clone
+git config --local core.hooksPath .githooks
+
 # Limit the operation to one subsystem
 python scripts/format_sources.py src/frontend_qt
 

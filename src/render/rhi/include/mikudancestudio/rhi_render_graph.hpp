@@ -72,8 +72,7 @@ private:
 // WAR and WAW edges are derived from attachments, sampled targets, mip
 // generation and load operations. The result is validated with
 // ValidateRenderFrame; failure leaves `plan` empty and reports the reason.
-ModelReplayResult CompileRenderGraph(const RenderFrame&, const FrameGraphOptions&,
-                                     FrameGraphPlan&);
+ModelReplayResult CompileRenderGraph(const RenderFrame&, const FrameGraphOptions&, FrameGraphPlan&);
 // In-place convenience wrapper. On failure the input frame is unchanged.
 ModelReplayResult CompileRenderGraph(RenderFrame&, const FrameGraphOptions&,
                                      FrameGraphStats* = nullptr);

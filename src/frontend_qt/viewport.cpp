@@ -67,7 +67,8 @@ Viewport::Viewport(editor::EditorSession& session, const std::filesystem::path& 
     setObjectName("mmd.viewport");
     referencePoll_.setInterval(8);
     connect(&referencePoll_, &QTimer::timeout, this, [this] {
-        if (!referenceJob_.valid() || referenceJob_.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+        if (!referenceJob_.valid() ||
+            referenceJob_.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
             return;
         referencePoll_.stop();
         if (IsRayTracing(ray::ResolveSceneRenderPath(session_.DisplayOptions()))) {
@@ -99,7 +100,8 @@ Viewport::Viewport(editor::EditorSession& session, const std::filesystem::path& 
         options_.driver = rhi::BackendDriver::Software;
 }
 Viewport::~Viewport() {
-    if (referenceCancel_) referenceCancel_->store(true);
+    if (referenceCancel_)
+        referenceCancel_->store(true);
     changed = {};
     FinishToolDrag();
     FinishBoxSelection();
@@ -196,7 +198,8 @@ bool Viewport::ReloadTextures(std::string& reason) {
             return false;
     } else if (!producer_.Load(session_.Runtime(), EditorRenderSources(assets), builtins_, reason))
         return false;
-    if (referenceCancel_) referenceCancel_->store(true);
+    if (referenceCancel_)
+        referenceCancel_->store(true);
     loaded_ = assets;
     loaded_.video = {};
     loadedAssets_ = true;
@@ -402,7 +405,8 @@ bool Viewport::PrepareFrame(unsigned w, unsigned h, std::string& reason) {
         assets.videoPath != loaded_.videoPath) {
         if (!producer_.Load(session_.Runtime(), EditorRenderSources(assets), builtins_, reason))
             return false;
-        if (referenceCancel_) referenceCancel_->store(true);
+        if (referenceCancel_)
+            referenceCancel_->store(true);
         loaded_ = assets;
         loaded_.video = {};
         loadedAssets_ = true;
@@ -497,8 +501,7 @@ bool Viewport::PrepareFrame(unsigned w, unsigned h, std::string& reason) {
         cachedHeight_ != h || cachedSamples_ != samples ||
         cachedModel_ != session_.Selected().model || cachedBone_ != ActiveBone() ||
         cachedPlaying_ != session_.Playing() || cachedSelectedBones_ != session_.Selected().bones ||
-        informationChanged ||
-        cachedEditMode_ != session_.Document().timeline.editMode ||
+        informationChanged || cachedEditMode_ != session_.Document().timeline.editMode ||
         cachedCoordinateSystem_ != session_.CoordinateSystem() ||
         cachedToolOperation_ != toolOperation_ ||
         cachedAppearanceRevision_ != session_.AppearanceRevision()) {
@@ -593,12 +596,15 @@ static bool SameReferencePose(const render::SceneRenderList& a, const render::Sc
     for (size_t i = 0; i < a.draws.size(); ++i) {
         const auto& x = a.draws[i];
         const auto& y = b.draws[i];
-        if (x.world != y.world || x.sceneObject != y.sceneObject || x.vertexLayout != y.vertexLayout ||
-            x.firstIndex != y.firstIndex || x.indexCount != y.indexCount ||
-            x.material.diffuse != y.material.diffuse || x.material.specular != y.material.specular ||
-            x.material.ambient != y.material.ambient || x.material.emissive != y.material.emissive || x.material.shininess != y.material.shininess ||
-            x.material.baseTexture != y.material.baseTexture || !meshEqual(x.vertices, y.vertices) ||
-            !meshEqual(x.indices, y.indices))
+        if (x.world != y.world || x.sceneObject != y.sceneObject ||
+            x.vertexLayout != y.vertexLayout || x.firstIndex != y.firstIndex ||
+            x.indexCount != y.indexCount || x.material.diffuse != y.material.diffuse ||
+            x.material.specular != y.material.specular ||
+            x.material.ambient != y.material.ambient ||
+            x.material.emissive != y.material.emissive ||
+            x.material.shininess != y.material.shininess ||
+            x.material.baseTexture != y.material.baseTexture ||
+            !meshEqual(x.vertices, y.vertices) || !meshEqual(x.indices, y.indices))
             return false;
     }
     return true;
@@ -616,9 +622,11 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
                          referenceAppearance_ == session_.AppearanceRevision() &&
                          referencePlaying_ == session_.Playing();
     if (referenceJob_.valid()) {
-        const bool draggingSameView = path == SceneRenderPath::RayTracingGpu && referencePath_ == path &&
+        const bool draggingSameView =
+            path == SceneRenderPath::RayTracingGpu && referencePath_ == path &&
             (pressed_ || sceneDragMode_ || headerDragOperation_) && referenceExtent_ == extent &&
-            referenceProject_ == session_.Path() && referenceAppearance_ == session_.AppearanceRevision() &&
+            referenceProject_ == session_.Path() &&
+            referenceAppearance_ == session_.AppearanceRevision() &&
             referencePlaying_ == session_.Playing() && cachedModel_ == session_.Selected().model;
         bool accept = current || (compatible && draggingSameView);
         if (!accept && compatible && previewPose_ && !referenceCancel_->load()) {
@@ -627,7 +635,8 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
                 return false;
             accept = SameReferencePose(*previewPose_, latest);
         }
-        if (!accept) referenceCancel_->store(true);
+        if (!accept)
+            referenceCancel_->store(true);
         if (referenceJob_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
             reason = "reference-render-pending";
             return false;
@@ -751,8 +760,8 @@ void Viewport::SampleFrameRate() {
     // Match the original one-second render-frame counter: the sampled frame is
     // excluded, and cap-adjacent results snap to the nominal rate.
     framesPerSecond_ = IsRayTracing(activePath_)
-        ? unsigned(std::lround(1000.0 * fpsFrames_ / fpsClock_.elapsed()))
-        : (fpsFrames_ > 0 ? fpsFrames_ - 1 : 0);
+                           ? unsigned(std::lround(1000.0 * fpsFrames_ / fpsClock_.elapsed()))
+                           : (fpsFrames_ > 0 ? fpsFrames_ - 1 : 0);
     if (framesPerSecond_ == 29)
         framesPerSecond_ = 30;
     else if (framesPerSecond_ == 59)

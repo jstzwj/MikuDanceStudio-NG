@@ -57,16 +57,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="Check without modifying files")
     parser.add_argument("--clang-format", metavar="PATH", help="Use a specific clang-format executable")
-    parser.add_argument("--changed", metavar="REV", help="Format only changes since a Git revision, including new files")
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--changed", metavar="REV", help="Format only changes since a Git revision, including new files")
+    scope.add_argument("--staged", action="store_true", help="Check the source contents staged for commit")
     parser.add_argument("paths", nargs="*", help="Optional source files or directories")
     args = parser.parse_args()
-    try:
-        formatter = find_formatter(args.clang_format)
-    except FileNotFoundError as error:
-        parser.error(str(error))
-
     candidates = set()
-    if args.changed:
+    if args.staged:
+        if not args.check:
+            parser.error("--staged requires --check")
+        names = subprocess.check_output(
+            ["git", "diff", "--cached", "--name-only", "--diff-filter=ACMRT", "-z", "--"], cwd=ROOT
+        )
+        candidates.update(ROOT / name for name in names.decode("utf-8").split("\0") if name)
+    elif args.changed:
         for command in (["git", "diff", "--name-only", "--diff-filter=ACMR", "-z", args.changed, "--"],
                         ["git", "ls-files", "--others", "--exclude-standard", "-z"]):
             candidates.update(ROOT / name for name in subprocess.check_output(
@@ -77,21 +81,37 @@ def main():
             candidates.update(path.rglob("*") if path.is_dir() else [path])
     requested = [(ROOT / path).resolve() for path in args.paths]
     files = sorted(str(path.relative_to(ROOT)) for path in candidates
-                   if path.is_file() and path.suffix.lower() in SOURCE_EXTENSIONS
+                   if (args.staged or path.is_file()) and path.suffix.lower() in SOURCE_EXTENSIONS
                    and any(path.is_relative_to(directory) for directory in SOURCE_DIRS)
                    and (not requested or any(path == item or path.is_relative_to(item)
                                              for item in requested)))
+    if not files:
+        return 0
+    try:
+        formatter = find_formatter(args.clang_format)
+    except FileNotFoundError as error:
+        parser.error(str(error))
     subprocess.run([str(formatter), "--version"], check=True)
     options = ["--style=file", "--fallback-style=none"]
     options += ["--dry-run", "--Werror"] if args.check else ["-i"]
-    # Keep each invocation below Windows' command-line length limit.
     result = 0
-    for start in range(0, len(files), 40):
-        completed = subprocess.run(
-            [str(formatter), *options, *files[start:start + 40]], cwd=ROOT
-        )
-        if completed.returncode:
-            result = completed.returncode
+    if args.staged:
+        # Read the index so partial staging and Windows checkout line endings are preserved.
+        for filename in files:
+            blob = subprocess.check_output(["git", "cat-file", "blob", ":" + Path(filename).as_posix()], cwd=ROOT)
+            completed = subprocess.run(
+                [str(formatter), *options, "--assume-filename", filename], input=blob, cwd=ROOT
+            )
+            if completed.returncode:
+                result = completed.returncode
+    else:
+        # Keep each invocation below Windows' command-line length limit.
+        for start in range(0, len(files), 40):
+            completed = subprocess.run(
+                [str(formatter), *options, *files[start:start + 40]], cwd=ROOT
+            )
+            if completed.returncode:
+                result = completed.returncode
     if result == 0:
         action = "Checked" if args.check else "Formatted"
         print(f"{action} {len(files)} C/C++ source files.")

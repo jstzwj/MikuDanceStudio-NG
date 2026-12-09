@@ -345,8 +345,8 @@ bool ApplyShaderDraw(CompileState& state, const RecordedCommand& command,
         state.reason = "unknown_mesh";
         return false;
     }
-    const auto layout =
-        mesh->externalReplay ? mesh->externalDraw.pipeline.vertexLayout : MapVertexLayout(mesh->layout);
+    const auto layout = mesh->externalReplay ? mesh->externalDraw.pipeline.vertexLayout
+                                             : MapVertexLayout(mesh->layout);
     std::uint32_t vertexCount = 0;
     std::uint32_t indexCount = 0;
     if (!mesh->externalReplay) {
@@ -421,10 +421,10 @@ bool ApplyShaderDraw(CompileState& state, const RecordedCommand& command,
                 return factor;
             }
         };
-        pipeline.alphaBlend =
-            rhi::ShaderAlphaBlend{toAlphaFactor(MapBlend(material.description.raster.sourceBlend)),
-                                  toAlphaFactor(MapBlend(material.description.raster.destinationBlend)),
-                                  rhi::ModelBlendOp::Add};
+        pipeline.alphaBlend = rhi::ShaderAlphaBlend{
+            toAlphaFactor(MapBlend(material.description.raster.sourceBlend)),
+            toAlphaFactor(MapBlend(material.description.raster.destinationBlend)),
+            rhi::ModelBlendOp::Add};
     }
     const auto attachmentCheck = rhi::ValidateShaderAttachments(pipeline, pipeline.colorFormats);
     if (!attachmentCheck) {
@@ -553,7 +553,8 @@ bool ApplyShaderDraw(CompileState& state, const RecordedCommand& command,
         vertices.key = {command.mesh.value, 1};
         vertices.kind = rhi::ReplayResourceKind::Vertices;
         vertices.vertexLayout = layout;
-        vertices.bytes = rhi::SnapshotBytes::CopySealed(mesh->vertices.data(), mesh->vertices.size());
+        vertices.bytes =
+            rhi::SnapshotBytes::CopySealed(mesh->vertices.data(), mesh->vertices.size());
         if (!AddResource(state.frame, std::move(vertices), state.reason))
             return false;
         if (indexCount) {
@@ -668,8 +669,8 @@ bool ApplyDraw(CompileState& state, const RecordedCommand& command,
         state.reason = "draw_requires_depth_target";
         return false;
     }
-    const auto layout =
-        mesh->externalReplay ? mesh->externalDraw.pipeline.vertexLayout : MapVertexLayout(mesh->layout);
+    const auto layout = mesh->externalReplay ? mesh->externalDraw.pipeline.vertexLayout
+                                             : MapVertexLayout(mesh->layout);
     std::uint32_t vertexCount = 0;
     std::uint32_t indexCount = 0;
     if (!mesh->externalReplay) {

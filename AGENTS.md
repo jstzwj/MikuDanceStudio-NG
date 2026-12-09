@@ -6,6 +6,8 @@ MikuMikuDance v9.32 的行为级移植（C++ / Win32 / DirectX 9），准备开�
 
 - **禁止**在 commit message 中添加 `Co-Authored-By: Claude`（或任何 AI 署名/尾注）。
   历史上的此类尾注已全部移除；未来的提交同样不得添加。
+- 提交 C/C++ 改动前用 `python scripts/format_sources.py --check --staged` 检查暂存内容。
+  工具安装和 Git 钩子的启用方式见 [源码格式](docs/FORMATTING.md)。
 
 ## 文档维护（强制）
 

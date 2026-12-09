@@ -61,8 +61,10 @@ int main(int argc, char** argv) try {
     std::vector<uint8_t> refined;
     if (!rt::AdvanceGpuPreview(preview, &scene, o, backend, refined, name, reason, nullptr))
         throw std::runtime_error(reason);
-    if (preview.samples != 1 || !rt::RenderRtSceneGpu(scene, o, backend, gpu, name, reason) || refined != gpu)
-        throw std::runtime_error("first preview differs from native-resolution one-sample render: " + reason);
+    if (preview.samples != 1 || !rt::RenderRtSceneGpu(scene, o, backend, gpu, name, reason) ||
+        refined != gpu)
+        throw std::runtime_error(
+            "first preview differs from native-resolution one-sample render: " + reason);
     o.samples = 129; // Continue past the former 64-sample viewport cap.
     while (preview.samples < o.samples) {
         if (!rt::AdvanceGpuPreview(preview, nullptr, o, backend, refined, name, reason, nullptr))
@@ -81,7 +83,8 @@ int main(int argc, char** argv) try {
     scene.materials[1].emission = {0.25f, 0.25f, 0.25f};
     scene.materials[1].albedo = {0, 0, 0};
     scene.materials[1].texture = 0;
-    tri.position = {rt::Float3{-1000,-1000,-4}, rt::Float3{1000,-1000,-4}, rt::Float3{0,1000,-4}};
+    tri.position = {rt::Float3{-1000, -1000, -4}, rt::Float3{1000, -1000, -4},
+                    rt::Float3{0, 1000, -4}};
     tri.material = 1;
     scene.triangles.push_back(tri);
     o.width = o.height = 16;
