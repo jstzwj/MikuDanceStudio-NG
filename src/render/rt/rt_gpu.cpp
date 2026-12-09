@@ -78,16 +78,78 @@ struct Bounds {
             high[c] = std::max(high[c], p[c]);
         }
     }
+    void Add(const Bounds& bounds) {
+        Add(bounds.low);
+        Add(bounds.high);
+    }
+    double HalfArea() const {
+        const double x = double(high[0]) - low[0], y = double(high[1]) - low[1],
+                     z = double(high[2]) - low[2];
+        return x * y + x * z + y * z;
+    }
 };
+using PrimitiveIt = std::vector<uint32_t>::iterator;
+
+// Preserve the original median tree's depth-first primitive order. A nearest-hit
+// tie between overlapping PMM faces must still select the same material.
+void OrderPrimitives(const std::vector<Bounds>& bounds, PrimitiveIt first, PrimitiveIt end) {
+    if (end - first <= 1)
+        return;
+    Bounds box;
+    for (auto it = first; it != end; ++it)
+        box.Add(bounds[*it]);
+    const auto extent = Difference(box.high, box.low);
+    const auto axis = std::max_element(extent.begin(), extent.end()) - extent.begin();
+    auto mid = first + (end - first) / 2;
+    std::nth_element(first, mid, end, [&](uint32_t a, uint32_t b) {
+        return bounds[a].low[axis] + bounds[a].high[axis] <
+               bounds[b].low[axis] + bounds[b].high[axis];
+    });
+    OrderPrimitives(bounds, first, mid);
+    OrderPrimitives(bounds, mid, end);
+}
+
+// Choose a boundary between contiguous ranges of that order. Grouping by bounds
+// reduces traversal work without reordering coincident triangles in the shader.
+PrimitiveIt SplitPrimitives(const std::vector<Bounds>& bounds, PrimitiveIt first, PrimitiveIt end,
+                            unsigned depth) {
+    constexpr int groups = 12;
+    const auto count = end - first;
+    if (count < groups || depth >= 48)
+        return first + count / 2;
+    std::array<Bounds, groups> boxes;
+    const auto boundary = [&](int i) { return std::ptrdiff_t(uint64_t(count) * i / groups); };
+    for (int i = 0; i < groups; ++i) {
+        const auto limit = first + boundary(i + 1);
+        for (auto it = first + boundary(i); it != limit; ++it)
+            boxes[i].Add(bounds[*it]);
+    }
+    std::array<double, groups - 1> rightCost;
+    Bounds right;
+    for (int i = groups - 1; i > 0; --i) {
+        right.Add(boxes[i]);
+        rightCost[i - 1] = (count - boundary(i)) * right.HalfArea();
+    }
+    Bounds left;
+    double best = std::numeric_limits<double>::infinity();
+    int split = groups / 2;
+    for (int i = 0; i < groups - 1; ++i) {
+        left.Add(boxes[i]);
+        const double cost = boundary(i + 1) * left.HalfArea() + rightCost[i];
+        if (cost < best || (cost == best && std::abs(i + 1 - groups / 2) < std::abs(split - groups / 2))) {
+            split = i + 1;
+            best = cost;
+        }
+    }
+    return first + boundary(split);
+}
 // Preorder BVH. A miss jumps to the first node after the subtree, so threads
 // need neither a fixed-depth traversal stack nor a per-ray scratch buffer.
 void BuildNode(std::vector<Row>& rows, uint32_t base, const std::vector<Bounds>& bounds,
-               std::vector<uint32_t>::iterator first, std::vector<uint32_t>::iterator end) {
+               PrimitiveIt first, PrimitiveIt end, unsigned depth = 0) {
     Bounds box;
-    for (auto it = first; it != end; ++it) {
-        box.Add(bounds[*it].low);
-        box.Add(bounds[*it].high);
-    }
+    for (auto it = first; it != end; ++it)
+        box.Add(bounds[*it]);
     const size_t node = rows.size();
     rows.push_back(Vector(box.low));
     rows.push_back(Vector(box.high));
@@ -95,15 +157,9 @@ void BuildNode(std::vector<Row>& rows, uint32_t base, const std::vector<Bounds>&
     if (end - first == 1)
         id = *first;
     else {
-        const auto extent = Difference(box.high, box.low);
-        const auto axis = std::max_element(extent.begin(), extent.end()) - extent.begin();
-        auto mid = first + (end - first) / 2;
-        std::nth_element(first, mid, end, [&](uint32_t a, uint32_t b) {
-            return bounds[a].low[axis] + bounds[a].high[axis] <
-                   bounds[b].low[axis] + bounds[b].high[axis];
-        });
-        BuildNode(rows, base, bounds, first, mid);
-        BuildNode(rows, base, bounds, mid, end);
+        const auto mid = SplitPrimitives(bounds, first, end, depth);
+        BuildNode(rows, base, bounds, first, mid, depth + 1);
+        BuildNode(rows, base, bounds, mid, end, depth + 1);
     }
     uint32_t escape = Offset((rows.size() - base) / 2);
     std::memcpy(&rows[node][3], &id, 4);
@@ -175,6 +231,7 @@ PackedScene Pack(const RtScene& s, const RtRenderOptions& o, bool query) {
     if (!bounds.empty()) {
         std::vector<uint32_t> ids(bounds.size());
         std::iota(ids.begin(), ids.end(), 0u);
+        OrderPrimitives(bounds, ids.begin(), ids.end());
         BuildNode(rows, nodes, bounds, ids.begin(), ids.end());
     }
     Words env{Offset((rows.size() - nodes) / 2), Offset(rows.size()), 0, 0};
