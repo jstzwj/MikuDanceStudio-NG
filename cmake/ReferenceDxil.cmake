@@ -14,8 +14,8 @@ if(reference_dxc)
         set(dxil_header "${CMAKE_CURRENT_BINARY_DIR}/generated/reference_${variant}_dxil.hpp")
         add_custom_command(OUTPUT "${dxil_header}"
             COMMAND "${reference_dxc}" -T cs_6_5 -E ReferenceCS ${defines} -Fh "${dxil_header}"
-                -Vn "reference_${variant}_dxil" "${reference_sources}/reference_pt.hlsl"
-            DEPENDS "${reference_sources}/reference_pt.hlsl" "${reference_sources}/pt_sampling.hlsli"
+                -Vn "reference_${variant}_dxil" "${reference_shader}"
+            DEPENDS "${reference_shader}"
             VERBATIM)
         target_sources(mikudancestudio_ray_scene_passes PRIVATE "${dxil_header}")
     endforeach()

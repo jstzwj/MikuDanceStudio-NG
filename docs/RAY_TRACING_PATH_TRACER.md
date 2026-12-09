@@ -4,6 +4,34 @@ This document describes the portable Monte-Carlo path tracer added for the
 RayTracing-unity scene reproductions, and records how the reference
 implementation works so the GPU implementation can stay faithful.
 
+## Wavelength sampling
+
+Configure the reference renderer with `-DMDS_RT_SPECTRAL_MODE=HERO` and rebuild.
+The same option controls the CPU library, GPU compute and ray-query shaders, the
+editor viewport, still exports and `mds_rt_render`.
+
+| CMake value | Per camera sample |
+| --- | --- |
+| `RGB` | One RGB path, with the material's constant index of refraction. |
+| `SINGLE` | One wavelength band per path. |
+| `HERO` (default) | Three equally spaced bands share intersections. At dispersive glass only the randomly shifted hero continues, with its subsequent contribution weighted by three. |
+| `FULL` | Trace all 48 bands for the same camera ray and average their sensor contributions. The wavelength integral is deterministic for a fixed set of geometric samples. |
+
+All spectral modes use the same 48 midpoint bands from 380 to 780 nm. Linear
+sRGB material colours map to smooth, bounded reflectance spectra. Light spectra
+use D65 as the white reference. The CIE 1931 observer projects spectral energy
+to signed linear sRGB before accumulation, exposure and tonemapping. An
+unfiltered visible RGB emitter or background can be integrated analytically.
+Each 48-sample cycle visits every hero band once, including across viewport
+refinements. SPP counts camera samples; FULL traces 48 paths per camera sample.
+
+PMM materials contain RGB values and a single IOR. Their spectra are reconstructed.
+Transmissive .x accessories use a two-term Cauchy fit with an assumed Abbe number
+of 58; a native `RtMaterial` can specify its own `abbeNumber` (zero for constant
+IOR). Direct-light shadow rays still estimate tinted transmittance along a
+straight segment through glass. This approximation affects caustic comparisons
+in all four modes.
+
 ## Editor reference renderer
 
 Under **Preferences > Rendering > Render path**, choose **RayTracing (CPU)** for
@@ -149,8 +177,9 @@ out/build/mds_rt_render Example/RayTracing/01_sphere_grid.pmm Example/RayTracing
 
 `mds_rt_render` options: `--width`, `--height`, `--samples`, `--seed`,
 `--threads`, `--bounces`, `--exposure`, `--gpu`, `--gpu-software`, `--raster`.
-`--gpu` renders the same converted scene through the VK_KHR_ray_query path
-tracer (add `--gpu-software` to require a software device such as Lavapipe).
+`--gpu` uses the editor's GPU reference integrator, requesting Vulkan with
+ray queries or compute BVH traversal. Use `--gpu-software` to require a
+software Vulkan device such as Lavapipe.
 `--raster` renders the editor's Ray-MMD RenderGraph path through the portable
 RHI and is useful for checking what the viewport shows.
 
@@ -213,11 +242,9 @@ path tracer is the verified reference renderer.
 
 ## Status and limitations
 
-* The GPU path tracer accepts merged meshes and checkerboards only: no base
-  colour textures, no normal maps, no texture emission, max 4 area lights.
-* The CPU path tracer remains the reference implementation and the only path
-  wired to PMM scenes (`mds_rt_render`); the GPU pass has an analytic-scene test
-  and is ready for scene wiring.
+* The standalone `RayTracedPathTracePass` graphics API example accepts merged
+  meshes, checkerboards and up to four area lights. PMM rendering through the
+  editor and `mds_rt_render` uses the shared reference integrators described above.
 * No next-event estimation for environment lighting (sky is sampled only when a
   path escapes), no depth of field.
 * Glass caustics are path-traced by brute force and stay noisy at low sample

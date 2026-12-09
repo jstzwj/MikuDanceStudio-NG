@@ -97,17 +97,17 @@ function(mds_ray_pt_spirv name entry source)
     add_custom_command(OUTPUT "${output}"
         COMMAND "${MDS_DXC}" -spirv -fspv-target-env=vulkan1.3
             -T cs_6_5 ${ARGN} -E ${entry} -Ges -Gis -Fo "${output}"
-            "${PROJECT_SOURCE_DIR}/src/render/shaders/${source}"
+            "${source}"
         COMMAND "${MDS_SPIRV_VAL}" --target-env vulkan1.3 --relax-block-layout "${output}"
-        DEPENDS "${PROJECT_SOURCE_DIR}/src/render/shaders/${source}"
+        DEPENDS "${source}"
                 "${PROJECT_SOURCE_DIR}/src/render/shaders/pt_sampling.hlsli" VERBATIM)
     set(MDS_RAY_SPIRV_MODULES ${MDS_RAY_SPIRV_MODULES} "${name}=${output}" PARENT_SCOPE)
     set(MDS_RAY_SPIRV_FILES ${MDS_RAY_SPIRV_FILES} "${output}" PARENT_SCOPE)
 endfunction()
 
-mds_ray_pt_spirv(ray_pt_path_cs RayTracedPathTraceCS ray_pt_passes.hlsl)
-mds_ray_pt_spirv(reference_compute_cs ReferenceCS reference_pt.hlsl)
-mds_ray_pt_spirv(reference_query_cs ReferenceCS reference_pt.hlsl -DMDS_RAY_QUERY=1)
+mds_ray_pt_spirv(ray_pt_path_cs RayTracedPathTraceCS "${PROJECT_SOURCE_DIR}/src/render/shaders/ray_pt_passes.hlsl")
+mds_ray_pt_spirv(reference_compute_cs ReferenceCS "${reference_shader}")
+mds_ray_pt_spirv(reference_query_cs ReferenceCS "${reference_shader}" -DMDS_RAY_QUERY=1)
 
 set(MDS_RAY_SPIRV_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/ray_builtin_spirv.hpp")
 add_custom_command(OUTPUT "${MDS_RAY_SPIRV_HEADER}"

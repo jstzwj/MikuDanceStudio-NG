@@ -1,4 +1,5 @@
 #include "pt_sampling.hlsli"
+#include "reference_spectrum.hlsli"
 
 #ifdef __spirv__
 #define BIND(n) [[vk::binding(n, 0)]]
@@ -155,7 +156,7 @@ Hit CoveredHit(float3 origin, float3 dir, float farT, inout uint rng, out Surfac
         if (nearT >= farT) { h.triangleId = Miss; return h; }
     }
 }
-float3 Shadow(float3 origin, float3 dir, float distance, uint rng, out bool crossedGlass) {
+float3 Shadow(float3 origin, float3 dir, float distance, uint rng, out bool crossedGlass, uint first) {
     crossedGlass = false;
     float3 visibility = 1;
     [loop] for (uint i=0;i<8 && distance>1e-4;++i) {
@@ -168,7 +169,7 @@ float3 Shadow(float3 origin, float3 dir, float distance, uint rng, out bool cros
         Surface exitSurface;
         Hit exitHit=CoveredHit(origin+(hit.distance+0.001)*dir,dir,4,rng,exitSurface);
         float thickness = exitHit.triangleId==Miss ? 0.05 : exitHit.distance;
-        visibility *= exp(-(1-saturate(scene[mat].rgb))*thickness*max(0,scene[mat+3].rgb));
+        visibility *= exp(-(1-saturate(ToSpectrum(scene[mat].rgb,first)))*thickness*max(0,ToSpectrum(scene[mat+3].rgb,first)));
         float advance=hit.distance+thickness+0.002;
         distance-=advance;
         origin+=dir*advance;
@@ -176,7 +177,7 @@ float3 Shadow(float3 origin, float3 dir, float distance, uint rng, out bool cros
     return visibility;
 }
 
-float3 SampleEmitter(float3 pos,float3 n,float diffuseChance,inout uint rng) {
+float3 SampleEmitter(float3 pos,float3 n,float diffuseChance,inout uint rng,uint first) {
     uint start=asuint(scene[14].x), count=asuint(scene[14].y);
     float total=scene[14].z;
     float area=Random01(rng)*total;
@@ -204,14 +205,19 @@ float3 SampleEmitter(float3 pos,float3 n,float diffuseChance,inout uint rng) {
     if (coverage <= 0) return 0;
     float3 shadow = delta - n*0.0015;
     bool crossedGlass;
-    float3 visibility = Shadow(pos+n*0.0015, normalize(shadow), length(shadow)-0.001, rng, crossedGlass);
+    float3 visibility = Shadow(pos+n*0.0015, normalize(shadow), length(shadow)-0.001, rng, crossedGlass, first);
     float projectedArea = cosines * total;
     float competingPdf = crossedGlass ? 0 : diffuseChance * projectedArea;
     float contribution = coverage * projectedArea / (dist2*PT_PI + competingPdf);
-    return scene[m+1].rgb * scene[m+1].w * visibility * contribution;
+    return ToSpectrum(scene[m+1].rgb * scene[m+1].w,first) * visibility * contribution;
 }
-float4 Trace(float3 origin, float3 dir, inout uint rng) {
+float4 Trace(float3 origin, float3 dir, uint rng, uint first) {
     float3 sum = 0, weight = 1;
+    float3 directRgb = 0;
+#if MDS_RT_SPECTRAL_MODE == MDS_RT_HERO
+    float3 beforeDispersion = 0;
+    bool heroOnly = false;
+#endif
     uint opaque = 0, glass = 0;
     uint4 limits = asuint(scene[13]);
     bool covered = false, specular = true;
@@ -220,14 +226,17 @@ float4 Trace(float3 origin, float3 dir, inout uint rng) {
         Surface s;
         Hit h = CoveredHit(origin, dir, 1e30, rng, s);
         if (h.triangleId == Miss) {
-            if (covered || scene[7].w == 0) sum += weight * Sky(dir);
+            if (covered) sum += weight * ToSpectrum(Sky(dir),first);
+            else if (scene[7].w == 0) directRgb = Sky(dir);
             break;
         }
         float3 pos = origin + h.distance * dir;
         uint m = s.material;
         float4 bsdf = scene[m+2];
         float3 emission = scene[m+1].rgb * scene[m+1].w;
-        if (!covered || (specular && max(weight.x,max(weight.y,weight.z)) <= 2) || (!limits.w && !asuint(scene[14].y)))
+        if (!covered) directRgb = emission;
+        emission = ToSpectrum(emission,first);
+        if (covered && ((specular && max(weight.x,max(weight.y,weight.z)) <= 2) || (!limits.w && !asuint(scene[14].y))))
             sum += weight * emission;
         else if (!specular && diffusePdf > 0 && any(emission > 1e-6)) {
             uint tri = TriangleRow(h.triangleId);
@@ -236,6 +245,7 @@ float4 Trace(float3 origin, float3 dir, inout uint rng) {
             sum += weight * emission * (scaledPdf / (h.distance*h.distance + scaledPdf));
         }
         covered = true;
+        float3 albedo = ToSpectrum(s.color.rgb,first);
         bool entering = dot(dir,s.normal) < 0;
         float3 n = entering ? s.normal : -s.normal;
         bool frosted=false;
@@ -244,11 +254,19 @@ float4 Trace(float3 origin, float3 dir, inout uint rng) {
             if (glass++ >= limits.y) break;
             float3 micro = n;
             if (bsdf.w>0) micro=normalize(n+bsdf.w*RandomUnitVector(rng));
-            float n1 = entering ? 1 : bsdf.y, n2 = entering ? bsdf.y : 1;
+            float ior = GlassIor(bsdf.y,scene[m+3].w,first);
+#if MDS_RT_SPECTRAL_MODE == MDS_RT_HERO
+            if (!heroOnly && scene[m+3].w>0 && bsdf.y>1) {
+                beforeDispersion=sum;
+                weight.yz=0;
+                heroOnly=true;
+            }
+#endif
+            float n1 = entering ? 1 : ior, n2 = entering ? ior : 1;
             float f = FresnelDielectric(n1,n2,dir,micro);
             float3 refracted = refract(dir,micro,n1/n2);
             bool transmit = dot(refracted,refracted)>1e-8 && Random01(rng)>f;
-            if (!entering) weight *= exp(-(1-saturate(s.color.rgb))*h.distance*scene[m+3].rgb);
+            if (!entering) weight *= exp(-(1-saturate(albedo))*h.distance*max(0,ToSpectrum(scene[m+3].rgb,first)));
             dir = normalize(transmit ? refracted : reflect(dir,micro));
             origin = pos + (transmit ? -n : n)*0.0015;
             specular = true;
@@ -256,7 +274,7 @@ float4 Trace(float3 origin, float3 dir, inout uint rng) {
             if (opaque++ >= limits.x) break;
             float smoothness = scene[m].w;
             float p = lerp(bsdf.x,1,FresnelSchlick(1,bsdf.y,dir,n)*smoothness);
-            if (asuint(scene[14].y)) sum+=weight*s.color.rgb*SampleEmitter(pos,n,1-p,rng);
+            if (asuint(scene[14].y)) sum+=weight*albedo*SampleEmitter(pos,n,1-p,rng,first);
             [loop] for (uint light=0; light<=limits.w; ++light) {
                 float3 L, intensity;
                 float farT = 1e30;
@@ -277,14 +295,14 @@ float4 Trace(float3 origin, float3 dir, inout uint rng) {
                 float cosine = dot(n,L);
                 if (cosine <= 0 || farT <= 0 || !any(intensity>0)) continue;
                 bool crossedGlass;
-                sum += weight*s.color.rgb*intensity*Shadow(pos+n*0.0015,L,farT,rng,crossedGlass)*(cosine/PT_PI);
+                sum += weight*albedo*ToSpectrum(intensity,first)*Shadow(pos+n*0.0015,L,farT,rng,crossedGlass,first)*(cosine/PT_PI);
             }
             specular = Random01(rng) < p;
             float3 diffuse = normalize(n+RandomUnitVector(rng));
             dir = specular ? normalize(lerp(diffuse,reflect(dir,n),smoothness)) : diffuse;
             diffusePdf = (1-p) * saturate(dot(n, dir)) / PT_PI;
             float f0=(1-bsdf.y)/(1+bsdf.y);
-            weight *= specular ? lerp(f0*f0,s.color.rgb,bsdf.x)/max(0.001,p) : s.color.rgb/max(0.001,1-p);
+            weight *= specular ? lerp(f0*f0,albedo,bsdf.x)/max(0.001,p) : albedo/max(0.001,1-p);
             weight=min(weight,32);
             origin = pos+n*0.0015;
         }
@@ -294,7 +312,10 @@ float4 Trace(float3 origin, float3 dir, inout uint rng) {
             weight /= keep;
         }
     }
-    return float4(sum,covered ? 1 : 0);
+#if MDS_RT_SPECTRAL_MODE == MDS_RT_HERO
+    if (heroOnly) sum.x = beforeDispersion.x + 3*(sum.x-beforeDispersion.x);
+#endif
+    return float4(directRgb + ToFilm(sum,first),covered ? 1 : 0);
 }
 
 [numthreads(8,8,1)]
@@ -310,14 +331,24 @@ void ReferenceCS(uint3 id : SV_DispatchThreadID) {
     if (sampleStart) {
         [unroll] for (uint c=0; c<4; ++c) sum[c] = asfloat(film[radiance+c]);
     }
-    [loop] for (uint s=sampleStart;s<sampleStart+sampleCount;++s) {
+    // A dynamic dispatch loop also keeps FXC from specializing the entire
+    // integrator for every one of the 48 fixed quadrature bands.
+    float4 integral = 0;
+    [loop] for (uint path=0; path<sampleCount*SpectralPaths; ++path) {
+        uint s = sampleStart + path/SpectralPaths;
+        uint band = path%SpectralPaths;
         uint rng = (pixel.x*1973u + pixel.y*9277u + (s+image.w)*26699u)|1u;
         float jx = Random01(rng), jy = Random01(rng);
         float2 ndc = ((float2(pixel)+float2(jx,jy))/float2(image.xy)*2-1)*float2(1,-1);
         float3 offset = scene[2].xyz*(ndc.x*scene[2].w) + scene[3].xyz*ndc.y;
         float ortho = scene[1].w;
         float3 dir = ortho>0 ? scene[1].xyz : normalize(scene[1].xyz+offset*scene[0].w);
-        sum += Trace(scene[0].xyz + offset*ortho, dir, rng);
+        uint start = FirstBand((pixel.x*1973u + pixel.y*9277u + image.w*26699u)|1u,s);
+        integral += Trace(scene[0].xyz + offset*ortho,dir,rng,SpectralPaths==1 ? start : band);
+        if (band+1==SpectralPaths) {
+            sum += integral / float(SpectralPaths);
+            integral = 0;
+        }
     }
     uint completed = sampleStart + sampleCount;
     if (filmPixels || completed < image.z) {

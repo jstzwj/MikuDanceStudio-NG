@@ -5,6 +5,7 @@ function(mds_add_scene_render)
     get_filename_component(mds_root "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/.." ABSOLUTE)
     add_library(mikudancestudio_rt_scene STATIC "${mds_root}/src/render/rt/rt_scene.cpp")
     target_include_directories(mikudancestudio_rt_scene PUBLIC "${mds_root}/include")
+    target_compile_definitions(mikudancestudio_rt_scene PRIVATE MDS_RT_SPECTRAL_MODE=MDS_RT_${MDS_RT_SPECTRAL_MODE})
     target_compile_features(mikudancestudio_rt_scene PUBLIC cxx_std_17)
     add_library(mikudancestudio_scene_render STATIC "${mds_root}/src/render/scene_frame_producer.cpp"
         "${mds_root}/src/render/scene_editor_overlay.cpp"

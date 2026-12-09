@@ -88,7 +88,7 @@ int main(int argc, char** argv) try {
     tri.material = 1;
     scene.triangles.push_back(tri);
     o.width = o.height = 16;
-    o.samples = 32;
+    o.samples = 48; // One complete cycle for the single-wavelength estimator.
     o.maxOpaqueBounces = 1;
     o.tonemap = false;
     o.transparentBackground = false;
@@ -109,11 +109,70 @@ int main(int argc, char** argv) try {
     scene.triangles.resize(1);
     scene.materials[0].transmission = 1.f;
     scene.materials[0].ior = 2.f;
+    scene.materials[0].abbeNumber = 58.f;
     scene.backgroundColor = {0.25f, 0.25f, 0.25f};
     if (!rt::RenderRtScene(scene, o, cpu, reason) ||
         !rt::RenderRtSceneGpu(scene, o, backend, gpu, name, reason) ||
         std::abs(int(cpu[receiver]) - 137) > 1 || std::abs(int(gpu[receiver]) - 137) > 1)
         throw std::runtime_error("glass interface changed constant radiance: " + reason);
+    // View the exit of a unit-thickness absorbing sheet from the inside.
+    // All camera samples see the same distance and the same incident light.
+    // RGB Beer-Lambert and quadrature of the reconstructed spectra differ.
+    scene.camera.eye = {0, 0, -1};
+    scene.camera.orthographicHalfHeight = 0.01f;
+    scene.materials[0].ior = 1.f;
+    scene.materials[0].extinction = {2, 2, 2};
+    scene.materials[0].albedo = {0.1f, 1.f, 0.25f};
+    scene.backgroundColor = {1.f, 0.4f, 0.2f};
+    o.width = o.height = 8;
+    o.samples = 768;
+    if (!rt::RenderRtScene(scene, o, cpu, reason) ||
+        !rt::RenderRtSceneGpu(scene, o, backend, gpu, name, reason))
+        throw std::runtime_error(reason);
+#ifdef MDS_EXPECT_RGB
+    const int sheet[] = {113, 170, 60};
+#else
+    const int sheet[] = {117, 166, 49};
+#endif
+    for (const auto* image : {&cpu, &gpu}) {
+        std::printf("glass sheet");
+        for (unsigned c = 0; c < 3; ++c) {
+            double mean = 0;
+            for (size_t i = c; i < image->size(); i += 4)
+                mean += (*image)[i];
+            mean /= o.width * o.height;
+            std::printf(" %.2f", mean);
+            if (std::abs(mean - sheet[c]) > 3)
+                throw std::runtime_error("wavelength-integrated glass transmittance");
+        }
+        std::printf("\n");
+    }
+    // An oblique interface projects different wavelengths onto opposite sides
+    // of a sharp emitter edge. A non-dispersive medium keeps the edge neutral.
+    scene.backgroundColor = {};
+    scene.camera.orthographicHalfHeight = 0.0001f;
+    scene.materials[0].ior = 1.5f;
+    scene.materials[0].abbeNumber = 20.f;
+    scene.materials[0].extinction = {};
+    scene.triangles[0].normal.fill({0.6f, 0.f, -0.8f});
+    rt::RtTriangle edge;
+    edge.material = 1;
+    edge.position = {rt::Float3{-1.18f, -10, 5}, rt::Float3{-1.18f, 10, 5}, rt::Float3{-10, 0, 5}};
+    scene.triangles.push_back(edge);
+    scene.materials[1].emission = {0.5f, 0.5f, 0.5f};
+    o.maxOpaqueBounces = 0;
+    if (!rt::RenderRtScene(scene, o, cpu, reason) ||
+        !rt::RenderRtSceneGpu(scene, o, backend, gpu, name, reason))
+        throw std::runtime_error(reason);
+    for (const auto* image : {&cpu, &gpu}) {
+        const int blueMinusRed = (*image)[2] - (*image)[0];
+#ifdef MDS_EXPECT_RGB
+        if (blueMinusRed != 0)
+#else
+        if (blueMinusRed < 30)
+#endif
+            throw std::runtime_error("dispersive refraction at the emitter edge");
+    }
     return 0;
 } catch (const std::exception& e) {
     std::fprintf(stderr, "%s\n", e.what());

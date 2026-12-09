@@ -7,6 +7,12 @@ linked Qt remains replaceable by a compatible shared build.
   and component-specific third-party notices. License texts are in `Qt/`.
   Corresponding source: https://download.qt.io/archive/qt/6.8/6.8.3/submodules/
   Third-party attribution: https://doc.qt.io/qt-6.8/licenses-used-in-qt.html
+* The spectral sensor and reconstruction tables sample and transform the International
+  Commission on Illumination's 2019 CIE 1931 2-degree colour-matching functions and
+  D65 daylight distribution. The adapted table is licensed under CC BY-SA 4.0.
+  [Observer data](https://doi.org/10.25039/CIE.DS.xvudnb9b) ?
+  [D65 data](https://doi.org/10.25039/CIE.DS.hjfjmt59) ?
+  [License](https://creativecommons.org/licenses/by-sa/4.0/)
 * Bullet 2.75: zlib license, `Bullet/LICENSE.txt`; unmodified source is retained
   under this repository's `recipes/bullet275/bullet-src` directory.
 * stb_image: MIT/public-domain alternatives, full notice in `stb_image.h`.

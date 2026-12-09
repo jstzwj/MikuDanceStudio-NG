@@ -177,6 +177,7 @@ rt::RtMaterial ReferenceMaterial(const SceneDrawItem& item) {
         out.metallic = 0;
         out.roughness = std::clamp(1.f - m.shininess / 128.f, 0.f, .35f);
         out.ior = std::clamp(1.f + 1.8f * specular(1), 1.f, 2.8f);
+        out.abbeNumber = 58.f; // Generic crown-glass approximation for legacy .x accessories.
         const float extinction = specular(2) * 20.f;
         out.extinction.fill(extinction > .05f ? extinction : 2.f);
     }

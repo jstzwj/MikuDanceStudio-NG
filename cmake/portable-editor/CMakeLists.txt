@@ -46,6 +46,7 @@ endif()
 if(BUILD_TESTING)
     add_executable(rt_gpu_reference_test "${MDS_SOURCE}/tests/rt_gpu_reference_test.cpp")
     target_link_libraries(rt_gpu_reference_test PRIVATE mikudancestudio_rt_scene mikudancestudio_ray_scene_passes)
+    target_compile_definitions(rt_gpu_reference_test PRIVATE $<$<STREQUAL:${MDS_RT_SPECTRAL_MODE},RGB>:MDS_EXPECT_RGB>)
     # Explicit hardware acceptance executable. Portable CI also runs without a GPU.
     add_executable(rt_path_tracer_test "${MDS_SOURCE}/tests/rt_path_tracer_test.cpp")
     target_link_libraries(rt_path_tracer_test PRIVATE mikudancestudio_rt_scene)

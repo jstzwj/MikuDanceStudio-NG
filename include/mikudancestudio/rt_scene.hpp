@@ -50,7 +50,8 @@ struct RtMaterial {
     bool checker = false;
     float checkerScale = 1.0f;
     Float3 checkerColor{0.08f, 0.08f, 0.08f};
-    float opacity = 1.f; // Fractional surface coverage before BSDF evaluation.
+    float opacity = 1.f;    // Fractional surface coverage before BSDF evaluation.
+    float abbeNumber = 0.f; // Positive Vd enables dispersion around the authored d-line IOR.
 };
 
 struct RtTexture {

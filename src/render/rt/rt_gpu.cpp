@@ -33,7 +33,13 @@ namespace mikudancestudio::rt {
 namespace {
 using Row = std::array<float, 4>;
 using Words = std::array<uint32_t, 4>;
-constexpr unsigned TileWidth = 256, TileHeight = 64;
+// Bound work between submissions and cancellation points in dense spectral builds.
+constexpr unsigned TileWidth = 256;
+#ifdef MDS_RT_DENSE_QUADRATURE
+constexpr unsigned TileHeight = 8, SampleBatch = 1, PreviewPixelBudget = 131072 / 48;
+#else
+constexpr unsigned TileHeight = 64, SampleBatch = 4, PreviewPixelBudget = 131072;
+#endif
 constexpr size_t BytesPerFilmPixel = sizeof(uint32_t) + sizeof(Row);
 constexpr size_t FilmBytes = TileWidth * TileHeight * BytesPerFilmPixel;
 Row Bits(Words words) {
@@ -219,7 +225,7 @@ PackedScene Pack(const RtScene& s, const RtRenderOptions& o, bool query) {
         rows.push_back(Vector(m.albedo, m.smoothness));
         rows.push_back(Vector(m.emission, m.emissionScale));
         rows.push_back({m.metallic, m.ior, m.transmission, m.roughness});
-        rows.push_back(Vector(m.extinction));
+        rows.push_back(Vector(m.extinction, m.abbeNumber));
         Words texture{};
         if (m.texture >= 0 && size_t(m.texture) < textures.size())
             texture = textures[m.texture];
@@ -784,9 +790,10 @@ bool AdvanceGpuPreview(GpuPreview& preview, const RtScene* newScene, const RtRen
         // Start with one path per physical pixel. Keep its radiance as the first
         // sample of the stationary view so refinement never restarts at sample zero.
         const unsigned batch =
-            newScene ? 1u : std::min(4u, ReferencePreview::MaxSamples - preview.samples);
+            newScene ? 1u : std::min(SampleBatch, ReferencePreview::MaxSamples - preview.samples);
         const auto w = options.width, h = options.height;
-        const unsigned strip = std::max(8u, 8u * (131072u / (8 * w * batch)));
+        const unsigned rows = unsigned(PreviewPixelBudget / (uint64_t(w) * batch));
+        const unsigned strip = rows >= 8 ? (rows / 8) * 8 : std::max(1u, rows);
         for (unsigned y = 0; y < h; y += strip) {
             if (cancelled && cancelled->load())
                 throw std::runtime_error("reference-render-cancelled");
@@ -829,7 +836,7 @@ bool RenderRtSceneGpu(const RtScene& scene, const RtRenderOptions& options,
                 const auto width = std::min(TileWidth, options.width - x);
                 for (unsigned s = 0; s < options.samples;) {
                     checkCancel();
-                    const auto batch = std::min(4u, options.samples - s);
+                    const auto batch = std::min(SampleBatch, options.samples - s);
                     worker->Dispatch({x, y, width, s, batch, height});
                     s += batch;
                 }

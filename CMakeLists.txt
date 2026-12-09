@@ -215,26 +215,46 @@ if(WIN32 AND MIKUDANCESTUDIO_RHI_D3D9)
     target_compile_definitions(mikudancestudio_rhi PUBLIC
         MIKUDANCESTUDIO_RHI_D3D9=1)
 endif()
+set(MDS_RT_SPECTRAL_MODE HERO CACHE STRING "Reference path tracer wavelength sampling")
+set_property(CACHE MDS_RT_SPECTRAL_MODE PROPERTY STRINGS RGB SINGLE HERO FULL)
+if(NOT MDS_RT_SPECTRAL_MODE MATCHES "^(RGB|SINGLE|HERO|FULL)$")
+    message(FATAL_ERROR "MDS_RT_SPECTRAL_MODE must be RGB, SINGLE, HERO or FULL")
+endif()
+if(MDS_RT_SPECTRAL_MODE STREQUAL "FULL")
+    target_compile_definitions(mikudancestudio_ray_scene_passes PRIVATE MDS_RT_DENSE_QUADRATURE=1)
+endif()
+# All shader compilers, including the runtime D3DCompile fallback, consume
+# this same self-contained source. Changing modes invalidates existing blobs.
+set(reference_sources "${PROJECT_SOURCE_DIR}/src/render/shaders")
+set(reference_shader "${CMAKE_CURRENT_BINARY_DIR}/generated/reference_pt.hlsl")
+file(READ "${reference_sources}/reference_pt.hlsl" reference_body)
+foreach(part IN ITEMS reference_spectrum.hlsli spectral_table.hlsli pt_sampling.hlsli)
+    file(READ "${reference_sources}/${part}" reference_include)
+    string(REPLACE "#include \"${part}\"" "${reference_include}" reference_body "${reference_body}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${reference_sources}/${part}")
+endforeach()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${reference_sources}/reference_pt.hlsl")
+file(CONFIGURE OUTPUT "${reference_shader}"
+    CONTENT "#define MDS_RT_SPECTRAL_MODE MDS_RT_@MDS_RT_SPECTRAL_MODE@\n@reference_body@" @ONLY)
 if(WIN32)
-    set(reference_sources "${PROJECT_SOURCE_DIR}/src/render/shaders")
     get_filename_component(windows_kits "[HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows Kits\\Installed Roots;KitsRoot10]" ABSOLUTE)
     find_program(reference_fxc fxc HINTS "${windows_kits}/bin/${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}/x64")
     if(reference_fxc)
         set(reference_dxbc "${CMAKE_CURRENT_BINARY_DIR}/generated/reference_dxbc.hpp")
         add_custom_command(OUTPUT "${reference_dxbc}"
             COMMAND "${reference_fxc}" /nologo /T cs_5_0 /E ReferenceCS /O3 /Vn reference_dxbc
-                /Fh "${reference_dxbc}" "${reference_sources}/reference_pt.hlsl"
-            DEPENDS "${reference_sources}/reference_pt.hlsl" "${reference_sources}/pt_sampling.hlsli" VERBATIM)
+                /Fh "${reference_dxbc}" "${reference_shader}"
+            DEPENDS "${reference_shader}" VERBATIM)
         target_sources(mikudancestudio_ray_scene_passes PRIVATE "${reference_dxbc}")
         target_compile_definitions(mikudancestudio_ray_scene_passes PRIVATE MDS_REFERENCE_DXBC=1)
     else()
         set(reference_hlsl "${CMAKE_CURRENT_BINARY_DIR}/generated/reference_hlsl.hpp")
         add_custom_command(OUTPUT "${reference_hlsl}"
             COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/embed_hlsl.py"
-                --output "${reference_hlsl}" --common "${reference_sources}/pt_sampling.hlsli"
-                "reference_cs=${reference_sources}/reference_pt.hlsl"
-            DEPENDS "${PROJECT_SOURCE_DIR}/tools/embed_hlsl.py" "${reference_sources}/pt_sampling.hlsli"
-                    "${reference_sources}/reference_pt.hlsl" VERBATIM)
+                --output "${reference_hlsl}"
+                "reference_cs=${reference_shader}"
+            DEPENDS "${PROJECT_SOURCE_DIR}/tools/embed_hlsl.py"
+                    "${reference_shader}" VERBATIM)
         target_sources(mikudancestudio_ray_scene_passes PRIVATE "${reference_hlsl}")
     endif()
     target_link_libraries(mikudancestudio_ray_scene_passes PRIVATE d3d11 d3dcompiler)

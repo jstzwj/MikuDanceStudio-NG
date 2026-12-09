@@ -1,4 +1,4 @@
-// Offline CPU path tracer for PMM scenes.
+// Offline reference path tracer for PMM scenes.
 //
 // Loads a PMM document through the shared editor scene pipeline, converts the
 // resulting portable frame into a triangle soup with per-material shading data,
@@ -9,10 +9,8 @@
 //                 [--seed N] [--threads N] [--exposure F] [--bounces N]
 //                 [--gpu | --gpu-software | --raster]
 #include "mikudancestudio/editor_session.hpp"
-#include "mikudancestudio/graphics_host.hpp"
 #include "mikudancestudio/pmm_scene_evaluation.hpp"
 #include "mikudancestudio/ray_config.hpp"
-#include "mikudancestudio/ray_pt_passes.hpp"
 #include "mikudancestudio/ray_scene_frame.hpp"
 #include "mikudancestudio/rhi_assets.hpp"
 #include "mikudancestudio/rhi_backend.hpp"
@@ -21,15 +19,10 @@
 #include "mikudancestudio/scene_frame_producer.hpp"
 
 #include <algorithm>
-#include <array>
-#include <cmath>
 #include <cstdio>
-#include <cstring>
+#include <cstdlib>
 #include <filesystem>
-#include <fstream>
-#include <map>
 #include <string>
-#include <unordered_map>
 #include <vector>
 
 using namespace mikudancestudio;
@@ -97,136 +90,6 @@ bool Parse(int argc, char** argv, Options& options, std::string& reason) {
     options.scene = std::filesystem::u8path(positional[0]);
     options.output = std::filesystem::u8path(positional[1]);
     return true;
-}
-
-bool RenderGpu(const rt::RtScene& scene, const rt::RtRenderOptions& render, bool software,
-               std::vector<std::uint8_t>& outRgba, std::string& reason) {
-    using namespace mikudancestudio::graphics;
-    auto host = software ? GraphicsHost::CreateOffscreenSoftware(
-                               render.width, render.height, GraphicsDeviceType::Vulkan, reason)
-                         : GraphicsHost::CreateOffscreen(
-                               render.width, render.height, GraphicsDeviceType::Vulkan, reason);
-    if (!host) {
-        std::fprintf(stderr, "gpu host creation failed: %s\n", reason.c_str());
-        return false;
-    }
-    if (!SystemInfo::Current().features.rayQuery) {
-        reason = "ray_query_not_supported";
-        return false;
-    }
-
-    ray::RayPTMesh mesh;
-    mesh.positions.reserve(scene.triangles.size() * 9);
-    mesh.normals.reserve(scene.triangles.size() * 9);
-    mesh.uvs.reserve(scene.triangles.size() * 6);
-    mesh.indices.reserve(scene.triangles.size() * 3);
-    mesh.triangleMaterial.reserve(scene.triangles.size());
-    for (const auto& triangle : scene.triangles) {
-        for (int k = 0; k < 3; ++k) {
-            const auto& p = triangle.position[k];
-            const auto& n = triangle.normal[k];
-            const auto& uv = triangle.uv[k];
-            mesh.positions.insert(mesh.positions.end(), {p[0], p[1], p[2]});
-            mesh.normals.insert(mesh.normals.end(), {n[0], n[1], n[2]});
-            mesh.uvs.insert(mesh.uvs.end(), {uv[0], uv[1]});
-            mesh.indices.push_back(std::uint32_t(mesh.indices.size()));
-        }
-        mesh.triangleMaterial.push_back(triangle.material);
-    }
-    std::vector<ray::RayPTMaterial> materials;
-    materials.reserve(scene.materials.size());
-    for (const auto& m : scene.materials) {
-        ray::RayPTMaterial material;
-        material.albedo = m.albedo;
-        material.emission = m.emission;
-        material.smoothness = m.smoothness;
-        material.metallic = m.metallic;
-        material.ior = m.ior;
-        material.transmission = m.transmission;
-        material.roughness = m.roughness;
-        material.extinction = m.extinction;
-        material.emissionScale = m.emissionScale;
-        // The GPU shader has no texture sampling yet; textured materials show
-        // the checkerboard approximation instead.
-        material.checker = m.checker || m.texture >= 0;
-        materials.push_back(material);
-    }
-
-    ray::RayPTSceneResources resources;
-    if (!resources.Build(mesh, materials, render.width, render.height, reason)) {
-        std::fprintf(stderr, "gpu Build failed: %s\n", reason.c_str());
-        return false;
-    }
-    ray::RayPTCamera camera;
-    camera.eye = scene.camera.eye;
-    camera.target = scene.camera.target;
-    camera.up = scene.camera.up;
-    camera.fovYRadians = scene.camera.fovYRadians;
-    ray::RayPTSky sky;
-    sky.zenith = scene.sky.zenith;
-    sky.horizon = scene.sky.horizon;
-    sky.ground = scene.sky.ground;
-    sky.intensity = scene.sky.intensity;
-    sky.sunDirection = scene.sky.sunDirection;
-    sky.sunColor = scene.sky.sunColor;
-    sky.sunIntensity = scene.sky.sunIntensity;
-    std::vector<ray::RayPTAreaLight> lights;
-    for (const auto& light : scene.areaLights) {
-        ray::RayPTAreaLight converted;
-        converted.corner = light.corner;
-        converted.edgeU = light.edgeU;
-        converted.edgeV = light.edgeV;
-        converted.emission = light.emission;
-        converted.normal = light.normal;
-        lights.push_back(converted);
-    }
-    ray::RayPTOptions options;
-    options.samplesPerPixel = render.samples;
-    options.maxOpaqueBounces = render.maxOpaqueBounces;
-    options.maxTransparentBounces = render.maxTransparentBounces;
-    options.seed = render.seed;
-    options.exposure = render.exposure;
-    if (!resources.UpdateParams(camera, sky, lights, options, reason)) {
-        std::fprintf(stderr, "gpu UpdateParams failed: %s\n", reason.c_str());
-        return false;
-    }
-
-    auto dummyTarget = Graphics::CreateRenderTexture(
-        RenderTextureDesc{8, 8, GraphicsFormat::Rgba8Unorm,
-                          TextureAccess::ColorAttachment | TextureAccess::Sampled |
-                              TextureAccess::CopySource},
-        reason);
-    if (!dummyTarget)
-        return false;
-    RenderGraph graph;
-    if (!graph.Begin(reason))
-        return false;
-    const auto handles = ray::ImportRayPTResources(graph, resources);
-    graph.AddPass<ray::RayTracedPathTracePass>("RayTracedPath", resources, handles);
-    const auto finalHandle = graph.ImportTexture(dummyTarget);
-    auto present = graph.AddPass("PresentStub");
-    present.UseColorBuffer(finalHandle, 0, LoadOp::Clear, StoreOp::Store, Color{0, 0, 0, 1});
-    graph.SetFinalOutput(finalHandle);
-    if (!graph.End(reason))
-        return false;
-    CommandBuffer commands;
-    RenderTextureHandle resolved;
-    if (!graph.Compile(commands, resolved, reason)) {
-        std::fprintf(stderr, "gpu compile failed: %s\n", reason.c_str());
-        return false;
-    }
-    GraphicsFence fence;
-    if (!host->SubmitCommandBuffer(commands, &fence, reason)) {
-        std::fprintf(stderr, "gpu submit failed: %s\n", reason.c_str());
-        return false;
-    }
-    if (!fence.Wait(600000)) {
-        reason = "gpu_path_timeout";
-        return false;
-    }
-    const bool read = resources.ReadOutputRgba(outRgba, reason);
-    Graphics::Destroy(dummyTarget);
-    return read;
 }
 
 // Editor preview path: compile the Ray-MMD RenderGraph frame from the legacy
@@ -430,12 +293,16 @@ int main(int argc, char** argv) {
 
     std::vector<std::uint8_t> rgba;
     if (options.gpu) {
-        std::fprintf(stderr, "rendering on GPU (VK_KHR_ray_query, %s)\n",
-                     options.gpuSoftware ? "software device required" : "default device");
-        if (!RenderGpu(scene, render, options.gpuSoftware, rgba, reason)) {
+        rhi::BackendOptions backend;
+        backend.backend = rhi::Backend::Vulkan;
+        if (options.gpuSoftware)
+            backend.driver = rhi::BackendDriver::Software;
+        std::string executor;
+        if (!rt::RenderRtSceneGpu(scene, render, backend, rgba, executor, reason)) {
             std::fprintf(stderr, "GPU render failed: %s\n", reason.c_str());
             return 1;
         }
+        std::fprintf(stderr, "rendered with %s\n", executor.c_str());
     } else if (!rt::RenderRtScene(scene, render, rgba, reason,
                                   [](double progress) {
                                       std::fprintf(stderr, "\rprogress: %3.0f%%",
