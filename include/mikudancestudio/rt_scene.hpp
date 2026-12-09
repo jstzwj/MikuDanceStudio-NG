@@ -127,6 +127,10 @@ struct RtRenderOptions {
     float exposure = 1.0f;
     bool tonemap = true;
     bool transparentBackground = false;
+    // CPU reference A/B switch: use the original straight-segment glass shadow
+    // without Fresnel or refracted optical thickness. The GPU reference uses
+    // the refracted approximation unconditionally.
+    bool legacyGlassShadows = false;
     std::uint32_t threads = 0; // 0 = hardware concurrency
 };
 

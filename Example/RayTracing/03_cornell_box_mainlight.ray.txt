@@ -1,0 +1,12 @@
+# Main directional light (MMD main light) aimed through the front opening:
+# warm sun from the front-right at ~20 degrees elevation, 32 degrees azimuth;
+# the forest IBL and a dim ceiling panel fill the shade.
+rt_env_map = env/forest.hdr
+rt_env_intensity = 0.30
+rt_camera_eye = 0,4.6,-13
+rt_camera_target = 0,4.2,0
+rt_camera_fov = 55
+rt_emission_scale = 0.20
+sun_intensity = 3.4
+exposure = 0.80
+tonemap_operator = aces

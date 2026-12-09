@@ -166,11 +166,44 @@ float3 Shadow(float3 origin, float3 dir, float distance, uint rng, out bool cros
         uint mat=surface.material;
         if (scene[mat+2].z<=0.5) return 0;
         crossedGlass = true;
-        Surface exitSurface;
-        Hit exitHit=CoveredHit(origin+(hit.distance+0.001)*dir,dir,4,rng,exitSurface);
-        float thickness = exitHit.triangleId==Miss ? 0.05 : exitHit.distance;
-        visibility *= exp(-(1-saturate(ToSpectrum(scene[mat].rgb,first)))*thickness*max(0,ToSpectrum(scene[mat+3].rgb,first)));
-        float advance=hit.distance+thickness+0.002;
+        // Refracted optical thickness + Fresnel transmission, matching the CPU
+        // reference. Visibility still follows the straight shadow segment; the
+        // refraction only corrects the transmitted colour and thickness.
+        float3 n = dot(surface.normal,dir)<0 ? surface.normal : -surface.normal;
+        bool entering = dot(surface.normal,dir)<0;
+        float ior = GlassIor(scene[mat+2].y, scene[mat+3].w, first);
+        float n1 = entering ? 1.0 : ior, n2 = entering ? ior : 1.0;
+        float entryFresnel = FresnelDielectric(n1,n2,dir,n);
+        if (entryFresnel>=1.0-1e-4) return 0;
+        visibility *= 1.0-entryFresnel;
+
+        Surface straightExitSurface;
+        Hit straightExit=CoveredHit(origin+(hit.distance+0.001)*dir,dir,4,rng,straightExitSurface);
+        float straightThickness = straightExit.triangleId==Miss ? 0.05 : straightExit.distance;
+        if (straightExit.triangleId!=Miss) {
+            float3 exitN = dot(straightExitSurface.normal,dir)>0
+                               ? -straightExitSurface.normal
+                               : straightExitSurface.normal;
+            float exitFresnel = FresnelDielectric(ior,1.0,dir,exitN);
+            if (exitFresnel>=1.0-1e-4) return 0;
+            visibility *= 1.0-exitFresnel;
+        }
+
+        float3 refracted = refract(dir,n,n1/n2);
+        if (dot(refracted,refracted)<1e-8) return 0;
+        Surface refractedExitSurface;
+        Hit refractedExit=CoveredHit(origin+(hit.distance+0.001)*refracted,refracted,4,rng,
+                                     refractedExitSurface);
+        float opticalThickness = refractedExit.triangleId==Miss
+                                     ? straightThickness
+                                     : refractedExit.distance;
+        float3 tint=saturate(ToSpectrum(scene[mat].rgb,first));
+        float3 extinction=ToSpectrum(scene[mat+3].rgb,first);
+        float colorfulness=1.0-min(tint.r,min(tint.g,tint.b));
+        float baseline=0.10*saturate(colorfulness);
+        float3 density=((1-tint)+baseline*tint)*max(0,extinction);
+        visibility *= exp(-density*opticalThickness);
+        float advance=hit.distance+straightThickness+0.002;
         distance-=advance;
         origin+=dir*advance;
     }

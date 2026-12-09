@@ -28,9 +28,16 @@ refinements. SPP counts camera samples; FULL traces 48 paths per camera sample.
 PMM materials contain RGB values and a single IOR. Their spectra are reconstructed.
 Transmissive .x accessories use a two-term Cauchy fit with an assumed Abbe number
 of 58; a native `RtMaterial` can specify its own `abbeNumber` (zero for constant
-IOR). Direct-light shadow rays still estimate tinted transmittance along a
-straight segment through glass. This approximation affects caustic comparisons
-in all four modes.
+IOR). Direct-light shadow rays keep following the straight segment for
+visibility, but measure their optical thickness along the Snell-refracted
+segment and apply Fresnel transmission at each interface plus a small baseline
+absorption in the saturated channels. The authored tint is therefore not
+treated as an unattenuated coloured light. This is still an approximation, not
+a caustic integrator: it corrects the transmitted colour and thickness
+response, but it does not bend the umbra into a caustic.
+`mds_rt_render --legacy-glass-shadows` restores the previous CPU model for A/B
+comparison; the GPU reference always uses the refracted model, so that flag is
+CPU-only.
 
 ## Editor reference renderer
 
@@ -248,4 +255,5 @@ path tracer is the verified reference renderer.
 * No next-event estimation for environment lighting (sky is sampled only when a
   path escapes), no depth of field.
 * Glass caustics are path-traced by brute force and stay noisy at low sample
-  counts.
+  counts. The colored-glass shadow approximation is not a photon map: it still
+  follows the geometric umbra, so it cannot replace a caustic integrator.

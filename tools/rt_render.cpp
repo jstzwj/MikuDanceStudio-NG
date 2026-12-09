@@ -7,7 +7,7 @@
 // Usage:
 //   mds_rt_render <scene.pmm> <out.png> [--width N] [--height N] [--samples N]
 //                 [--seed N] [--threads N] [--exposure F] [--bounces N]
-//                 [--gpu | --gpu-software | --raster]
+//                 [--gpu | --gpu-software | --raster] [--legacy-glass-shadows]
 #include "mikudancestudio/editor_session.hpp"
 #include "mikudancestudio/pmm_scene_evaluation.hpp"
 #include "mikudancestudio/ray_config.hpp"
@@ -42,6 +42,7 @@ struct Options {
     bool gpu = false;
     bool gpuSoftware = false;
     bool raster = false;
+    bool legacyGlassShadows = false;
 };
 
 bool Parse(int argc, char** argv, Options& options, std::string& reason) {
@@ -76,6 +77,8 @@ bool Parse(int argc, char** argv, Options& options, std::string& reason) {
             options.gpuSoftware = true;
         } else if (arg == "--raster") {
             options.raster = true;
+        } else if (arg == "--legacy-glass-shadows") {
+            options.legacyGlassShadows = true;
         } else if (arg.rfind("--", 0) == 0) {
             reason = "unknown option " + arg;
             return false;
@@ -183,7 +186,12 @@ int main(int argc, char** argv) {
                          camera.position[0], camera.position[1], camera.position[2],
                          camera.rotation[0], camera.rotation[1], camera.rotation[2],
                          camera.distance, camera.fov);
-            settings.camera = camera;
+            // The raster preview renders the PMM camera exactly. The reference
+            // path takes its still camera from the .ray.txt sidecar; a camera
+            // override there would also reset the scene light to defaults, so it
+            // must see the session pose (which carries the PMM main light).
+            if (options.raster)
+                settings.camera = camera;
         }
         const auto& key = session.Document().cameraKeys.dense.front();
         std::fprintf(stderr,
@@ -249,6 +257,13 @@ int main(int argc, char** argv) {
     render.maxTransparentBounces = options.bounces + 2;
     render.exposure = options.exposure > 0.0f ? options.exposure : config.exposure;
     render.tonemap = true;
+    render.legacyGlassShadows = options.legacyGlassShadows;
+    if (options.gpu && options.legacyGlassShadows) {
+        std::fprintf(stderr,
+                     "legacy glass shadows are CPU-only; the GPU reference uses the refracted "
+                     "approximation\n");
+        render.legacyGlassShadows = false;
+    }
 
     std::fprintf(stderr,
                  "scene: %zu triangles, %zu materials, %zu textures, %ux%u, %u spp, "

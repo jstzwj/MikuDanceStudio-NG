@@ -1,13 +1,15 @@
 # Ray tracing examples
 
-Three PMM scenes reproducing the reference stills of
-[`Timroo/RayTracing-unity`](https://github.com/Timroo/RayTracing-unity):
+Three PMM scene families reproducing the reference stills of
+[`Timroo/RayTracing-unity`](https://github.com/Timroo/RayTracing-unity). The
+Cornell box ships in two lighting variants, with and without the MMD main light:
 
 | Scene | Reference | Contents |
 |---|---|---|
 | `01_sphere_grid.pmm` | `OpaqueTest.unity` | strict Unity world layout: 14x14 room, three 10x10x10 step blocks, 15x15 emissive ceiling, exact camera/FOV 60, smoothness/metallic/IOR rows |
 | `02_glass_orbs.pmm` | `GlassTest.unity` | large ceiling light, RoughnessTest / IORTest / AbsorptionTest rows, colored glass orbs over emissive pads, transparent RGB glass slabs on the floor |
-| `03_cornell_box.pmm` | `CornellBox.unity` | red/green Cornell box in a forest HDRI, single-quad ceiling light (NEE), glass teapot/spheres/rod |
+| `03_cornell_box.pmm` | `CornellBox.unity` | red/green Cornell box in a forest HDRI, single-quad ceiling light (NEE), glass teapot/spheres/rod; **no main directional light** |
+| `03_cornell_box_mainlight.pmm` | `CornellBox.unity` | same box; the MMD main light is aimed through the front opening (warm low sun), ceiling panel dimmed and forest HDRI fills the shade |
 
 Each `.pmm` references the `.x` accessories in this same directory by bare file
 name, so the whole folder is relocatable. Open any `.pmm` in the editor to
@@ -21,17 +23,39 @@ out/build/mds_rt_render Example/RayTracing/01_sphere_grid.pmm out.png \
 The rendered stills `01_sphere_grid.png`, `02_glass_orbs.png` and
 `03_cornell_box.png` are checked in for comparison.
 
+## Cornell lighting variants
+
+The Cornell box ships in two versions so the reference lighting and the MMD main
+light can be compared without editing the scene:
+
+| Scene | Main light | Key light |
+|---|---|---|
+| `03_cornell_box.pmm` | off (`sun_intensity = 0`) | ceiling panel `rt_emission_scale = 1.0`, forest IBL `0.35` |
+| `03_cornell_box_mainlight.pmm` | MMD main light through the opening (`sun_intensity = 3.4`) | ceiling panel `0.20`, forest IBL `0.30`, exposure `0.80` |
+
+The main-light version is generated from the default PMM by
+`tools/aim_cornell_mainlight.py`, which patches both the light key and the live
+light state (MMD stores the light twice) to a warm, low front-right direction.
+Its sidecar is checked in as `03_cornell_box_mainlight.ray.txt`; keep the sun,
+panel and exposure values there together with the PMM so the editor preview and
+`mds_rt_render` agree. The default `03_cornell_box.pmm` is the no-main-light
+version and remains the reference for the checked-in still.
+
 ## Source of truth
 
 `tools/gen_rt_examples.py` generates every `.x`, `checker.png`, `.rtscene`
-manifest and `.ray.txt` sidecar here. `mds_rt_examples` turns a `.rtscene`
-manifest into the `.pmm`:
+manifest and the base `.ray.txt` sidecars here. `mds_rt_examples` turns a
+`.rtscene` manifest into the `.pmm`:
 
 ```
 python tools/gen_rt_examples.py
 out/build/mds_rt_examples Example/RayTracing/01_sphere_grid.rtscene \
     Example/RayTracing/01_sphere_grid.pmm
 ```
+
+The main-light Cornell variant is generated separately by
+`tools/aim_cornell_mainlight.py`; its checked-in `.ray.txt` carries the matching
+sun, panel and exposure values.
 
 The teapot mesh is derived from the public-domain Utah teapot OBJ
 (`alecjacobson/common-3d-test-models`), tessellated into the text X format.
@@ -78,6 +102,12 @@ VK_KHR_ray_query compute path tracer (`ray_pt_passes.hpp`). Add
 out/build/mds_rt_render Example/RayTracing/03_cornell_box.pmm out.png \
     --gpu-software --width 640 --height 360 --samples 64
 ```
+
+The CPU reference uses a refracted, Fresnel-weighted approximation for
+colored glass shadows by default. Pass `--legacy-glass-shadows` to restore the
+previous straight-segment tint for A/B comparisons; the flag is CPU-only.
+Neither model is a caustic integrator, so a glass sphere still fills its
+geometric umbra instead of forming a focused caustic.
 
 The GPU pass currently samples checkerboards procedurally and has no texture or
 normal-map sampling, so textured walls show a checker approximation instead of

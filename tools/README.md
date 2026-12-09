@@ -6,6 +6,7 @@ and run through CTest.
 
 | Tool | Purpose |
 |---|---|
+| [`aim_cornell_mainlight.py`](aim_cornell_mainlight.py) | Copy `Example/RayTracing/03_cornell_box.pmm` to `03_cornell_box_mainlight.pmm` and patch both MMD light records to the warm front-right direction used by the main-light Cornell example. Optional arguments override the travel direction and colour. |
 | [`strcheck2.py`](strcheck2.py) | Audit original MMD v9.32 x64 `.rdata` string coverage in `src` and `include`. Accepts `--exe`, `--repo`, and `--json`; the default report is `out/audits/strcheck2_result.json`. |
 | [`mdiff.py`](mdiff.py) | Compare existing bone-dump JSON files, matching models by name bytes and bone count. Accepts two dump paths, `-v`, and `--model=<name>`. |
 | [`pageheap.ps1`](pageheap.ps1) | Enable PageHeap for an executable using `-ExeName` and `-Enable 1`; `-Enable 0` removes its IFEO registry key. Run in an administrative PowerShell session. |

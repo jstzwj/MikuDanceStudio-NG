@@ -575,12 +575,13 @@ void BuildEmissiveTriangleLights(const RtScene& scene, std::vector<EmissiveTrian
     }
 }
 
-// Approximate transparent shadows: follow the shadow ray through dielectrics
-// and attenuate by Beer-Lambert absorption over the geometric thickness. This
-// produces colored shadows under colored glass without a caustic integrator.
-Float3 ShadowTransmittance(const RtScene& scene, const Bvh& bvh, const Float3& origin,
-                           const Float3& direction, float maxDistance, std::uint32_t seed,
-                           uint first, bool* crossedGlass = nullptr) {
+// Original colored-shadow model, retained for A/B comparison. It follows the
+// straight shadow segment through glass, ignores Fresnel transmission and uses
+// (1 - tint) as the absorption density, so a fully saturated tint never
+// attenuates the channel it transmits.
+Float3 LegacyShadowTransmittance(const RtScene& scene, const Bvh& bvh, const Float3& origin,
+                                 const Float3& direction, float maxDistance, std::uint32_t seed,
+                                 uint first, bool* crossedGlass = nullptr) {
     Float3 transmittance{1.0f, 1.0f, 1.0f};
     Ray ray{origin, direction};
     float remaining = maxDistance;
@@ -618,9 +619,112 @@ Float3 ShadowTransmittance(const RtScene& scene, const Bvh& bvh, const Float3& o
     return transmittance;
 }
 
+// The authored tint is the transmitted colour, not an absorption spectrum.
+// Convert it to a density and keep a small baseline in the saturated channels
+// so a coloured tint still attenuates with thickness instead of acting like a
+// coloured light. Clear glass keeps its zero baseline. This changes the shadow
+// approximation only; the surface BSDF keeps the historical (1 - tint) model.
+Float3 GlassShadowDensity(const RtMaterial& material, uint first) {
+    const Float3 tint = ToSpectrum(material.albedo, first);
+    const Float3 extinction = ToSpectrum(material.extinction, first);
+    const float colorfulness = 1.0f - (std::min)(tint[0], (std::min)(tint[1], tint[2]));
+    const float baseline = 0.10f * Saturate(colorfulness);
+    Float3 density;
+    for (int c = 0; c < 3; ++c) {
+        const float t = Saturate(tint[c]);
+        density[c] = (1.0f - t) + baseline * t;
+        density[c] = (std::max)(0.0f, extinction[c]) * density[c];
+    }
+    return density;
+}
+
+// Approximate refracted shadows: the shadow ray still follows the straight
+// segment for visibility, but its optical thickness is measured along the
+// Snell-refracted segment and each interface contributes Fresnel transmission.
+// This is not a caustic integrator; it keeps the transmitted colour and
+// thickness response physically grounded without filling the whole umbra with
+// an unattenuated tint.
+Float3 ShadowTransmittance(const RtScene& scene, const Bvh& bvh, const Float3& origin,
+                           const Float3& direction, float maxDistance, std::uint32_t seed,
+                           uint first, bool legacy, bool* crossedGlass = nullptr) {
+    if (legacy)
+        return LegacyShadowTransmittance(scene, bvh, origin, direction, maxDistance, seed, first,
+                                         crossedGlass);
+    Float3 transmittance{1.0f, 1.0f, 1.0f};
+    Ray ray{origin, direction};
+    float remaining = maxDistance;
+    for (int step = 0; step < 8 && remaining > 1.0e-4f; ++step) {
+        Hit hit;
+        hit.t = kMaxDistance;
+        if (!bvh.Intersect(ray, hit, seed) || hit.t >= remaining)
+            return transmittance;
+        const RtTriangle& tri = scene.triangles[hit.triangle];
+        const RtMaterial& material = scene.materials[tri.material];
+        if (material.transmission <= 0.5f)
+            return {0.0f, 0.0f, 0.0f};
+        if (crossedGlass)
+            *crossedGlass = true;
+
+        const Surface entrySurface = MakeSurface(scene, ray, hit);
+        const bool entering = Dot(entrySurface.normal, ray.direction) < 0.0f;
+        const Float3 entryNormal = entering ? entrySurface.normal : Mul(entrySurface.normal, -1.0f);
+        const float ior = GlassIor(material.ior, material.abbeNumber, first);
+        const float n1 = entering ? 1.0f : ior;
+        const float n2 = entering ? ior : 1.0f;
+        const float entryFresnel = FresnelDielectric(n1, n2, ray.direction, entryNormal);
+        if (entryFresnel >= 1.0f - 1.0e-4f)
+            return {0.0f, 0.0f, 0.0f};
+        const float entryTransmission = 1.0f - entryFresnel;
+        transmittance =
+            Mul(transmittance, {entryTransmission, entryTransmission, entryTransmission});
+
+        // Straight exit: visibility continues along the shadow segment.
+        Ray straightInside{Add(entrySurface.position, Mul(ray.direction, 1.0e-3f)), ray.direction};
+        Hit straightExit;
+        straightExit.t = kMaxDistance;
+        float straightThickness = 0.05f;
+        if (bvh.Intersect(straightInside, straightExit, seed) && straightExit.t < 4.0f) {
+            straightThickness = straightExit.t;
+            const Surface exitSurface = MakeSurface(scene, straightInside, straightExit);
+            const Float3 exitNormal = Dot(exitSurface.normal, ray.direction) > 0.0f
+                                          ? Mul(exitSurface.normal, -1.0f)
+                                          : exitSurface.normal;
+            const float exitFresnel = FresnelDielectric(ior, 1.0f, ray.direction, exitNormal);
+            if (exitFresnel >= 1.0f - 1.0e-4f)
+                return {0.0f, 0.0f, 0.0f};
+            const float exitTransmission = 1.0f - exitFresnel;
+            transmittance =
+                Mul(transmittance, {exitTransmission, exitTransmission, exitTransmission});
+        }
+
+        // Optical thickness through the dielectric along the refracted segment.
+        float opticalThickness = straightThickness;
+        const Float3 refracted = Refract(ray.direction, entryNormal, n1 / n2);
+        if (Length(refracted) < 1.0e-8f)
+            return {0.0f, 0.0f, 0.0f};
+        Ray refractedInside{Add(entrySurface.position, Mul(refracted, 1.0e-3f)), refracted};
+        Hit refractedExit;
+        refractedExit.t = kMaxDistance;
+        if (bvh.Intersect(refractedInside, refractedExit, seed) && refractedExit.t < 4.0f)
+            opticalThickness = refractedExit.t;
+
+        const Float3 density = GlassShadowDensity(material, first);
+        for (int c = 0; c < 3; ++c)
+            transmittance[c] *= std::exp(-density[c] * opticalThickness);
+
+        if (MaxComponent(transmittance) <= 1.0e-4f)
+            return {0.0f, 0.0f, 0.0f};
+        const float advance = hit.t + straightThickness + 2.0e-3f;
+        remaining -= advance;
+        ray.origin = Add(ray.origin, Mul(direction, advance));
+    }
+    return transmittance;
+}
+
 Float3 SampleEmissiveLight(const RtScene& scene, const std::vector<EmissiveTriangle>& lights,
                            float totalArea, const Float3& position, const Float3& facing,
-                           float diffuseChance, const Bvh& bvh, std::uint32_t& rng, uint first) {
+                           float diffuseChance, const Bvh& bvh, std::uint32_t& rng, uint first,
+                           bool legacyGlassShadows) {
     const float xi = Random01(rng);
     auto it = std::lower_bound(
         lights.begin(), lights.end(), xi,
@@ -652,8 +756,9 @@ Float3 SampleEmissiveLight(const RtScene& scene, const std::vector<EmissiveTrian
     const Float3 origin = Add(position, Mul(facing, kRayBias));
     const Float3 shadow = Sub(point, origin);
     bool crossedGlass = false;
-    const Float3 visibility = ShadowTransmittance(
-        scene, bvh, origin, Normalize(shadow), Length(shadow) - 1.0e-3f, rng, first, &crossedGlass);
+    const Float3 visibility =
+        ShadowTransmittance(scene, bvh, origin, Normalize(shadow), Length(shadow) - 1.0e-3f, rng,
+                            first, legacyGlassShadows, &crossedGlass);
     if (MaxComponent(visibility) <= 1.0e-4f)
         return {0.0f, 0.0f, 0.0f};
     const Float3 emission = ToSpectrum(Mul(material.emission, material.emissionScale), first);
@@ -787,7 +892,7 @@ Float3 TraceRadiance(const RtScene& scene, const Bvh& bvh,
                 if (nDotL > 0.0f) {
                     const Float3 visibility = ShadowTransmittance(
                         scene, bvh, Add(surface.position, Mul(facing, kRayBias)), L, kMaxDistance,
-                        rng, first);
+                        rng, first, options.legacyGlassShadows);
                     if (MaxComponent(visibility) > 0.0f)
                         radiance = Add(radiance, Mul(throughput,
                                                      Mul(Mul(Mul(albedo, visibility),
@@ -799,9 +904,9 @@ Float3 TraceRadiance(const RtScene& scene, const Bvh& bvh,
             const float specularChance =
                 material.metallic + (1.0f - material.metallic) * fresnel * material.smoothness;
             if (!emissiveLights.empty()) {
-                const Float3 contribution =
-                    SampleEmissiveLight(scene, emissiveLights, emissiveArea, surface.position,
-                                        facing, 1.f - specularChance, bvh, rng, first);
+                const Float3 contribution = SampleEmissiveLight(
+                    scene, emissiveLights, emissiveArea, surface.position, facing,
+                    1.f - specularChance, bvh, rng, first, options.legacyGlassShadows);
                 if (MaxComponent(contribution) > 0.0f)
                     radiance = Add(radiance, Mul(throughput, Mul(albedo, contribution)));
             }
@@ -822,9 +927,9 @@ Float3 TraceRadiance(const RtScene& scene, const Bvh& bvh,
                 const float surfaceCos = Dot(facing, toLight);
                 if (lightCos <= 0.0f || surfaceCos <= 0.0f)
                     continue;
-                const Float3 visibility =
-                    ShadowTransmittance(scene, bvh, Add(surface.position, Mul(facing, kRayBias)),
-                                        toLight, dist - 1e-3f, rng, first);
+                const Float3 visibility = ShadowTransmittance(
+                    scene, bvh, Add(surface.position, Mul(facing, kRayBias)), toLight, dist - 1e-3f,
+                    rng, first, options.legacyGlassShadows);
                 if (MaxComponent(visibility) <= 1.0e-4f)
                     continue;
                 const float area = Length(Cross(light.edgeU, light.edgeV));
