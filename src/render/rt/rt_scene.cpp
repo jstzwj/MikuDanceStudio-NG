@@ -9,13 +9,14 @@
 #include <limits>
 #include <thread>
 
+#include "area_light_geometry.inl"
+
 namespace mikudancestudio::rt {
 namespace {
 
 #include "../shaders/reference_spectrum.hlsli"
 
 constexpr float kPi = 3.14159265358979323846f;
-constexpr float kRayBias = 0.0015f;
 constexpr float kMaxDistance = 1.0e30f;
 
 inline Float3 Add(const Float3& a, const Float3& b) {
@@ -70,41 +71,8 @@ inline std::uint32_t WangHash(std::uint32_t& seed) {
     return seed;
 }
 inline float Random01(std::uint32_t& seed) {
-    return float(WangHash(seed)) / float(0xFFFFFFFFu);
+    return float(WangHash(seed) >> 8) * (1.f / 16777216.f);
 }
-inline Float3 RandomUnitVector(std::uint32_t& seed) {
-    const float z = Random01(seed) * 2.0f - 1.0f;
-    const float a = Random01(seed) * 2.0f * kPi;
-    const float r = std::sqrt((std::max)(0.0f, 1.0f - z * z));
-    return {r * std::cos(a), r * std::sin(a), z};
-}
-
-inline float FresnelSchlick(float n1, float n2, const Float3& incident, const Float3& normal) {
-    float r0 = (n1 - n2) / (n1 + n2);
-    r0 *= r0;
-    const float cosX = -Dot(normal, incident);
-    const float x = 1.0f - Saturate(cosX);
-    const float xx = x * x;
-    return r0 + (1.0f - r0) * xx * xx * x;
-}
-
-// Schlick with total internal reflection (Unity FresnelReflectAmountTransparent).
-inline float FresnelDielectric(float n1, float n2, const Float3& incident, const Float3& normal) {
-    float r0 = (n1 - n2) / (n1 + n2);
-    r0 *= r0;
-    float cosX = -Dot(normal, incident);
-    if (n1 > n2) {
-        const float n = n1 / n2;
-        const float sinT2 = n * n * (1.0f - cosX * cosX);
-        if (sinT2 >= 1.0f)
-            return 1.0f;
-        cosX = std::sqrt(1.0f - sinT2);
-    }
-    const float x = 1.0f - Saturate(cosX);
-    const float xx = x * x;
-    return r0 + (1.0f - r0) * xx * xx * x;
-}
-
 inline Float3 Reflect(const Float3& incident, const Float3& normal) {
     return Sub(incident, Mul(normal, 2.0f * Dot(incident, normal)));
 }
@@ -207,14 +175,6 @@ public:
             }
         }
         return any;
-    }
-
-    bool Occluded(const Ray& ray, float maxT) const {
-        if (nodes_.empty())
-            return false;
-        Hit hit;
-        hit.t = maxT;
-        return Intersect(ray, hit);
     }
 
     float Coverage(std::uint32_t index, float u, float v) const {
@@ -420,11 +380,6 @@ Float3 SampleSky(const RtScene& scene, const Float3& direction) {
     if (sky.environmentTexture >= 0 &&
         std::size_t(sky.environmentTexture) < scene.environments.size()) {
         Float3 env = SampleEnvMap(scene.environments[std::size_t(sky.environmentTexture)], d);
-        // The reference HDRIs contain a very bright sun; clamping the sampled
-        // radiance keeps BSDF-sampled environment light from producing
-        // fireflies when the environment is lit without NEE.
-        for (int c = 0; c < 3; ++c)
-            env[c] = (std::min)(env[c], 8.0f);
         return Mul(env, sky.intensity);
     }
     const float up = d[1];
@@ -479,39 +434,8 @@ Ray CameraRay(const CameraBasis& basis, const RtCamera& camera, float px, float 
     return ray;
 }
 
-// Interpolated shading normal plus geometric normal; both are returned in world
-// space, with `normal` flipped to face the incoming ray.
-struct Surface {
-    Float3 position{};
-    Float3 normal{};
-    Float3 geometricNormal{};
-    float t = 0.0f;
-    std::uint32_t material = 0;
-    bool frontFacing = true;
-};
-
-Surface MakeSurface(const RtScene& scene, const Ray& ray, const Hit& hit) {
-    const RtTriangle& tri = scene.triangles[hit.triangle];
-    const float w = 1.0f - hit.u - hit.v;
-    Surface s;
-    s.position = Add(ray.origin, Mul(ray.direction, hit.t));
-    s.t = hit.t;
-    s.material = tri.material;
-    s.geometricNormal = Normalize(
-        Cross(Sub(tri.position[1], tri.position[0]), Sub(tri.position[2], tri.position[0])));
-    Float3 n =
-        Add(Add(Mul(tri.normal[0], w), Mul(tri.normal[1], hit.u)), Mul(tri.normal[2], hit.v));
-    if (Length(n) < 1e-12f)
-        n = s.geometricNormal;
-    n = Normalize(n);
-    s.frontFacing = Dot(n, ray.direction) < 0.0f;
-    // Stored unflipped: glass needs to distinguish entering from exiting.
-    s.normal = n;
-    return s;
-}
-
-Float3 MaterialAlbedo(const RtScene& scene, const RtMaterial& material, const Surface& surface,
-                      const RtTriangle& tri, float u, float v) {
+Float3 MaterialAlbedo(const RtScene& scene, const RtMaterial& material, const RtTriangle& tri,
+                      float u, float v) {
     const float w = 1.0f - u - v;
     const float tu = tri.uv[0][0] * w + tri.uv[1][0] * u + tri.uv[2][0] * v;
     const float tv = tri.uv[0][1] * w + tri.uv[1][1] * u + tri.uv[2][1] * v;
@@ -525,13 +449,8 @@ Float3 MaterialAlbedo(const RtScene& scene, const RtMaterial& material, const Su
         if (((cx + cy) & 1) != 0)
             albedo = Mul(albedo, material.checkerColor);
     }
-    (void)surface;
     return albedo;
 }
-
-struct PathCounters {
-    std::uint32_t opaque = 0, transparent = 0;
-};
 
 // Emissive triangles are sampled as area lights so small panels converge
 // without requiring thousands of samples per pixel.
@@ -549,13 +468,13 @@ void BuildEmissiveTriangleLights(const RtScene& scene, std::vector<EmissiveTrian
     for (std::size_t i = 0; i < scene.triangles.size(); ++i) {
         const RtTriangle& tri = scene.triangles[i];
         const RtMaterial& material = scene.materials[tri.material];
-        if (MaxComponent(Mul(material.emission, material.emissionScale)) <= 1.0e-6f)
+        if (MaxComponent(Mul(material.emission, material.emissionScale)) <= 0.f)
             continue;
         const Float3 e1 = Sub(tri.position[1], tri.position[0]);
         const Float3 e2 = Sub(tri.position[2], tri.position[0]);
         const Float3 cross = Cross(e1, e2);
         const float area = 0.5f * Length(cross);
-        if (area <= 1.0e-8f)
+        if (area <= 0.f)
             continue;
         EmissiveTriangle light;
         light.index = std::uint32_t(i);
@@ -575,414 +494,135 @@ void BuildEmissiveTriangleLights(const RtScene& scene, std::vector<EmissiveTrian
     }
 }
 
-// Original colored-shadow model, retained for A/B comparison. It follows the
-// straight shadow segment through glass, ignores Fresnel transmission and uses
-// (1 - tint) as the absorption density, so a fully saturated tint never
-// attenuates the channel it transmits.
-Float3 LegacyShadowTransmittance(const RtScene& scene, const Bvh& bvh, const Float3& origin,
-                                 const Float3& direction, float maxDistance, std::uint32_t seed,
-                                 uint first, bool* crossedGlass = nullptr) {
-    Float3 transmittance{1.0f, 1.0f, 1.0f};
-    Ray ray{origin, direction};
-    float remaining = maxDistance;
-    for (int step = 0; step < 8 && remaining > 1.0e-4f; ++step) {
-        Hit hit;
-        hit.t = kMaxDistance;
-        if (!bvh.Intersect(ray, hit, seed) || hit.t >= remaining)
-            return transmittance;
-        const RtTriangle& tri = scene.triangles[hit.triangle];
-        const RtMaterial& material = scene.materials[tri.material];
-        if (material.transmission <= 0.5f)
-            return {0.0f, 0.0f, 0.0f};
-        if (crossedGlass)
-            *crossedGlass = true;
-        const Float3 entry = Add(ray.origin, Mul(direction, hit.t));
-        Ray inside{Add(entry, Mul(direction, 1.0e-3f)), direction};
-        Hit exitHit;
-        exitHit.t = kMaxDistance;
-        float thickness = 0.05f;
-        if (bvh.Intersect(inside, exitHit, seed) && exitHit.t < 4.0f)
-            thickness = exitHit.t;
-        const auto tintSpectrum = ToSpectrum(material.albedo, first);
-        const auto extinction = ToSpectrum(material.extinction, first);
-        for (int c = 0; c < 3; ++c) {
-            const float tint = Saturate(tintSpectrum[c]);
-            transmittance[c] *=
-                std::exp(-(1.0f - tint) * thickness * (std::max)(0.0f, extinction[c]));
-        }
-        if (MaxComponent(transmittance) <= 1.0e-4f)
-            return {0.0f, 0.0f, 0.0f};
-        const float advance = hit.t + thickness + 2.0e-3f;
-        remaining -= advance;
-        ray.origin = Add(ray.origin, Mul(direction, advance));
+// Small C++ adapters for the same vector math compiled by FXC/DXC.
+using float3 = Float3;
+#define float3(...)                                                                                \
+    Float3 {                                                                                       \
+        __VA_ARGS__                                                                                \
     }
-    return transmittance;
+using std::abs;
+using std::cos;
+using std::max;
+using std::min;
+using std::sin;
+using std::sqrt;
+constexpr float PT_PI = kPi;
+Float3 operator+(Float3 a, Float3 b) {
+    return Add(a, b);
 }
-
-// The authored tint is the transmitted colour, not an absorption spectrum.
-// Convert it to a density and keep a small baseline in the saturated channels
-// so a coloured tint still attenuates with thickness instead of acting like a
-// coloured light. Clear glass keeps its zero baseline. This changes the shadow
-// approximation only; the surface BSDF keeps the historical (1 - tint) model.
-Float3 GlassShadowDensity(const RtMaterial& material, uint first) {
-    const Float3 tint = ToSpectrum(material.albedo, first);
-    const Float3 extinction = ToSpectrum(material.extinction, first);
-    const float colorfulness = 1.0f - (std::min)(tint[0], (std::min)(tint[1], tint[2]));
-    const float baseline = 0.10f * Saturate(colorfulness);
-    Float3 density;
-    for (int c = 0; c < 3; ++c) {
-        const float t = Saturate(tint[c]);
-        density[c] = (1.0f - t) + baseline * t;
-        density[c] = (std::max)(0.0f, extinction[c]) * density[c];
-    }
-    return density;
+Float3 operator-(Float3 a, Float3 b) {
+    return Sub(a, b);
 }
-
-// Approximate refracted shadows: the shadow ray still follows the straight
-// segment for visibility, but its optical thickness is measured along the
-// Snell-refracted segment and each interface contributes Fresnel transmission.
-// This is not a caustic integrator; it keeps the transmitted colour and
-// thickness response physically grounded without filling the whole umbra with
-// an unattenuated tint.
-Float3 ShadowTransmittance(const RtScene& scene, const Bvh& bvh, const Float3& origin,
-                           const Float3& direction, float maxDistance, std::uint32_t seed,
-                           uint first, bool legacy, bool* crossedGlass = nullptr) {
-    if (legacy)
-        return LegacyShadowTransmittance(scene, bvh, origin, direction, maxDistance, seed, first,
-                                         crossedGlass);
-    Float3 transmittance{1.0f, 1.0f, 1.0f};
-    Ray ray{origin, direction};
-    float remaining = maxDistance;
-    for (int step = 0; step < 8 && remaining > 1.0e-4f; ++step) {
-        Hit hit;
-        hit.t = kMaxDistance;
-        if (!bvh.Intersect(ray, hit, seed) || hit.t >= remaining)
-            return transmittance;
-        const RtTriangle& tri = scene.triangles[hit.triangle];
-        const RtMaterial& material = scene.materials[tri.material];
-        if (material.transmission <= 0.5f)
-            return {0.0f, 0.0f, 0.0f};
-        if (crossedGlass)
-            *crossedGlass = true;
-
-        const Surface entrySurface = MakeSurface(scene, ray, hit);
-        const bool entering = Dot(entrySurface.normal, ray.direction) < 0.0f;
-        const Float3 entryNormal = entering ? entrySurface.normal : Mul(entrySurface.normal, -1.0f);
-        const float ior = GlassIor(material.ior, material.abbeNumber, first);
-        const float n1 = entering ? 1.0f : ior;
-        const float n2 = entering ? ior : 1.0f;
-        const float entryFresnel = FresnelDielectric(n1, n2, ray.direction, entryNormal);
-        if (entryFresnel >= 1.0f - 1.0e-4f)
-            return {0.0f, 0.0f, 0.0f};
-        const float entryTransmission = 1.0f - entryFresnel;
-        transmittance =
-            Mul(transmittance, {entryTransmission, entryTransmission, entryTransmission});
-
-        // Straight exit: visibility continues along the shadow segment.
-        Ray straightInside{Add(entrySurface.position, Mul(ray.direction, 1.0e-3f)), ray.direction};
-        Hit straightExit;
-        straightExit.t = kMaxDistance;
-        float straightThickness = 0.05f;
-        if (bvh.Intersect(straightInside, straightExit, seed) && straightExit.t < 4.0f) {
-            straightThickness = straightExit.t;
-            const Surface exitSurface = MakeSurface(scene, straightInside, straightExit);
-            const Float3 exitNormal = Dot(exitSurface.normal, ray.direction) > 0.0f
-                                          ? Mul(exitSurface.normal, -1.0f)
-                                          : exitSurface.normal;
-            const float exitFresnel = FresnelDielectric(ior, 1.0f, ray.direction, exitNormal);
-            if (exitFresnel >= 1.0f - 1.0e-4f)
-                return {0.0f, 0.0f, 0.0f};
-            const float exitTransmission = 1.0f - exitFresnel;
-            transmittance =
-                Mul(transmittance, {exitTransmission, exitTransmission, exitTransmission});
-        }
-
-        // Optical thickness through the dielectric along the refracted segment.
-        float opticalThickness = straightThickness;
-        const Float3 refracted = Refract(ray.direction, entryNormal, n1 / n2);
-        if (Length(refracted) < 1.0e-8f)
-            return {0.0f, 0.0f, 0.0f};
-        Ray refractedInside{Add(entrySurface.position, Mul(refracted, 1.0e-3f)), refracted};
-        Hit refractedExit;
-        refractedExit.t = kMaxDistance;
-        if (bvh.Intersect(refractedInside, refractedExit, seed) && refractedExit.t < 4.0f)
-            opticalThickness = refractedExit.t;
-
-        const Float3 density = GlassShadowDensity(material, first);
-        for (int c = 0; c < 3; ++c)
-            transmittance[c] *= std::exp(-density[c] * opticalThickness);
-
-        if (MaxComponent(transmittance) <= 1.0e-4f)
-            return {0.0f, 0.0f, 0.0f};
-        const float advance = hit.t + straightThickness + 2.0e-3f;
-        remaining -= advance;
-        ray.origin = Add(ray.origin, Mul(direction, advance));
-    }
-    return transmittance;
+Float3 operator-(Float3 a) {
+    return Mul(a, -1.f);
 }
-
-Float3 SampleEmissiveLight(const RtScene& scene, const std::vector<EmissiveTriangle>& lights,
-                           float totalArea, const Float3& position, const Float3& facing,
-                           float diffuseChance, const Bvh& bvh, std::uint32_t& rng, uint first,
-                           bool legacyGlassShadows) {
-    const float xi = Random01(rng);
-    auto it = std::lower_bound(
-        lights.begin(), lights.end(), xi,
-        [](const EmissiveTriangle& light, float value) { return light.cdf < value; });
-    if (it == lights.end())
-        it = lights.end() - 1;
-    const RtTriangle& tri = scene.triangles[it->index];
-    const RtMaterial& material = scene.materials[tri.material];
-    const float r1 = Random01(rng), r2 = Random01(rng);
-    const float su = std::sqrt(r1);
-    const float b0 = 1.0f - su;
-    const float b1 = su * (1.0f - r2);
-    const float b2 = su * r2;
-    const Float3 point =
-        Add(Mul(tri.position[0], b0), Add(Mul(tri.position[1], b1), Mul(tri.position[2], b2)));
-    Float3 delta = Sub(point, position);
-    const float dist2 = Dot(delta, delta);
-    if (dist2 < 1.0e-8f)
-        return {0.0f, 0.0f, 0.0f};
-    const float dist = std::sqrt(dist2);
-    const Float3 toLight = Div(delta, dist);
-    const float lightCos = std::abs(Dot(toLight, it->normal));
-    const float surfaceCos = Dot(facing, toLight);
-    if (lightCos <= 0.0f || surfaceCos <= 0.0f)
-        return {0.0f, 0.0f, 0.0f};
-    const float coverage = bvh.Coverage(it->index, b1, b2);
-    if (coverage <= 0.f)
-        return {};
-    const Float3 origin = Add(position, Mul(facing, kRayBias));
-    const Float3 shadow = Sub(point, origin);
-    bool crossedGlass = false;
-    const Float3 visibility =
-        ShadowTransmittance(scene, bvh, origin, Normalize(shadow), Length(shadow) - 1.0e-3f, rng,
-                            first, legacyGlassShadows, &crossedGlass);
-    if (MaxComponent(visibility) <= 1.0e-4f)
-        return {0.0f, 0.0f, 0.0f};
-    const Float3 emission = ToSpectrum(Mul(material.emission, material.emissionScale), first);
-    // Balance the uniform area sample against a cosine-sampled diffuse bounce.
-    // Express both PDFs in area measure at the emitter.
-    const float projectedArea = surfaceCos * lightCos * totalArea;
-    // Only the shadow estimator follows a straight segment through a dielectric.
-    const float competingPdf = crossedGlass ? 0.f : diffuseChance * projectedArea;
-    const float contribution = coverage * projectedArea / (dist2 * kPi + competingPdf);
-    return Mul(emission, Mul(visibility, contribution));
+Float3 operator*(Float3 a, Float3 b) {
+    return Mul(a, b);
 }
-
-Float3 TraceRadiance(const RtScene& scene, const Bvh& bvh,
-                     const std::vector<EmissiveTriangle>& emissiveLights, float emissiveArea,
-                     Ray ray, std::uint32_t& rng, const RtRenderOptions& options, bool& covered,
-                     uint first) {
-    Float3 radiance{0.0f, 0.0f, 0.0f};
-    Float3 throughput{1.0f, 1.0f, 1.0f};
-    Float3 directRgb{};
-#if MDS_RT_SPECTRAL_MODE == MDS_RT_HERO
-    Float3 beforeDispersion{};
-    bool heroOnly = false;
-#endif
-    PathCounters bounces;
-    bool primary = true;
-    bool lastSpecular = true;
-    float diffusePdf = 0.f;
-    const float sunAngleCos = std::cos(scene.sky.sunAngularRadius);
-    (void)sunAngleCos;
-
-    for (int step = 0; step < 1000; ++step) {
-        Hit hit;
-        if (!bvh.Intersect(ray, hit, rng)) {
-            if (primary && options.transparentBackground)
-                break;
-            const Float3 sky =
-                scene.useSky ? SampleSky(scene, ray.direction) : scene.backgroundColor;
-            if (primary)
-                directRgb = sky;
-            else
-                radiance = Add(radiance, Mul(throughput, ToSpectrum(sky, first)));
-            break;
-        }
-        covered = true;
-        const Surface surface = MakeSurface(scene, ray, hit);
-        const RtTriangle& tri = scene.triangles[hit.triangle];
-        const RtMaterial& material = scene.materials[surface.material];
-
-        const Float3 emission = ToSpectrum(Mul(material.emission, material.emissionScale), first);
-        const bool specularEmission = lastSpecular && MaxComponent(throughput) <= 2.0f;
-        if (primary)
-            directRgb = Mul(material.emission, material.emissionScale);
-        else if (specularEmission || (emissiveLights.empty() && scene.areaLights.empty()))
-            radiance = Add(radiance, Mul(throughput, emission));
-        else if (!lastSpecular && diffusePdf > 0.f && MaxComponent(emission) > 1.0e-6f) {
-            const float scaledPdf =
-                diffusePdf * emissiveArea * std::abs(Dot(ray.direction, surface.geometricNormal));
-            const float misWeight = scaledPdf / (hit.t * hit.t + scaledPdf);
-            radiance = Add(radiance, Mul(throughput, Mul(emission, misWeight)));
-        }
-
-        const Float3 albedo =
-            ToSpectrum(MaterialAlbedo(scene, material, surface, tri, hit.u, hit.v), first);
-
-        // Outward shading normal and the normal facing the incoming ray.
-        const Float3 outward = surface.normal;
-        const Float3 facing = surface.frontFacing ? outward : Mul(outward, -1.0f);
-
-        // Frosted glass: rough dielectrics also scatter diffusely so a
-        // roughened sphere reads as milky instead of a clear lens. The chance
-        // grows with the authored roughness and is zero for polished glass.
-        bool scatterAsDiffuse = false;
-        if (material.transmission > 0.5f && material.roughness > 0.02f) {
-            const float frostChance = std::clamp(material.roughness * 1.2f, 0.0f, 0.5f);
-            scatterAsDiffuse = Random01(rng) < frostChance;
-        }
-        if (material.transmission > 0.5f && !scatterAsDiffuse) {
-            if (bounces.transparent >= options.maxTransparentBounces)
-                break;
-            // `entering` is true on the outside face of a closed dielectric.
-            const bool entering = Dot(outward, ray.direction) < 0.0f;
-            Float3 n = entering ? outward : Mul(outward, -1.0f);
-            if (material.roughness > 0.0f) {
-                const Float3 perturb = Mul(RandomUnitVector(rng), material.roughness);
-                n = Normalize(Add(n, perturb));
-            }
-            const Float3 reflection = Reflect(ray.direction, n);
-            const float ior = GlassIor(material.ior, material.abbeNumber, first);
-#if MDS_RT_SPECTRAL_MODE == MDS_RT_HERO
-            if (!heroOnly && material.abbeNumber > 0.f && material.ior > 1.f) {
-                beforeDispersion = radiance;
-                throughput[1] = throughput[2] = 0.f;
-                heroOnly = true;
-            }
-#endif
-            const float n1 = entering ? 1.0f : ior;
-            const float n2 = entering ? ior : 1.0f;
-            Float3 refraction = Refract(ray.direction, n, n1 / n2);
-            const bool totalInternalReflection = Length(refraction) < 1e-8f;
-            if (totalInternalReflection)
-                refraction = reflection;
-            const float fresnel = FresnelDielectric(n1, n2, ray.direction, n);
-            const bool doRefraction = !totalInternalReflection && Random01(rng) > fresnel;
-            const Float3 next = doRefraction ? refraction : reflection;
-            Float3 transmittance{1.0f, 1.0f, 1.0f};
-            if (!entering) {
-                // Beer-Lambert absorption through the interior.
-                const auto extinction = ToSpectrum(material.extinction, first);
-                for (int c = 0; c < 3; ++c) {
-                    const float tint = Saturate(albedo[c]);
-                    transmittance[c] =
-                        std::exp(-(1.0f - tint) * hit.t * (std::max)(0.0f, extinction[c]));
-                }
-            }
-            // Fresnel is both the lobe weight and its sampling probability.
-            throughput = Mul(throughput, transmittance);
-            ray.origin = Add(surface.position, Mul(n, doRefraction ? -kRayBias : kRayBias));
-            ray.direction = Normalize(next);
-            ++bounces.transparent;
-            lastSpecular = true;
-            primary = false;
-        } else {
-            if (bounces.opaque >= options.maxOpaqueBounces)
-                break;
-            // Direct sun (directional) with a shadow ray. The reference relies on
-            // an environment map for this term; an explicit sun keeps the example
-            // scenes predictable and low noise.
-            if (scene.sky.sunIntensity > 0.0f) {
-                const Float3 L = Normalize(scene.sky.sunDirection);
-                const float nDotL = Dot(facing, L);
-                if (nDotL > 0.0f) {
-                    const Float3 visibility = ShadowTransmittance(
-                        scene, bvh, Add(surface.position, Mul(facing, kRayBias)), L, kMaxDistance,
-                        rng, first, options.legacyGlassShadows);
-                    if (MaxComponent(visibility) > 0.0f)
-                        radiance = Add(radiance, Mul(throughput,
-                                                     Mul(Mul(Mul(albedo, visibility),
-                                                             ToSpectrum(scene.sky.sunColor, first)),
-                                                         scene.sky.sunIntensity * nDotL / kPi)));
-                }
-            }
-            const float fresnel = FresnelSchlick(1.0f, material.ior, ray.direction, facing);
-            const float specularChance =
-                material.metallic + (1.0f - material.metallic) * fresnel * material.smoothness;
-            if (!emissiveLights.empty()) {
-                const Float3 contribution = SampleEmissiveLight(
-                    scene, emissiveLights, emissiveArea, surface.position, facing,
-                    1.f - specularChance, bvh, rng, first, options.legacyGlassShadows);
-                if (MaxComponent(contribution) > 0.0f)
-                    radiance = Add(radiance, Mul(throughput, Mul(albedo, contribution)));
-            }
-            // Next-event estimation over the explicit area lights.
-            for (const auto& light : scene.areaLights) {
-                const float su = Random01(rng), sv = Random01(rng);
-                const Float3 lightPoint =
-                    Add(light.corner, Add(Mul(light.edgeU, su), Mul(light.edgeV, sv)));
-                Float3 toLight = Sub(lightPoint, surface.position);
-                const float dist2 = Dot(toLight, toLight);
-                if (dist2 < 1e-8f)
-                    continue;
-                const float dist = std::sqrt(dist2);
-                toLight = Div(toLight, dist);
-                float lightCos = -Dot(toLight, light.normal);
-                if (light.doubleSided)
-                    lightCos = std::abs(lightCos);
-                const float surfaceCos = Dot(facing, toLight);
-                if (lightCos <= 0.0f || surfaceCos <= 0.0f)
-                    continue;
-                const Float3 visibility = ShadowTransmittance(
-                    scene, bvh, Add(surface.position, Mul(facing, kRayBias)), toLight, dist - 1e-3f,
-                    rng, first, options.legacyGlassShadows);
-                if (MaxComponent(visibility) <= 1.0e-4f)
-                    continue;
-                const float area = Length(Cross(light.edgeU, light.edgeV));
-                const float contribution = area * lightCos * surfaceCos / (dist2 * kPi);
-                radiance =
-                    Add(radiance,
-                        Mul(throughput,
-                            Mul(Mul(Mul(albedo, ToSpectrum(light.emission, first)), visibility),
-                                contribution)));
-            }
-
-            const bool doSpecular = Random01(rng) < specularChance;
-            const Float3 diffuseDirection = Normalize(Add(facing, RandomUnitVector(rng)));
-            Float3 specularDirection = Reflect(ray.direction, facing);
-            specularDirection =
-                Normalize(Lerp(diffuseDirection, specularDirection, material.smoothness));
-            const Float3 nextDirection = doSpecular ? specularDirection : diffuseDirection;
-            const float dielectricF0 = ((1.0f - material.ior) / (1.0f + material.ior)) *
-                                       ((1.0f - material.ior) / (1.0f + material.ior));
-            const Float3 specularColor =
-                Lerp(Float3{dielectricF0, dielectricF0, dielectricF0}, albedo, material.metallic);
-            const Float3 weight = doSpecular ? specularColor : albedo;
-            const float k = doSpecular ? (std::max)(specularChance, 1.0e-3f)
-                                       : (std::max)(1.0f - specularChance, 1.0e-3f);
-            throughput = Div(Mul(throughput, weight), k);
-            ray.origin = Add(surface.position, Mul(facing, kRayBias));
-            ray.direction = nextDirection;
-            lastSpecular = doSpecular;
-            diffusePdf = (1.f - specularChance) * Saturate(Dot(facing, nextDirection)) / kPi;
-            for (int c = 0; c < 3; ++c)
-                throughput[c] = (std::min)(throughput[c], 32.0f);
-            ++bounces.opaque;
-            primary = false;
-        }
-
-        // Russian roulette (matches the reference implementation).
-        const float keep = MaxComponent(throughput);
-        if (keep < 1.0f) {
-            if (keep <= 0.f || Random01(rng) > keep)
-                break;
-            throughput = Div(throughput, keep);
-        }
-        if (MaxComponent(throughput) > 1.0e6f)
-            break;
-    }
-#if MDS_RT_SPECTRAL_MODE == MDS_RT_HERO
-    // Only the randomly chosen hero continues past a dispersive interface.
-    // Compensate its selection probability only for energy collected afterwards.
-    if (heroOnly)
-        radiance[0] = beforeDispersion[0] + 3.f * (radiance[0] - beforeDispersion[0]);
-#endif
-    return Add(directRgb, ToFilm(radiance, first));
+Float3 operator*(Float3 a, float b) {
+    return Mul(a, b);
 }
+Float3 operator/(Float3 a, float b) {
+    return Div(a, b);
+}
+Float3& operator+=(Float3& a, Float3 b) {
+    a = Add(a, b);
+    return a;
+}
+float dot(Float3 a, Float3 b) {
+    return Dot(a, b);
+}
+Float3 cross(Float3 a, Float3 b) {
+    return Cross(a, b);
+}
+Float3 normalize(Float3 a) {
+    return Normalize(a);
+}
+float length(Float3 a) {
+    return Length(a);
+}
+Float3 reflect(Float3 v, Float3 n) {
+    return Reflect(v, n);
+}
+Float3 refract(Float3 v, Float3 n, float eta) {
+    return Refract(v, n, eta);
+}
+float saturate(float v) {
+    return Saturate(v);
+}
+Float3 saturate(Float3 a) {
+    return {Saturate(a[0]), Saturate(a[1]), Saturate(a[2])};
+}
+Float3 exp(Float3 a) {
+    return {std::exp(a[0]), std::exp(a[1]), std::exp(a[2])};
+}
+#include "../shaders/reference_bsdf.hlsli"
+
+struct TraceContext {
+    const RtScene& scene;
+    const Bvh& bvh;
+    const std::vector<EmissiveTriangle>& emitters;
+    float area;
+};
+bool IntersectVertex(const TraceContext& ctx, Float3 origin, Float3 dir, uint& rng, PtVertex& v) {
+    Hit hit;
+    Ray ray{origin, dir};
+    if (!ctx.bvh.Intersect(ray, hit, WangHash(rng)))
+        return false;
+    const auto& tri = ctx.scene.triangles[hit.triangle];
+    const auto& m = ctx.scene.materials[tri.material];
+    v.position = origin + dir * hit.t;
+    const auto& p = tri.position;
+    const auto windingNormal = Normalize(Cross(p[1] - p[0], p[2] - p[0]));
+    const auto& n = tri.normal;
+    v.normal = Dot(windingNormal, n[0] + n[1] + n[2]) < 0.f ? -windingNormal : windingNormal;
+    v.distance = hit.t;
+    v.color = MaterialAlbedo(ctx.scene, m, tri, hit.u, hit.v);
+    v.emission = m.oneSidedEmission && Dot(dir, windingNormal) >= 0
+                     ? Float3{}
+                     : Mul(m.emission, m.emissionScale);
+    v.extinction = m.extinction;
+    v.metallic = m.metallic;
+    v.smoothness = m.smoothness;
+    v.roughness = m.roughness;
+    v.ior = m.ior;
+    v.abbe = m.abbeNumber;
+    v.glass = m.transmission > 0.5f;
+    return true;
+}
+bool Blocked(const TraceContext& ctx, Float3 origin, Float3 dir, float distance, uint& rng) {
+    Hit h;
+    h.t = distance;
+    return ctx.bvh.Intersect({origin, dir}, h, WangHash(rng));
+}
+Float3 Environment(const TraceContext& ctx, Float3 dir) {
+    return ctx.scene.useSky ? SampleSky(ctx.scene, dir) : ctx.scene.backgroundColor;
+}
+PtLightSample SampleLight(const TraceContext& ctx, Float3 pos, uint& rng) {
+    float xi = Random01(rng);
+    auto it = std::lower_bound(ctx.emitters.begin(), ctx.emitters.end(), xi,
+                               [](const auto& light, float x) { return light.cdf < x; });
+    if (it == ctx.emitters.end())
+        --it;
+    const auto& t = ctx.scene.triangles[it->index];
+    const auto& m = ctx.scene.materials[t.material];
+    float r = std::sqrt(Random01(rng)), v = Random01(rng);
+    float b1 = r * (1.f - v), b2 = r * v;
+    PtLightSample ls;
+    ls.position = t.position[0] * (1.f - r) + t.position[1] * b1 + t.position[2] * b2;
+    float c = Dot(it->normal, Normalize(pos - ls.position));
+    ls.projectedArea = ctx.area * (m.oneSidedEmission ? max(0.f, c) : abs(c));
+    ls.radiance = m.emission * (m.emissionScale * ctx.bvh.Coverage(it->index, b1, b2));
+    return ls;
+}
+#define PT_SCENE const TraceContext &ctx,
+#define PT_ARGS ctx,
+#define PT_LOOP
+#include "../shaders/reference_transport.hlsli"
+#undef PT_SCENE
+#undef PT_ARGS
+#undef PT_LOOP
+#undef float3
 
 } // namespace
 
@@ -1025,11 +665,26 @@ bool PrepareTrace(const RtScene& scene, const RtRenderOptions& options, Prepared
 bool RenderBatch(const RtScene& scene, const PreparedScene& prepared,
                  const RtRenderOptions& options, unsigned firstSample, FilmPixel* film,
                  std::vector<std::uint8_t>& outRgba, std::string& reason,
-                 const std::function<void(double)>& progress, const std::atomic_bool* cancelled) {
+                 const std::function<void(double)>& progress, const std::atomic_bool* cancelled,
+                 std::vector<Float3>* linear = nullptr) {
     const unsigned totalSamples = firstSample + options.samples;
     const std::uint32_t width = options.width, height = options.height;
     outRgba.assign(std::size_t(width) * height * 4u, 0);
 
+    TraceContext ctx{scene, prepared.bvh, prepared.emissiveLights, prepared.emissiveArea};
+    const float sunHalfSine = std::sin(std::clamp(scene.sky.sunAngularRadius, 0.f, kPi) * 0.5f);
+    PtLighting lights{Normalize(scene.sky.sunDirection),
+                      Mul(scene.sky.sunColor, scene.sky.sunIntensity),
+                      2.f * sunHalfSine * sunHalfSine,
+                      ctx.area,
+                      options.maxOpaqueBounces,
+                      options.maxTransparentBounces,
+                      options.transparentBackground,
+                      options.legacyGlassShadows      ? 1u
+                      : options.refractedGlassShadows ? 2u
+                                                      : 0u};
+    if (linear)
+        linear->resize(std::size_t(width) * height);
     const CameraBasis basis = MakeCamera(scene.camera, width, height);
     constexpr std::uint32_t kTile = 16;
     const std::uint32_t tilesX = (width + kTile - 1) / kTile;
@@ -1076,17 +731,18 @@ bool RenderBatch(const RtScene& scene, const PreparedScene& prepared,
                             for (uint band = 0; band < SpectralPaths; ++band) {
                                 auto pathRng = rng;
                                 const uint first = SpectralPaths == 1 ? start : band;
-                                integral =
-                                    Add(integral,
-                                        TraceRadiance(scene, prepared.bvh, prepared.emissiveLights,
-                                                      prepared.emissiveArea, ray, pathRng, options,
-                                                      covered, first));
+                                auto result = Integrate(ctx, lights, ray.origin, ray.direction,
+                                                        pathRng, first);
+                                integral = Add(integral, result.rgb);
+                                covered |= result.covered;
                             }
                             sum = Add(sum, Div(integral, float(SpectralPaths)));
                             hits += covered;
                         }
                         if (film)
                             film[pixel] = sample;
+                        if (linear)
+                            (*linear)[pixel] = Div(sum, float(totalSamples));
                         Float3 color =
                             Div(sum, float(options.transparentBackground ? std::max(1u, hits)
                                                                          : totalSamples));
@@ -1138,10 +794,17 @@ bool RenderBatch(const RtScene& scene, const PreparedScene& prepared,
 
 bool RenderRtScene(const RtScene& scene, const RtRenderOptions& options,
                    std::vector<std::uint8_t>& outRgba, std::string& reason,
-                   const std::function<void(double)>& progress, const std::atomic_bool* cancelled) {
+                   const std::function<void(double)>& progress, const std::atomic_bool* cancelled,
+                   std::vector<Float3>* linear) {
+    if (!scene.areaLights.empty()) {
+        RtScene expanded = scene;
+        TessellateAreaLights(expanded);
+        return RenderRtScene(expanded, options, outRgba, reason, progress, cancelled, linear);
+    }
     PreparedScene prepared;
     return PrepareTrace(scene, options, prepared, reason) &&
-           RenderBatch(scene, prepared, options, 0, nullptr, outRgba, reason, progress, cancelled);
+           RenderBatch(scene, prepared, options, 0, nullptr, outRgba, reason, progress, cancelled,
+                       linear);
 }
 
 struct ReferencePreview::CpuState {
@@ -1159,6 +822,7 @@ bool AdvanceCpuPreview(ReferencePreview& preview, RtScene* newScene, const RtRen
         preview.cpu = std::make_shared<ReferencePreview::CpuState>();
         auto& state = *preview.cpu;
         state.scene = std::move(*newScene);
+        TessellateAreaLights(state.scene);
         state.options = options;
         if (!PrepareTrace(state.scene, options, state.prepared, reason)) {
             preview.cpu.reset();

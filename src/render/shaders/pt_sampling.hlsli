@@ -10,7 +10,7 @@ uint WangHash(inout uint seed) {
 }
 
 float Random01(inout uint seed) {
-    return float(WangHash(seed)) / float(0xFFFFFFFFu);
+    return float(WangHash(seed) >> 8) * (1.f / 16777216.f);
 }
 
 float3 RandomUnitVector(inout uint seed) {

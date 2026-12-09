@@ -2,18 +2,6 @@
 #include <atomic>
 // Portable (CPU) Monte-Carlo path tracer.
 //
-// The shading model and sampling strategy mirror the reference implementation in
-// D:/RayTracing-unity (Timroo/RayTracing-unity):
-//   * one jittered primary ray per pixel, progressive accumulation over samples,
-//   * opaque surfaces probabilistically choose diffuse vs. specular according to
-//     `lerp(metallic, 1, fresnel * smoothness)`, with throughput weighted by the
-//     selection probability (payload.k in the Unity shader),
-//   * glass surfaces choose reflection/refraction by the Fresnel term, refract on
-//     the back face and attenuate by Beer-Lambert absorption,
-//   * emissive surfaces add their radiance directly,
-//   * environment sky radiance terminates escaping paths,
-//   * Russian roulette terminates low-throughput paths.
-//
 // RenderRtScene is portable CPU code. The editor GPU entry point consumes the same scene.
 #include <array>
 #include <cstdint>
@@ -36,11 +24,11 @@ using Float2 = std::array<float, 2>;
 struct RtMaterial {
     Float3 albedo{1.0f, 1.0f, 1.0f};
     Float3 emission{0.0f, 0.0f, 0.0f};
-    float smoothness = 0.0f;   // 0..1; drives the specular probability
-    float metallic = 0.0f;     // 0..1; biases the specular probability
+    float smoothness = 0.0f;   // 0..1; dielectric glossy fraction and inverse perceptual roughness
+    float metallic = 0.0f;     // 0..1; conductor fraction
     float ior = 1.5f;          // index of refraction for transmission
     float transmission = 0.0f; // 0 = opaque, 1 = glass
-    float roughness = 0.0f;    // glass micro-surface perturbation (Unity _Roughness)
+    float roughness = 0.0f;    // perceptual GGX roughness for glass
     // Beer-Lambert absorption strength per channel. RGB albedo is used as the
     // transmitted color: transmittance = exp(-(1 - albedo) * distance * extinction).
     Float3 extinction{0.0f, 0.0f, 0.0f};
@@ -50,8 +38,9 @@ struct RtMaterial {
     bool checker = false;
     float checkerScale = 1.0f;
     Float3 checkerColor{0.08f, 0.08f, 0.08f};
-    float opacity = 1.f;    // Fractional surface coverage before BSDF evaluation.
-    float abbeNumber = 0.f; // Positive Vd enables dispersion around the authored d-line IOR.
+    float opacity = 1.f;           // Fractional surface coverage before BSDF evaluation.
+    float abbeNumber = 0.f;        // Positive Vd enables dispersion around the authored d-line IOR.
+    bool oneSidedEmission = false; // Emit on the outward geometric side only.
 };
 
 struct RtTexture {
@@ -121,28 +110,32 @@ struct RtRenderOptions {
     std::uint32_t width = 640;
     std::uint32_t height = 480;
     std::uint32_t samples = 16;
-    std::uint32_t maxOpaqueBounces = 5;
-    std::uint32_t maxTransparentBounces = 8;
+    // Finite limits select a depth-truncated diagnostic. Normal renders use roulette.
+    std::uint32_t maxOpaqueBounces = UINT32_MAX;
+    std::uint32_t maxTransparentBounces = UINT32_MAX;
     std::uint32_t seed = 1;
     float exposure = 1.0f;
     bool tonemap = true;
     bool transparentBackground = false;
-    // CPU reference A/B switch: use the original straight-segment glass shadow
-    // without Fresnel or refracted optical thickness. The GPU reference uses
-    // the refracted approximation unconditionally.
+    // Opt-in direct-light diagnostics. The default follows BSDF paths through glass.
     bool legacyGlassShadows = false;
+    bool refractedGlassShadows = false;
     std::uint32_t threads = 0; // 0 = hardware concurrency
 };
 
-// Renders the scene into RGBA8 (sRGB). `progress` receives 0..1 sample progress.
+// Optional linear output contains signed, unexposed RGB radiance per camera sample
+// (premultiplied by coverage for a transparent background). RGBA8 is display-referred.
+// `progress` receives 0..1 sample progress.
 bool RenderRtScene(const RtScene& scene, const RtRenderOptions& options,
                    std::vector<std::uint8_t>& outRgba, std::string& reason,
                    const std::function<void(double)>& progress = {},
-                   const std::atomic_bool* cancelled = nullptr);
+                   const std::atomic_bool* cancelled = nullptr,
+                   std::vector<Float3>* linear = nullptr);
 
 bool RenderRtSceneGpu(const RtScene&, const RtRenderOptions&, const rhi::BackendOptions&,
                       std::vector<std::uint8_t>& rgba, std::string& engine, std::string& reason,
-                      const std::atomic_bool* cancelled = nullptr);
+                      const std::atomic_bool* cancelled = nullptr,
+                      std::vector<Float3>* linear = nullptr);
 
 // Owned by a single viewport. Each advance runs after the previous one completes.
 struct ReferencePreview {

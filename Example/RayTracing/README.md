@@ -103,11 +103,10 @@ out/build/mds_rt_render Example/RayTracing/03_cornell_box.pmm out.png \
     --gpu-software --width 640 --height 360 --samples 64
 ```
 
-The CPU reference uses a refracted, Fresnel-weighted approximation for
-colored glass shadows by default. Pass `--legacy-glass-shadows` to restore the
-previous straight-segment tint for A/B comparisons; the flag is CPU-only.
-Neither model is a caustic integrator, so a glass sphere still fills its
-geometric umbra instead of forming a focused caustic.
+By default the reference follows glass reflection and refraction on its sampled
+paths. For shadow comparisons, pass `--legacy-glass-shadows` for straight tint
+or `--refracted-glass-shadows` for Fresnel and estimated optical thickness.
+These optional approximations can brighten the geometric shadow.
 
 The GPU pass currently samples checkerboards procedurally and has no texture or
 normal-map sampling, so textured walls show a checker approximation instead of

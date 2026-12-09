@@ -7,7 +7,7 @@
 // Usage:
 //   mds_rt_render <scene.pmm> <out.png> [--width N] [--height N] [--samples N]
 //                 [--seed N] [--threads N] [--exposure F] [--bounces N]
-//                 [--gpu | --gpu-software | --raster] [--legacy-glass-shadows]
+//                 [--gpu | --gpu-software | --raster] [--legacy-glass-shadows | --refracted-glass-shadows]
 #include "mikudancestudio/editor_session.hpp"
 #include "mikudancestudio/pmm_scene_evaluation.hpp"
 #include "mikudancestudio/ray_config.hpp"
@@ -22,6 +22,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -37,13 +38,28 @@ struct Options {
     std::uint32_t samples = 64;
     std::uint32_t seed = 1;
     std::uint32_t threads = 0;
-    std::uint32_t bounces = 6;
+    std::uint32_t bounces = UINT32_MAX;
     float exposure = 0.0f; // 0 = use the .ray.txt / default
     bool gpu = false;
     bool gpuSoftware = false;
     bool raster = false;
     bool legacyGlassShadows = false;
+    bool refractedGlassShadows = false;
 };
+
+bool WritePfm(const std::filesystem::path& path, unsigned width, unsigned height,
+              const std::vector<rt::Float3>& pixels) {
+    std::ofstream output(path, std::ios::binary);
+    const std::uint16_t endian = 1;
+    output << "PF\n"
+           << width << ' ' << height << '\n'
+           << (*reinterpret_cast<const unsigned char*>(&endian) ? "-1.0\n" : "1.0\n");
+    for (unsigned y = height; y > 0; --y)
+        output.write(reinterpret_cast<const char*>(pixels.data() + std::size_t(y - 1) * width),
+                     std::streamsize(width) * 3 * sizeof(float));
+    output.close();
+    return bool(output);
+}
 
 bool Parse(int argc, char** argv, Options& options, std::string& reason) {
     std::vector<std::string> positional;
@@ -77,6 +93,8 @@ bool Parse(int argc, char** argv, Options& options, std::string& reason) {
             options.gpuSoftware = true;
         } else if (arg == "--raster") {
             options.raster = true;
+        } else if (arg == "--refracted-glass-shadows") {
+            options.refractedGlassShadows = true;
         } else if (arg == "--legacy-glass-shadows") {
             options.legacyGlassShadows = true;
         } else if (arg.rfind("--", 0) == 0) {
@@ -85,6 +103,11 @@ bool Parse(int argc, char** argv, Options& options, std::string& reason) {
         } else {
             positional.push_back(arg);
         }
+    }
+    if ((options.legacyGlassShadows && options.refractedGlassShadows) ||
+        (options.raster && (options.legacyGlassShadows || options.refractedGlassShadows))) {
+        reason = "select one glass shadow diagnostic on the reference path";
+        return false;
     }
     if (positional.size() != 2) {
         reason = "usage: mds_rt_render <scene.pmm> <out.png> [options]";
@@ -186,12 +209,7 @@ int main(int argc, char** argv) {
                          camera.position[0], camera.position[1], camera.position[2],
                          camera.rotation[0], camera.rotation[1], camera.rotation[2],
                          camera.distance, camera.fov);
-            // The raster preview renders the PMM camera exactly. The reference
-            // path takes its still camera from the .ray.txt sidecar; a camera
-            // override there would also reset the scene light to defaults, so it
-            // must see the session pose (which carries the PMM main light).
-            if (options.raster)
-                settings.camera = camera;
+            settings.camera = camera;
         }
         const auto& key = session.Document().cameraKeys.dense.front();
         std::fprintf(stderr,
@@ -206,18 +224,20 @@ int main(int argc, char** argv) {
         // back to the shared sidecar search (`<scene>.ray.txt`, ray.txt, ...).
         std::filesystem::path sidecar = options.scene;
         sidecar.replace_extension(".ray.txt");
-        if (!std::filesystem::is_regular_file(sidecar) ||
-            !ray::LoadRayConfigFile(sidecar, config))
+        if (!std::filesystem::is_regular_file(sidecar) || !ray::LoadRayConfigFile(sidecar, config))
             ray::LoadRayConfigForScene(options.scene, config);
     }
 
-    if (options.raster) {
-    rhi::RenderFrame frame;
-    if (!producer.BuildLegacy(session.Runtime(), settings, frame, reason)) {
-        std::fprintf(stderr, "BuildLegacy failed: %s\n", reason.c_str());
-        return 1;
+    if (options.raster && options.output.extension() == ".pfm") {
+        std::fprintf(stderr, "Linear PFM output requires the reference path tracer\n");
+        return 2;
     }
-
+    if (options.raster) {
+        rhi::RenderFrame frame;
+        if (!producer.BuildLegacy(session.Runtime(), settings, frame, reason)) {
+            std::fprintf(stderr, "BuildLegacy failed: %s\n", reason.c_str());
+            return 1;
+        }
 
         std::fprintf(stderr, "rendering editor Ray-MMD path (raster)\n");
         std::vector<std::uint8_t> pixels;
@@ -231,8 +251,8 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "WritePng failed: %s\n", reason.c_str());
             return 1;
         }
-        std::printf("wrote %s (%ux%u, raster)\n", options.output.string().c_str(),
-                    options.width, options.height);
+        std::printf("wrote %s (%ux%u, raster)\n", options.output.string().c_str(), options.width,
+                    options.height);
         return 0;
     }
 
@@ -254,16 +274,14 @@ int main(int argc, char** argv) {
     render.seed = options.seed;
     render.threads = options.threads;
     render.maxOpaqueBounces = options.bounces;
-    render.maxTransparentBounces = options.bounces + 2;
+    render.maxTransparentBounces =
+        options.bounces > UINT32_MAX - 2 ? UINT32_MAX : options.bounces + 2;
     render.exposure = options.exposure > 0.0f ? options.exposure : config.exposure;
     render.tonemap = true;
     render.legacyGlassShadows = options.legacyGlassShadows;
-    if (options.gpu && options.legacyGlassShadows) {
-        std::fprintf(stderr,
-                     "legacy glass shadows are CPU-only; the GPU reference uses the refracted "
-                     "approximation\n");
-        render.legacyGlassShadows = false;
-    }
+    render.refractedGlassShadows = options.refractedGlassShadows;
+    if (render.legacyGlassShadows || render.refractedGlassShadows)
+        std::fprintf(stderr, "Using approximate glass shadows for comparison\n");
 
     std::fprintf(stderr,
                  "scene: %zu triangles, %zu materials, %zu textures, %ux%u, %u spp, "
@@ -307,29 +325,40 @@ int main(int argc, char** argv) {
     }
 
     std::vector<std::uint8_t> rgba;
+    std::vector<rt::Float3> radiance;
+    auto* linear = options.output.extension() == ".pfm" ? &radiance : nullptr;
     if (options.gpu) {
         rhi::BackendOptions backend;
         backend.backend = rhi::Backend::Vulkan;
         if (options.gpuSoftware)
             backend.driver = rhi::BackendDriver::Software;
         std::string executor;
-        if (!rt::RenderRtSceneGpu(scene, render, backend, rgba, executor, reason)) {
+        if (!rt::RenderRtSceneGpu(scene, render, backend, rgba, executor, reason, nullptr,
+                                  linear)) {
             std::fprintf(stderr, "GPU render failed: %s\n", reason.c_str());
             return 1;
         }
         std::fprintf(stderr, "rendered with %s\n", executor.c_str());
-    } else if (!rt::RenderRtScene(scene, render, rgba, reason,
-                                  [](double progress) {
-                                      std::fprintf(stderr, "\rprogress: %3.0f%%",
-                                                   progress * 100.0);
-                                      std::fflush(stderr);
-                                  })) {
+    } else if (!rt::RenderRtScene(
+                   scene, render, rgba, reason,
+                   [](double progress) {
+                       std::fprintf(stderr, "\rprogress: %3.0f%%", progress * 100.0);
+                       std::fflush(stderr);
+                   },
+                   nullptr, linear)) {
         std::fprintf(stderr, "\nRender failed: %s\n", reason.c_str());
         return 1;
     }
     std::fprintf(stderr, "\n");
-    std::filesystem::create_directories(options.output.parent_path());
-    if (!rt::WriteRtPng(options.output.string(), render.width, render.height, rgba, reason)) {
+    if (!options.output.parent_path().empty())
+        std::filesystem::create_directories(options.output.parent_path());
+    if (linear) {
+        if (!WritePfm(options.output, render.width, render.height, radiance)) {
+            std::fprintf(stderr, "could not write PFM\n");
+            return 1;
+        }
+    } else if (!rt::WriteRtPng(options.output.string(), render.width, render.height, rgba,
+                               reason)) {
         std::fprintf(stderr, "WritePng failed: %s\n", reason.c_str());
         return 1;
     }
@@ -337,4 +366,3 @@ int main(int argc, char** argv) {
                 render.height, render.samples);
     return 0;
 }
-

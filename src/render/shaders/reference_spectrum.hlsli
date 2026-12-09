@@ -25,19 +25,30 @@ static const uint SpectralPaths = 1;
 #include "spectral_table.hlsli"
 #endif
 
-// Random cyclic shift per pixel and cycle. A stride coprime to 48 visits
-// every band once; every 16 hero packets also cover the entire table.
+// Randomly rotate a stratified sequence per pixel and complete cycle.
 uint FirstBand(uint pixelSeed, uint sampleIndex) {
-    uint shift = pixelSeed ^ ((sampleIndex / SpectralBands) * 0x9e3779b9u);
+#if MDS_RT_SPECTRAL_MODE == MDS_RT_HERO
+    const uint period = HeroSlots;
+#else
+    const uint period = SpectralBands;
+#endif
+    uint shift = pixelSeed ^ ((sampleIndex / period) * 0x9e3779b9u);
     shift ^= shift >> 16;
     shift *= 0x7feb352du;
     shift ^= shift >> 15;
-    return (shift % SpectralBands + 19u * (sampleIndex % SpectralBands)) % SpectralBands;
+    uint stratum = (19u * (sampleIndex % SpectralBands)) % SpectralBands;
+#if MDS_RT_SPECTRAL_MODE == MDS_RT_HERO
+    const uint slotsPerStratum = HeroSlots / SpectralBands;
+    uint offset = (sampleIndex / SpectralBands) % slotsPerStratum;
+    return (shift % period + stratum * slotsPerStratum + offset) % period;
+#else
+    return (shift % period + stratum) % period;
+#endif
 }
 
 uint PacketBand(uint first, uint lane) {
 #if MDS_RT_SPECTRAL_MODE == MDS_RT_HERO
-    return (first + lane * (SpectralBands / 3)) % SpectralBands;
+    return HeroBand[(first + lane * (HeroSlots / 3)) % HeroSlots];
 #else
     return first;
 #endif
@@ -63,9 +74,11 @@ SpectralVector ToFilm(SpectralVector value, uint first) {
     SpectralVector result;
     for (uint c = 0; c < 3; ++c) {
 #if MDS_RT_SPECTRAL_MODE == MDS_RT_HERO
-        result[c] = (value[0]*SpectralSensor[first][c]
-                   + value[1]*SpectralSensor[PacketBand(first, 1)][c]
-                   + value[2]*SpectralSensor[PacketBand(first, 2)][c]) / 3.0f;
+        result[c] = 0;
+        for (uint lane = 0; lane < 3; ++lane) {
+            uint band = PacketBand(first, lane);
+            result[c] += value[lane] * SpectralSensor[band][c] * HeroBandWeight[band] / 3.0f;
+        }
 #else
         result[c] = value[0]*SpectralSensor[first][c];
 #endif
@@ -78,7 +91,7 @@ float GlassIor(float nd, float abbe, uint first) {
 #if MDS_RT_SPECTRAL_MODE != MDS_RT_RGB
     if (abbe > 0.0f && nd > 1.0f) {
         // Two-term Cauchy fit to the d, F and C Fraunhofer lines (micrometres).
-        float lambda = 0.380f + (float(first) + 0.5f) * (0.400f / SpectralBands);
+        float lambda = 0.380f + (float(PacketBand(first, 0)) + 0.5f) * (0.400f / SpectralBands);
         float b = (nd-1.0f) / (abbe * (1.0f/(0.48613f*0.48613f) - 1.0f/(0.65627f*0.65627f)));
         return nd + b * (1.0f/(lambda*lambda) - 1.0f/(0.58756f*0.58756f));
     }

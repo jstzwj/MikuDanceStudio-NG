@@ -14,7 +14,7 @@ editor viewport, still exports and `mds_rt_render`.
 | --- | --- |
 | `RGB` | One RGB path, with the material's constant index of refraction. |
 | `SINGLE` | One wavelength band per path. |
-| `HERO` (default) | Three equally spaced bands share intersections. At dispersive glass only the randomly shifted hero continues, with its subsequent contribution weighted by three. |
+| `HERO` (default) | Three bands sampled from the sensor-response distribution share intersections. At dispersive glass only the hero continues, with its subsequent contribution weighted by three. |
 | `FULL` | Trace all 48 bands for the same camera ray and average their sensor contributions. The wavelength integral is deterministic for a fixed set of geometric samples. |
 
 All spectral modes use the same 48 midpoint bands from 380 to 780 nm. Linear
@@ -22,22 +22,18 @@ sRGB material colours map to smooth, bounded reflectance spectra. Light spectra
 use D65 as the white reference. The CIE 1931 observer projects spectral energy
 to signed linear sRGB before accumulation, exposure and tonemapping. An
 unfiltered visible RGB emitter or background can be integrated analytically.
-Each 48-sample cycle visits every hero band once, including across viewport
-refinements. SPP counts camera samples; FULL traces 48 paths per camera sample.
+HERO allocates 384 equal-probability slots to the 48 bands in proportion to
+the length of their linear sRGB sensor vectors, with at least one slot per band.
+Each packet samples three points spaced one third apart in that distribution.
+The film weights each band by the inverse of its actual sampling probability.
+Each pixel visits every hero slot in 384 camera samples, including across viewport
+refinements. SINGLE visits each band once in 48 samples. FULL traces 48 paths
+per camera sample.
 
 PMM materials contain RGB values and a single IOR. Their spectra are reconstructed.
 Transmissive .x accessories use a two-term Cauchy fit with an assumed Abbe number
 of 58; a native `RtMaterial` can specify its own `abbeNumber` (zero for constant
-IOR). Direct-light shadow rays keep following the straight segment for
-visibility, but measure their optical thickness along the Snell-refracted
-segment and apply Fresnel transmission at each interface plus a small baseline
-absorption in the saturated channels. The authored tint is therefore not
-treated as an unattenuated coloured light. This is still an approximation, not
-a caustic integrator: it corrects the transmitted colour and thickness
-response, but it does not bend the umbra into a caustic.
-`mds_rt_render --legacy-glass-shadows` restores the previous CPU model for A/B
-comparison; the GPU reference always uses the refracted model, so that flag is
-CPU-only.
+IOR). The spectral reference integrates this discrete material and sensor model.
 
 ## Editor reference renderer
 
@@ -74,8 +70,7 @@ unchanged, including playback of a static pose. Camera, geometry, material,
 lighting, configuration or viewport-size changes start a new film. The timing
 CSV records the displayed sample count in `reference_spp`. The FP32 film stops
 at 16,777,216 samples per pixel, the largest consecutive integer weight it can
-represent exactly. PNG stills and sequence exports use 64 samples per pixel, seed 1,
-six opaque and eight transmissive bounces. To increase export quality, set
+represent exactly. PNG stills and sequence exports use 64 samples per pixel, seed 1 and compensated Russian roulette. To increase export quality, set
 `rt_reference_samples = 512` in the project's sibling `.ray.txt` or selected
 Ray config. Use the same dimensions, project, camera mode and frame for A/B.
 The editor honors environment and emission settings from the sidecar. Only the
@@ -84,61 +79,61 @@ standalone CLI uses its still-camera overrides.
 The reference covers scene geometry, base textures, direct and indirect lighting,
 reflection, refraction and emissive geometry. MMD toon ramps, outlines, sphere
 maps, custom MME effects, background media and editor guides are outside its
-material model. Its radiance clamping, approximate glass shadows, finite bounce
-budget and finite sampling affect comparisons. Exported PNGs contain tonemapped
-sRGB values. Enable alpha on sequence export to get straight coverage alpha.
+material model. PNGs apply exposure, ACES and sRGB encoding. A reference render
+with a `.pfm` output path stores signed, unexposed linear RGB in 32-bit floats.
+Use the linear film to compare energy or compute a mean across seeds.
 
-## Reference implementation
+For comparisons with older renders, the CLI accepts `--legacy-glass-shadows`
+(straight tint) or `--refracted-glass-shadows` (straight visibility with
+Fresnel and estimated optical thickness). Both diagnostics add an approximate
+direct connection through glass. Omit these flags for ground-truth measurements.
 
-`D:/RayTracing-unity` (`Timroo/RayTracing-unity`, `main@64149ab`) is a Unity DXR
-demo. The whole renderer is four small files:
+## Surface transport and validation
 
-| File | Role |
-|---|---|
-| `Assets/Shaders/_RayGenerator.raytrace` | `MainRayGenShader` + `MissShader`. One jittered ray per pixel, iterative `TraceRay` loop, progressive accumulation. |
-| `Assets/Shaders/_PathTracingStandard.shader` | Opaque closest-hit: probabilistic diffuse/specular selection, Fresnel-weighted specular chance, emissive term. |
-| `Assets/Shaders/_PathTracingStandardGlass.shader` | Dielectric closest-hit: Fresnel reflect/refract choice, Beer-Lambert absorption on the back face, optional micro-surface roughness. |
-| `Scripts/_PathTracingDemo.cs` | Builds the TLAS, sets globals (`g_BounceCountOpaque`, `g_BounceCountTransparent`, `g_Zoom`, `g_ConvergenceStep`), dispatches and blits. |
+The CPU, compute and inline ray-query paths all compile the same scattering and
+transport code in `reference_bsdf.hlsli` and `reference_transport.hlsli`.
+The expectation being estimated is camera radiance for the imported triangle
+scene, its discrete spectra and the following material model.
 
-Algorithm (per path):
+* Opaque materials use a convex mixture of Lambertian diffuse, dielectric GGX
+  reflection and tinted conductor GGX reflection. The fractions are
+  `(1-metallic)*(1-smoothness)`, `(1-metallic)*smoothness` and `metallic`.
+  Authored normals orient the triangle's geometric normal. Transport uses the
+  planar normal consistently for sampling, evaluation and projected area.
+* Rough surfaces sample isotropic GGX visible normals with separable Smith
+  masking. Glass uses exact unpolarized dielectric Fresnel, Snell refraction
+  and the squared incident/transmitted IOR ratio for camera radiance. Roughness
+  below 0.01 selects the ideal specular limit. Absorption follows Beer-Lambert
+  along actual path segments in homogeneous glass.
+* A sample on an emitting triangle and a BSDF continuation use matching
+  solid-angle PDFs and balance-heuristic MIS. Rectangle lights enter the same
+  geometry table. The sun samples its angular disk and can be hit by a bounce.
+  A zero angular radius selects a directional delta light. With this setting,
+  specular chains ending at the sun (including ideal glass caustics) are
+  inaccessible to the unidirectional estimator. Use a finite angular radius to
+  include those paths in a reference image. HDR sky maps are
+  sampled on escape with their authored radiance. Dielectric interfaces block
+  a direct connection and participate through BSDF paths.
+* The reference film accumulates signed linear radiance. From the third
+  scattering event onward Russian roulette compensates survivors and limits
+  survival to 0.95, including in closed mirror rooms. Explicit CLI
+  `--bounces N` requests a truncated diagnostic with N opaque and N+2 glass
+  events. The editor and default CLI use roulette.
+* The medium model assumes glass solids in air with consistently oriented
+  boundaries. Nested media, participating volumes and measured conductor
+  optical constants are outside this model. An open PMM effect mesh imported
+  as glass can therefore behave differently from an artist's intended beam.
+  Finite precision, ray-origin offsets, 48-band quadrature and the imported
+  material approximations limit comparisons to a physical object.
 
-1. `throughput = 1`, `radiance = 0`, opaque/transparent bounce counters.
-2. Trace; add `payload.emission * throughput`.
-3. `throughput *= payload.albedo / payload.k` where `k` is the probability of
-   the sampled lobe.
-4. Russian roulette on `max(throughput)`.
-5. Repeat while both bounce budgets allow (opaque default 5, transparent 8).
-6. Accumulate with `lerp(previous, radiance, 1 / (step + 1))`.
+The regression suite compares the unexposed film with analytic radiance for a
+plane dielectric interface, a rough white conductor, an HDR environment and a
+closed emitting Lambertian box. A finite area emitter behind rough glass also
+checks transmission MIS against independent numerical quadrature.
 
-Opaque shading picks specular with probability
-`lerp(metallic, 1, fresnel * smoothness)`, mixes the specular direction toward
-the diffuse direction by `smoothness`, and uses `k = specularChance` or
-`1 - specularChance` accordingly. Glass picks refraction with probability
-`1 - fresnel(transparent)` and attenuates by
-`exp(-(1 - color) * distance * extinction)` when leaving the medium.
-
-## Implementation in this project
-
-`include/mikudancestudio/rt_scene.hpp` and `src/render/rt/rt_scene.cpp` implement
-the same model on the CPU so it runs on machines without a ray-tracing GPU:
-
-* BVH over world-space triangles (median split, 4 triangles per leaf).
-* Per-vertex normals and barycentric interpolation; per-material base textures
-  with bilinear repeat sampling.
-* The opaque/glass sampling above, with equivalent Russian roulette and bounce
-  budgets.
-* Transparent shadows: shadow rays follow dielectrics and attenuate by
-  Beer-Lambert absorption over the geometric thickness, so colored glass tints
-  the light it transmits instead of blocking it.
-
-* The sun and rectangular lights use explicit shadow rays. For emissive
-  triangles, both CPU and GPU combine a uniform area sample with a diffuse
-  bounce using the multiple importance sampling balance heuristic. Sampled
-  points on emitters use the same opacity and texture alpha as camera hits.
-  Glass samples reflection and transmission in proportion to their Fresnel
-  weights, so a clear interface preserves a constant incident radiance.
-* Progressive accumulation over `samples` jittered paths per pixel, ACES
-  tonemapping and sRGB output.
+The sampling and radiance conventions follow [Heitz's GGX visible-normal sampler](https://jcgt.org/published/0007/04/01/),
+[PBRT's dielectric model](https://pbr-book.org/4ed/Reflection_Models/Dielectric_BSDF)
+and [PBRT's path integrator](https://pbr-book.org/4ed/Light_Transport_I_Surface_Reflection/A_Better_Path_Tracer).
 
 `tools/rt_render.cpp` converts a PMM scene through the shared editor pipeline:
 
@@ -255,5 +250,4 @@ path tracer is the verified reference renderer.
 * No next-event estimation for environment lighting (sky is sampled only when a
   path escapes), no depth of field.
 * Glass caustics are path-traced by brute force and stay noisy at low sample
-  counts. The colored-glass shadow approximation is not a photon map: it still
-  follows the geometric umbra, so it cannot replace a caustic integrator.
+  counts.

@@ -38,6 +38,12 @@ def close(a, b, eps=1e-5):
 
 
 def main():
+    if not all(math.isfinite(v) for v in (*TRAVEL, *COLOR)):
+        raise SystemExit("light direction and RGB must be finite")
+    n = math.hypot(*TRAVEL)
+    if not math.isfinite(n) or n == 0:
+        raise SystemExit("light direction must have finite, nonzero length")
+    travel = tuple(c / n for c in TRAVEL)
     data = bytearray(SRC.read_bytes())
     hits = []
     for off in range(0, len(data) - 23):
@@ -48,8 +54,6 @@ def main():
     if len(hits) != 2:
         raise SystemExit(f"expected 2 light records, found {len(hits)}")
 
-    n = math.sqrt(sum(c * c for c in TRAVEL))
-    travel = tuple(c / n for c in TRAVEL)
     for off in hits:
         struct.pack_into("<6f", data, off, *COLOR, *travel)
 

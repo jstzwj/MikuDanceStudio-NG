@@ -79,6 +79,10 @@ bool Camera(const runtime::SceneRuntime& scene, ModelFrameInputs& f, std::string
     f.scene.camera.fov = 45;
     f.scene.camera.parentModel = -1;
     f.scene.lightState = {.6f, .6f, .6f, -.5f, -1, -.5f};
+    if (const auto* session = scene.Session()) {
+        f.scene.frame = session->Pose().frame;
+        f.scene.lightState = session->Pose().lightState;
+    }
     if (cameraOverride) {
         const auto& c = *cameraOverride;
         if (!std::isfinite(c.distance) || !std::isfinite(c.fov) || c.fov < 1 || c.fov > 179 ||
@@ -110,9 +114,7 @@ bool Camera(const runtime::SceneRuntime& scene, ModelFrameInputs& f, std::string
     }
     if (const auto* session = scene.Session()) {
         const auto& doc = session->Document();
-        f.scene.frame = session->Pose().frame;
         f.scene.camera = session->Pose().camera;
-        f.scene.lightState = session->Pose().lightState;
         auto& c = f.scene.camera;
         if (doc.envelope.header.version == format::PmmVersion::V1 && c.parentModel >= 0 &&
             !doc.v1CameraParents.empty())

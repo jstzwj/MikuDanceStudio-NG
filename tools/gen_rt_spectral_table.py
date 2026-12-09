@@ -47,5 +47,24 @@ for name, values in [("SpectralBasis", basis), ("SpectralSensor", n*sensor)]:
     for row in values.T:
         lines.append("    {" + ", ".join(f"{v:.9f}f" for v in row) + "},")
     lines.append("};")
+
+# Quantize the sensor-magnitude PDF to equal-probability slots. Keep every
+# band reachable, including the tails. Film uses the *quantized* probability.
+slots = 384
+mass = np.linalg.norm(sensor, axis=0)
+target = mass / mass.sum() * slots
+counts = np.ones(n, dtype=int)
+for _ in range(slots - n):
+    counts[np.argmax(target - counts)] += 1
+bands = np.repeat(np.arange(n), counts)
+lines.extend(["#if MDS_RT_SPECTRAL_MODE == MDS_RT_HERO",
+              f"static const uint HeroSlots = {slots};",
+              "static const uint HeroBand[HeroSlots] = {"])
+for row in bands.reshape(-1, 16):
+    lines.append("    " + ", ".join(map(str, row)) + ",")
+lines.extend(["};", "static const float HeroBandWeight[SpectralBands] = {"])
+for row in (slots / (n * counts)).reshape(-1, 6):
+    lines.append("    " + ", ".join(f"{v:.9f}f" for v in row) + ",")
+lines.extend(["};", "#endif"])
 out = Path(__file__).resolve().parents[1] / "src/render/shaders/spectral_table.hlsli"
 out.write_text("\n".join(lines) + "\n", encoding="ascii", newline="\n")

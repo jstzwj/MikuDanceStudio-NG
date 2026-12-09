@@ -1,5 +1,6 @@
 #include "mikudancestudio/rt_scene.hpp"
 #include "mikudancestudio/rhi_backend.hpp"
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <stdexcept>
@@ -88,36 +89,89 @@ int main(int argc, char** argv) try {
     tri.material = 1;
     scene.triangles.push_back(tri);
     o.width = o.height = 16;
-    o.samples = 48; // One complete cycle for the single-wavelength estimator.
+    // Use interior pixels and multiple wavelength cycles. Light and BSDF
+    // proposals still vary even across a complete wavelength cycle.
+    scene.camera.orthographicHalfHeight = 0.1f;
+    o.samples = 192;
     o.maxOpaqueBounces = 1;
     o.tonemap = false;
     o.transparentBackground = false;
-    const size_t receiver = 4 * (8 * o.width + 8);
     for (const auto alpha : {0, 255}) {
         scene.textures[0].rgba[3] = static_cast<uint8_t>(alpha);
         if (!rt::RenderRtScene(scene, o, cpu, reason) ||
             !rt::RenderRtSceneGpu(scene, o, backend, gpu, name, reason))
             throw std::runtime_error(reason);
-        const int expected = alpha ? 137 : 0; // linear 0.25 encoded as sRGB
-        if (std::abs(int(cpu[receiver]) - expected) > 3 ||
-            std::abs(int(gpu[receiver]) - expected) > 3)
-            throw std::runtime_error("diffuse emitter MIS or alpha coverage");
+        for (const auto* image : {&cpu, &gpu}) {
+            for (unsigned c = 0; c < 3; ++c) {
+                double mean = 0;
+                for (size_t i = c; i < image->size(); i += 4)
+                    mean += (*image)[i];
+                mean /= o.width * o.height;
+                const int expected = alpha ? 137 : 0;
+                if (std::abs(mean - expected) > 2)
+                    throw std::runtime_error("diffuse emitter coverage " + std::to_string(alpha) +
+                                             " mean " + std::to_string(mean));
+            }
+        }
     }
 
-    // A lossless glass interface in a constant environment preserves radiance
-    // on both reflection and transmission, including rare Fresnel reflections.
+    // At normal incidence from air into eta=2, R=1/9 and the radiance
+    // transmission factor is (1-R)/4. L=0.25 gives exactly 1/12.
     scene.triangles.resize(1);
+    scene.triangles[0].normal.fill({0, 0, -1});
     scene.materials[0].transmission = 1.f;
     scene.materials[0].ior = 2.f;
-    scene.materials[0].abbeNumber = 58.f;
     scene.backgroundColor = {0.25f, 0.25f, 0.25f};
+    scene.camera.orthographicHalfHeight = 0.01f;
+    o.samples = 384;
+    auto checkMean = [&](float linear, const char* label) {
+        std::vector<rt::Float3> cpuFilm, gpuFilm;
+        if (!rt::RenderRtScene(scene, o, cpu, reason, {}, nullptr, &cpuFilm) ||
+            !rt::RenderRtSceneGpu(scene, o, backend, gpu, name, reason, nullptr, &gpuFilm))
+            throw std::runtime_error(reason);
+        for (const auto* film : {&cpuFilm, &gpuFilm}) {
+            if (film->size() != o.width * o.height)
+                throw std::runtime_error("missing linear film");
+            for (unsigned c = 0; c < 3; ++c) {
+                double mean = 0;
+                for (const auto& pixel : *film)
+                    mean += pixel[c];
+                mean /= film->size();
+                if (c == 1)
+                    std::printf("%s mean %.6f expected %.6f\n", label, mean, linear);
+                if (!std::isfinite(mean) || std::abs(mean - linear) > 0.02 * linear)
+                    throw std::runtime_error(std::string(label) + " mean " + std::to_string(mean) +
+                                             " expected " + std::to_string(linear));
+            }
+        }
+    };
+    checkMean(1.f / 12.f, "air-to-glass radiance");
+#ifdef MDS_EXPECT_HERO
+    // Isolate wavelength noise: every path through lossless, constant-IOR
+    // glass sees exactly the same neutral radiance, even on reflection.
+    scene.materials[0].ior = 1.f;
+    scene.camera.orthographicHalfHeight = 0.01f;
+    o.samples = 1;
     if (!rt::RenderRtScene(scene, o, cpu, reason) ||
-        !rt::RenderRtSceneGpu(scene, o, backend, gpu, name, reason) ||
-        std::abs(int(cpu[receiver]) - 137) > 1 || std::abs(int(gpu[receiver]) - 137) > 1)
-        throw std::runtime_error("glass interface changed constant radiance: " + reason);
+        !rt::RenderRtSceneGpu(scene, o, backend, gpu, name, reason))
+        throw std::runtime_error(reason);
+    for (const auto* image : {&cpu, &gpu}) {
+        double squaredChroma = 0;
+        for (size_t i = 0; i < image->size(); i += 4) {
+            const int rg = (*image)[i] - (*image)[i + 1];
+            const int bg = (*image)[i + 2] - (*image)[i + 1];
+            squaredChroma += rg * rg + bg * bg;
+        }
+        const double rms = std::sqrt(squaredChroma / (2 * o.width * o.height));
+        if (rms > 45)
+            throw std::runtime_error("excess single-packet chroma noise: " + std::to_string(rms));
+    }
+    scene.materials[0].abbeNumber = 58.f;
+#endif
     // View the exit of a unit-thickness absorbing sheet from the inside.
     // All camera samples see the same distance and the same incident light.
     // RGB Beer-Lambert and quadrature of the reconstructed spectra differ.
+    scene.triangles[0].normal.fill({0, 0, 1});
     scene.camera.eye = {0, 0, -1};
     scene.camera.orthographicHalfHeight = 0.01f;
     scene.materials[0].ior = 1.f;
@@ -155,6 +209,8 @@ int main(int argc, char** argv) try {
     scene.materials[0].abbeNumber = 20.f;
     scene.materials[0].extinction = {};
     scene.triangles[0].normal.fill({0.6f, 0.f, -0.8f});
+    for (auto& p : scene.triangles[0].position)
+        p[2] = 0.75f * p[0];
     rt::RtTriangle edge;
     edge.material = 1;
     edge.position = {rt::Float3{-1.18f, -10, 5}, rt::Float3{-1.18f, 10, 5}, rt::Float3{-10, 0, 5}};
@@ -173,6 +229,125 @@ int main(int argc, char** argv) try {
 #endif
             throw std::runtime_error("dispersive refraction at the emitter edge");
     }
+
+    // Average over independent pixel scrambles as well as wavelength cycles.
+    o.width = o.height = 24;
+    // Normal incidence on an alpha=1 white GGX conductor under a constant
+    // environment integrates to 1-ln(2) with separable Smith masking.
+    scene.triangles.resize(1);
+    scene.triangles[0].position = {rt::Float3{-1, -1, 0}, rt::Float3{1, -1, 0},
+                                   rt::Float3{0, 1, 0}};
+    scene.triangles[0].normal.fill({0, 0, -1});
+    scene.materials[0] = {};
+    scene.materials[0].metallic = 1.f;
+    scene.backgroundColor = {0.5f, 0.5f, 0.5f};
+    o.maxOpaqueBounces = UINT32_MAX;
+    checkMean(0.5f * (1.f - std::log(2.f)), "GGX white furnace");
+
+    // Independent 96x96 Gauss-Legendre integration of the Walter GGX BTDF
+    // over a unit-radiance 2x2 square two units behind an air/glass interface.
+    scene.materials[0] = {};
+    scene.materials[0].transmission = 1;
+    scene.materials[0].ior = 1.5f;
+    scene.materials[0].roughness = std::sqrt(.5f);
+    scene.backgroundColor = {};
+    scene.areaLights = {{{-1, -1, 2}, {2, 0, 0}, {0, 2, 0}, {1, 1, 1}, {0, 0, -1}, false}};
+    checkMean(.40360913f, "rough dielectric emitter MIS");
+    scene.areaLights.clear();
+
+    scene.triangles.clear();
+    scene.useSky = true;
+    scene.environments = {{1, 1, {40, 40, 40}}};
+    scene.sky.environmentTexture = 0;
+    o.exposure = .01f;
+    checkMean(40.f, "unclipped HDR environment");
+
+    // Every point in a closed, uniformly emitting Lambertian box solves
+    // L = Le + rho*L. This includes paths beyond the old fixed depth.
+    scene = {};
+    scene.camera.eye = {0, 0, 0};
+    scene.camera.target = {0, 0, 1};
+    scene.useSky = false;
+    scene.materials.resize(1);
+    scene.materials[0].albedo = {.8f, .8f, .8f};
+    scene.materials[0].emission = {.05f, .05f, .05f};
+    for (int axis = 0; axis < 3; ++axis) {
+        for (float side : {-1.f, 1.f}) {
+            std::array<rt::Float3, 4> p{};
+            for (unsigned i = 0; i < 4; ++i) {
+                p[i][axis] = side;
+                p[i][(axis + 1) % 3] = (i == 1 || i == 2) ? 1.f : -1.f;
+                p[i][(axis + 2) % 3] = i >= 2 ? 1.f : -1.f;
+            }
+            rt::RtTriangle face;
+            face.position = {p[0], p[1], p[2]};
+            scene.triangles.push_back(face);
+            face.position = {p[0], p[2], p[3]};
+            scene.triangles.push_back(face);
+        }
+    }
+    o.exposure = 1.f;
+    checkMean(.25f, "infinite diffuse interreflection");
+
+    // Isolate direct illumination. A fully opaque insert between the two
+    // faces of the pane must block both glass-shadow comparison modes.
+    scene = {};
+    scene.camera.eye = {0, 0, -3};
+    scene.camera.target = {0, 0, 0};
+    scene.camera.orthographicHalfHeight = .001f;
+    scene.useSky = false;
+    const float c = std::sqrt(.5f);
+    scene.sky.sunDirection = {c, 0, -c};
+    scene.sky.sunColor = {1, 1, 1};
+    scene.sky.sunIntensity = 1;
+    scene.sky.sunAngularRadius = 0;
+    scene.materials.resize(3);
+    scene.materials[1].transmission = 1;
+    scene.materials[2].albedo = {0, 0, 0};
+    rt::RtTriangle receiver;
+    receiver.position = {rt::Float3{-1, -1, 0}, rt::Float3{0, 1, 0}, rt::Float3{1, -1, 0}};
+    scene.triangles.push_back(receiver);
+    auto layer = [&](float depth, bool back, unsigned material) {
+        rt::RtTriangle face;
+        face.material = material;
+        // A large triangle centered on the shadow ray, outside the camera view.
+        face.position = {rt::Float3{c * (depth - 2), -2, -c * (depth + 2)},
+                         rt::Float3{c * (depth + 2), -2, -c * (depth - 2)},
+                         rt::Float3{c * depth, 2, -c * depth}};
+        face.normal.fill(back ? rt::Float3{c, 0, -c} : rt::Float3{-c, 0, c});
+        scene.triangles.push_back(face);
+    };
+    o.width = o.height = 4;
+    o.samples = 384;
+    o.maxOpaqueBounces = 1;
+    o.maxTransparentBounces = 0;
+    const float direct = c / 3.14159265f;
+    checkMean(direct, "unobstructed directional light");
+    layer(5, false, 1);
+    layer(7, true, 1);
+    checkMean(0, "glass requires a transport event");
+    o.legacyGlassShadows = true;
+    checkMean(direct, "straight glass shadow diagnostic");
+    o.legacyGlassShadows = false;
+    o.refractedGlassShadows = true;
+    checkMean(direct * .96f * .96f, "Fresnel glass shadow diagnostic");
+    layer(6, false, 2);
+    checkMean(0, "opaque insert in Fresnel diagnostic");
+    o.refractedGlassShadows = false;
+    o.legacyGlassShadows = true;
+    checkMean(0, "opaque insert in straight diagnostic");
+    o.legacyGlassShadows = false;
+    checkMean(0, "opaque insert in reference transport");
+    // Emitter sampling uses winding for the luminous side. Direct hits must
+    // agree even when an imported mesh supplies reversed shading normals.
+    scene.triangles.resize(1);
+    scene.triangles[0].normal.fill({0, 0, 1});
+    scene.materials[0].oneSidedEmission = true;
+    scene.materials[0].emission = {.4f, .4f, .4f};
+    o.maxOpaqueBounces = 0;
+    checkMean(.4f, "one-sided emitter front");
+    scene.camera.eye = {0, 0, 3};
+    checkMean(0, "one-sided emitter back");
     return 0;
 } catch (const std::exception& e) {
     std::fprintf(stderr, "%s\n", e.what());

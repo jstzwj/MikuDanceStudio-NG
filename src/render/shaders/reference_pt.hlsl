@@ -1,5 +1,6 @@
 #include "pt_sampling.hlsli"
 #include "reference_spectrum.hlsli"
+#include "reference_bsdf.hlsli"
 
 #ifdef __spirv__
 #define BIND(n) [[vk::binding(n, 0)]]
@@ -12,7 +13,7 @@ BIND(1) RWStructuredBuffer<uint> film : register(u0);
 BIND(2) cbuffer DispatchParams : register(b0) {
     uint2 tileOrigin;
     uint tileWidth, sampleStart;
-    uint sampleCount, tileHeight, filmPixels;
+    uint sampleCount, tileHeight, filmPixels, saveLinear;
 };
 #ifdef MDS_RAY_QUERY
 BIND(3) RaytracingAccelerationStructure world : register(t1);
@@ -118,8 +119,8 @@ float3 Sky(float3 d) {
                  * float2(env.zw) - 0.5;
         int2 base = int2(floor(p));
         float2 f = frac(p);
-        return min(8, lerp(lerp(EnvTexel(env,base), EnvTexel(env,base+int2(1,0)), f.x),
-                           lerp(EnvTexel(env,base+int2(0,1)), EnvTexel(env,base+1), f.x), f.y)) * scene[4].w;
+        return lerp(lerp(EnvTexel(env,base), EnvTexel(env,base+int2(1,0)), f.x),
+                           lerp(EnvTexel(env,base+int2(0,1)), EnvTexel(env,base+1), f.x), f.y) * scene[4].w;
     }
     return scene[4].w * lerp(scene[5].rgb, d.y >= 0 ? scene[4].rgb : scene[6].rgb,
                              pow(abs(d.y), d.y >= 0 ? 0.55 : 0.45));
@@ -134,7 +135,7 @@ Surface GetSurface(Hit hit) {
     [unroll] for (uint i=0; i<3; ++i) {
         float4 p = scene[base + i*2], normal = scene[base + i*2+1];
         uv += w[i] * float2(p.w, normal.w);
-        n += w[i] * normal.xyz;
+        n += normal.xyz;
     }
     if (dot(n,n) < 1e-12) n = cross(scene[base+2].xyz-scene[base].xyz, scene[base+4].xyz-scene[base].xyz);
     s.normal = normalize(n);
@@ -156,61 +157,36 @@ Hit CoveredHit(float3 origin, float3 dir, float farT, inout uint rng, out Surfac
         if (nearT >= farT) { h.triangleId = Miss; return h; }
     }
 }
-float3 Shadow(float3 origin, float3 dir, float distance, uint rng, out bool crossedGlass, uint first) {
-    crossedGlass = false;
-    float3 visibility = 1;
-    [loop] for (uint i=0;i<8 && distance>1e-4;++i) {
-        Surface surface;
-        Hit hit = CoveredHit(origin,dir,distance,rng,surface);
-        if (hit.triangleId == Miss) return visibility;
-        uint mat=surface.material;
-        if (scene[mat+2].z<=0.5) return 0;
-        crossedGlass = true;
-        // Refracted optical thickness + Fresnel transmission, matching the CPU
-        // reference. Visibility still follows the straight shadow segment; the
-        // refraction only corrects the transmitted colour and thickness.
-        float3 n = dot(surface.normal,dir)<0 ? surface.normal : -surface.normal;
-        bool entering = dot(surface.normal,dir)<0;
-        float ior = GlassIor(scene[mat+2].y, scene[mat+3].w, first);
-        float n1 = entering ? 1.0 : ior, n2 = entering ? ior : 1.0;
-        float entryFresnel = FresnelDielectric(n1,n2,dir,n);
-        if (entryFresnel>=1.0-1e-4) return 0;
-        visibility *= 1.0-entryFresnel;
 
-        Surface straightExitSurface;
-        Hit straightExit=CoveredHit(origin+(hit.distance+0.001)*dir,dir,4,rng,straightExitSurface);
-        float straightThickness = straightExit.triangleId==Miss ? 0.05 : straightExit.distance;
-        if (straightExit.triangleId!=Miss) {
-            float3 exitN = dot(straightExitSurface.normal,dir)>0
-                               ? -straightExitSurface.normal
-                               : straightExitSurface.normal;
-            float exitFresnel = FresnelDielectric(ior,1.0,dir,exitN);
-            if (exitFresnel>=1.0-1e-4) return 0;
-            visibility *= 1.0-exitFresnel;
-        }
-
-        float3 refracted = refract(dir,n,n1/n2);
-        if (dot(refracted,refracted)<1e-8) return 0;
-        Surface refractedExitSurface;
-        Hit refractedExit=CoveredHit(origin+(hit.distance+0.001)*refracted,refracted,4,rng,
-                                     refractedExitSurface);
-        float opticalThickness = refractedExit.triangleId==Miss
-                                     ? straightThickness
-                                     : refractedExit.distance;
-        float3 tint=saturate(ToSpectrum(scene[mat].rgb,first));
-        float3 extinction=ToSpectrum(scene[mat+3].rgb,first);
-        float colorfulness=1.0-min(tint.r,min(tint.g,tint.b));
-        float baseline=0.10*saturate(colorfulness);
-        float3 density=((1-tint)+baseline*tint)*max(0,extinction);
-        visibility *= exp(-density*opticalThickness);
-        float advance=hit.distance+straightThickness+0.002;
-        distance-=advance;
-        origin+=dir*advance;
-    }
-    return visibility;
+bool IntersectVertex(float3 origin,float3 dir,inout uint rng,out PtVertex vertex) {
+    vertex=(PtVertex)0;
+    Surface s;
+    uint seed=WangHash(rng);
+    Hit h=CoveredHit(origin,dir,1e30f,seed,s);
+    if (h.triangleId==Miss) return false;
+    uint t=TriangleRow(h.triangleId), m=s.material;
+    float3 n=normalize(cross(scene[t+2].xyz-scene[t].xyz,scene[t+4].xyz-scene[t].xyz));
+    vertex.normal=dot(n,s.normal)<0 ? -n : n;
+    vertex.position=origin+h.distance*dir;
+    vertex.distance=h.distance;
+    vertex.color=s.color.rgb;
+    vertex.emission=scene[m+5].x && dot(dir,n)>=0 ? 0 : scene[m+1].rgb*scene[m+1].w;
+    vertex.extinction=scene[m+3].rgb;
+    vertex.smoothness=scene[m].w;
+    vertex.metallic=scene[m+2].x;
+    vertex.roughness=scene[m+2].w;
+    vertex.ior=scene[m+2].y;
+    vertex.abbe=scene[m+3].w;
+    vertex.glass=scene[m+2].z>0.5;
+    return true;
 }
-
-float3 SampleEmitter(float3 pos,float3 n,float diffuseChance,inout uint rng,uint first) {
+float3 Environment(float3 dir) { return Sky(dir); }
+bool Blocked(float3 origin,float3 dir,float distance,inout uint rng) {
+    Surface s;
+    uint seed=WangHash(rng);
+    return CoveredHit(origin,dir,distance,seed,s).triangleId!=Miss;
+}
+PtLightSample SampleLight(float3 pos,inout uint rng) {
     uint start=asuint(scene[14].x), count=asuint(scene[14].y);
     float total=scene[14].z;
     float area=Random01(rng)*total;
@@ -219,138 +195,37 @@ float3 SampleEmitter(float3 pos,float3 n,float diffuseChance,inout uint rng,uint
         uint mid=lo+(hi-lo)/2;
         if (scene[start+mid].y<area) lo=mid+1; else hi=mid;
     }
-    uint tri=TriangleRow(asuint(scene[start+lo].x));
+    uint t=TriangleRow(asuint(scene[start+lo].x));
     float r=sqrt(Random01(rng)), v=Random01(rng);
-    float3 e1=scene[tri+2].xyz-scene[tri].xyz, e2=scene[tri+4].xyz-scene[tri].xyz;
-    float3 delta=scene[tri].xyz+r*((1-v)*e1+v*e2)-pos;
-    float dist2=dot(delta,delta);
-    if (dist2<1e-8) return 0;
-    float dist=sqrt(dist2);
-    float3 dir=delta/dist;
-    float cosines=max(0,dot(n,dir))*abs(dot(dir,normalize(cross(e1,e2))));
-    if (cosines<=0 || dist<=0.001) return 0;
-    uint m=asuint(scene[10].z)+asuint(scene[tri+6].x)*7;
-    float3 bary = float3(1-r, r*(1-v), r*v);
-    float2 uv = 0;
-    [unroll] for (uint i=0; i<3; ++i)
-        uv += bary[i] * float2(scene[tri+i*2].w, scene[tri+i*2+1].w);
-    float coverage = MaterialCoverage(m, asuint(scene[m+4]), uv);
-    if (coverage <= 0) return 0;
-    float3 shadow = delta - n*0.0015;
-    bool crossedGlass;
-    float3 visibility = Shadow(pos+n*0.0015, normalize(shadow), length(shadow)-0.001, rng, crossedGlass, first);
-    float projectedArea = cosines * total;
-    float competingPdf = crossedGlass ? 0 : diffuseChance * projectedArea;
-    float contribution = coverage * projectedArea / (dist2*PT_PI + competingPdf);
-    return ToSpectrum(scene[m+1].rgb * scene[m+1].w,first) * visibility * contribution;
+    float3 bary=float3(1-r,r*(1-v),r*v);
+    float3 e1=scene[t+2].xyz-scene[t].xyz,e2=scene[t+4].xyz-scene[t].xyz;
+    PtLightSample ls;
+    ls.position=scene[t].xyz+bary.y*e1+bary.z*e2;
+    float cosine=dot(normalize(pos-ls.position),normalize(cross(e1,e2)));
+    uint m=asuint(scene[10].z)+asuint(scene[t+6].x)*7;
+    ls.projectedArea=total*(scene[m+5].x ? max(0,cosine) : abs(cosine));
+    float2 uv=0;
+    [unroll] for (uint i=0;i<3;++i) uv+=bary[i]*float2(scene[t+2*i].w,scene[t+2*i+1].w);
+    ls.radiance=scene[m+1].rgb*scene[m+1].w*MaterialCoverage(m,asuint(scene[m+4]),uv);
+    return ls;
 }
-float4 Trace(float3 origin, float3 dir, uint rng, uint first) {
-    float3 sum = 0, weight = 1;
-    float3 directRgb = 0;
-#if MDS_RT_SPECTRAL_MODE == MDS_RT_HERO
-    float3 beforeDispersion = 0;
-    bool heroOnly = false;
-#endif
-    uint opaque = 0, glass = 0;
-    uint4 limits = asuint(scene[13]);
-    bool covered = false, specular = true;
-    float diffusePdf = 0;
-    [loop] for (uint bounce=0; bounce<=limits.x+limits.y; ++bounce) {
-        Surface s;
-        Hit h = CoveredHit(origin, dir, 1e30, rng, s);
-        if (h.triangleId == Miss) {
-            if (covered) sum += weight * ToSpectrum(Sky(dir),first);
-            else if (scene[7].w == 0) directRgb = Sky(dir);
-            break;
-        }
-        float3 pos = origin + h.distance * dir;
-        uint m = s.material;
-        float4 bsdf = scene[m+2];
-        float3 emission = scene[m+1].rgb * scene[m+1].w;
-        if (!covered) directRgb = emission;
-        emission = ToSpectrum(emission,first);
-        if (covered && ((specular && max(weight.x,max(weight.y,weight.z)) <= 2) || (!limits.w && !asuint(scene[14].y))))
-            sum += weight * emission;
-        else if (!specular && diffusePdf > 0 && any(emission > 1e-6)) {
-            uint tri = TriangleRow(h.triangleId);
-            float3 normal = normalize(cross(scene[tri+2].xyz - scene[tri].xyz, scene[tri+4].xyz - scene[tri].xyz));
-            float scaledPdf = diffusePdf * scene[14].z * abs(dot(dir, normal));
-            sum += weight * emission * (scaledPdf / (h.distance*h.distance + scaledPdf));
-        }
-        covered = true;
-        float3 albedo = ToSpectrum(s.color.rgb,first);
-        bool entering = dot(dir,s.normal) < 0;
-        float3 n = entering ? s.normal : -s.normal;
-        bool frosted=false;
-        if (bsdf.z>0.5 && bsdf.w>0.02) frosted=Random01(rng)<min(0.5,1.2*bsdf.w);
-        if (bsdf.z > 0.5 && !frosted) {
-            if (glass++ >= limits.y) break;
-            float3 micro = n;
-            if (bsdf.w>0) micro=normalize(n+bsdf.w*RandomUnitVector(rng));
-            float ior = GlassIor(bsdf.y,scene[m+3].w,first);
-#if MDS_RT_SPECTRAL_MODE == MDS_RT_HERO
-            if (!heroOnly && scene[m+3].w>0 && bsdf.y>1) {
-                beforeDispersion=sum;
-                weight.yz=0;
-                heroOnly=true;
-            }
-#endif
-            float n1 = entering ? 1 : ior, n2 = entering ? ior : 1;
-            float f = FresnelDielectric(n1,n2,dir,micro);
-            float3 refracted = refract(dir,micro,n1/n2);
-            bool transmit = dot(refracted,refracted)>1e-8 && Random01(rng)>f;
-            if (!entering) weight *= exp(-(1-saturate(albedo))*h.distance*max(0,ToSpectrum(scene[m+3].rgb,first)));
-            dir = normalize(transmit ? refracted : reflect(dir,micro));
-            origin = pos + (transmit ? -n : n)*0.0015;
-            specular = true;
-        } else {
-            if (opaque++ >= limits.x) break;
-            float smoothness = scene[m].w;
-            float p = lerp(bsdf.x,1,FresnelSchlick(1,bsdf.y,dir,n)*smoothness);
-            if (asuint(scene[14].y)) sum+=weight*albedo*SampleEmitter(pos,n,1-p,rng,first);
-            [loop] for (uint light=0; light<=limits.w; ++light) {
-                float3 L, intensity;
-                float farT = 1e30;
-                if (light == 0) {
-                    if (scene[8].w <= 0) continue;
-                    L = normalize(scene[8].xyz);
-                    intensity = scene[9].rgb * scene[8].w;
-                } else {
-                    uint l = limits.z + (light-1)*5;
-                    float3 delta = scene[l].xyz + Random01(rng)*scene[l+1].xyz + Random01(rng)*scene[l+2].xyz - pos;
-                    float dist2 = max(1e-8,dot(delta,delta));
-                    farT = sqrt(dist2)-0.002;
-                    L = delta*rsqrt(dist2);
-                    float cosLight = -dot(L,scene[l+4].xyz);
-                    if (scene[l+4].w > 0) cosLight = abs(cosLight);
-                    intensity = scene[l+3].rgb * scene[l+3].w * max(0,cosLight)/dist2;
-                }
-                float cosine = dot(n,L);
-                if (cosine <= 0 || farT <= 0 || !any(intensity>0)) continue;
-                bool crossedGlass;
-                sum += weight*albedo*ToSpectrum(intensity,first)*Shadow(pos+n*0.0015,L,farT,rng,crossedGlass,first)*(cosine/PT_PI);
-            }
-            specular = Random01(rng) < p;
-            float3 diffuse = normalize(n+RandomUnitVector(rng));
-            dir = specular ? normalize(lerp(diffuse,reflect(dir,n),smoothness)) : diffuse;
-            diffusePdf = (1-p) * saturate(dot(n, dir)) / PT_PI;
-            float f0=(1-bsdf.y)/(1+bsdf.y);
-            weight *= specular ? lerp(f0*f0,albedo,bsdf.x)/max(0.001,p) : albedo/max(0.001,1-p);
-            weight=min(weight,32);
-            origin = pos+n*0.0015;
-        }
-        float keep = max(weight.x,max(weight.y,weight.z));
-        if (keep < 1) {
-            if (keep <= 0 || Random01(rng) > keep) break;
-            weight /= keep;
-        }
-    }
-#if MDS_RT_SPECTRAL_MODE == MDS_RT_HERO
-    if (heroOnly) sum.x = beforeDispersion.x + 3*(sum.x-beforeDispersion.x);
-#endif
-    return float4(directRgb + ToFilm(sum,first),covered ? 1 : 0);
+#define PT_SCENE
+#define PT_ARGS
+#define PT_LOOP [loop]
+#include "reference_transport.hlsli"
+float4 Trace(float3 origin,float3 dir,uint rng,uint first) {
+    PtLighting lights;
+    lights.sunDirection=normalize(scene[8].xyz);
+    lights.sunEnergy=scene[9].rgb*scene[8].w;
+    lights.sunWidth=scene[9].w;
+    lights.emitterArea=scene[14].z;
+    lights.opaqueLimit=asuint(scene[13].x);
+    lights.glassLimit=asuint(scene[13].y);
+    lights.transparent=scene[7].w!=0;
+    lights.shadowMode=asuint(scene[13].z);
+    PtFilmSample sampleValue=Integrate(lights,origin,dir,rng,first);
+    return float4(sampleValue.rgb,sampleValue.covered ? 1.f : 0.f);
 }
-
 [numthreads(8,8,1)]
 void ReferenceCS(uint3 id : SV_DispatchThreadID) {
     if (id.x>=tileWidth || id.y>=tileHeight) return;
@@ -384,7 +259,7 @@ void ReferenceCS(uint3 id : SV_DispatchThreadID) {
         }
     }
     uint completed = sampleStart + sampleCount;
-    if (filmPixels || completed < image.z) {
+    if (saveLinear || filmPixels || completed < image.z) {
         [unroll] for (uint c=0; c<4; ++c) film[radiance+c] = asuint(sum[c]);
     }
     if (!filmPixels && completed < image.z) return;

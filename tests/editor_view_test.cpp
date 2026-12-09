@@ -271,6 +271,22 @@ int main(int argc, char** argv) {
         CHECK(reference.Document().cameraState == savedState);
         CHECK(reference.Runtime().DocumentBoneIndex(0, 0, index, reason) && index == 3);
     }
+    // The offline renderer supplies a camera while the PMM still owns the light.
+    CHECK(session.Edit(
+        "override-light",
+        [](auto& doc, auto&) {
+            doc.lightKeys.dense.at(0).color = {.2f, .4f, .8f};
+            doc.lightKeys.dense.at(0).direction = {.3f, -.7f, .6f};
+            doc.lightState = {.2f, .4f, .8f, .3f, -.7f, .6f};
+            return true;
+        },
+        reason));
+    CHECK(session.Seek(7, reason));
+    settings.camera = camera;
+    CHECK(render::SceneViewInputs(session.Runtime(), settings, frame, reason));
+    CHECK(frame.scene.camera.distance == camera.distance && frame.scene.frame == 7);
+    CHECK(frame.scene.lightState == session.Runtime().Session()->Pose().lightState);
+    CHECK(Near(frame.scene.lightState[0], .2f));
     std::cout
         << "Editor view: model/active-bone pivots, offsets, parent transpose and orthographic inputs passed\n";
 }

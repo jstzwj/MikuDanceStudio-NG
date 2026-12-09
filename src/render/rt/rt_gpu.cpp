@@ -29,6 +29,8 @@
 #include <numeric>
 #include <stdexcept>
 
+#include "area_light_geometry.inl"
+
 namespace mikudancestudio::rt {
 namespace {
 using Row = std::array<float, 4>;
@@ -174,6 +176,11 @@ void BuildNode(std::vector<Row>& rows, uint32_t base, const std::vector<Bounds>&
 }
 
 PackedScene Pack(const RtScene& s, const RtRenderOptions& o, bool query) {
+    if (!s.areaLights.empty()) {
+        RtScene expanded = s;
+        TessellateAreaLights(expanded);
+        return Pack(expanded, o, query);
+    }
     PackedScene data;
     auto& rows = data.rows;
     const auto forward = Unit(Difference(s.camera.target, s.camera.eye));
@@ -190,7 +197,8 @@ PackedScene Pack(const RtScene& s, const RtRenderOptions& o, bool query) {
     rows[6] = Vector(s.sky.ground, o.tonemap);
     rows[7] = Vector(s.backgroundColor, o.transparentBackground);
     rows[8] = Vector(s.sky.sunDirection, s.sky.sunIntensity);
-    rows[9] = Vector(s.sky.sunColor);
+    const float halfSine = std::sin(std::clamp(s.sky.sunAngularRadius, 0.f, 3.14159265f) * 0.5f);
+    rows[9] = Vector(s.sky.sunColor, 2.f * halfSine * halfSine);
     const uint32_t triangles = Offset(rows.size());
     std::vector<Bounds> bounds;
     for (const auto& t : s.triangles) {
@@ -231,7 +239,7 @@ PackedScene Pack(const RtScene& s, const RtRenderOptions& o, bool query) {
             texture = textures[m.texture];
         texture[3] = m.checker;
         rows.push_back(Bits(texture));
-        rows.push_back({0, 0, 0, m.opacity});
+        rows.push_back({float(m.oneSidedEmission), 0, 0, m.opacity});
         rows.push_back(Vector(m.checkerColor, m.checkerScale));
     }
     const uint32_t nodes = Offset(rows.size());
@@ -253,26 +261,17 @@ PackedScene Pack(const RtScene& s, const RtRenderOptions& o, bool query) {
                 rows.push_back({map.rgb[3 * i], map.rgb[3 * i + 1], map.rgb[3 * i + 2], 0});
         }
     }
-    const uint32_t lights = Offset(rows.size());
-    for (const auto& l : s.areaLights) {
-        rows.push_back(Vector(l.corner));
-        rows.push_back(Vector(l.edgeU));
-        rows.push_back(Vector(l.edgeV));
-        auto area = Cross(l.edgeU, l.edgeV);
-        rows.push_back(Vector(l.emission, std::sqrt(Dot(area, area))));
-        rows.push_back(Vector(l.normal, l.doubleSided));
-    }
     const uint32_t emitters = Offset(rows.size());
     float totalArea = 0;
     for (uint32_t id = 0; id < s.triangles.size(); ++id) {
         const auto& tri = s.triangles[id];
         const auto& m = s.materials[tri.material];
-        if (*std::max_element(m.emission.begin(), m.emission.end()) * m.emissionScale <= 1e-6f)
+        if (*std::max_element(m.emission.begin(), m.emission.end()) * m.emissionScale <= 0.f)
             continue;
         const auto n = Cross(Difference(tri.position[1], tri.position[0]),
                              Difference(tri.position[2], tri.position[0]));
         const float area = 0.5f * std::sqrt(Dot(n, n));
-        if (area <= 1e-8f)
+        if (area <= 0.f)
             continue;
         totalArea += area;
         auto entry = Bits({id, 0, 0, 0});
@@ -284,14 +283,17 @@ PackedScene Pack(const RtScene& s, const RtRenderOptions& o, bool query) {
     rows[10] = Bits({triangles, Offset(s.triangles.size()), materials, nodes});
     rows[11] = Bits(env);
     rows[12] = Bits({o.width, o.height, o.samples, o.seed});
-    rows[13] =
-        Bits({o.maxOpaqueBounces, o.maxTransparentBounces, lights, Offset(s.areaLights.size())});
+    rows[13] = Bits({o.maxOpaqueBounces, o.maxTransparentBounces,
+                     o.legacyGlassShadows      ? 1u
+                     : o.refractedGlassShadows ? 2u
+                                               : 0u,
+                     0});
     Offset(rows.size());
     return data;
 }
 
 struct alignas(16) DispatchParams {
-    uint32_t x, y, width, start, samples, height, filmPixels = 0;
+    uint32_t x, y, width, start, samples, height, filmPixels = 0, saveLinear = 0;
 };
 struct Worker {
     bool query = false;
@@ -816,7 +818,8 @@ bool AdvanceGpuPreview(GpuPreview& preview, const RtScene* newScene, const RtRen
 
 bool RenderRtSceneGpu(const RtScene& scene, const RtRenderOptions& options,
                       const rhi::BackendOptions& backend, std::vector<uint8_t>& rgba,
-                      std::string& engine, std::string& reason, const std::atomic_bool* cancelled) {
+                      std::string& engine, std::string& reason, const std::atomic_bool* cancelled,
+                      std::vector<Float3>* linear) {
     try {
         auto checkCancel = [&] {
             if (cancelled && cancelled->load(std::memory_order_relaxed))
@@ -829,7 +832,8 @@ bool RenderRtSceneGpu(const RtScene& scene, const RtRenderOptions& options,
         auto worker = OpenWorker(backend, !scene.triangles.empty());
         worker->Prepare(Pack(scene, options, worker->query));
         std::vector<uint8_t> result(size_t(pixels) * 4);
-        std::vector<uint32_t> tile(TileWidth * TileHeight);
+        std::vector<Float3> radiance(linear ? size_t(pixels) : 0);
+        std::vector<uint32_t> tile(TileWidth * TileHeight * (linear ? 5u : 1u));
         for (unsigned y = 0; y < options.height;) {
             const auto height = std::min(TileHeight, options.height - y);
             for (unsigned x = 0; x < options.width;) {
@@ -837,12 +841,23 @@ bool RenderRtSceneGpu(const RtScene& scene, const RtRenderOptions& options,
                 for (unsigned s = 0; s < options.samples;) {
                     checkCancel();
                     const auto batch = std::min(SampleBatch, options.samples - s);
-                    worker->Dispatch({x, y, width, s, batch, height});
+                    worker->Dispatch(
+                        {x, y, width, s, batch, height, 0, uint32_t(linear != nullptr)});
                     s += batch;
                 }
-                worker->Read(tile.data(), size_t(width) * height);
+                const size_t count = size_t(width) * height;
+                worker->Read(tile.data(), count * (linear ? 5u : 1u));
                 for (unsigned row = 0; row < height; ++row) {
                     size_t dest = (size_t(y + row) * options.width + x) * 4;
+                    if (linear) {
+                        for (unsigned col = 0; col < width; ++col) {
+                            auto& pixel = radiance[dest / 4 + col];
+                            std::memcpy(pixel.data(), tile.data() + count + 4 * (row * width + col),
+                                        3 * sizeof(float));
+                            for (auto& c : pixel)
+                                c /= float(options.samples);
+                        }
+                    }
                     std::memcpy(result.data() + dest, tile.data() + row * width,
                                 width * sizeof(uint32_t));
                 }
@@ -852,6 +867,8 @@ bool RenderRtSceneGpu(const RtScene& scene, const RtRenderOptions& options,
         }
         engine = worker->name;
         rgba.swap(result);
+        if (linear)
+            linear->swap(radiance);
         reason.clear();
         return true;
     } catch (const std::exception& error) {

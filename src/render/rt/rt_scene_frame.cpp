@@ -409,8 +409,6 @@ bool TraceSceneFrame(const SceneRenderList& list, const SceneDisplayOptions& dis
             return false;
         opts.samples = samples;
         opts.transparentBackground = transparent;
-        opts.maxOpaqueBounces = 6;
-        opts.maxTransparentBounces = 8;
         opts.exposure = config.exposure;
         if (preview) {
             if (!advance(&scene))
