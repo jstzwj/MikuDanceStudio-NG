@@ -96,11 +96,12 @@ the same model on the CPU so it runs on machines without a ray-tracing GPU:
   Beer-Lambert absorption over the geometric thickness, so colored glass tints
   the light it transmits instead of blocking it.
 
-* Next-event estimation for the explicit directional sun, rectangular area
-  lights and *emissive triangles* (a cumulative-area distribution over all
-  emissive geometry). Primary hits and near-lossless specular bounces still add
-  emission; glass and rough-specular paths are clamped so a bright light seen
-  through a dielectric cannot produce fireflies.
+* The sun and rectangular lights use explicit shadow rays. For emissive
+  triangles, both CPU and GPU combine a uniform area sample with a diffuse
+  bounce using the multiple importance sampling balance heuristic. Sampled
+  points on emitters use the same opacity and texture alpha as camera hits.
+  Glass samples reflection and transmission in proportion to their Fresnel
+  weights, so a clear interface preserves a constant incident radiance.
 * Progressive accumulation over `samples` jittered paths per pixel, ACES
   tonemapping and sRGB output.
 
@@ -116,7 +117,7 @@ The converter maps MMD material data to the path-tracer material:
 | Source | Path-tracer field |
 |---|---|
 | authored accessory diffuse (stored in ambient), or posed model diffuse RGB | albedo |
-| accessory emissive RGB (scaled) | emission |
+| accessory emissive RGB | emission, with a default multiplier of 1 |
 | `shininess / 64` | smoothness |
 | authored accessory specular red | metallic |
 | accessory diffuse alpha < 0.99 | dielectric, `transmission = 1` |

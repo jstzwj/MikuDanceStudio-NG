@@ -169,7 +169,6 @@ rt::RtMaterial ReferenceMaterial(const SceneDrawItem& item) {
         out.emission[c] = accessory ? std::max(0.f, m.emissive[c]) : 0.f;
     }
     out.opacity = accessory ? 1.f : std::clamp(m.diffuse[3], 0.f, 1.f);
-    out.emissionScale = 5.f;
     out.metallic = accessory ? std::clamp(specular(0), 0.f, 1.f) : 0.f;
     out.smoothness = std::clamp(m.shininess / 64.f, 0.f, 1.f);
     out.ior = accessory ? std::clamp(1.f + 1.8f * specular(2), 1.f, 2.8f) : 1.5f;

@@ -85,16 +85,22 @@ float4 Texel(uint4 info, int2 p) {
     rgba.rgb = lerp(rgba.rgb / 12.92, pow((rgba.rgb + 0.055) / 1.055, 2.4), step(0.04045, rgba.rgb));
     return rgba;
 }
+float MaterialCoverage(uint mat, uint4 info, float2 uv) {
+    float coverage = scene[mat + 5].w;
+    if (info.y != 0)
+        coverage *= Texel(info, int2(frac(uv) * float2(info.yz))).a;
+    return saturate(coverage);
+}
 float4 SampleMaterial(uint mat, float2 uv) {
     uint4 info = asuint(scene[mat + 4]);
-    float4 c = float4(scene[mat].rgb, scene[mat + 5].w);
+    float4 c = float4(scene[mat].rgb, MaterialCoverage(mat, info, uv));
     if (info.y != 0) {
         float2 p = frac(uv) * float2(info.yz) - 0.5;
         int2 base = int2(floor(p));
         float2 f = frac(p);
         float3 rgb = lerp(lerp(Texel(info, base).rgb, Texel(info, base + int2(1,0)).rgb, f.x),
                           lerp(Texel(info, base + int2(0,1)).rgb, Texel(info, base + 1).rgb, f.x), f.y);
-        c *= float4(rgb, Texel(info, int2(frac(uv) * float2(info.yz))).a);
+        c.rgb *= rgb;
     }
     int2 checker = int2(floor(uv * scene[mat + 6].w));
     if (info.w && ((checker.x + checker.y) & 1)) c.rgb *= scene[mat + 6].rgb;
@@ -149,7 +155,8 @@ Hit CoveredHit(float3 origin, float3 dir, float farT, inout uint rng, out Surfac
         if (nearT >= farT) { h.triangleId = Miss; return h; }
     }
 }
-float3 Shadow(float3 origin, float3 dir, float distance, uint rng) {
+float3 Shadow(float3 origin, float3 dir, float distance, uint rng, out bool crossedGlass) {
+    crossedGlass = false;
     float3 visibility = 1;
     [loop] for (uint i=0;i<8 && distance>1e-4;++i) {
         Surface surface;
@@ -157,6 +164,7 @@ float3 Shadow(float3 origin, float3 dir, float distance, uint rng) {
         if (hit.triangleId == Miss) return visibility;
         uint mat=surface.material;
         if (scene[mat+2].z<=0.5) return 0;
+        crossedGlass = true;
         Surface exitSurface;
         Hit exitHit=CoveredHit(origin+(hit.distance+0.001)*dir,dir,4,rng,exitSurface);
         float thickness = exitHit.triangleId==Miss ? 0.05 : exitHit.distance;
@@ -168,7 +176,7 @@ float3 Shadow(float3 origin, float3 dir, float distance, uint rng) {
     return visibility;
 }
 
-float3 SampleEmitter(float3 pos,float3 n,inout uint rng) {
+float3 SampleEmitter(float3 pos,float3 n,float diffuseChance,inout uint rng) {
     uint start=asuint(scene[14].x), count=asuint(scene[14].y);
     float total=scene[14].z;
     float area=Random01(rng)*total;
@@ -188,13 +196,26 @@ float3 SampleEmitter(float3 pos,float3 n,inout uint rng) {
     float cosines=max(0,dot(n,dir))*abs(dot(dir,normalize(cross(e1,e2))));
     if (cosines<=0 || dist<=0.001) return 0;
     uint m=asuint(scene[10].z)+asuint(scene[tri+6].x)*7;
-    return scene[m+1].rgb*scene[m+1].w*Shadow(pos+n*0.0015,dir,dist-0.001,rng)*(cosines*total/(dist2*PT_PI));
+    float3 bary = float3(1-r, r*(1-v), r*v);
+    float2 uv = 0;
+    [unroll] for (uint i=0; i<3; ++i)
+        uv += bary[i] * float2(scene[tri+i*2].w, scene[tri+i*2+1].w);
+    float coverage = MaterialCoverage(m, asuint(scene[m+4]), uv);
+    if (coverage <= 0) return 0;
+    float3 shadow = delta - n*0.0015;
+    bool crossedGlass;
+    float3 visibility = Shadow(pos+n*0.0015, normalize(shadow), length(shadow)-0.001, rng, crossedGlass);
+    float projectedArea = cosines * total;
+    float competingPdf = crossedGlass ? 0 : diffuseChance * projectedArea;
+    float contribution = coverage * projectedArea / (dist2*PT_PI + competingPdf);
+    return scene[m+1].rgb * scene[m+1].w * visibility * contribution;
 }
 float4 Trace(float3 origin, float3 dir, inout uint rng) {
     float3 sum = 0, weight = 1;
     uint opaque = 0, glass = 0;
     uint4 limits = asuint(scene[13]);
     bool covered = false, specular = true;
+    float diffusePdf = 0;
     [loop] for (uint bounce=0; bounce<=limits.x+limits.y; ++bounce) {
         Surface s;
         Hit h = CoveredHit(origin, dir, 1e30, rng, s);
@@ -205,7 +226,15 @@ float4 Trace(float3 origin, float3 dir, inout uint rng) {
         float3 pos = origin + h.distance * dir;
         uint m = s.material;
         float4 bsdf = scene[m+2];
-        if (!covered || (specular && max(weight.x,max(weight.y,weight.z)) <= 2) || (!limits.w && !asuint(scene[14].y))) sum += weight * scene[m+1].rgb * scene[m+1].w;
+        float3 emission = scene[m+1].rgb * scene[m+1].w;
+        if (!covered || (specular && max(weight.x,max(weight.y,weight.z)) <= 2) || (!limits.w && !asuint(scene[14].y)))
+            sum += weight * emission;
+        else if (!specular && diffusePdf > 0 && any(emission > 1e-6)) {
+            uint tri = TriangleRow(h.triangleId);
+            float3 normal = normalize(cross(scene[tri+2].xyz - scene[tri].xyz, scene[tri+4].xyz - scene[tri].xyz));
+            float scaledPdf = diffusePdf * scene[14].z * abs(dot(dir, normal));
+            sum += weight * emission * (scaledPdf / (h.distance*h.distance + scaledPdf));
+        }
         covered = true;
         bool entering = dot(dir,s.normal) < 0;
         float3 n = entering ? s.normal : -s.normal;
@@ -220,13 +249,14 @@ float4 Trace(float3 origin, float3 dir, inout uint rng) {
             float3 refracted = refract(dir,micro,n1/n2);
             bool transmit = dot(refracted,refracted)>1e-8 && Random01(rng)>f;
             if (!entering) weight *= exp(-(1-saturate(s.color.rgb))*h.distance*scene[m+3].rgb);
-            weight /= max(1e-3, transmit ? 1-f : f);
             dir = normalize(transmit ? refracted : reflect(dir,micro));
             origin = pos + (transmit ? -n : n)*0.0015;
             specular = true;
         } else {
             if (opaque++ >= limits.x) break;
-            if (asuint(scene[14].y)) sum+=weight*s.color.rgb*SampleEmitter(pos,n,rng);
+            float smoothness = scene[m].w;
+            float p = lerp(bsdf.x,1,FresnelSchlick(1,bsdf.y,dir,n)*smoothness);
+            if (asuint(scene[14].y)) sum+=weight*s.color.rgb*SampleEmitter(pos,n,1-p,rng);
             [loop] for (uint light=0; light<=limits.w; ++light) {
                 float3 L, intensity;
                 float farT = 1e30;
@@ -246,13 +276,13 @@ float4 Trace(float3 origin, float3 dir, inout uint rng) {
                 }
                 float cosine = dot(n,L);
                 if (cosine <= 0 || farT <= 0 || !any(intensity>0)) continue;
-                sum += weight*s.color.rgb*intensity*Shadow(pos+n*0.0015,L,farT,rng)*(cosine/PT_PI);
+                bool crossedGlass;
+                sum += weight*s.color.rgb*intensity*Shadow(pos+n*0.0015,L,farT,rng,crossedGlass)*(cosine/PT_PI);
             }
-            float smoothness = scene[m].w;
-            float p = lerp(bsdf.x,1,FresnelSchlick(1,bsdf.y,dir,n)*smoothness);
             specular = Random01(rng) < p;
             float3 diffuse = normalize(n+RandomUnitVector(rng));
             dir = specular ? normalize(lerp(diffuse,reflect(dir,n),smoothness)) : diffuse;
+            diffusePdf = (1-p) * saturate(dot(n, dir)) / PT_PI;
             float f0=(1-bsdf.y)/(1+bsdf.y);
             weight *= specular ? lerp(f0*f0,s.color.rgb,bsdf.x)/max(0.001,p) : s.color.rgb/max(0.001,1-p);
             weight=min(weight,32);

@@ -74,6 +74,43 @@ int main(int argc, char** argv) try {
     scene.textures.front().rgba[3] = 0;
     if (!rt::RenderRtSceneGpu(scene, o, backend, gpu, name, reason) || gpu[center + 3] != 0)
         throw std::runtime_error("transparent texture: " + reason);
+
+    // A broad emitter behind the orthographic camera fills almost the whole
+    // hemisphere of a white diffuse receiver. Its reflected radiance is 0.25.
+    scene.materials = {rt::RtMaterial{}, rt::RtMaterial{}};
+    scene.materials[1].emission = {0.25f, 0.25f, 0.25f};
+    scene.materials[1].albedo = {0, 0, 0};
+    scene.materials[1].texture = 0;
+    tri.position = {rt::Float3{-1000,-1000,-4}, rt::Float3{1000,-1000,-4}, rt::Float3{0,1000,-4}};
+    tri.material = 1;
+    scene.triangles.push_back(tri);
+    o.width = o.height = 16;
+    o.samples = 32;
+    o.maxOpaqueBounces = 1;
+    o.tonemap = false;
+    o.transparentBackground = false;
+    const size_t receiver = 4 * (8 * o.width + 8);
+    for (const auto alpha : {0, 255}) {
+        scene.textures[0].rgba[3] = static_cast<uint8_t>(alpha);
+        if (!rt::RenderRtScene(scene, o, cpu, reason) ||
+            !rt::RenderRtSceneGpu(scene, o, backend, gpu, name, reason))
+            throw std::runtime_error(reason);
+        const int expected = alpha ? 137 : 0; // linear 0.25 encoded as sRGB
+        if (std::abs(int(cpu[receiver]) - expected) > 3 ||
+            std::abs(int(gpu[receiver]) - expected) > 3)
+            throw std::runtime_error("diffuse emitter MIS or alpha coverage");
+    }
+
+    // A lossless glass interface in a constant environment preserves radiance
+    // on both reflection and transmission, including rare Fresnel reflections.
+    scene.triangles.resize(1);
+    scene.materials[0].transmission = 1.f;
+    scene.materials[0].ior = 2.f;
+    scene.backgroundColor = {0.25f, 0.25f, 0.25f};
+    if (!rt::RenderRtScene(scene, o, cpu, reason) ||
+        !rt::RenderRtSceneGpu(scene, o, backend, gpu, name, reason) ||
+        std::abs(int(cpu[receiver]) - 137) > 1 || std::abs(int(gpu[receiver]) - 137) > 1)
+        throw std::runtime_error("glass interface changed constant radiance: " + reason);
     return 0;
 } catch (const std::exception& e) {
     std::fprintf(stderr, "%s\n", e.what());

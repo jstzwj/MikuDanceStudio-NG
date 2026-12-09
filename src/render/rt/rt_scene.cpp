@@ -215,8 +215,7 @@ public:
         return Intersect(ray, hit);
     }
 
-private:
-    bool Covered(std::uint32_t index, float u, float v, std::uint32_t seed) const {
+    float Coverage(std::uint32_t index, float u, float v) const {
         const auto& tri = (*triangles_)[index];
         const auto& mat = scene_->materials[tri.material];
         float coverage = mat.opacity;
@@ -236,6 +235,12 @@ private:
                 coverage *= tex.rgba[pixel * 4 + 3] / 255.f;
             }
         }
+        return Saturate(coverage);
+    }
+
+private:
+    bool Covered(std::uint32_t index, float u, float v, std::uint32_t seed) const {
+        const float coverage = Coverage(index, u, v);
         if (coverage >= 1.f)
             return true;
         seed ^= index * 0x9e3779b9u;
@@ -572,7 +577,8 @@ void BuildEmissiveTriangleLights(const RtScene& scene, std::vector<EmissiveTrian
 // and attenuate by Beer-Lambert absorption over the geometric thickness. This
 // produces colored shadows under colored glass without a caustic integrator.
 Float3 ShadowTransmittance(const RtScene& scene, const Bvh& bvh, const Float3& origin,
-                           const Float3& direction, float maxDistance, std::uint32_t seed) {
+                           const Float3& direction, float maxDistance, std::uint32_t seed,
+                           bool* crossedGlass = nullptr) {
     Float3 transmittance{1.0f, 1.0f, 1.0f};
     Ray ray{origin, direction};
     float remaining = maxDistance;
@@ -585,6 +591,8 @@ Float3 ShadowTransmittance(const RtScene& scene, const Bvh& bvh, const Float3& o
         const RtMaterial& material = scene.materials[tri.material];
         if (material.transmission <= 0.5f)
             return {0.0f, 0.0f, 0.0f};
+        if (crossedGlass)
+            *crossedGlass = true;
         const Float3 entry = Add(ray.origin, Mul(direction, hit.t));
         Ray inside{Add(entry, Mul(direction, 1.0e-3f)), direction};
         Hit exitHit;
@@ -608,7 +616,7 @@ Float3 ShadowTransmittance(const RtScene& scene, const Bvh& bvh, const Float3& o
 
 Float3 SampleEmissiveLight(const RtScene& scene, const std::vector<EmissiveTriangle>& lights,
                            float totalArea, const Float3& position, const Float3& facing,
-                           const Bvh& bvh, std::uint32_t& rng, Float3& toLight) {
+                           float diffuseChance, const Bvh& bvh, std::uint32_t& rng) {
     const float xi = Random01(rng);
     auto it = std::lower_bound(
         lights.begin(), lights.end(), xi,
@@ -629,17 +637,28 @@ Float3 SampleEmissiveLight(const RtScene& scene, const std::vector<EmissiveTrian
     if (dist2 < 1.0e-8f)
         return {0.0f, 0.0f, 0.0f};
     const float dist = std::sqrt(dist2);
-    toLight = Div(delta, dist);
+    const Float3 toLight = Div(delta, dist);
     const float lightCos = std::abs(Dot(toLight, it->normal));
     const float surfaceCos = Dot(facing, toLight);
     if (lightCos <= 0.0f || surfaceCos <= 0.0f)
         return {0.0f, 0.0f, 0.0f};
+    const float coverage = bvh.Coverage(it->index, b1, b2);
+    if (coverage <= 0.f)
+        return {};
+    const Float3 origin = Add(position, Mul(facing, kRayBias));
+    const Float3 shadow = Sub(point, origin);
+    bool crossedGlass = false;
     const Float3 visibility = ShadowTransmittance(
-        scene, bvh, Add(position, Mul(facing, kRayBias)), toLight, dist - 1.0e-3f,rng);
+        scene, bvh, origin, Normalize(shadow), Length(shadow) - 1.0e-3f, rng, &crossedGlass);
     if (MaxComponent(visibility) <= 1.0e-4f)
         return {0.0f, 0.0f, 0.0f};
     const Float3 emission = Mul(material.emission, material.emissionScale);
-    const float contribution = surfaceCos * lightCos * totalArea / (dist2 * kPi);
+    // Balance the uniform area sample against a cosine-sampled diffuse bounce.
+    // Express both PDFs in area measure at the emitter.
+    const float projectedArea = surfaceCos * lightCos * totalArea;
+    // Only the shadow estimator follows a straight segment through a dielectric.
+    const float competingPdf = crossedGlass ? 0.f : diffuseChance * projectedArea;
+    const float contribution = coverage * projectedArea / (dist2 * kPi + competingPdf);
     return Mul(emission, Mul(visibility, contribution));
 }
 
@@ -651,6 +670,7 @@ Float3 TraceRadiance(const RtScene& scene, const Bvh& bvh,
     PathCounters bounces;
     bool primary = true;
     bool lastSpecular = true;
+    float diffusePdf = 0.f;
     const float sunAngleCos = std::cos(scene.sky.sunAngularRadius);
     (void)sunAngleCos;
 
@@ -669,13 +689,16 @@ Float3 TraceRadiance(const RtScene& scene, const Bvh& bvh,
         const RtTriangle& tri = scene.triangles[hit.triangle];
         const RtMaterial& material = scene.materials[surface.material];
 
-        // Unity accumulates payload.emission * throughput before updating the
-        // path; NEE-based scenes skip secondary emissive hits to avoid double
-        // counting (the light rectangles own their contribution).
+        const Float3 emission = Mul(material.emission, material.emissionScale);
         const bool specularEmission = lastSpecular && MaxComponent(throughput) <= 2.0f;
         if (primary || specularEmission || (emissiveLights.empty() && scene.areaLights.empty()))
-            radiance =
-                Add(radiance, Mul(throughput, Mul(material.emission, material.emissionScale)));
+            radiance = Add(radiance, Mul(throughput, emission));
+        else if (!lastSpecular && diffusePdf > 0.f && MaxComponent(emission) > 1.0e-6f) {
+            const float scaledPdf = diffusePdf * emissiveArea *
+                                    std::abs(Dot(ray.direction, surface.geometricNormal));
+            const float misWeight = scaledPdf / (hit.t * hit.t + scaledPdf);
+            radiance = Add(radiance, Mul(throughput, Mul(emission, misWeight)));
+        }
 
         const Float3 albedo = MaterialAlbedo(scene, material, surface, tri, hit.u, hit.v);
 
@@ -720,10 +743,8 @@ Float3 TraceRadiance(const RtScene& scene, const Bvh& bvh,
                         std::exp(-(1.0f - tint) * hit.t * (std::max)(0.0f, material.extinction[c]));
                 }
             }
-            const float k = doRefraction ? (1.0f - fresnel) : fresnel;
-            throughput = Div(Mul(throughput, transmittance), (std::max)(k, 1.0e-3f));
-            for (int c = 0; c < 3; ++c)
-                throughput[c] = (std::min)(throughput[c], 1.0f);
+            // Fresnel is both the lobe weight and its sampling probability.
+            throughput = Mul(throughput, transmittance);
             ray.origin = Add(surface.position, Mul(n, doRefraction ? -kRayBias : kRayBias));
             ray.direction = Normalize(next);
             ++bounces.transparent;
@@ -750,12 +771,13 @@ Float3 TraceRadiance(const RtScene& scene, const Bvh& bvh,
                                                scene.sky.sunIntensity * nDotL / kPi)));
                 }
             }
-            // Next-event estimation over emissive triangles (area lights).
+            const float fresnel = FresnelSchlick(1.0f, material.ior, ray.direction, facing);
+            const float specularChance =
+                material.metallic + (1.0f - material.metallic) * fresnel * material.smoothness;
             if (!emissiveLights.empty()) {
-                Float3 toLight = {0.0f, 0.0f, 0.0f};
                 const Float3 contribution =
                     SampleEmissiveLight(scene, emissiveLights, emissiveArea, surface.position,
-                                        facing, bvh, rng, toLight);
+                                        facing, 1.f - specularChance, bvh, rng);
                 if (MaxComponent(contribution) > 0.0f)
                     radiance = Add(radiance, Mul(throughput, Mul(albedo, contribution)));
             }
@@ -788,9 +810,6 @@ Float3 TraceRadiance(const RtScene& scene, const Bvh& bvh,
                                                  contribution)));
             }
 
-            const float fresnel = FresnelSchlick(1.0f, material.ior, ray.direction, facing);
-            const float specularChance =
-                material.metallic + (1.0f - material.metallic) * fresnel * material.smoothness;
             const bool doSpecular = Random01(rng) < specularChance;
             const Float3 diffuseDirection = Normalize(Add(facing, RandomUnitVector(rng)));
             Float3 specularDirection = Reflect(ray.direction, facing);
@@ -808,6 +827,7 @@ Float3 TraceRadiance(const RtScene& scene, const Bvh& bvh,
             ray.origin = Add(surface.position, Mul(facing, kRayBias));
             ray.direction = nextDirection;
             lastSpecular = doSpecular;
+            diffusePdf = (1.f - specularChance) * Saturate(Dot(facing, nextDirection)) / kPi;
             for (int c = 0; c < 3; ++c)
                 throughput[c] = (std::min)(throughput[c], 32.0f);
             ++bounces.opaque;
