@@ -171,6 +171,12 @@ void Timeline::paintEvent(QPaintEvent*) {
         p.drawLine(91, y, width() - 1, y);
     }
     p.setFont(GlyphFont(language_.Code(), 12));
+    // The 14-pixel row includes a separator. Keep the font's descent inside
+    // the remaining 13 pixels, even when its line box is taller than the row.
+    constexpr int labelHeight = 13;
+    const auto metrics = p.fontMetrics();
+    const int baseline = labelHeight - metrics.descent() -
+                         std::max(0, (labelHeight - metrics.height()) / 2);
     for (int i = 0; i < int(rows_.size()) - rowScroll_ && 16 + i * 14 < height(); ++i) {
         const auto& row = rows_[rowScroll_ + i];
         const auto y = 16 + i * 14;
@@ -179,13 +185,11 @@ void Timeline::paintEvent(QPaintEvent*) {
             p.fillRect(91, y, width() - 91, 13, color(i % 2 ? 25 : 26));
         p.setPen(color(selected ? 34 : 33));
         p.save();
-        p.setClipRect(0, y, 90, 14);
-        p.drawText(QRect(row.indent, y + 1, 90 - row.indent, 14), Qt::AlignLeft | Qt::AlignTop,
-                   row.name);
+        p.setClipRect(0, y, 90, labelHeight);
+        p.drawText(QPoint(row.indent, y + baseline), row.name);
         if (row.group >= 0) {
             p.setPen(Qt::black);
-            p.drawText(QRect(1, y + 1, 11, 14), Qt::AlignLeft | Qt::AlignTop,
-                       row.expanded ? "-" : "+");
+            p.drawText(QPoint(1, y + baseline), row.expanded ? "-" : "+");
         }
         p.restore();
     }
