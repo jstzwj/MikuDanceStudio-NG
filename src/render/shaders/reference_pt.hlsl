@@ -135,7 +135,7 @@ Surface GetSurface(Hit hit) {
     [unroll] for (uint i=0; i<3; ++i) {
         float4 p = scene[base + i*2], normal = scene[base + i*2+1];
         uv += w[i] * float2(p.w, normal.w);
-        n += normal.xyz;
+        n += w[i] * normal.xyz;
     }
     if (dot(n,n) < 1e-12) n = cross(scene[base+2].xyz-scene[base].xyz, scene[base+4].xyz-scene[base].xyz);
     s.normal = normalize(n);
@@ -165,12 +165,13 @@ bool IntersectVertex(float3 origin,float3 dir,inout uint rng,out PtVertex vertex
     Hit h=CoveredHit(origin,dir,1e30f,seed,s);
     if (h.triangleId==Miss) return false;
     uint t=TriangleRow(h.triangleId), m=s.material;
-    float3 n=normalize(cross(scene[t+2].xyz-scene[t].xyz,scene[t+4].xyz-scene[t].xyz));
-    vertex.normal=dot(n,s.normal)<0 ? -n : n;
+    // Interpolated, stored unflipped: glass needs to tell entering from exiting.
+    float3 geometric=normalize(cross(scene[t+2].xyz-scene[t].xyz,scene[t+4].xyz-scene[t].xyz));
+    vertex.normal=s.normal;
     vertex.position=origin+h.distance*dir;
     vertex.distance=h.distance;
     vertex.color=s.color.rgb;
-    vertex.emission=scene[m+5].x && dot(dir,n)>=0 ? 0 : scene[m+1].rgb*scene[m+1].w;
+    vertex.emission=scene[m+5].x && dot(dir,geometric)>=0 ? 0 : scene[m+1].rgb*scene[m+1].w;
     vertex.extinction=scene[m+3].rgb;
     vertex.smoothness=scene[m].w;
     vertex.metallic=scene[m+2].x;

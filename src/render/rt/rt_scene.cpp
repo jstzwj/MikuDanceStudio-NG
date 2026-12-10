@@ -573,9 +573,15 @@ bool IntersectVertex(const TraceContext& ctx, Float3 origin, Float3 dir, uint& r
     const auto& m = ctx.scene.materials[tri.material];
     v.position = origin + dir * hit.t;
     const auto& p = tri.position;
+    // Shading follows the barycentrically interpolated vertex normals so
+    // imported meshes keep their authored smooth shading; the geometric normal
+    // only stands in when the mesh carries no usable normals. Stored unflipped
+    // because glass needs to tell entering from exiting.
     const auto windingNormal = Normalize(Cross(p[1] - p[0], p[2] - p[0]));
-    const auto& n = tri.normal;
-    v.normal = Dot(windingNormal, n[0] + n[1] + n[2]) < 0.f ? -windingNormal : windingNormal;
+    const float w = 1.f - hit.u - hit.v;
+    Float3 shading =
+        Add(Add(Mul(tri.normal[0], w), Mul(tri.normal[1], hit.u)), Mul(tri.normal[2], hit.v));
+    v.normal = Dot(shading, shading) < 1e-12f ? windingNormal : Normalize(shading);
     v.distance = hit.t;
     v.color = MaterialAlbedo(ctx.scene, m, tri, hit.u, hit.v);
     v.emission = m.oneSidedEmission && Dot(dir, windingNormal) >= 0

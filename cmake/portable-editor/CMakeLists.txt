@@ -54,6 +54,10 @@ if(BUILD_TESTING)
     target_link_libraries(rt_path_tracer_test PRIVATE mikudancestudio_rt_scene)
     add_test(NAME rt_path_tracer COMMAND rt_path_tracer_test)
     set_tests_properties(rt_path_tracer PROPERTIES LABELS "cpu;rt" TIMEOUT 180)
+    add_executable(rt_shading_normal_test "${MDS_SOURCE}/tests/rt_shading_normal_test.cpp")
+    target_link_libraries(rt_shading_normal_test PRIVATE mikudancestudio_rt_scene)
+    add_test(NAME rt_shading_normal COMMAND rt_shading_normal_test)
+    set_tests_properties(rt_shading_normal PROPERTIES LABELS "cpu;rt" TIMEOUT 180)
     if(WIN32 AND TARGET mds_rt_render)
         # End-to-end: PMM -> editor scene pipeline -> CPU path tracer -> PNG.
         add_test(NAME rt_render_example

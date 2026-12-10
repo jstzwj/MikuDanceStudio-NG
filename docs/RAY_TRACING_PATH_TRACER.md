@@ -98,8 +98,11 @@ scene, its discrete spectra and the following material model.
 * Opaque materials use a convex mixture of Lambertian diffuse, dielectric GGX
   reflection and tinted conductor GGX reflection. The fractions are
   `(1-metallic)*(1-smoothness)`, `(1-metallic)*smoothness` and `metallic`.
-  Authored normals orient the triangle's geometric normal. Transport uses the
-  planar normal consistently for sampling, evaluation and projected area.
+  Authored vertex normals are barycentrically interpolated and stored unflipped;
+  transport uses that shading normal consistently for sampling, evaluation and
+  projected area, while the geometric winding normal only stands in when a mesh
+  carries no usable normals and alone decides which side of a one-sided emitter
+  is luminous.
 * Rough surfaces sample isotropic GGX visible normals with separable Smith
   masking. Glass uses exact unpolarized dielectric Fresnel, Snell refraction
   and the squared incident/transmitted IOR ratio for camera radiance. Roughness
