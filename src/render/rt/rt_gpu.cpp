@@ -218,9 +218,10 @@ PackedScene Pack(const RtScene& s, const RtRenderOptions& o, bool query) {
             bounds.push_back(box);
         if (t.material >= s.materials.size())
             throw std::invalid_argument("invalid GPU reference material index");
-        rows.push_back(
-            Bits({t.material, uint32_t(IdealMaterial(s.materials[t.material]) && SmoothOptics(t)),
-                  0, 0}));
+        const auto winding = detail::Normalize(Cross(Difference(t.position[1], t.position[0]),
+                                                     Difference(t.position[2], t.position[0])));
+        const auto boundary = BoundaryNormal(t, winding);
+        rows.push_back({Bits({t.material, 0, 0, 0})[0], boundary[0], boundary[1], boundary[2]});
     }
     std::vector<Words> textures(s.textures.size());
     for (size_t i = 0; i < s.textures.size(); ++i) {

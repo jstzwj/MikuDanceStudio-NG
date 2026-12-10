@@ -142,7 +142,7 @@ BsdfSample SampleBsdf(PtBsdf b, float3 wo, float u, float v, float choice) {
 // including radiance from visible emitters, is accumulated in linear units.
 struct PtVertex {
     uint primitiveId;
-    float3 position, normal, opticalNormal, color, emission, extinction;
+    float3 position, geometricNormal, shadingNormal, color, emission, extinction;
     float distance, smoothness, metallic, roughness, ior, abbe;
     bool glass;
 };

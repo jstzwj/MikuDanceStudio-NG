@@ -308,9 +308,7 @@ PtFace CatalogueFace(const TraceContext& ctx, uint id) {
     const auto& t = ctx.scene.triangles[id];
     const auto& p = t.position;
     const auto& m = ctx.scene.materials[t.material];
-    auto n = Normalize(Cross(p[1] - p[0], p[2] - p[0]));
-    if (Dot(n, t.normal[0] + t.normal[1] + t.normal[2]) < 0)
-        n = -n;
+    auto n = BoundaryNormal(t, Normalize(Cross(p[1] - p[0], p[2] - p[0])));
     return {n, p[0], p[1] - p[0], p[2] - p[0], m.ior, m.abbeNumber};
 }
 bool IntersectVertex(const TraceContext& ctx, Float3 origin, Float3 dir, uint& rng, PtVertex& v) {
@@ -324,14 +322,8 @@ bool IntersectVertex(const TraceContext& ctx, Float3 origin, Float3 dir, uint& r
     v.position = origin + dir * hit.t;
     const auto& p = tri.position;
     const auto windingNormal = Normalize(Cross(p[1] - p[0], p[2] - p[0]));
-    const auto& n = tri.normal;
-    v.normal = Dot(windingNormal, n[0] + n[1] + n[2]) < 0.f ? -windingNormal : windingNormal;
-    v.opticalNormal = v.normal;
-    if (IdealMaterial(m) && SmoothOptics(tri)) {
-        const auto shading = n[0] * (1.f - hit.u - hit.v) + n[1] * hit.u + n[2] * hit.v;
-        if (Dot(shading, v.normal) > 0.f)
-            v.opticalNormal = Normalize(shading);
-    }
+    v.geometricNormal = BoundaryNormal(tri, windingNormal);
+    v.shadingNormal = ShadingNormal(tri, hit.u, hit.v, v.geometricNormal);
     v.distance = hit.t;
     v.color = MaterialAlbedo(ctx.scene, m, tri, hit.u, hit.v);
     v.emission = m.oneSidedEmission && Dot(dir, windingNormal) >= 0

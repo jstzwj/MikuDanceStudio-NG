@@ -72,6 +72,36 @@ inline bool IdealMaterial(const RtMaterial& m) {
     return m.transmission > .5f ? m.roughness < .01f : m.smoothness >= 1.f;
 }
 
+// Imported normals may all have the opposite orientation to triangle winding.
+inline Float3 BoundaryNormal(const RtTriangle& tri, Float3 winding) {
+    using namespace detail;
+    return Dot(winding, Add(tri.normal[0], Add(tri.normal[1], tri.normal[2]))) < 0.f
+               ? Mul(winding, -1.f)
+               : winding;
+}
+
+inline Float3 ShadingNormal(const RtTriangle& tri, float u, float v, Float3 boundary) {
+    using namespace detail;
+    const auto n =
+        Add(Add(Mul(tri.normal[0], 1.f - u - v), Mul(tri.normal[1], u)), Mul(tri.normal[2], v));
+    return Dot(n, n) >= 1e-12f && Dot(n, boundary) > 0.f ? Normalize(n) : boundary;
+}
+
+// Same hemisphere checks as SpecularNormal in the shared transport integrator.
+inline Float3 PilotNormal(const RtTriangle& tri, float u, float v, Float3 boundary, Float3 ray,
+                          bool inside, bool glass, float invEta) {
+    using namespace detail;
+    auto n = ShadingNormal(tri, u, v, boundary);
+    if (inside) {
+        n = Mul(n, -1.f);
+        boundary = Mul(boundary, -1.f);
+    }
+    if (Dot(ray, n) >= 0.f || Dot(Reflect(ray, n), boundary) <= 0.f ||
+        (glass && Dot(Refract(ray, n, invEta), boundary) > 0.f))
+        return boundary;
+    return n;
+}
+
 // A constant facet normal is required by the closed-form solar connection.
 // A mesh without usable vertex normals continues to use flat optics.
 inline bool SmoothOptics(const RtTriangle& tri) {
@@ -81,8 +111,6 @@ inline bool SmoothOptics(const RtTriangle& tri) {
     bool tilted = false;
     for (const auto& n : tri.normal) {
         const float n2 = Dot(n, n);
-        if (!(n2 > 0.f))
-            return false;
         const auto tangent = Cross(face, n);
         tilted |= Dot(tangent, tangent) > n2 * 1e-10f;
     }
@@ -110,21 +138,11 @@ inline void FitSolarBeam(const RtScene& scene, CausticCatalogue::Entry& entry) {
                 return Float3{};
             float u = Dot(rel, q) / det, v = Dot(ray, Cross(rel, a)) / det;
             p = Add(t.position[0], Add(Mul(a, u), Mul(b, v)));
-            auto n = Normalize(plane);
-            if (Dot(n, Add(t.normal[0], Add(t.normal[1], t.normal[2]))) < 0)
-                n = Mul(n, -1);
-            bool inside = Dot(n, ray) > 0;
-            if (inside)
-                n = Mul(n, -1);
+            const auto boundary = BoundaryNormal(t, Normalize(plane));
+            const bool inside = Dot(boundary, ray) > 0;
             const auto& mat = scene.materials[t.material];
-            float eta = inside ? mat.ior : 1.f / mat.ior;
-            auto ns = Normalize(
-                Add(Mul(t.normal[0], 1 - u - v), Add(Mul(t.normal[1], u), Mul(t.normal[2], v))));
-            if (inside)
-                ns = Mul(ns, -1);
-            if (Dot(ns, n) > 0 && Dot(ns, ray) < 0 && Dot(Reflect(ray, ns), n) > 0 &&
-                (mat.transmission <= .5f || Dot(Refract(ray, ns, eta), n) <= 0))
-                n = ns;
+            const float eta = inside ? mat.ior : 1.f / mat.ior;
+            const auto n = PilotNormal(t, u, v, boundary, ray, inside, mat.transmission > .5f, eta);
             ray = Normalize((code - 1) & 1 ? Refract(ray, n, eta) : Reflect(ray, n));
             if (Dot(ray, ray) == 0)
                 break;
@@ -242,24 +260,15 @@ inline CausticCatalogue BuildCatalogue(const RtScene& scene,
             const auto& m = scene.materials[tri.material];
             const bool smooth = SmoothOptics(tri);
             curved |= smooth;
-            Float3 n = Normalize(Cross(Sub(tri.position[1], tri.position[0]),
-                                       Sub(tri.position[2], tri.position[0])));
-            if (Dot(n, Add(tri.normal[0], Add(tri.normal[1], tri.normal[2]))) < 0)
-                n = Mul(n, -1);
-            bool inside = Dot(dir, n) > 0;
-            if (inside)
-                n = Mul(n, -1);
-            float eta = inside ? m.ior : 1.f / m.ior;
-            Float3 optical = n;
-            if (smooth) {
-                auto ns = Normalize(Add(Mul(tri.normal[0], 1 - u - v),
-                                        Add(Mul(tri.normal[1], u), Mul(tri.normal[2], v))));
-                if (inside)
-                    ns = Mul(ns, -1);
-                if (Dot(ns, n) > 0 && Dot(dir, ns) < 0 && Dot(Reflect(dir, ns), n) > 0 &&
-                    (m.transmission <= .5f || Dot(Refract(dir, ns, eta), n) <= 0))
-                    optical = ns;
-            }
+            const auto boundary =
+                BoundaryNormal(tri, Normalize(Cross(Sub(tri.position[1], tri.position[0]),
+                                                    Sub(tri.position[2], tri.position[0]))));
+            const bool inside = Dot(dir, boundary) > 0.f;
+            const auto n = inside ? Mul(boundary, -1.f) : boundary;
+            const float eta = inside ? m.ior : 1.f / m.ior;
+            const auto optical =
+                smooth ? PilotNormal(tri, u, v, boundary, dir, inside, m.transmission > .5f, eta)
+                       : n;
             Float3 transmitted = Refract(dir, optical, eta);
             // Training only selects families of paths. Both branches retain
             // exploration even at small normal-incidence Fresnel reflectance.

@@ -510,6 +510,59 @@ int main(int argc, char** argv) try {
                 throw std::runtime_error("unnecessary variance through lossless interfaces");
         }
     }
+
+    // Shading normals are the barycentric blend of the authored vertex normals,
+    // never the geometric face normal. The view sits on the corner of a large
+    // triangle whose normals fan away from its winding, so the predicted mean
+    // radiance is ~0.32 where the face normal would give cos45 = 0.225.
+    {
+        scene = {};
+        scene.camera.eye = {-16, -16, -3};
+        scene.camera.target = {-16, -16, 0};
+        scene.camera.orthographicHalfHeight = 1;
+        scene.useSky = false;
+        scene.sky.sunDirection = {-1, 0, -1};
+        scene.sky.sunColor = {1, 1, 1};
+        scene.sky.sunIntensity = 1;
+        scene.sky.sunAngularRadius = 0;
+        scene.materials.resize(1);
+        rt::RtTriangle fan;
+        fan.position = {rt::Float3{-20, -20, 0}, rt::Float3{20, -20, 0}, rt::Float3{0, 20, 0}};
+        fan.normal = {rt::Float3{-1, 0, -1}, rt::Float3{0.8f, 0, -1}, rt::Float3{0, 0, -1}};
+        scene.triangles = {fan};
+        o.width = o.height = 16;
+        o.samples = 192;
+        o.maxOpaqueBounces = 1;
+        o.tonemap = false;
+        o.exposure = 1;
+        o.transparentBackground = false;
+        const double cosine = std::sqrt(.5);
+        double predicted = 0;
+        for (unsigned y = 0; y < o.height; ++y) {
+            for (unsigned x = 0; x < o.width; ++x) {
+                const double wx = -16 + ((x + .5) / o.width * 2 - 1);
+                const double wy = -16 + (1 - (y + .5) / o.height * 2);
+                const double v = (wy + 20) / 40;
+                const double u = (wx + 20 - 20 * v) / 40;
+                const double w = 1 - u - v;
+                double n[3]{};
+                for (unsigned k = 0; k < 3; ++k) {
+                    const double weight = k == 0 ? w : (k == 1 ? u : v);
+                    for (unsigned c = 0; c < 3; ++c)
+                        n[c] += weight * fan.normal[k][c];
+                }
+                const double length = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+                const double cos =
+                    std::max(0.0, (-n[0] - n[2]) / length * cosine); // N . normalize(-1,0,-1)
+                predicted += cos / 3.14159265358979 / (o.width * o.height);
+            }
+        }
+        checkMean(float(predicted), "interpolated shading normal");
+
+        // The same tilted normals face this light, but it is behind the plane.
+        scene.sky.sunDirection = {-1, 0, .1f};
+        checkMean(0.f, "opaque shading normal rejects light behind the triangle");
+    }
     return 0;
 } catch (const std::exception& e) {
     std::fprintf(stderr, "%s\n", e.what());

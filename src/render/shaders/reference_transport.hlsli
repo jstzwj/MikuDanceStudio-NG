@@ -100,7 +100,7 @@ GlassVisibility DiagnosticVisibility(PT_SCENE float3 origin, float3 dir, float d
         if (!entry.glass) break;
         result.crossedGlass = true;
         float afterEntry = distance-entry.distance;
-        bool entering = dot(entry.normal,dir)<0.f;
+        bool entering = dot(entry.geometricNormal,dir)<0.f;
         float ior = GlassIor(entry.ior,entry.abbe,iorSlot);
         float thickness = min(0.05f,afterEntry);
         float advance = entry.distance+epsilon;
@@ -111,27 +111,27 @@ GlassVisibility DiagnosticVisibility(PT_SCENE float3 origin, float3 dir, float d
                           && exitHit.distance+epsilon<afterEntry;
             if (paired) {
                 // An intervening opaque or nested front face cannot be consumed as an exit.
-                if (!exitHit.glass || dot(exitHit.normal,dir)<=0.f) break;
+                if (!exitHit.glass || dot(exitHit.geometricNormal,dir)<=0.f) break;
                 thickness = exitHit.distance+epsilon;
                 advance += thickness;
             }
             if (mode==2u) {
-                float cosEntry = -dot(entry.normal,dir);
+                float cosEntry = -dot(entry.geometricNormal,dir);
                 surfaceTransmission = 1.f-InterfaceFresnel(cosEntry,ior);
                 if (paired) {
-                    surfaceTransmission *= 1.f-InterfaceFresnel(dot(exitHit.normal,dir),1.f/ior);
-                    float3 inside = refract(dir,entry.normal,1.f/ior);
+                    surfaceTransmission *= 1.f-InterfaceFresnel(dot(exitHit.geometricNormal,dir),1.f/ior);
+                    float3 inside = refract(dir,entry.geometricNormal,1.f/ior);
                     if (dot(inside,inside)==0.f) break;
                     PtVertex opticalExit;
                     if (IntersectVertex(PT_ARGS entry.position+inside*epsilon,inside,seed,opticalExit)
-                        && opticalExit.glass && dot(opticalExit.normal,inside)>0.f)
+                        && opticalExit.glass && dot(opticalExit.geometricNormal,inside)>0.f)
                         thickness = opticalExit.distance+epsilon;
                 }
             }
         } else {
             thickness = entry.distance;
             if (mode==2u)
-                surfaceTransmission = 1.f-InterfaceFresnel(dot(entry.normal,dir),1.f/ior);
+                surfaceTransmission = 1.f-InterfaceFresnel(dot(entry.geometricNormal,dir),1.f/ior);
         }
         float3 tint = saturate(ToSpectrum(entry.color,first));
         // Use RGB for this empirical baseline so a wavelength's absorption does
@@ -172,7 +172,7 @@ bool IsSpecularChainVertex(PtBsdf b) {
 // interpolated optical normal when both scattering events stay on their
 // geometric side. This also handles silhouettes and malformed authored normals.
 float3 SpecularNormal(PtVertex hit, float3 dir, float3 geometric, bool entering, PtBsdf bsdf) {
-    float3 n = entering ? hit.opticalNormal : -hit.opticalNormal;
+    float3 n = entering ? hit.shadingNormal : -hit.shadingNormal;
     if (dot(dir,n)>=0.f || dot(reflect(dir,n),geometric)<=0.f) return geometric;
     if (bsdf.glass && dot(refract(dir,n,1.f/bsdf.eta),geometric)>0.f) return geometric;
     return n;
@@ -207,7 +207,7 @@ PtSpecularStep SpecularStep(PT_SCENE PtLighting lights, PtVertex hit, float3 n, 
         float3 medium = transmit ? (entering ? glassSigma : float3(0,0,0)) : sigma;
         PtVertex endpoint;
         uint coverageSeed = seed ^ ((event+1)*0x9e3779b9u);
-        bool surface = IntersectVertex(PT_ARGS OffsetOrigin(hit.position,hit.normal,wi),wi,coverageSeed,endpoint);
+        bool surface = IntersectVertex(PT_ARGS OffsetOrigin(hit.position,hit.geometricNormal,wi),wi,coverageSeed,endpoint);
         float3 beta = factor*mass*Attenuate(medium,surface ? endpoint.distance : 1e30f);
         if (surface) {
             step.terminal += beta*ToSpectrum(endpoint.emission,first);
@@ -235,7 +235,7 @@ PtSpecularStep SpecularStep(PT_SCENE PtLighting lights, PtVertex hit, float3 n, 
 // Propagate a sampled solar direction through the catalogue normals, then
 // verify all intersections from the receiver and evaluate the actual materials.
 float3 ConnectSolarDisk(PT_SCENE PtLighting lights, PtRange cell, PtVertex receiver, PtBsdf bsdf,
-                        PtFrame frame, float3 wo, float3 sigma, float3 pathWeight,
+                        PtFrame frame, float3 geometric, float3 wo, float3 sigma, float3 pathWeight,
                         uint opaque, uint glass, uint first, uint seed, float selector, uint nSamples) {
     PtEntry entry=PickEntry(PT_ARGS cell,selector);
     float pmf=float(entry.hits)/float(cell.total);
@@ -296,7 +296,7 @@ float3 ConnectSolarDisk(PT_SCENE PtLighting lights, PtRange cell, PtVertex recei
             beamPdf=BeamDensity(entry,receiver.position,ray);
             if (beamPdf<=0.f) continue;
         }
-        float3 start=OffsetOrigin(receiver.position,frame.z,ray);
+        float3 start=OffsetOrigin(receiver.position,receiver.geometricNormal,ray);
         // Reject directions well outside the proposed facet before tracing a
         // full scene ray. Near edges the regular visibility test decides.
         float3 crossDir=cross(ray,firstFace.edge2);
@@ -306,6 +306,7 @@ float3 ConnectSolarDisk(PT_SCENE PtLighting lights, PtRange cell, PtVertex recei
         float tol=1e-5f*(abs(det)+length(rel)*(length(firstFace.edge1)+length(firstFace.edge2)));
         if (det<0.f) { det=-det; u=-u; v=-v; }
         if (u < -tol || v < -tol || u+v>det+tol) continue;
+        if (dot(geometric,ray)<=0.f) continue;
         BsdfValue value=EvaluateBsdf(bsdf,wo,ToLocal(frame,ray));
         if (value.pdf<=0.f) continue;
         beta=beta*value.energy;
@@ -319,8 +320,8 @@ float3 ConnectSolarDisk(PT_SCENE PtLighting lights, PtRange cell, PtVertex recei
             PtVertex hit;
             if (!IntersectVertex(PT_ARGS start,ray,rng,hit) || hit.primitiveId!=bits/2u) { valid=false; break; }
             if (hit.glass ? ng>=lights.glassLimit : no>=lights.opaqueLimit) { valid=false; break; }
-            bool entering=dot(ray,hit.normal)<0.f;
-            float3 n=entering ? hit.normal : -hit.normal;
+            bool entering=dot(ray,hit.geometricNormal)<0.f;
+            float3 n=entering ? hit.geometricNormal : -hit.geometricNormal;
             float ior=hit.glass ? GlassIor(hit.ior,hit.abbe,slot) : hit.ior;
             float eta=hit.glass && !entering ? 1.f/ior : ior;
             if (entry.curved) {
@@ -347,7 +348,7 @@ float3 ConnectSolarDisk(PT_SCENE PtLighting lights, PtRange cell, PtVertex recei
                 }
             }
             ray=normalize(ray);
-            start=OffsetOrigin(hit.position,hit.normal,ray);
+            start=OffsetOrigin(hit.position,hit.geometricNormal,ray);
             if (hit.glass) ++ng; else ++no;
         }
         if (valid && (!entry.curved || dot(ray,lights.sunDirection)>=1.f-lights.sunWidth) &&
@@ -446,8 +447,8 @@ PtFilmSample Integrate(PT_SCENE PtLighting lights, float3 origin, float3 dir, ui
                 break;
             }
             bool primary = !filmSample.covered;
-            bool entering = dot(dir,hit.normal) < 0.f;
-            float3 normal = entering ? hit.normal : -hit.normal;
+            bool entering = dot(dir,hit.geometricNormal) < 0.f;
+            float3 geometric = entering ? hit.geometricNormal : -hit.geometricNormal;
             float3 glassSigma = (float3(1,1,1)-saturate(ToSpectrum(hit.color,first)))*
                                 ToSpectrum(hit.extinction,first);
 #if MDS_RT_SPECTRAL_MODE == MDS_RT_HERO
@@ -463,7 +464,7 @@ PtFilmSample Integrate(PT_SCENE PtLighting lights, float3 origin, float3 dir, ui
                 else if (!emissionAccounted) {
                     float mis = 1.f;
                     if (lastPdf > 0.f && lights.emitterArea > 0.f) {
-                        float areaCos = lights.emitterArea*abs(dot(normal,dir));
+                        float areaCos = lights.emitterArea*abs(dot(geometric,dir));
                         float3 delta = hit.position-previous;
                         float numerator = lastPdf*areaCos;
                         mis = numerator/(numerator+dot(delta,delta));
@@ -500,8 +501,11 @@ PtFilmSample Integrate(PT_SCENE PtLighting lights, float3 origin, float3 dir, ui
             float eta = hit.glass && !entering ? 1.f/ior : ior;
             PtBsdf bsdf = MakeBsdf(ToSpectrum(hit.color,first),hit.smoothness,hit.metallic,
                                    hit.roughness,eta,hit.glass);
+            float3 normal = entering ? hit.shadingNormal : -hit.shadingNormal;
             if (IsSpecularChainVertex(bsdf))
-                normal = SpecularNormal(hit,dir,normal,entering,bsdf);
+                normal = SpecularNormal(hit,dir,geometric,entering,bsdf);
+            else if (dot(normal,dir)>=0.f)
+                normal = geometric;
             PtFrame frame = MakeFrame(normal);
             float3 wo = ToLocal(frame,-dir);
             // Both proposals use solid-angle density. Delta events have no
@@ -533,9 +537,10 @@ PtFilmSample Integrate(PT_SCENE PtLighting lights, float3 origin, float3 dir, ui
                     }
                     incident = lights.sunEnergy;
                 }
+                if (dot(geometric,wi)*dot(normal,wi)<=0.f) continue;
                 BsdfValue value = EvaluateBsdf(bsdf,wo,ToLocal(frame,wi));
                 if (value.pdf <= 0.f) continue;
-                float3 shadowOrigin = OffsetOrigin(hit.position,hit.normal,wi);
+                float3 shadowOrigin = OffsetOrigin(hit.position,hit.geometricNormal,wi);
                 float3 shadowDir = light == 0 ? normalize(target-shadowOrigin) : wi;
                 float farT = light == 0 ? length(target-shadowOrigin)-0.0001f : distance;
                 float mis = lightPdf == 0.f ? 1.f : lightPdf/(lightPdf+value.pdf);
@@ -577,7 +582,7 @@ PtFilmSample Integrate(PT_SCENE PtLighting lights, float3 origin, float3 dir, ui
                         PT_LOOP for (uint attempt=0; attempt<nSamples; ++attempt) {
                             float selector = (float(attempt)+phase)/float(nSamples);
                             uint pathSeed = WangHash(guideSeed);
-                            connection += ConnectSolarDisk(PT_ARGS lights,cell,hit,bsdf,frame,wo,sigma,
+                            connection += ConnectSolarDisk(PT_ARGS lights,cell,hit,bsdf,frame,geometric,wo,sigma,
                                 weight,opaque+1,glass,first,pathSeed,selector,nSamples);
                         }
                         sum+=connection;
@@ -592,6 +597,8 @@ PtFilmSample Integrate(PT_SCENE PtLighting lights, float3 origin, float3 dir, ui
 
                 }
             }
+            dir = normalize(ToWorld(frame,bs.wi));
+            if (dot(geometric,dir)*bs.wi[2]<=0.f) break;
             weight = weight*bs.weight;
             if (hit.glass) {
                 ++glass;
@@ -613,8 +620,7 @@ PtFilmSample Integrate(PT_SCENE PtLighting lights, float3 origin, float3 dir, ui
             }
             lastPdf = bs.pdf;
             previous = hit.position;
-            dir = normalize(ToWorld(frame,bs.wi));
-            origin = OffsetOrigin(hit.position,hit.normal,dir);
+            origin = OffsetOrigin(hit.position,hit.geometricNormal,dir);
         }
     }
     filmSample.rgb += ToFilm(sum,first);

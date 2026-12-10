@@ -125,20 +125,16 @@ float3 Sky(float3 d) {
     return scene[4].w * lerp(scene[5].rgb, d.y >= 0 ? scene[4].rgb : scene[6].rgb,
                              pow(abs(d.y), d.y >= 0 ? 0.55 : 0.45));
 }
-struct Surface { float3 normal; float4 color; uint material; };
+struct Surface { float4 color; uint material; };
 Surface GetSurface(Hit hit) {
     uint base = TriangleRow(hit.triangleId);
     float3 w = float3(1 - hit.bary.x - hit.bary.y, hit.bary);
     Surface s;
     float2 uv = 0;
-    float3 n = 0;
     [unroll] for (uint i=0; i<3; ++i) {
         float4 p = scene[base + i*2], normal = scene[base + i*2+1];
         uv += w[i] * float2(p.w, normal.w);
-        n += normal.xyz;
     }
-    if (dot(n,n) < 1e-12) n = cross(scene[base+2].xyz-scene[base].xyz, scene[base+4].xyz-scene[base].xyz);
-    s.normal = normalize(n);
     s.material = asuint(scene[10].z) + asuint(scene[base+6].x) * 7;
     s.color = SampleMaterial(s.material, uv);
     return s;
@@ -165,19 +161,17 @@ bool IntersectVertex(float3 origin,float3 dir,inout uint rng,out PtVertex vertex
     Hit h=CoveredHit(origin,dir,1e30f,seed,s);
     if (h.triangleId==Miss) return false;
     uint t=TriangleRow(h.triangleId), m=s.material;
-    float3 n=normalize(cross(scene[t+2].xyz-scene[t].xyz,scene[t+4].xyz-scene[t].xyz));
-    vertex.normal=dot(n,s.normal)<0 ? -n : n;
-    vertex.opticalNormal=vertex.normal;
-    if (asuint(scene[t+6].y)!=0u) {
-        float3 shading = (1.f-h.bary.x-h.bary.y)*scene[t+1].xyz +
-                         h.bary.x*scene[t+3].xyz + h.bary.y*scene[t+5].xyz;
-        if (dot(shading,vertex.normal)>0.f) vertex.opticalNormal=normalize(shading);
-    }
+    vertex.geometricNormal=scene[t+6].yzw;
+    float3 shading=(1.f-h.bary.x-h.bary.y)*scene[t+1].xyz+
+                   h.bary.x*scene[t+3].xyz+h.bary.y*scene[t+5].xyz;
+    vertex.shadingNormal=dot(shading,shading)>=1e-12f && dot(shading,vertex.geometricNormal)>0.f
+                         ? normalize(shading) : vertex.geometricNormal;
     vertex.primitiveId=h.triangleId;
     vertex.position=origin+h.distance*dir;
     vertex.distance=h.distance;
     vertex.color=s.color.rgb;
-    vertex.emission=scene[m+5].x && dot(dir,n)>=0 ? 0 : scene[m+1].rgb*scene[m+1].w;
+    float3 winding=cross(scene[t+2].xyz-scene[t].xyz,scene[t+4].xyz-scene[t].xyz);
+    vertex.emission=scene[m+5].x && dot(dir,winding)>=0 ? 0 : scene[m+1].rgb*scene[m+1].w;
     vertex.extinction=scene[m+3].rgb;
     vertex.smoothness=scene[m].w;
     vertex.metallic=scene[m+2].x;
@@ -240,9 +234,8 @@ PtEntry CatalogueEntry(uint i) {
 PtFace CatalogueFace(uint id) {
     uint t=TriangleRow(id);
     uint m=asuint(scene[10].z)+asuint(scene[t+6].x)*7;
-    float3 n=normalize(cross(scene[t+2].xyz-scene[t].xyz,scene[t+4].xyz-scene[t].xyz));
     PtFace f;
-    f.normal=dot(n,scene[t+1].xyz+scene[t+3].xyz+scene[t+5].xyz)<0.f ? -n : n;
+    f.normal=scene[t+6].yzw;
     f.ior=scene[m+2].y; f.abbe=scene[m+3].w;
     f.corner=scene[t].xyz; f.edge1=scene[t+2].xyz-f.corner; f.edge2=scene[t+4].xyz-f.corner;
     return f;

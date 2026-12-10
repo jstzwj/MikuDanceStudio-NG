@@ -110,11 +110,12 @@ scene, its discrete spectra and the following material model.
 * Opaque materials use a convex mixture of Lambertian diffuse, dielectric GGX
   reflection and tinted conductor GGX reflection. The fractions are
   `(1-metallic)*(1-smoothness)`, `(1-metallic)*smoothness` and `metallic`.
-  The oriented geometric normal determines medium boundaries, ray offsets and
-  projected emitter area. Ideal glass and mirrors with authored smooth normals
-  use the interpolated normal for their scattering directions when reflection
-  and transmission stay on the correct sides of the triangle. This is a
-  smooth-shading approximation on the original mesh silhouette.
+  Authored vertex normals are interpolated with barycentric weights. Sampling
+  and BSDF evaluation use the same shading frame. Missing or unusable normals
+  fall back to the oriented geometric normal. The triangle plane determines
+  medium transitions, ray offsets and projected emitter area. Triangle winding
+  determines single-sided emission. Ideal reflections and refractions use the
+  smooth normal when their directions stay on the correct sides of the triangle.
 * Rough surfaces sample isotropic GGX visible normals with separable Smith
   masking. Glass uses exact unpolarized dielectric Fresnel, Snell refraction
   and the squared incident/transmitted IOR ratio for camera radiance. Roughness
