@@ -1879,6 +1879,7 @@ bool SceneFrameProducer::ExtractScene(const runtime::SceneRuntime& scene,
                 draw.indexCount = subset.indexCount;
                 draw.material.diffuse = mat.diffuse;
                 draw.material.diffuse[3] *= pose.opacity;
+                draw.material.objectOpacity = pose.opacity;
                 std::copy_n(mat.ambient.data(), 3, draw.material.ambient.begin());
                 std::copy_n(mat.specular.data(), 3, draw.material.specular.begin());
                 std::copy_n(mat.emissive.data(), 3, draw.material.emissive.begin());

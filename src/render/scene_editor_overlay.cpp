@@ -357,10 +357,11 @@ bool SceneEditorOverlay::Append(const runtime::SceneRuntime& scene,
     } else if (showTools && !playing && scene.Session()->Pose().camera.parentModel < 0) {
         marker(int(width / 2), int(height / 2), .35086f, .385463f, true);
     }
-    if (showTools && tools) {
+    if (content != Content::InformationOnly && tools) {
         toolState.camera = slot == 255;
         toolState.playing = playing;
-        toolState.editMode = doc.timeline.editMode;
+        // The bone cursor requires the projected active bone from the scene overlay.
+        toolState.editMode = showTools ? doc.timeline.editMode : 0;
         AppendViewportTools(toolState, float(width), float(height), scale, quad);
         if (toolState.selectionBox && !playing)
             AppendSelectionBox(toolState.box[0], toolState.box[1], toolState.box[2],
@@ -381,8 +382,7 @@ bool SceneEditorOverlay::Append(const runtime::SceneRuntime& scene,
                               vertex(right, bottom, u1, v1), vertex(left, bottom, u0, v1)})
             text.push_back(v);
     };
-    if (settings.framesPerSecond != 0 ||
-        (content == Content::InformationOnly && doc.view.fpsOverlay)) {
+    if (settings.framesPerSecond != 0 || (content != Content::All && doc.view.fpsOverlay)) {
         const float fpsScale = float(width) * 1.2f / 1280.0f;
         const float top = float(int(float(height) - 30.0f * fpsScale));
         const auto buildText = [&](float offsetX, float offsetY) {
@@ -503,13 +503,12 @@ bool SceneEditorOverlay::Append(const runtime::SceneRuntime& scene,
         frame.resources.push_back(lines_);
     if (!sprites_.bytes.empty())
         frame.resources.push_back(sprites_);
-    // The information text is the only consumer of the font atlas. Keeping it
-    // out of ordinary frames avoids copying and uploading it while it is off.
-    if (!text.empty()) {
+    // Upload on first use, then keep the font leases when FPS is hidden. A
+    // retired texture version cannot be resubmitted when information is re-enabled.
+    if (!fontVertices_.bytes.empty()) {
         frame.resources.push_back(fontTexture_);
         frame.resources.push_back(fontShadow_);
-        if (!fontVertices_.bytes.empty())
-            frame.resources.push_back(fontVertices_);
+        frame.resources.push_back(fontVertices_);
     }
     frame.resources.push_back(axisVertices_);
     frame.resources.push_back(axisIndices_);

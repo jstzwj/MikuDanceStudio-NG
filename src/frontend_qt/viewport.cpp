@@ -435,21 +435,20 @@ bool Viewport::PrepareFrame(unsigned w, unsigned h, std::string& reason) {
                                     (information && cachedFramesPerSecond_ != framesPerSecond_);
     informationWasOn_ = information;
     settings.framesPerSecond = information ? framesPerSecond_ : 0;
+    render::ViewportTools tools;
+    tools.coordinateSystem = int(session_.CoordinateSystem());
+    tools.operation = toolOperation_;
+    tools.dragMode = int(session_.BoneDragMode());
+    tools.selectionBox = box_;
+    const auto boxStart = DevicePoint(anchor_), boxEnd = DevicePoint(previous_);
+    tools.box = {boxStart.x(), boxStart.y(), boxEnd.x(), boxEnd.y()};
     if (IsRayTracing(ray::ResolveSceneRenderPath(settings.display))) {
-        const auto builds = frameBuilds_;
         if (!PrepareReference(settings, reason))
             return false;
-        if (frameBuilds_ != builds || informationChanged) {
-            cachedFrame_ = referenceFrame_;
-            if (!overlay_.Append(session_.Runtime(), settings, {}, session_.Playing(), cachedFrame_,
-                                 reason, nullptr,
-                                 render::SceneEditorOverlay::Content::InformationOnly)) {
-                frameCached_ = false;
-                return false;
-            }
-            cachedFramesPerSecond_ = settings.framesPerSecond;
-        }
-        return true;
+        // Keep the progressive film free of UI, including when reusing a finished film.
+        cachedFrame_ = referenceFrame_;
+        return overlay_.Append(session_.Runtime(), settings, {}, session_.Playing(), cachedFrame_,
+                               reason, &tools, render::SceneEditorOverlay::Content::ViewportHud);
     }
     if (referenceCancel_)
         referenceCancel_->store(true);
@@ -542,14 +541,7 @@ bool Viewport::PrepareFrame(unsigned w, unsigned h, std::string& reason) {
             cachedFrame_ = std::move(effected);
         }
         cpuTimings_.scene = elapsed();
-        render::ViewportTools tools;
         tools.physicsEdit = physics;
-        tools.coordinateSystem = int(session_.CoordinateSystem());
-        tools.operation = toolOperation_;
-        tools.dragMode = int(session_.BoneDragMode());
-        tools.selectionBox = box_;
-        const auto start = DevicePoint(anchor_), end = DevicePoint(previous_);
-        tools.box = {start.x(), start.y(), end.x(), end.y()};
         if (!overlay_.Append(session_.Runtime(), settings, session_.Selected().bones,
                              session_.Playing(), cachedFrame_, reason, &tools))
             return false;

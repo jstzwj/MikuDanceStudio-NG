@@ -14,7 +14,7 @@ editor viewport, still exports and `mds_rt_render`.
 | --- | --- |
 | `RGB` | One RGB path, with the material's constant index of refraction. |
 | `SINGLE` | One wavelength band per path. |
-| `HERO` (default) | Three bands sampled from the sensor-response distribution share intersections. At dispersive glass only the hero continues, with its subsequent contribution weighted by three. |
+| `HERO` (default) | Three wavelength bands share one path up to the first dispersive interface. Each band then traces its own continuation with its wavelength-specific IOR. |
 | `FULL` | Trace all 48 bands for the same camera ray and average their sensor contributions. The wavelength integral is deterministic for a fixed set of geometric samples. |
 
 All spectral modes use the same 48 midpoint bands from 380 to 780 nm. Linear
@@ -22,18 +22,22 @@ sRGB material colours map to smooth, bounded reflectance spectra. Light spectra
 use D65 as the white reference. The CIE 1931 observer projects spectral energy
 to signed linear sRGB before accumulation, exposure and tonemapping. An
 unfiltered visible RGB emitter or background can be integrated analytically.
-HERO allocates 384 equal-probability slots to the 48 bands in proportion to
-the length of their linear sRGB sensor vectors, with at least one slot per band.
-Each packet samples three points spaced one third apart in that distribution.
-The film weights each band by the inverse of its actual sampling probability.
-Each pixel visits every hero slot in 384 camera samples, including across viewport
-refinements. SINGLE visits each band once in 48 samples. FULL traces 48 paths
-per camera sample.
+HERO samples three-band packets with positive weights. Every packet reconstructs
+the chromaticity of neutral D65 light. Across packets, each of the 48 bands has
+the weight of the full quadrature. The offline fit minimizes variance on the RGB
+reflectance primaries. Each pixel uses a shifted additive sequence to sample the
+integer packet CDF across successive viewport refinements. SINGLE visits each
+band once in 48 samples. FULL traces 48 paths per camera sample.
+
+At a dispersive interface the renderer saves the hit and incoming throughput.
+The three continuations start with the same random numbers. Each follows its
+own Fresnel and refraction decisions, and contributes only its own wavelength
+to the film. A camera sample can split once.
 
 PMM materials contain RGB values and a single IOR. Their spectra are reconstructed.
-Transmissive .x accessories use a two-term Cauchy fit with an assumed Abbe number
-of 58; a native `RtMaterial` can specify its own `abbeNumber` (zero for constant
-IOR). The spectral reference integrates this discrete material and sensor model.
+Imported glass uses its single IOR across wavelengths. A scene can specify
+`rt_glass_abbe = 58` in its reference sidecar for crown-like dispersion. Native
+materials can specify their individual `abbeNumber` for the two-term Cauchy fit. The spectral reference integrates this discrete material and sensor model.
 
 ## Editor reference renderer
 
@@ -76,6 +80,14 @@ Ray config. Use the same dimensions, project, camera mode and frame for A/B.
 The editor honors environment and emission settings from the sidecar. Only the
 standalone CLI uses its still-camera overrides.
 
+Projects can opt into `rt_preview_fireflies = suppress` for display.
+After eight camera samples the viewport scales the largest per-pixel glass-to-sun
+contribution to at most four times the second largest. All wavelengths in a
+camera sample count together. This can dim genuine sparsely sampled caustics.
+Use `rt_preview_fireflies = raw` for the arithmetic mean in the viewport.
+Raw is the default for projects without this setting. Stills, sequence exports
+and CLI output always use the arithmetic mean.
+
 The reference covers scene geometry, base textures, direct and indirect lighting,
 reflection, refraction and emissive geometry. MMD toon ramps, outlines, sphere
 maps, custom MME effects, background media and editor guides are outside its
@@ -98,8 +110,11 @@ scene, its discrete spectra and the following material model.
 * Opaque materials use a convex mixture of Lambertian diffuse, dielectric GGX
   reflection and tinted conductor GGX reflection. The fractions are
   `(1-metallic)*(1-smoothness)`, `(1-metallic)*smoothness` and `metallic`.
-  Authored normals orient the triangle's geometric normal. Transport uses the
-  planar normal consistently for sampling, evaluation and projected area.
+  The oriented geometric normal determines medium boundaries, ray offsets and
+  projected emitter area. Ideal glass and mirrors with authored smooth normals
+  use the interpolated normal for their scattering directions when reflection
+  and transmission stay on the correct sides of the triangle. This is a
+  smooth-shading approximation on the original mesh silhouette.
 * Rough surfaces sample isotropic GGX visible normals with separable Smith
   masking. Glass uses exact unpolarized dielectric Fresnel, Snell refraction
   and the squared incident/transmitted IOR ratio for camera radiance. Roughness
@@ -113,10 +128,34 @@ scene, its discrete spectra and the following material model.
   inaccessible to the unidirectional estimator. Use a finite angular radius to
   include those paths in a reference image. HDR sky maps are
   sampled on escape with their authored radiance. Dielectric interfaces block
-  a direct connection and participate through BSDF paths.
-* The reference film accumulates signed linear radiance. From the third
-  scattering event onward Russian roulette compensates survivors and limits
-  survival to 0.95, including in closed mirror rooms. Explicit CLI
+  a straight shadow ray. Ideal glass and mirror vertices evaluate radiance
+  at each possible next endpoint, including mesh emitters and escapes to
+  the sky or sun. The Fresnel masses, radiance-mode IOR factor and segment
+  absorption weight these contributions. One branch continues among the
+  endpoints that hit geometry. Its next hit and emission are reused.
+* For concentrated lighting, scene preparation traces pilot rays from the solar
+  disk direction through ideal glass and mirror facets. Each spatial cell stores
+  the observed facet sequences and their selection frequencies. At a diffuse
+  receiver the integrator draws one sequence when the catalogue contains curved
+  optics, or stratifies up to eight draws in an entirely planar catalogue.
+  For planar sequences it samples a direction on the finite disk,
+  transforms the solid angle through the facets at each active wavelength, and
+  traces the connection back through the scene to test occlusion and absorption.
+  For smooth optical normals the pilot also records a receiver position and
+  direction. Perturbing each in the observed facet sequence estimates where
+  the solar disk falls in the receiver's tangent plane. The integrator samples
+  a parallelogram there, evaluates its solid-angle density, and checks the
+  actual reflected or refracted ray against the disk. Fits can
+  miss a caustic, especially near silhouettes, and sequences with more than
+  four ideal interfaces still rely on camera sampling.
+  The film uses the actual BSDF and radiance of this path. Camera paths carry
+  the complementary weight for the same sequence. Unobserved sequences retain
+  their full camera contribution. The pilot rays contribute no energy to the film.
+* The reference film accumulates signed linear radiance. Starting at the third
+  scattering event, non-ideal vertices use compensated Russian roulette.
+  Ideal interfaces defer roulette until path depth 32 to avoid repeatedly
+  amplifying the few surviving glass paths. At depth 32 and beyond all vertices
+  use roulette with survival at most 0.95, including in closed mirror rooms. Explicit CLI
   `--bounces N` requests a truncated diagnostic with N opaque and N+2 glass
   events. The editor and default CLI use roulette.
 * The medium model assumes glass solids in air with consistently oriented
@@ -150,7 +189,8 @@ The converter maps MMD material data to the path-tracer material:
 | accessory emissive RGB | emission, with a default multiplier of 1 |
 | `shininess / 64` | smoothness |
 | authored accessory specular red | metallic |
-| accessory diffuse alpha < 0.99 | dielectric, `transmission = 1` |
+| accessory diffuse alpha | surface coverage, multiplied by animated object opacity and texture alpha |
+| non-additive accessory with authored alpha < 0.99 and positive specular G or B | packed dielectric material; object opacity and texture alpha control coverage |
 | accessory dielectric `specular.g * 1.8 + 1` | IOR (glass) |
 | accessory opaque `specular.b * 1.8 + 1` | IOR (dielectric F0) |
 | `1 - shininess / 128` | dielectric roughness |
@@ -249,5 +289,6 @@ path tracer is the verified reference renderer.
   editor and `mds_rt_render` uses the shared reference integrators described above.
 * No next-event estimation for environment lighting (sky is sampled only when a
   path escapes), no depth of field.
-* Glass caustics are path-traced by brute force and stay noisy at low sample
-  counts.
+* The solar connection sampler covers observed sequences of up to four ideal
+  interfaces with flat or smooth normals. Longer chains and caustics from
+  rough glass, mesh lights or HDR environments can still have high variance.

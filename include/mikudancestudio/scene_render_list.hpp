@@ -58,6 +58,8 @@ struct SceneMaterialSnapshot {
     std::shared_ptr<const rhi::ModelReplayResource> baseTexture;
     std::shared_ptr<const rhi::ModelReplayResource> sphereTexture;
     std::shared_ptr<const rhi::ModelReplayResource> toonTexture;
+    // For accessories diffuse alpha includes this animated object opacity.
+    float objectOpacity = 1.f;
 };
 
 // Single posed mesh subset ready for consumption by Ray-MMD, Software RT, or

@@ -141,7 +141,8 @@ BsdfSample SampleBsdf(PtBsdf b, float3 wo, float u, float v, float choice) {
 // Parameters are evaluated at an actual covered triangle. Surface radiance,
 // including radiance from visible emitters, is accumulated in linear units.
 struct PtVertex {
-    float3 position, normal, color, emission, extinction;
+    uint primitiveId;
+    float3 position, normal, opticalNormal, color, emission, extinction;
     float distance, smoothness, metallic, roughness, ior, abbe;
     bool glass;
 };
@@ -155,4 +156,13 @@ struct PtLighting {
     uint opaqueLimit, glassLimit;
     bool transparent;
     uint shadowMode; // 0 = path transport, 1 = straight tint, 2 = refracted thickness.
+    bool trackSolarCaustics;
+    uint connectionSamples;
 };
+struct PtChain { uint a,b,c,d; };
+struct PtRange { uint begin,count,total; };
+struct PtEntry {
+    PtChain key; uint hits,cumulative; float3 incoming; bool curved;
+    float3 anchor,gradientX,gradientY; float a,b,c,d;
+};
+struct PtFace { float3 normal, corner, edge1, edge2; float ior, abbe; };

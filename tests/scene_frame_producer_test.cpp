@@ -1,4 +1,6 @@
 #include "mikudancestudio/scene_frame_producer.hpp"
+#include "mikudancestudio/ray_config.hpp"
+#include "mikudancestudio/rt_scene.hpp"
 #include <fstream>
 #include <cstdio>
 #include <stdexcept>
@@ -38,6 +40,34 @@ int main(int argc, char** argv) try {
     settings.height = 47;
     settings.shadow.mode = 1;
     settings.shadow.mapSize = 32;
+    {
+        render::SceneRenderList list;
+        CHECK(producer.ExtractScene(scene, settings, list, reason, false));
+        CHECK(!list.draws.empty());
+        list.draws.resize(1);
+        auto& draw = list.draws.front();
+        draw.sceneObject = 257;
+        auto& m = draw.material;
+        m.diffuse[3] = .5f;
+        m.specular = {};
+        rt::RtScene reference;
+        const auto convert = [&] {
+            return render::BuildReferenceScene(list, {}, reference, reason);
+        };
+        CHECK(convert());
+        CHECK(reference.materials.at(0).transmission == 0 && reference.materials[0].opacity == .5f);
+        m.specular[1] = .04f;
+        m.objectOpacity = .5f;
+        CHECK(convert());
+        CHECK(reference.materials[0].transmission == 0 && reference.materials[0].opacity == .5f);
+        m.diffuse[3] = .25f;
+        CHECK(convert());
+        CHECK(reference.materials[0].transmission == 1 && reference.materials[0].ior > 1.f &&
+              reference.materials[0].extinction[0] == 0 && reference.materials[0].opacity == .5f);
+        m.additive = true;
+        CHECK(convert());
+        CHECK(reference.materials[0].transmission == 0 && reference.materials[0].opacity == .25f);
+    }
     rhi::RenderFrame first, second;
     const auto updates = scene.Counters().frames;
     CHECK(producer.Build(scene, settings, first, reason) &&

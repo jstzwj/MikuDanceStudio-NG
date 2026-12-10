@@ -295,6 +295,12 @@ int main(int argc, char** argv) {
         CHECK(std::none_of(noInfo.passes.back().draws.begin(), noInfo.passes.back().draws.end(),
                            [&](const auto& draw) { return draw.textures[0].id == fontId; }));
         CHECK(submit(noInfo, repeat) && actual.bytes != repeat.bytes);
+        settings.framesPerSecond = 42;
+        auto restoredInfo = scene;
+        CHECK(overlay.Append(session.Runtime(), settings, session.Selected().bones, false,
+                             restoredInfo, reason));
+        CHECK(submit(restoredInfo, repeat) && actual.bytes == repeat.bytes);
+        settings.framesPerSecond = 0;
         CHECK(session.Edit(
             "fps-off",
             [](auto& doc, auto&) {

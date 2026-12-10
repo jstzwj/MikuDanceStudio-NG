@@ -11,7 +11,8 @@ class SceneEditorOverlay final {
 public:
     enum class Content {
         All,
-        InformationOnly
+        InformationOnly,
+        ViewportHud // Screen-space controls and information over a completed scene image.
     };
     bool Load(const rhi::AssetSource&, std::string&);
     bool Append(const runtime::SceneRuntime&, const SceneRenderSettings&,

@@ -22,7 +22,8 @@ namespace mikudancestudio::render {
 // The reference renderer consumes a posed snapshot and the actual viewport camera.
 bool BuildReferenceScene(const SceneRenderList&, const ray::RayConfig&, rt::RtScene&, std::string&);
 bool ReadReferenceSettings(const std::filesystem::path& sidecar, bool useStillCamera, rt::RtScene&,
-                           std::string&, unsigned* exportSamples = nullptr);
+                           std::string&, unsigned* exportSamples = nullptr,
+                           bool* suppressPreviewFireflies = nullptr);
 enum class ReferenceQuality {
     Preview,
     Export

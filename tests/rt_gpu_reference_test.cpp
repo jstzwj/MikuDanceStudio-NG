@@ -147,26 +147,33 @@ int main(int argc, char** argv) try {
     };
     checkMean(1.f / 12.f, "air-to-glass radiance");
 #ifdef MDS_EXPECT_HERO
+    // The split estimate must approach the same analytic energy as dispersion vanishes.
+    scene.materials[0].abbeNumber = 1e7f;
+    checkMean(1.f / 12.f, "weak dispersion air-to-glass radiance");
     // Isolate wavelength noise: every path through lossless, constant-IOR
     // glass sees exactly the same neutral radiance, even on reflection.
-    scene.materials[0].ior = 1.f;
     scene.camera.orthographicHalfHeight = 0.01f;
     o.samples = 1;
-    if (!rt::RenderRtScene(scene, o, cpu, reason) ||
-        !rt::RenderRtSceneGpu(scene, o, backend, gpu, name, reason))
-        throw std::runtime_error(reason);
-    for (const auto* image : {&cpu, &gpu}) {
-        double squaredChroma = 0;
-        for (size_t i = 0; i < image->size(); i += 4) {
-            const int rg = (*image)[i] - (*image)[i + 1];
-            const int bg = (*image)[i + 2] - (*image)[i + 1];
-            squaredChroma += rg * rg + bg * bg;
+    for (float ior : {1.f, 1.0001f}) {
+        // A nearly index-matched dispersive interface has the same neutral target.
+        scene.materials[0].ior = ior;
+        scene.materials[0].abbeNumber = 58.f;
+        if (!rt::RenderRtScene(scene, o, cpu, reason) ||
+            !rt::RenderRtSceneGpu(scene, o, backend, gpu, name, reason))
+            throw std::runtime_error(reason);
+        for (const auto* image : {&cpu, &gpu}) {
+            double squaredChroma = 0;
+            for (size_t i = 0; i < image->size(); i += 4) {
+                const int rg = (*image)[i] - (*image)[i + 1];
+                const int bg = (*image)[i + 2] - (*image)[i + 1];
+                squaredChroma += rg * rg + bg * bg;
+            }
+            const double rms = std::sqrt(squaredChroma / (2 * o.width * o.height));
+            if (rms > 1)
+                throw std::runtime_error("excess single-packet chroma noise: " +
+                                         std::to_string(rms));
         }
-        const double rms = std::sqrt(squaredChroma / (2 * o.width * o.height));
-        if (rms > 45)
-            throw std::runtime_error("excess single-packet chroma noise: " + std::to_string(rms));
     }
-    scene.materials[0].abbeNumber = 58.f;
 #endif
     // View the exit of a unit-thickness absorbing sheet from the inside.
     // All camera samples see the same distance and the same incident light.
@@ -338,6 +345,37 @@ int main(int argc, char** argv) try {
     checkMean(0, "opaque insert in straight diagnostic");
     o.legacyGlassShadows = false;
     checkMean(0, "opaque insert in reference transport");
+    // The only illumination now reaches the receiver through two index-matched
+    // panes. The cosine averaged over a uniform solar disk is known exactly.
+    scene.sky.sunAngularRadius = .01f;
+    scene.materials[1].ior = 1.f;
+    o.maxTransparentBounces = 2;
+    o.width = o.height = 16;
+    checkMean(0, "opaque insert in specular solar connection");
+    scene.triangles.pop_back();
+    checkMean(direct * .5f * (1.f + std::cos(scene.sky.sunAngularRadius)),
+              "finite solar disk through two interfaces");
+    // Index matching keeps the analytic radiance even when authored normals
+    // vary over the triangle and trigger the curved-interface proposal.
+    const auto flatNormals = scene.triangles[1].normal;
+    scene.triangles[1].normal[0][1] += .12f;
+    scene.triangles[1].normal[1][1] -= .12f;
+    checkMean(direct * .5f * (1.f + std::cos(scene.sky.sunAngularRadius)),
+              "finite solar disk through smooth index-matched glass");
+    scene.triangles[1].normal = flatNormals;
+    o.maxTransparentBounces = 1;
+    checkMean(0, "specular solar connection respects depth limit");
+
+    // At normal incidence a single dielectric expands the apparent solar
+    // solid angle by n^2, compensating the radiance-mode 1/n^2. Only the
+    // Fresnel transmission remains (up to terms of order diskRadius^2).
+    scene.triangles.resize(2);
+    scene.materials[1].ior = 1.5f;
+    checkMean(.96f * direct, "refractive solar solid-angle Jacobian");
+    layer(7, true, 1);
+    o.maxTransparentBounces = 2;
+    checkMean(.96f * .96f * direct, "lossless solar slab Fresnel factors");
+
     // Emitter sampling uses winding for the luminous side. Direct hits must
     // agree even when an imported mesh supplies reversed shading normals.
     scene.triangles.resize(1);
@@ -348,6 +386,130 @@ int main(int argc, char** argv) try {
     checkMean(.4f, "one-sided emitter front");
     scene.camera.eye = {0, 0, 3};
     checkMean(0, "one-sided emitter back");
+
+    // Check the exact Fresnel terminal sum for a small sun, then two finite
+    // area emitters. A depth-zero emitter reached by the continued glass
+    // path must contribute exactly once.
+    scene.materials[0] = {};
+    scene.materials[0].transmission = 1;
+    scene.materials[0].ior = 1.5f;
+    scene.sky.sunDirection = {0, 0, 1};
+    scene.sky.sunAngularRadius = .01f;
+    scene.sky.sunIntensity = .02f;
+    o.width = o.height = 16;
+    o.maxTransparentBounces = 2;
+    o.samples = 192;
+    float halfSine = std::sin(.5f * scene.sky.sunAngularRadius);
+    checkMean(.04f * .02f / (4.f * 3.14159265f * halfSine * halfSine),
+              "dielectric reflected solar disk");
+    o.samples = 1;
+    std::vector<rt::Float3> cpuFilm, gpuFilm;
+    if (!rt::RenderRtScene(scene, o, cpu, reason, {}, nullptr, &cpuFilm) ||
+        !rt::RenderRtSceneGpu(scene, o, backend, gpu, name, reason, nullptr, &gpuFilm))
+        throw std::runtime_error(reason);
+    for (const auto* film : {&cpuFilm, &gpuFilm}) {
+        unsigned lit = 0;
+        for (const auto& pixel : *film)
+            lit += pixel[0] > 0.f || pixel[1] > 0.f || pixel[2] > 0.f;
+        if (lit < .9f * film->size())
+            throw std::runtime_error("single-sample solar reflection lost Fresnel energy");
+    }
+    o.samples = 192;
+    scene.sky.sunIntensity = 0;
+    for (float z : {4.f, -4.f}) {
+        auto face = scene.triangles[0];
+        for (auto& p : face.position)
+            p[2] = z;
+        face.material = unsigned(scene.materials.size());
+        rt::RtMaterial emitter;
+        emitter.emission.fill(z > 0 ? 2.f : .375f);
+        scene.materials.push_back(emitter);
+        scene.triangles.push_back(face);
+    }
+    checkMean(.04f * 2.f + .96f * .375f / 2.25f, "two finite emitters through glass");
+
+    // Index-matched panes in front of the receiver preserve a constant white furnace.
+    scene.triangles.resize(1);
+    scene.materials.resize(1);
+    scene.materials[0] = {};
+    scene.materials[0].albedo.fill(.5f);
+    scene.backgroundColor.fill(1.f);
+    // The sun is below the receiver, enabling the guide without illuminating it.
+    scene.sky.sunDirection = {0, 0, -1};
+    scene.sky.sunIntensity = .02f;
+    o.maxOpaqueBounces = 1;
+    o.maxTransparentBounces = UINT32_MAX;
+    o.samples = 512;
+    for (float x : {.34f, .43f}) {
+        auto face = scene.triangles[0];
+        for (auto& p : face.position) {
+            p[0] = .3f * p[0] + x;
+            p[1] *= .3f;
+            p[2] = 1.f;
+        }
+        face.material = unsigned(scene.materials.size());
+        rt::RtMaterial guide;
+        guide.transmission = 1;
+        guide.ior = 1;
+        scene.materials.push_back(guide);
+        scene.triangles.push_back(face);
+    }
+    checkMean(.5f, "index-matched panes in a white furnace");
+    // A parallel camera sees a tiny patch on the right half of this pane.
+    // Its interpolated normal bends the ray left onto an emitter at z=8.
+    // The same geometry with flat normals sends it past the emitter's edge.
+    scene = {};
+    scene.useSky = false;
+    scene.camera.eye = {.4f, 0, -3};
+    scene.camera.target = {.4f, 0, 0};
+    scene.camera.orthographicHalfHeight = .001f;
+    scene.materials.resize(2);
+    scene.materials[0].transmission = 1;
+    scene.materials[0].ior = 1.5f;
+    scene.materials[1].emission.fill(.4f);
+    rt::RtTriangle pane;
+    pane.position = {rt::Float3{-2, -2, 0}, rt::Float3{2, -2, 0}, rt::Float3{0, 2, 0}};
+    pane.normal = {rt::Float3{-.5f, 0, -.8660254f}, rt::Float3{.5f, 0, -.8660254f},
+                   rt::Float3{0, 0, -1}};
+    scene.triangles.push_back(pane);
+    rt::RtTriangle target;
+    target.material = 1;
+    target.position = {rt::Float3{.25f, -3, 8}, rt::Float3{.25f, 3, 8}, rt::Float3{-4, 0, 8}};
+    scene.triangles.push_back(target);
+    o.maxOpaqueBounces = 0;
+    checkMean(.4f * .96f / 2.25f, "smooth dielectric reaches off-axis emitter");
+    scene.triangles.front().normal.fill({0, 0, -1});
+    checkMean(0.f, "flat dielectric misses off-axis emitter");
+
+    // Index-matched, lossless interfaces in a constant environment should add
+    // no per-sample noise. Compare the same wavelengths through one and twelve.
+    scene.triangles.resize(1);
+    scene.materials[0].ior = 1.f;
+    scene.backgroundColor.fill(1.f);
+    scene.sky.sunIntensity = 0.f;
+    o.samples = 1;
+    o.maxTransparentBounces = UINT32_MAX;
+    auto renderPanes = [&] {
+        if (!rt::RenderRtScene(scene, o, cpu, reason, {}, nullptr, &cpuFilm) ||
+            !rt::RenderRtSceneGpu(scene, o, backend, gpu, name, reason, nullptr, &gpuFilm))
+            throw std::runtime_error(reason);
+    };
+    renderPanes();
+    auto oneCpu = cpuFilm, oneGpu = gpuFilm;
+    for (unsigned i = 1; i < 12; ++i) {
+        auto layer = scene.triangles.front();
+        for (auto& p : layer.position)
+            p[2] += float(i);
+        scene.triangles.push_back(layer);
+    }
+    renderPanes();
+    for (size_t i = 0; i < oneCpu.size(); ++i) {
+        for (unsigned c = 0; c < 3; ++c) {
+            if (!(std::abs(oneCpu[i][c] - cpuFilm[i][c]) < 1.e-4f &&
+                  std::abs(oneGpu[i][c] - gpuFilm[i][c]) < 1.e-4f))
+                throw std::runtime_error("unnecessary variance through lossless interfaces");
+        }
+    }
     return 0;
 } catch (const std::exception& e) {
     std::fprintf(stderr, "%s\n", e.what());

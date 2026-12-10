@@ -25,30 +25,34 @@ static const uint SpectralPaths = 1;
 #include "spectral_table.hlsli"
 #endif
 
-// Randomly rotate a stratified sequence per pixel and complete cycle.
+// A randomly shifted additive sequence samples the quantized packet CDF.
+// The odd increment permutes all 24-bit values over a complete cycle.
 uint FirstBand(uint pixelSeed, uint sampleIndex) {
 #if MDS_RT_SPECTRAL_MODE == MDS_RT_HERO
-    const uint period = HeroSlots;
+    uint shift = pixelSeed ^ ((sampleIndex >> 24) * 0x9e3779b9u);
 #else
-    const uint period = SpectralBands;
+    uint shift = pixelSeed ^ ((sampleIndex / SpectralBands) * 0x9e3779b9u);
 #endif
-    uint shift = pixelSeed ^ ((sampleIndex / period) * 0x9e3779b9u);
     shift ^= shift >> 16;
     shift *= 0x7feb352du;
     shift ^= shift >> 15;
-    uint stratum = (19u * (sampleIndex % SpectralBands)) % SpectralBands;
 #if MDS_RT_SPECTRAL_MODE == MDS_RT_HERO
-    const uint slotsPerStratum = HeroSlots / SpectralBands;
-    uint offset = (sampleIndex / SpectralBands) % slotsPerStratum;
-    return (shift % period + stratum * slotsPerStratum + offset) % period;
+    uint draw = ((shift >> 8) + sampleIndex * 10368889u) & 0xffffffu;
+    uint lo = 0, hi = HeroPacketCount - 1u;
+    while (lo < hi) {
+        uint mid = lo + (hi - lo) / 2u;
+        if (draw < HeroPacketCdf[mid]) hi = mid;
+        else lo = mid + 1u;
+    }
+    return 3u * lo;
 #else
-    return (shift % period + stratum) % period;
+    return (shift % SpectralBands + (19u * (sampleIndex % SpectralBands))) % SpectralBands;
 #endif
 }
 
 uint PacketBand(uint first, uint lane) {
 #if MDS_RT_SPECTRAL_MODE == MDS_RT_HERO
-    return HeroBand[(first + lane * (HeroSlots / 3)) % HeroSlots];
+    return HeroBands[first + lane];
 #else
     return first;
 #endif
@@ -77,7 +81,7 @@ SpectralVector ToFilm(SpectralVector value, uint first) {
         result[c] = 0;
         for (uint lane = 0; lane < 3; ++lane) {
             uint band = PacketBand(first, lane);
-            result[c] += value[lane] * SpectralSensor[band][c] * HeroBandWeight[band] / 3.0f;
+            result[c] += value[lane] * SpectralSensor[band][c] * HeroWeights[first / 3u][lane];
         }
 #else
         result[c] = value[0]*SpectralSensor[first][c];

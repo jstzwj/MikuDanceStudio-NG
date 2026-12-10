@@ -168,25 +168,29 @@ rt::RtMaterial ReferenceMaterial(const SceneDrawItem& item) {
         out.albedo[c] = std::clamp(accessory ? m.ambient[c] : m.diffuse[c], 0.f, 1.f);
         out.emission[c] = accessory ? std::max(0.f, m.emissive[c]) : 0.f;
     }
-    out.opacity = accessory ? 1.f : std::clamp(m.diffuse[3], 0.f, 1.f);
+    out.opacity = std::clamp(m.diffuse[3], 0.f, 1.f);
     out.metallic = accessory ? std::clamp(specular(0), 0.f, 1.f) : 0.f;
     out.smoothness = std::clamp(m.shininess / 64.f, 0.f, 1.f);
     out.ior = accessory ? std::clamp(1.f + 1.8f * specular(2), 1.f, 2.8f) : 1.5f;
-    if (accessory && m.diffuse[3] < .99f) {
+    // The reference .x convention packs IOR and absorption in specular G/B.
+    // Stock stage decals and beam cards use alpha coverage with both at zero.
+    // Test the authored alpha so animating a solid accessory cannot turn it into glass.
+    if (accessory && !m.additive && m.diffuse[3] < .99f * m.objectOpacity &&
+        (specular(1) > 0.f || specular(2) > 0.f)) {
+        out.opacity = std::clamp(m.objectOpacity, 0.f, 1.f);
         out.transmission = out.smoothness = 1.f;
         out.metallic = 0;
         out.roughness = std::clamp(1.f - m.shininess / 128.f, 0.f, .35f);
         out.ior = std::clamp(1.f + 1.8f * specular(1), 1.f, 2.8f);
-        out.abbeNumber = 58.f; // Generic crown-glass approximation for legacy .x accessories.
-        const float extinction = specular(2) * 20.f;
-        out.extinction.fill(extinction > .05f ? extinction : 2.f);
+        out.extinction.fill(std::max(0.f, specular(2) * 20.f));
     }
     return out;
 }
 } // namespace
 
 bool ReadReferenceSettings(const std::filesystem::path& sidecar, bool useStillCamera,
-                           rt::RtScene& scene, std::string& reason, unsigned* exportSamples) {
+                           rt::RtScene& scene, std::string& reason, unsigned* exportSamples,
+                           bool* suppressPreviewFireflies) {
     float emissionScale = 0.0f;
     {
         std::ifstream stream(sidecar);
@@ -233,11 +237,23 @@ bool ReadReferenceSettings(const std::filesystem::path& sidecar, bool useStillCa
                 if (parsed.ec != std::errc{} || parsed.ptr != end || n == 0 || n > 65536)
                     return reason = "invalid_rt_reference_samples", false;
                 *exportSamples = n;
+            } else if (suppressPreviewFireflies && key == "rt_preview_fireflies") {
+                if (value != "raw" && value != "suppress")
+                    return reason = "invalid_rt_preview_fireflies", false;
+                *suppressPreviewFireflies = value == "suppress";
             } else if (useStillCamera && key == "rt_camera_up")
                 parseVec(value, scene.camera.up);
             else if (key == "rt_emission_scale")
                 emissionScale = float(std::atof(value.c_str()));
-            else if (key == "rt_env_map") {
+            else if (key == "rt_glass_abbe") {
+                char* end = nullptr;
+                const float abbe = std::strtof(value.c_str(), &end);
+                if (end == value.c_str() || *end || !std::isfinite(abbe) || abbe < 0.f)
+                    return reason = "invalid_rt_glass_abbe", false;
+                for (auto& material : scene.materials)
+                    if (material.transmission > .5f)
+                        material.abbeNumber = abbe;
+            } else if (key == "rt_env_map") {
                 std::filesystem::path envPath = value;
                 if (envPath.is_relative())
                     envPath = sidecar.parent_path() / envPath;
@@ -405,7 +421,10 @@ bool TraceSceneFrame(const SceneRenderList& list, const SceneDisplayOptions& dis
         rt::RtScene scene;
         if (!BuildReferenceScene(list, config, scene, reason) ||
             !ReadReferenceSettings(sidecar, false, scene, reason,
-                                   quality == ReferenceQuality::Export ? &samples : nullptr))
+                                   quality == ReferenceQuality::Export ? &samples : nullptr,
+                                   preview && quality == ReferenceQuality::Preview
+                                       ? &opts.suppressPreviewFireflies
+                                       : nullptr))
             return false;
         opts.samples = samples;
         opts.transparentBackground = transparent;

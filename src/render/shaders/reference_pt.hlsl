@@ -167,6 +167,13 @@ bool IntersectVertex(float3 origin,float3 dir,inout uint rng,out PtVertex vertex
     uint t=TriangleRow(h.triangleId), m=s.material;
     float3 n=normalize(cross(scene[t+2].xyz-scene[t].xyz,scene[t+4].xyz-scene[t].xyz));
     vertex.normal=dot(n,s.normal)<0 ? -n : n;
+    vertex.opticalNormal=vertex.normal;
+    if (asuint(scene[t+6].y)!=0u) {
+        float3 shading = (1.f-h.bary.x-h.bary.y)*scene[t+1].xyz +
+                         h.bary.x*scene[t+3].xyz + h.bary.y*scene[t+5].xyz;
+        if (dot(shading,vertex.normal)>0.f) vertex.opticalNormal=normalize(shading);
+    }
+    vertex.primitiveId=h.triangleId;
     vertex.position=origin+h.distance*dir;
     vertex.distance=h.distance;
     vertex.color=s.color.rgb;
@@ -210,10 +217,40 @@ PtLightSample SampleLight(float3 pos,inout uint rng) {
     return ls;
 }
 #define PT_SCENE
+PtRange CatalogueCell(float3 position) {
+    PtRange r = (PtRange)0;
+    if (asuint(scene[15].w)==0) return r;
+    uint grid = uint(scene[16].w);
+    uint3 p = uint3(clamp((position-scene[16].xyz)*scene[17].xyz,0.f,float(grid-1)));
+    uint3 cell = asuint(scene[asuint(scene[15].x)+(p.x*grid+p.y)*grid+p.z].xyz);
+    r.begin=cell.x; r.count=cell.y; r.total=cell.z;
+    return r;
+}
+PtEntry CatalogueEntry(uint i) {
+    uint row=asuint(scene[15].z)+7*i;
+    uint4 key=asuint(scene[row]);
+    PtEntry entry;
+    entry.key.a=key.x; entry.key.b=key.y; entry.key.c=key.z; entry.key.d=key.w;
+    entry.hits=asuint(scene[row+1].x); entry.cumulative=asuint(scene[row+1].y);
+    entry.incoming=scene[row+2].xyz; entry.curved=scene[row+2].w!=0;
+    entry.anchor=scene[row+3].xyz; entry.gradientX=scene[row+4].xyz; entry.gradientY=scene[row+5].xyz;
+    entry.a=scene[row+6].x; entry.b=scene[row+6].y; entry.c=scene[row+6].z; entry.d=scene[row+6].w;
+    return entry;
+}
+PtFace CatalogueFace(uint id) {
+    uint t=TriangleRow(id);
+    uint m=asuint(scene[10].z)+asuint(scene[t+6].x)*7;
+    float3 n=normalize(cross(scene[t+2].xyz-scene[t].xyz,scene[t+4].xyz-scene[t].xyz));
+    PtFace f;
+    f.normal=dot(n,scene[t+1].xyz+scene[t+3].xyz+scene[t+5].xyz)<0.f ? -n : n;
+    f.ior=scene[m+2].y; f.abbe=scene[m+3].w;
+    f.corner=scene[t].xyz; f.edge1=scene[t+2].xyz-f.corner; f.edge2=scene[t+4].xyz-f.corner;
+    return f;
+}
 #define PT_ARGS
 #define PT_LOOP [loop]
 #include "reference_transport.hlsli"
-float4 Trace(float3 origin,float3 dir,uint rng,uint first) {
+PtFilmSample Trace(float3 origin,float3 dir,uint rng,uint first,bool trackSolarCaustics) {
     PtLighting lights;
     lights.sunDirection=normalize(scene[8].xyz);
     lights.sunEnergy=scene[9].rgb*scene[8].w;
@@ -223,8 +260,9 @@ float4 Trace(float3 origin,float3 dir,uint rng,uint first) {
     lights.glassLimit=asuint(scene[13].y);
     lights.transparent=scene[7].w!=0;
     lights.shadowMode=asuint(scene[13].z);
-    PtFilmSample sampleValue=Integrate(lights,origin,dir,rng,first);
-    return float4(sampleValue.rgb,sampleValue.covered ? 1.f : 0.f);
+    lights.trackSolarCaustics=trackSolarCaustics;
+    lights.connectionSamples=asuint(scene[15].y);
+    return Integrate(lights,origin,dir,rng,first);
 }
 [numthreads(8,8,1)]
 void ReferenceCS(uint3 id : SV_DispatchThreadID) {
@@ -236,12 +274,20 @@ void ReferenceCS(uint3 id : SV_DispatchThreadID) {
     if (filmPixels) index = pixel.y * image.x + pixel.x;
     // Packed display pixels come first so a preview needs only one RGBA8 readback.
     uint radiance = (filmPixels ? filmPixels : tileWidth * tileHeight) + index * 4;
+    bool suppress = filmPixels != 0 && asuint(scene[13].w) != 0;
+    uint peakOffset = 5 * filmPixels + 4 * index;
+    PreviewPeaks peaks = (PreviewPeaks)0;
     if (sampleStart) {
         [unroll] for (uint c=0; c<4; ++c) sum[c] = asfloat(film[radiance+c]);
+        if (suppress) {
+            [unroll] for (uint c=0; c<3; ++c) peaks.largest[c] = asfloat(film[peakOffset+c]);
+            peaks.runnerUp = asfloat(film[peakOffset+3]);
+        }
     }
     // A dynamic dispatch loop also keeps FXC from specializing the entire
     // integrator for every one of the 48 fixed quadrature bands.
     float4 integral = 0;
+    float3 solarCaustic = 0;
     [loop] for (uint path=0; path<sampleCount*SpectralPaths; ++path) {
         uint s = sampleStart + path/SpectralPaths;
         uint band = path%SpectralPaths;
@@ -252,9 +298,15 @@ void ReferenceCS(uint3 id : SV_DispatchThreadID) {
         float ortho = scene[1].w;
         float3 dir = ortho>0 ? scene[1].xyz : normalize(scene[1].xyz+offset*scene[0].w);
         uint start = FirstBand((pixel.x*1973u + pixel.y*9277u + image.w*26699u)|1u,s);
-        integral += Trace(scene[0].xyz + offset*ortho,dir,rng,SpectralPaths==1 ? start : band);
+        PtFilmSample result = Trace(scene[0].xyz + offset*ortho,dir,rng,
+                                    SpectralPaths==1 ? start : band,suppress);
+        integral += float4(result.rgb, result.covered ? 1.f : 0.f);
+        if (suppress) solarCaustic += result.solarCaustic;
         if (band+1==SpectralPaths) {
-            sum += integral / float(SpectralPaths);
+            float4 cameraSample = integral / float(SpectralPaths);
+            sum += cameraSample;
+            if (suppress) peaks = TrackPreviewSample(peaks, solarCaustic / float(SpectralPaths));
+            solarCaustic = 0;
             integral = 0;
         }
     }
@@ -263,6 +315,11 @@ void ReferenceCS(uint3 id : SV_DispatchThreadID) {
         [unroll] for (uint c=0; c<4; ++c) film[radiance+c] = asuint(sum[c]);
     }
     if (!filmPixels && completed < image.z) return;
+    if (suppress) {
+        [unroll] for (uint c=0; c<3; ++c) film[peakOffset+c] = asuint(peaks.largest[c]);
+        film[peakOffset+3] = asuint(peaks.runnerUp);
+        sum.rgb = PreviewDisplaySum(peaks, sum.rgb, completed);
+    }
     if (filmPixels || completed == image.z) {
         float3 x = max(0,sum.rgb * scene[3].w / (scene[7].w ? max(1,sum.a) : float(completed)));
         if (scene[6].w) x = saturate((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14));

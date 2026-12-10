@@ -26,10 +26,13 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <map>
 #include <numeric>
 #include <stdexcept>
 
 #include "area_light_geometry.inl"
+#include "reference_bvh.inl"
+#include "caustic_catalogue.inl"
 
 namespace mikudancestudio::rt {
 namespace {
@@ -71,7 +74,7 @@ uint32_t Offset(size_t n) {
     return uint32_t(n);
 }
 struct PackedScene {
-    std::vector<Row> rows = std::vector<Row>(15);
+    std::vector<Row> rows = std::vector<Row>(18);
     std::vector<Float3> vertices;
 };
 struct Bounds {
@@ -215,7 +218,9 @@ PackedScene Pack(const RtScene& s, const RtRenderOptions& o, bool query) {
             bounds.push_back(box);
         if (t.material >= s.materials.size())
             throw std::invalid_argument("invalid GPU reference material index");
-        rows.push_back(Bits({t.material, 0, 0, 0}));
+        rows.push_back(
+            Bits({t.material, uint32_t(IdealMaterial(s.materials[t.material]) && SmoothOptics(t)),
+                  0, 0}));
     }
     std::vector<Words> textures(s.textures.size());
     for (size_t i = 0; i < s.textures.size(); ++i) {
@@ -280,6 +285,22 @@ PackedScene Pack(const RtScene& s, const RtRenderOptions& o, bool query) {
     }
     rows[14] = Bits({emitters, Offset(rows.size() - emitters), 0, 0});
     rows[14][2] = totalArea;
+    const auto catalogue = BuildCatalogue(s);
+    rows[15] = Bits({Offset(rows.size()), catalogue.connectionSamples,
+                     Offset(rows.size() + catalogue.cells.size()), Offset(catalogue.cells.size())});
+    rows[16] = Vector(catalogue.minimum, float(catalogue.grid));
+    rows[17] = Vector(catalogue.scale);
+    for (const auto& cell : catalogue.cells)
+        rows.push_back(Bits({cell.begin, cell.count, cell.total, 0}));
+    for (const auto& entry : catalogue.entries) {
+        rows.push_back(Bits(entry.chain));
+        rows.push_back(Bits({entry.hits, entry.cumulative, 0, 0}));
+        rows.push_back(Vector(entry.incoming, float(entry.curved)));
+        rows.push_back(Vector(entry.anchor));
+        rows.push_back(Vector(entry.gradientX));
+        rows.push_back(Vector(entry.gradientY));
+        rows.push_back(entry.axes);
+    }
     rows[10] = Bits({triangles, Offset(s.triangles.size()), materials, nodes});
     rows[11] = Bits(env);
     rows[12] = Bits({o.width, o.height, o.samples, o.seed});
@@ -287,7 +308,7 @@ PackedScene Pack(const RtScene& s, const RtRenderOptions& o, bool query) {
                      o.legacyGlassShadows      ? 1u
                      : o.refractedGlassShadows ? 2u
                                                : 0u,
-                     0});
+                     uint32_t(o.suppressPreviewFireflies)});
     Offset(rows.size());
     return data;
 }
@@ -298,6 +319,7 @@ struct alignas(16) DispatchParams {
 struct Worker {
     bool query = false;
     size_t filmCapacity = 0;
+    size_t readbackCapacity = 0;
     std::string name;
     virtual ~Worker() = default;
     virtual void Prepare(const PackedScene&, size_t filmBytes = FilmBytes) = 0;
@@ -474,9 +496,7 @@ public:
         if (filmBytes > filmCapacity) {
             uav.Reset();
             film.Reset();
-            staging.Reset();
             Buffer(film, UINT(filmBytes), D3D11_BIND_UNORDERED_ACCESS);
-            Buffer(staging, UINT(filmBytes / BytesPerFilmPixel * sizeof(uint32_t)), 0);
             Check(device->CreateUnorderedAccessView(film.Get(), nullptr, &uav),
                   "D3D11 reference UAV");
             filmCapacity = filmBytes;
@@ -491,6 +511,11 @@ public:
         context->Dispatch((p.width + 7) / 8, (p.height + 7) / 8, 1);
     }
     void Read(void* output, size_t count) override {
+        if (count > readbackCapacity) {
+            staging.Reset();
+            Buffer(staging, UINT(count * sizeof(uint32_t)), 0);
+            readbackCapacity = count;
+        }
         D3D11_BOX range{0, 0, 0, UINT(count * sizeof(uint32_t)), 1, 1};
         context->CopySubresourceRegion(staging.Get(), 0, 0, 0, 0, film.Get(), 0, &range);
         D3D11_MAPPED_SUBRESOURCE mapped{};
@@ -676,8 +701,6 @@ public:
         if (filmBytes > filmCapacity) {
             film = Buffer(filmBytes, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                           D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-            readback = Buffer(filmBytes / BytesPerFilmPixel * sizeof(uint32_t),
-                              D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST);
             filmCapacity = filmBytes;
         }
         if (query)
@@ -697,6 +720,10 @@ public:
     }
     void Read(void* output, size_t count) override {
         const size_t bytes = count * sizeof(uint32_t);
+        if (count > readbackCapacity) {
+            readback = Buffer(bytes, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST);
+            readbackCapacity = count;
+        }
         Transition(film.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                    D3D12_RESOURCE_STATE_COPY_SOURCE);
         list->CopyBufferRegion(readback.Get(), 0, film.Get(), 0, bytes);
@@ -768,7 +795,9 @@ bool AdvanceGpuPreview(GpuPreview& preview, const RtScene* newScene, const RtRen
                        const std::atomic_bool* cancelled) {
     try {
         const uint64_t pixels = uint64_t(options.width) * options.height;
-        if (!pixels || pixels > UINT32_MAX / BytesPerFilmPixel)
+        const auto pixelBytes =
+            BytesPerFilmPixel + (options.suppressPreviewFireflies ? sizeof(Row) : 0);
+        if (!pixels || pixels > UINT32_MAX / pixelBytes)
             throw std::invalid_argument("invalid GPU preview dimensions");
         if (!preview.gpu)
             preview.gpu = std::make_shared<ReferencePreview::GpuState>();
@@ -783,7 +812,7 @@ bool AdvanceGpuPreview(GpuPreview& preview, const RtScene* newScene, const RtRen
                 state.hasGeometry = geometry;
             }
             state.worker->Prepare(Pack(*newScene, options, state.worker->query),
-                                  size_t(pixels) * BytesPerFilmPixel);
+                                  size_t(pixels) * pixelBytes);
         }
         if (!state.worker || state.width != options.width || state.height != options.height)
             throw std::logic_error("missing or resized GPU preview scene");

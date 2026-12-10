@@ -121,6 +121,8 @@ struct RtRenderOptions {
     bool legacyGlassShadows = false;
     bool refractedGlassShadows = false;
     std::uint32_t threads = 0; // 0 = hardware concurrency
+    // Progressive RGBA8 display only. Offline and linear outputs use the sample mean.
+    bool suppressPreviewFireflies = false;
 };
 
 // Optional linear output contains signed, unexposed RGB radiance per camera sample

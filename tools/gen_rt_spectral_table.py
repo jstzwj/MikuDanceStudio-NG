@@ -3,11 +3,12 @@
 Usage: python tools/gen_rt_spectral_table.py CIE_xyz_1931_2deg.csv CIE_std_illum_D65.csv
 Requires NumPy and SciPy only when regenerating the checked-in table.
 """
+from itertools import combinations
 from pathlib import Path
 import sys
 
 import numpy as np
-from scipy.optimize import Bounds, LinearConstraint, minimize
+from scipy.optimize import Bounds, LinearConstraint, linprog, minimize
 
 n = 48
 wavelength = 380 + (np.arange(n) + 0.5) * 400 / n
@@ -48,23 +49,44 @@ for name, values in [("SpectralBasis", basis), ("SpectralSensor", n*sensor)]:
         lines.append("    {" + ", ".join(f"{v:.9f}f" for v in row) + "},")
     lines.append("};")
 
-# Quantize the sensor-magnitude PDF to equal-probability slots. Keep every
-# band reachable, including the tails. Film uses the *quantized* probability.
-slots = 384
-mass = np.linalg.norm(sensor, axis=0)
-target = mass / mass.sum() * slots
-counts = np.ones(n, dtype=int)
-for _ in range(slots - n):
-    counts[np.argmax(target - counts)] += 1
-bands = np.repeat(np.arange(n), counts)
+# Each packet integrates a flat D65 spectrum exactly. Decompose the full
+# quadrature into a mixture of positive three-band rules and minimize their
+# reconstruction error on the three reflectance basis functions.
+triples = np.array(list(combinations(range(n), 3)))
+response = sensor.T[triples].transpose(0, 2, 1)
+valid = np.abs(np.linalg.det(response)) > 1e-15
+triples, response = triples[valid], response[valid]
+weights = np.linalg.solve(response, np.ones((len(response), 3, 1)))[:, :, 0]
+positive = (weights > 0).all(axis=1)
+triples, weights = triples[positive], weights[positive]
+contributions = sensor.T[triples] * weights[:, :, None]
+primary_rgb = contributions.transpose(0, 2, 1) @ basis.T[triples]
+cost = ((primary_rgb - np.eye(3))**2).sum(axis=(1, 2))
+marginals = np.zeros((n, len(triples)))
+marginals[triples.T, np.arange(len(triples))] = weights.T
+mixture = linprog(cost, A_eq=marginals, b_eq=np.ones(n), method="highs")
+if not mixture.success:
+    raise RuntimeError(mixture.message)
+selected = mixture.x > 0
+triples, weights, probabilities = triples[selected], weights[selected], mixture.x[selected]
+# Sample an integer CDF. Compensate the actual quantized probability once per
+# packet, preserving both its neutral chromaticity and each band's expectation.
+ticks = 1 << 24
+cdf = np.rint(np.cumsum(probabilities) * ticks).astype(int)
+actual = np.diff(np.r_[0, cdf]) / ticks
+assert cdf[-1] == ticks and np.all(actual > 0)
+weights *= (probabilities / actual)[:, None]
+assert np.max(np.abs(np.bincount(triples.ravel(), (weights * actual[:, None]).ravel()) - 1)) < 1e-7
 lines.extend(["#if MDS_RT_SPECTRAL_MODE == MDS_RT_HERO",
-              f"static const uint HeroSlots = {slots};",
-              "static const uint HeroBand[HeroSlots] = {"])
-for row in bands.reshape(-1, 16):
+              f"static const uint HeroPacketCount = {len(cdf)};",
+              "static const uint HeroPacketCdf[HeroPacketCount] = {",
+              "    " + ", ".join(map(str, cdf)) + ",", "};",
+              "static const uint HeroBands[3 * HeroPacketCount] = {"])
+for row in triples:
     lines.append("    " + ", ".join(map(str, row)) + ",")
-lines.extend(["};", "static const float HeroBandWeight[SpectralBands] = {"])
-for row in (slots / (n * counts)).reshape(-1, 6):
-    lines.append("    " + ", ".join(f"{v:.9f}f" for v in row) + ",")
+lines.extend(["};", "static const SpectralVector HeroWeights[HeroPacketCount] = {"])
+for row in weights / n:  # SpectralSensor includes the uniform-band factor n.
+    lines.append("    {" + ", ".join(f"{v:.12g}f" if v % 1 else f"{v:.1f}f" for v in row) + "},")
 lines.extend(["};", "#endif"])
 out = Path(__file__).resolve().parents[1] / "src/render/shaders/spectral_table.hlsli"
 out.write_text("\n".join(lines) + "\n", encoding="ascii", newline="\n")

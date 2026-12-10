@@ -41,6 +41,11 @@ panel and exposure values there together with the PMM so the editor preview and
 `mds_rt_render` agree. The default `03_cornell_box.pmm` is the no-main-light
 version and remains the reference for the checked-in still.
 
+Both scenes use the raw progressive film for reference comparisons. The
+integrator samples paths between diffuse surfaces and the solar disk through
+ideal glass and mirrors. It also evaluates the light at both reflection and
+transmission endpoints of ideal glass.
+
 ## Source of truth
 
 `tools/gen_rt_examples.py` generates every `.x`, `checker.png`, `.rtscene`
@@ -67,7 +72,7 @@ uses a small, documented encoding that `mds_rt_render` decodes:
 
 | `.x` field | Meaning for the path tracer |
 |---|---|
-| `faceColor` | albedo, alpha < 0.99 marks a dielectric |
+| `faceColor` | albedo and coverage; on a non-additive accessory, authored alpha < 0.99 with positive packed IOR or absorption channel marks glass |
 | `power` | `smoothness * 128` (glass: `1 - roughness * 512`) |
 | `specular.r/g` (opaque) | metallic amount |
 | `specular.b` (opaque) | `(ior - 1) / 1.8` |

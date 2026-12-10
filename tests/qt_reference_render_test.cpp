@@ -49,20 +49,30 @@ int main(int argc, char** argv) try {
         require(viewport.PrepareFrame(96, 64, reason), "prepare reference");
         const auto& frame = viewport.PreparedFrame();
         const bool info = session.Document().view.fpsOverlay;
-        require(viewport.ActivePath() == path && frame.passes.size() == (info ? 2u : 1u) &&
+        const bool controls = !session.Playing();
+        require(viewport.ActivePath() == path &&
+                    frame.passes.size() == (info || controls ? 2u : 1u) &&
                     (path == SceneRenderPath::RayTracing
                          ? frame.passes.front().name == "RayTracing"
                          : frame.passes.front().name.find("RayTracing (GPU,") == 0) &&
                     frame.passes.front().copy.has_value(),
                 "reference pass");
-        if (info) {
+        if (info || controls) {
             const auto& overlay = frame.passes.back();
             require(overlay.color && overlay.color->target == frame.finalColor &&
                         overlay.color->load == rhi::AttachmentLoad::Load &&
-                        overlay.draws.size() == 2 &&
-                        overlay.draws[0].textures[0].id == 0x7000000000000007ull &&
-                        overlay.draws[1].textures[0].id == 0x7000000000000009ull,
-                    "font and shadow over trace");
+                        overlay.draws.size() == unsigned(controls) + 2u * unsigned(info),
+                    "HUD loads completed trace");
+            if (controls) {
+                const auto& panel = overlay.draws.front();
+                require(panel.textures[0].id == 0x7000000000000000ull &&
+                            panel.drawVertexCount == 18,
+                        "coordinate label and both XYZ rows over trace");
+            }
+            if (info)
+                require(overlay.draws[unsigned(controls)].textures[0].id == 0x7000000000000007ull &&
+                            overlay.draws.back().textures[0].id == 0x7000000000000009ull,
+                        "FPS and shadow over trace");
         }
         const auto& pixels = frame.resources.front().texture.levels.front().pixels;
         require(pixels.size() == 96 * 64 * 4, "image extent");
@@ -79,12 +89,18 @@ int main(int argc, char** argv) try {
         return image;
     };
     auto empty = trace();
+    const auto firstPanelVersion =
+        viewport.PreparedFrame().passes.back().draws.front().vertices.version;
     const auto clean = exported();
     require(viewport.ReferenceSamples() == 4, "first CPU preview batch");
     setInformation(true);
+    session.CycleCoordinateSystem();
     trace();
-    require(viewport.ReferenceSamples() == 8, "FPS overlay preserves accumulated CPU samples");
-    require(!clean.isNull() && clean == exported(), "still export omits viewport FPS");
+    require(viewport.ReferenceSamples() == 8, "HUD changes preserve accumulated CPU samples");
+    require(viewport.PreparedFrame().passes.back().draws.front().vertices.version >
+                firstPanelVersion,
+            "coordinate switch updates displayed atlas cells");
+    require(!clean.isNull() && clean == exported(), "still export omits viewport HUD");
     setInformation(false);
     trace();
     require(viewport.ReferenceSamples() == 12, "hide FPS without resetting CPU history");
