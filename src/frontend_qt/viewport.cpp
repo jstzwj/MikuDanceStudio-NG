@@ -519,8 +519,10 @@ bool Viewport::PrepareFrame(unsigned w, unsigned h, std::string& reason) {
                 return false;
             // Fall back for MMD material state the Ray path does not express.
             if (ray::SupportsRayDefault(sceneList)) {
-                std::filesystem::path hintPath;
-                if (!assets.modelPaths.empty())
+                // Prefer the project itself so `<scene>.ray.txt` is found for
+                // accessory-only scenes that carry no model path.
+                std::filesystem::path hintPath = session_.Path();
+                if (hintPath.empty() && !assets.modelPaths.empty())
                     hintPath = assets.modelPaths.begin()->second;
                 auto rayCfg = ray::ResolveRayConfig(settings.display, hintPath);
                 if (!settings.display.antialiasing)
@@ -1399,8 +1401,10 @@ bool RenderImage(const runtime::SceneRuntime& scene, const editor::EditorAssets&
             return false;
         // Fall back for MMD material state the Ray path does not express.
         if (ray::SupportsRayDefault(sceneList)) {
-            std::filesystem::path hintPath;
-            if (!assets.modelPaths.empty())
+            // The project path locates `<scene>.ray.txt` for every scene,
+            // including accessory-only ones with no model path.
+            std::filesystem::path hintPath = project;
+            if (hintPath.empty() && !assets.modelPaths.empty())
                 hintPath = assets.modelPaths.begin()->second;
             auto rayCfg = ray::ResolveRayConfig(settings.display, hintPath);
             if (!settings.display.antialiasing)

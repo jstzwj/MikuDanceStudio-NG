@@ -21,8 +21,10 @@ RayConfig ResolveRayConfig(const SceneDisplayOptions& display,
                            const std::filesystem::path& sceneHintPath = {});
 
 // False when the list carries MMD material state the Ray-default path does
-// not express yet (additive material blending, material tint morphs). Hosts
-// that can build the Legacy path should fall back rather than drop those
+// not express yet: additive ("Add") material blending on model materials,
+// which needs the native normal + additive two-pass, and material tint morphs.
+// Additive accessories are supported (premultiplied additive forward layers).
+// Hosts that can build the Legacy path should fall back rather than drop those
 // pixels; the predicate is stable across a sequence, so the chosen renderer
 // never switches mid-export.
 bool SupportsRayDefault(const render::SceneRenderList& sceneList);

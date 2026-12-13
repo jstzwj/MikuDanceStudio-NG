@@ -69,6 +69,10 @@ target_link_libraries(ray_transparent_order_test PRIVATE mikudancestudio_ray_sce
 add_test(NAME ray_transparent_order COMMAND ray_transparent_order_test)
 set_tests_properties(ray_transparent_order PROPERTIES LABELS "graphics;gpu;ray"
     SKIP_RETURN_CODE 77)
+add_executable(ray_support_policy_test tests/ray_support_policy_test.cpp)
+target_link_libraries(ray_support_policy_test PRIVATE mikudancestudio_ray_scene_passes)
+add_test(NAME ray_support_policy COMMAND ray_support_policy_test)
+set_tests_properties(ray_support_policy PROPERTIES LABELS "graphics;ray" TIMEOUT 60)
 add_executable(ray_stage3_passes_test tests/ray_stage3_passes_test.cpp)
 target_link_libraries(ray_stage3_passes_test PRIVATE mikudancestudio_ray_scene_passes)
 target_compile_definitions(ray_stage3_passes_test PRIVATE

@@ -182,8 +182,10 @@ bool RunExport(const ExportSnapshot& snapshot, const std::filesystem::path& buil
             // The Ray path cannot express every MMD material yet; keep the
             // legacy pixels instead of silently dropping tint/additive state.
             if (ray::SupportsRayDefault(sceneList)) {
-                std::filesystem::path hintPath;
-                if (!snapshot.assets.modelPaths.empty())
+                // The project path locates `<scene>.ray.txt` for every scene,
+                // including accessory-only ones with no model path.
+                std::filesystem::path hintPath = snapshot.project;
+                if (hintPath.empty() && !snapshot.assets.modelPaths.empty())
                     hintPath = snapshot.assets.modelPaths.begin()->second;
                 auto rayCfg = ray::ResolveRayConfig(settings.display, hintPath);
                 if (!settings.display.antialiasing)

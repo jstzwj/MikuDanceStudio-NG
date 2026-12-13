@@ -65,8 +65,7 @@ bool ParseUint(std::string_view val, std::uint32_t& out) {
     return true;
 }
 
-template <std::size_t N>
-bool ParseFloatArray(std::string_view val, std::array<float, N>& out) {
+template <std::size_t N> bool ParseFloatArray(std::string_view val, std::array<float, N>& out) {
     std::string s(val);
     for (char& c : s) {
         if (c == ',' || c == ';')
@@ -84,34 +83,88 @@ bool ParseFloatArray(std::string_view val, std::array<float, N>& out) {
 
 bool ParseTonemap(std::string_view val, RayTonemapOperator& out) {
     const std::string l = ToLower(Trim(val));
-    if (l == "0" || l == "linear") { out = RayTonemapOperator::Linear; return true; }
-    if (l == "1" || l == "reinhard") { out = RayTonemapOperator::Reinhard; return true; }
-    if (l == "2" || l == "hable") { out = RayTonemapOperator::Hable; return true; }
-    if (l == "3" || l == "uncharted2") { out = RayTonemapOperator::Uncharted2; return true; }
-    if (l == "4" || l == "hejl" || l == "hejl2015") { out = RayTonemapOperator::Hejl2015; return true; }
-    if (l == "5" || l == "aces") { out = RayTonemapOperator::ACES; return true; }
-    if (l == "6" || l == "naughtydog") { out = RayTonemapOperator::NaughtyDog; return true; }
+    if (l == "0" || l == "linear") {
+        out = RayTonemapOperator::Linear;
+        return true;
+    }
+    if (l == "1" || l == "reinhard") {
+        out = RayTonemapOperator::Reinhard;
+        return true;
+    }
+    if (l == "2" || l == "hable") {
+        out = RayTonemapOperator::Hable;
+        return true;
+    }
+    if (l == "3" || l == "uncharted2") {
+        out = RayTonemapOperator::Uncharted2;
+        return true;
+    }
+    if (l == "4" || l == "hejl" || l == "hejl2015") {
+        out = RayTonemapOperator::Hejl2015;
+        return true;
+    }
+    if (l == "5" || l == "aces") {
+        out = RayTonemapOperator::ACES;
+        return true;
+    }
+    if (l == "6" || l == "naughtydog") {
+        out = RayTonemapOperator::NaughtyDog;
+        return true;
+    }
     return false;
 }
 
 bool ParseAA(std::string_view val, RayAntiAliasingMode& out) {
     const std::string l = ToLower(Trim(val));
-    if (l == "0" || l == "off" || l == "none") { out = RayAntiAliasingMode::Off; return true; }
-    if (l == "1" || l == "fxaa") { out = RayAntiAliasingMode::FXAA; return true; }
-    if (l == "2" || l == "smaa_low") { out = RayAntiAliasingMode::SMAALow; return true; }
-    if (l == "3" || l == "smaa_medium") { out = RayAntiAliasingMode::SMAAMedium; return true; }
-    if (l == "4" || l == "smaa_high" || l == "smaa") { out = RayAntiAliasingMode::SMAAHigh; return true; }
-    if (l == "5" || l == "smaa_ultra") { out = RayAntiAliasingMode::SMAAUltra; return true; }
-    if (l == "6" || l == "taa") { out = RayAntiAliasingMode::TAA; return true; }
+    if (l == "0" || l == "off" || l == "none") {
+        out = RayAntiAliasingMode::Off;
+        return true;
+    }
+    if (l == "1" || l == "fxaa") {
+        out = RayAntiAliasingMode::FXAA;
+        return true;
+    }
+    if (l == "2" || l == "smaa_low") {
+        out = RayAntiAliasingMode::SMAALow;
+        return true;
+    }
+    if (l == "3" || l == "smaa_medium") {
+        out = RayAntiAliasingMode::SMAAMedium;
+        return true;
+    }
+    if (l == "4" || l == "smaa_high" || l == "smaa") {
+        out = RayAntiAliasingMode::SMAAHigh;
+        return true;
+    }
+    if (l == "5" || l == "smaa_ultra") {
+        out = RayAntiAliasingMode::SMAAUltra;
+        return true;
+    }
+    if (l == "6" || l == "taa") {
+        out = RayAntiAliasingMode::TAA;
+        return true;
+    }
     return false;
 }
 
 bool ParseLightType(std::string_view val, RayLightType& out) {
     const std::string l = ToLower(Trim(val));
-    if (l == "0" || l == "point") { out = RayLightType::Point; return true; }
-    if (l == "1" || l == "spot") { out = RayLightType::Spot; return true; }
-    if (l == "2" || l == "sphere" || l == "sphere_area") { out = RayLightType::SphereArea; return true; }
-    if (l == "3" || l == "rect" || l == "rect_area" || l == "ltc") { out = RayLightType::RectArea; return true; }
+    if (l == "0" || l == "point") {
+        out = RayLightType::Point;
+        return true;
+    }
+    if (l == "1" || l == "spot") {
+        out = RayLightType::Spot;
+        return true;
+    }
+    if (l == "2" || l == "sphere" || l == "sphere_area") {
+        out = RayLightType::SphereArea;
+        return true;
+    }
+    if (l == "3" || l == "rect" || l == "rect_area" || l == "ltc") {
+        out = RayLightType::RectArea;
+        return true;
+    }
     return false;
 }
 
@@ -130,8 +183,7 @@ bool ParseRayConfigText(std::string_view text, RayConfig& out, std::string* warn
     while (std::getline(stream, line)) {
         ++lineNo;
         // Strip UTF-8 BOM on line 1
-        if (lineNo == 1 && line.size() >= 3 &&
-            static_cast<unsigned char>(line[0]) == 0xEF &&
+        if (lineNo == 1 && line.size() >= 3 && static_cast<unsigned char>(line[0]) == 0xEF &&
             static_cast<unsigned char>(line[1]) == 0xBB &&
             static_cast<unsigned char>(line[2]) == 0xBF) {
             line.erase(0, 3);
@@ -152,181 +204,307 @@ bool ParseRayConfigText(std::string_view text, RayConfig& out, std::string* warn
         const std::string val = Trim(std::string_view(trimmed).substr(eq + 1));
 
         bool ok = true;
-        if (key == "enable_shadows") ok = ParseBool(val, out.enableShadows);
-        else if (key == "enable_ssdo") ok = ParseBool(val, out.enableSSDO);
-        else if (key == "enable_ssss") ok = ParseBool(val, out.enableSSSS);
-        else if (key == "enable_ssr") ok = ParseBool(val, out.enableSSR);
-        else if (key == "enable_bokeh_dof" || key == "enable_dof") ok = ParseBool(val, out.enableBokehDOF);
-        else if (key == "enable_eye_adaptation") ok = ParseBool(val, out.enableEyeAdaptation);
-        else if (key == "enable_bloom") ok = ParseBool(val, out.enableBloom);
-        else if (key == "enable_fog") ok = ParseBool(val, out.enableFog);
-        else if (key == "enable_outline") ok = ParseBool(val, out.enableOutline);
+        if (key == "enable_shadows")
+            ok = ParseBool(val, out.enableShadows);
+        else if (key == "enable_ssdo")
+            ok = ParseBool(val, out.enableSSDO);
+        else if (key == "enable_ssss")
+            ok = ParseBool(val, out.enableSSSS);
+        else if (key == "enable_ssr")
+            ok = ParseBool(val, out.enableSSR);
+        else if (key == "enable_bokeh_dof" || key == "enable_dof")
+            ok = ParseBool(val, out.enableBokehDOF);
+        else if (key == "enable_eye_adaptation")
+            ok = ParseBool(val, out.enableEyeAdaptation);
+        else if (key == "enable_bloom")
+            ok = ParseBool(val, out.enableBloom);
+        else if (key == "enable_fog")
+            ok = ParseBool(val, out.enableFog);
+        else if (key == "enable_outline")
+            ok = ParseBool(val, out.enableOutline);
         else if (key == "transparent_forward" || key == "enable_transparent_forward")
             ok = ParseBool(val, out.transparentForward);
-        else if (key == "rt_enabled" || key == "enable_software_rt") ok = ParseBool(val, out.enableSoftwareRT);
-        else if (key == "rt_shadows") ok = ParseBool(val, out.rtShadows);
-        else if (key == "rt_reflections") ok = ParseBool(val, out.rtReflections);
-        else if (key == "rt_ao_samples") ok = ParseUint(val, out.rtAoSamples);
-        else if (key == "rt_floor_reflectivity") ok = ParseFloat(val, out.rtFloorReflectivity);
+        else if (key == "rt_enabled" || key == "enable_software_rt")
+            ok = ParseBool(val, out.enableSoftwareRT);
+        else if (key == "rt_shadows")
+            ok = ParseBool(val, out.rtShadows);
+        else if (key == "rt_reflections")
+            ok = ParseBool(val, out.rtReflections);
+        else if (key == "rt_ao_samples")
+            ok = ParseUint(val, out.rtAoSamples);
+        else if (key == "rt_floor_reflectivity")
+            ok = ParseFloat(val, out.rtFloorReflectivity);
 
-        else if (key == "sun_direction") ok = ParseFloatArray(val, out.sunDirection);
-        else if (key == "sun_color") ok = ParseFloatArray(val, out.sunColor);
-        else if (key == "sun_intensity") ok = ParseFloat(val, out.sunIntensity);
-        else if (key == "shadow_tint") ok = ParseFloatArray(val, out.shadowTint);
-        else if (key == "env_shadow_strength") ok = ParseFloat(val, out.envShadowStrength);
+        else if (key == "sun_direction")
+            ok = ParseFloatArray(val, out.sunDirection);
+        else if (key == "sun_color")
+            ok = ParseFloatArray(val, out.sunColor);
+        else if (key == "sun_intensity")
+            ok = ParseFloat(val, out.sunIntensity);
+        else if (key == "shadow_tint")
+            ok = ParseFloatArray(val, out.shadowTint);
+        else if (key == "env_shadow_strength")
+            ok = ParseFloat(val, out.envShadowStrength);
 
-        else if (key == "sky_zenith_color") ok = ParseFloatArray(val, out.skyZenithColor);
-        else if (key == "sky_horizon_color") ok = ParseFloatArray(val, out.skyHorizonColor);
-        else if (key == "sky_ground_color") ok = ParseFloatArray(val, out.skyGroundColor);
-        else if (key == "ibl_sky_color") ok = ParseFloatArray(val, out.iblSkyColor);
-        else if (key == "ibl_ground_color") ok = ParseFloatArray(val, out.iblGroundColor);
-        else if (key == "ibl_intensity") ok = ParseFloat(val, out.iblIntensity);
-        else if (key == "skybox_texture" || key == "skybox_hdr") out.skyboxTexturePath = Trim(val);
-        else if (key == "skybox_rotation") ok = ParseFloat(val, out.skyboxRotation);
-        else if (key == "skybox_exposure") ok = ParseFloat(val, out.skyboxExposure);
+        else if (key == "sky_zenith_color")
+            ok = ParseFloatArray(val, out.skyZenithColor);
+        else if (key == "sky_horizon_color")
+            ok = ParseFloatArray(val, out.skyHorizonColor);
+        else if (key == "sky_ground_color")
+            ok = ParseFloatArray(val, out.skyGroundColor);
+        else if (key == "ibl_sky_color")
+            ok = ParseFloatArray(val, out.iblSkyColor);
+        else if (key == "ibl_ground_color")
+            ok = ParseFloatArray(val, out.iblGroundColor);
+        else if (key == "ibl_intensity")
+            ok = ParseFloat(val, out.iblIntensity);
+        else if (key == "skybox_texture" || key == "skybox_hdr")
+            out.skyboxTexturePath = Trim(val);
+        else if (key == "skybox_rotation")
+            ok = ParseFloat(val, out.skyboxRotation);
+        else if (key == "skybox_exposure")
+            ok = ParseFloat(val, out.skyboxExposure);
 
-        else if (key == "shadow_map_size") ok = ParseUint(val, out.shadowMapSize);
-        else if (key == "dynamic_cascade_fit") ok = ParseBool(val, out.dynamicCascadeFit);
-        else if (key == "cascade_splits") ok = ParseFloatArray(val, out.cascadeSplits);
-        else if (key == "cascade_extents") ok = ParseFloatArray(val, out.cascadeExtents);
-        else if (key == "shadow_bias_min") ok = ParseFloat(val, out.shadowBiasMin);
-        else if (key == "shadow_bias_max") ok = ParseFloat(val, out.shadowBiasMax);
-        else if (key == "contact_shadow_strength") ok = ParseFloat(val, out.contactShadowStrength);
-        else if (key == "shadow_blur_depth_scale") ok = ParseFloat(val, out.shadowBlurDepthScale);
-        else if (key == "shadow_alpha_dither") ok = ParseBool(val, out.shadowAlphaDither);
-        else if (key == "shadow_alpha_transparent") ok = ParseBool(val, out.shadowAlphaTransparent);
+        else if (key == "shadow_map_size")
+            ok = ParseUint(val, out.shadowMapSize);
+        else if (key == "dynamic_cascade_fit")
+            ok = ParseBool(val, out.dynamicCascadeFit);
+        else if (key == "cascade_splits")
+            ok = ParseFloatArray(val, out.cascadeSplits);
+        else if (key == "cascade_extents")
+            ok = ParseFloatArray(val, out.cascadeExtents);
+        else if (key == "shadow_bias_min")
+            ok = ParseFloat(val, out.shadowBiasMin);
+        else if (key == "shadow_bias_max")
+            ok = ParseFloat(val, out.shadowBiasMax);
+        else if (key == "contact_shadow_strength")
+            ok = ParseFloat(val, out.contactShadowStrength);
+        else if (key == "shadow_blur_depth_scale")
+            ok = ParseFloat(val, out.shadowBlurDepthScale);
+        else if (key == "shadow_alpha_dither")
+            ok = ParseBool(val, out.shadowAlphaDither);
+        else if (key == "shadow_alpha_transparent")
+            ok = ParseBool(val, out.shadowAlphaTransparent);
 
-        else if (key == "ssdo_radius") ok = ParseFloat(val, out.ssdoRadius);
-        else if (key == "ssdo_bias") ok = ParseFloat(val, out.ssdoBias);
-        else if (key == "ssdo_intensity") ok = ParseFloat(val, out.ssdoIntensity);
-        else if (key == "ssdo_max_distance") ok = ParseFloat(val, out.ssdoMaxDistance);
-        else if (key == "ssdo_bounce_power") ok = ParseFloat(val, out.ssdoBouncePower);
-        else if (key == "ssdo_blur_depth_scale") ok = ParseFloat(val, out.ssdoBlurDepthScale);
+        else if (key == "ssdo_radius")
+            ok = ParseFloat(val, out.ssdoRadius);
+        else if (key == "ssdo_bias")
+            ok = ParseFloat(val, out.ssdoBias);
+        else if (key == "ssdo_intensity")
+            ok = ParseFloat(val, out.ssdoIntensity);
+        else if (key == "ssdo_max_distance")
+            ok = ParseFloat(val, out.ssdoMaxDistance);
+        else if (key == "ssdo_bounce_power")
+            ok = ParseFloat(val, out.ssdoBouncePower);
+        else if (key == "ssdo_blur_depth_scale")
+            ok = ParseFloat(val, out.ssdoBlurDepthScale);
 
-        else if (key == "ssss_width") ok = ParseFloat(val, out.ssssWidth);
-        else if (key == "ssss_depth_falloff") ok = ParseFloat(val, out.ssssDepthFalloff);
+        else if (key == "ssss_width")
+            ok = ParseFloat(val, out.ssssWidth);
+        else if (key == "ssss_depth_falloff")
+            ok = ParseFloat(val, out.ssssDepthFalloff);
 
-        else if (key == "fog_density") ok = ParseFloat(val, out.fogDensity);
-        else if (key == "fog_height_falloff") ok = ParseFloat(val, out.fogHeightFalloff);
-        else if (key == "fog_base_height") ok = ParseFloat(val, out.fogBaseHeight);
-        else if (key == "fog_max_distance") ok = ParseFloat(val, out.fogMaxDistance);
-        else if (key == "fog_color") ok = ParseFloatArray(val, out.fogColor);
-        else if (key == "fog_mie_strength") ok = ParseFloat(val, out.fogMieStrength);
-        else if (key == "fog_mie_g") ok = ParseFloat(val, out.fogMieG);
+        else if (key == "fog_density")
+            ok = ParseFloat(val, out.fogDensity);
+        else if (key == "fog_height_falloff")
+            ok = ParseFloat(val, out.fogHeightFalloff);
+        else if (key == "fog_base_height")
+            ok = ParseFloat(val, out.fogBaseHeight);
+        else if (key == "fog_max_distance")
+            ok = ParseFloat(val, out.fogMaxDistance);
+        else if (key == "fog_color")
+            ok = ParseFloatArray(val, out.fogColor);
+        else if (key == "fog_mie_strength")
+            ok = ParseFloat(val, out.fogMieStrength);
+        else if (key == "fog_mie_g")
+            ok = ParseFloat(val, out.fogMieG);
 
-        else if (key == "outline_color") ok = ParseFloatArray(val, out.outlineColor);
-        else if (key == "outline_width") ok = ParseFloat(val, out.outlineWidth);
-        else if (key == "outline_opacity") ok = ParseFloat(val, out.outlineOpacity);
+        else if (key == "outline_color")
+            ok = ParseFloatArray(val, out.outlineColor);
+        else if (key == "outline_width")
+            ok = ParseFloat(val, out.outlineWidth);
+        else if (key == "outline_opacity")
+            ok = ParseFloat(val, out.outlineOpacity);
 
-        else if (key == "ssr_step_length") ok = ParseFloat(val, out.ssrStepLength);
-        else if (key == "ssr_thickness") ok = ParseFloat(val, out.ssrThickness);
-        else if (key == "ssr_min_smoothness") ok = ParseFloat(val, out.ssrMinSmoothness);
-        else if (key == "ssr_intensity") ok = ParseFloat(val, out.ssrIntensity);
+        else if (key == "ssr_step_length")
+            ok = ParseFloat(val, out.ssrStepLength);
+        else if (key == "ssr_thickness")
+            ok = ParseFloat(val, out.ssrThickness);
+        else if (key == "ssr_min_smoothness")
+            ok = ParseFloat(val, out.ssrMinSmoothness);
+        else if (key == "ssr_intensity")
+            ok = ParseFloat(val, out.ssrIntensity);
 
-        else if (key == "dof_focal_distance") ok = ParseFloat(val, out.dofFocalDistance);
-        else if (key == "dof_focal_region") ok = ParseFloat(val, out.dofFocalRegion);
-        else if (key == "dof_aperture_scale") ok = ParseFloat(val, out.dofApertureScale);
-        else if (key == "dof_blur_radius") ok = ParseFloat(val, out.dofBlurRadius);
-        else if (key == "dof_sky_depth") ok = ParseFloat(val, out.dofSkyDepth);
+        else if (key == "dof_focal_distance")
+            ok = ParseFloat(val, out.dofFocalDistance);
+        else if (key == "dof_focal_region")
+            ok = ParseFloat(val, out.dofFocalRegion);
+        else if (key == "dof_aperture_scale")
+            ok = ParseFloat(val, out.dofApertureScale);
+        else if (key == "dof_blur_radius")
+            ok = ParseFloat(val, out.dofBlurRadius);
+        else if (key == "dof_sky_depth")
+            ok = ParseFloat(val, out.dofSkyDepth);
 
-        else if (key == "eye_key_value") ok = ParseFloat(val, out.eyeKeyValue);
-        else if (key == "eye_min_exposure") ok = ParseFloat(val, out.eyeMinExposure);
-        else if (key == "eye_max_exposure") ok = ParseFloat(val, out.eyeMaxExposure);
-        else if (key == "eye_adaptation_speed") ok = ParseFloat(val, out.eyeAdaptationSpeed);
+        else if (key == "eye_key_value")
+            ok = ParseFloat(val, out.eyeKeyValue);
+        else if (key == "eye_min_exposure")
+            ok = ParseFloat(val, out.eyeMinExposure);
+        else if (key == "eye_max_exposure")
+            ok = ParseFloat(val, out.eyeMaxExposure);
+        else if (key == "eye_adaptation_speed")
+            ok = ParseFloat(val, out.eyeAdaptationSpeed);
 
-        else if (key == "bloom_threshold") ok = ParseFloat(val, out.bloomThreshold);
-        else if (key == "bloom_exposure") ok = ParseFloat(val, out.bloomExposure);
-        else if (key == "bloom_soft_knee") ok = ParseFloat(val, out.bloomSoftKnee);
-        else if (key == "bloom_intensity") ok = ParseFloat(val, out.bloomIntensity);
-        else if (key == "bloom_star_strength") ok = ParseFloat(val, out.bloomStarStrength);
-        else if (key == "bloom_ghost_strength") ok = ParseFloat(val, out.bloomGhostStrength);
-        else if (key == "bloom_streak_attenuation") ok = ParseFloat(val, out.bloomStreakAttenuation);
-        else if (key == "bloom_tint") ok = ParseFloatArray(val, out.bloomTint);
+        else if (key == "bloom_threshold")
+            ok = ParseFloat(val, out.bloomThreshold);
+        else if (key == "bloom_exposure")
+            ok = ParseFloat(val, out.bloomExposure);
+        else if (key == "bloom_soft_knee")
+            ok = ParseFloat(val, out.bloomSoftKnee);
+        else if (key == "bloom_intensity")
+            ok = ParseFloat(val, out.bloomIntensity);
+        else if (key == "bloom_star_strength")
+            ok = ParseFloat(val, out.bloomStarStrength);
+        else if (key == "bloom_ghost_strength")
+            ok = ParseFloat(val, out.bloomGhostStrength);
+        else if (key == "bloom_streak_attenuation")
+            ok = ParseFloat(val, out.bloomStreakAttenuation);
+        else if (key == "bloom_tint")
+            ok = ParseFloatArray(val, out.bloomTint);
 
-        else if (key == "tonemap_operator" || key == "tonemap") ok = ParseTonemap(val, out.tonemapOperator);
-        else if (key == "exposure") ok = ParseFloat(val, out.exposure);
-        else if (key == "dispersion") ok = ParseFloat(val, out.dispersion);
-        else if (key == "vignette") ok = ParseFloat(val, out.vignette);
-        else if (key == "contrast") ok = ParseFloat(val, out.contrast);
-        else if (key == "saturation") ok = ParseFloat(val, out.saturation);
-        else if (key == "gamma") ok = ParseFloat(val, out.gamma);
-        else if (key == "color_temperature" || key == "kelvin") ok = ParseFloat(val, out.colorTemperatureKelvin);
-        else if (key == "color_balance") ok = ParseFloatArray(val, out.colorBalance);
+        else if (key == "tonemap_operator" || key == "tonemap")
+            ok = ParseTonemap(val, out.tonemapOperator);
+        else if (key == "exposure")
+            ok = ParseFloat(val, out.exposure);
+        else if (key == "dispersion")
+            ok = ParseFloat(val, out.dispersion);
+        else if (key == "vignette")
+            ok = ParseFloat(val, out.vignette);
+        else if (key == "contrast")
+            ok = ParseFloat(val, out.contrast);
+        else if (key == "saturation")
+            ok = ParseFloat(val, out.saturation);
+        else if (key == "gamma")
+            ok = ParseFloat(val, out.gamma);
+        else if (key == "color_temperature" || key == "kelvin")
+            ok = ParseFloat(val, out.colorTemperatureKelvin);
+        else if (key == "color_balance")
+            ok = ParseFloatArray(val, out.colorBalance);
 
-        else if (key == "aa_mode" || key == "anti_aliasing") ok = ParseAA(val, out.aaMode);
-        else if (key == "aa_edge_threshold") ok = ParseFloat(val, out.aaEdgeThreshold);
-        else if (key == "aa_edge_threshold_min") ok = ParseFloat(val, out.aaEdgeThresholdMin);
-        else if (key == "taa_blend_weight") ok = ParseFloat(val, out.taaBlendWeight);
+        else if (key == "aa_mode" || key == "anti_aliasing")
+            ok = ParseAA(val, out.aaMode);
+        else if (key == "aa_edge_threshold")
+            ok = ParseFloat(val, out.aaEdgeThreshold);
+        else if (key == "aa_edge_threshold_min")
+            ok = ParseFloat(val, out.aaEdgeThresholdMin);
+        else if (key == "taa_blend_weight")
+            ok = ParseFloat(val, out.taaBlendWeight);
 
         else if (key.rfind("light", 0) == 0 && key.size() > 6 && key[5] >= '0' && key[5] <= '3' &&
                  key[6] == '_') {
             const std::size_t idx = static_cast<std::size_t>(key[5] - '0');
             const std::string sub = key.substr(7);
             auto& l = out.lights[idx];
-            if (sub == "enabled") ok = ParseBool(val, l.enabled);
-            else if (sub == "type") ok = ParseLightType(val, l.type);
-            else if (sub == "position") ok = ParseFloatArray(val, l.worldPosition);
-            else if (sub == "direction") ok = ParseFloatArray(val, l.worldDirection);
-            else if (sub == "color") ok = ParseFloatArray(val, l.color);
-            else if (sub == "intensity") ok = ParseFloat(val, l.intensity);
-            else if (sub == "range") ok = ParseFloat(val, l.range);
-            else if (sub == "inner_cone_cos") ok = ParseFloat(val, l.innerConeCos);
-            else if (sub == "outer_cone_cos") ok = ParseFloat(val, l.outerConeCos);
-            else if (sub == "area_radius") ok = ParseFloat(val, l.areaRadius);
-            else if (sub == "rect_half_height") ok = ParseFloat(val, l.rectHalfHeight);
-            else if (sub == "ies_strength") ok = ParseFloat(val, l.iesStrength);
-            else if (sub == "cast_shadow") ok = ParseBool(val, l.castShadow);
-            else if (sub == "shadow_bias") ok = ParseFloat(val, l.shadowBias);
-            else if (sub == "ies_profile" || sub == "ies_texture") l.iesProfilePath = Trim(val);
+            if (sub == "enabled")
+                ok = ParseBool(val, l.enabled);
+            else if (sub == "type")
+                ok = ParseLightType(val, l.type);
+            else if (sub == "position")
+                ok = ParseFloatArray(val, l.worldPosition);
+            else if (sub == "direction")
+                ok = ParseFloatArray(val, l.worldDirection);
+            else if (sub == "color")
+                ok = ParseFloatArray(val, l.color);
+            else if (sub == "intensity")
+                ok = ParseFloat(val, l.intensity);
+            else if (sub == "range")
+                ok = ParseFloat(val, l.range);
+            else if (sub == "inner_cone_cos")
+                ok = ParseFloat(val, l.innerConeCos);
+            else if (sub == "outer_cone_cos")
+                ok = ParseFloat(val, l.outerConeCos);
+            else if (sub == "area_radius")
+                ok = ParseFloat(val, l.areaRadius);
+            else if (sub == "rect_half_height")
+                ok = ParseFloat(val, l.rectHalfHeight);
+            else if (sub == "ies_strength")
+                ok = ParseFloat(val, l.iesStrength);
+            else if (sub == "cast_shadow")
+                ok = ParseBool(val, l.castShadow);
+            else if (sub == "shadow_bias")
+                ok = ParseFloat(val, l.shadowBias);
+            else if (sub == "ies_profile" || sub == "ies_texture")
+                l.iesProfilePath = Trim(val);
         } else if (key.rfind("material.", 0) == 0) {
             const std::size_t dot2 = key.find('.', 9);
             if (dot2 != std::string::npos && dot2 > 9 && dot2 + 1 < key.size()) {
                 const std::string matKey = key.substr(9, dot2 - 9);
                 const std::string field = key.substr(dot2 + 1);
                 auto& ov = out.materialOverrides[matKey];
-                if (field == "normal_map") ov.normalMapPath = Trim(val);
-                else if (field == "roughness_map") ov.roughnessMapPath = Trim(val);
-                else if (field == "metallic_map") ov.metallicMapPath = Trim(val);
-                else if (field == "ao_map") ov.aoMapPath = Trim(val);
-                else if (field == "emissive_map") ov.emissiveMapPath = Trim(val);
-                else if (field == "height_map" || field == "parallax_map") ov.heightMapPath = Trim(val);
+                if (field == "normal_map")
+                    ov.normalMapPath = Trim(val);
+                else if (field == "roughness_map")
+                    ov.roughnessMapPath = Trim(val);
+                else if (field == "metallic_map")
+                    ov.metallicMapPath = Trim(val);
+                else if (field == "ao_map")
+                    ov.aoMapPath = Trim(val);
+                else if (field == "emissive_map")
+                    ov.emissiveMapPath = Trim(val);
+                else if (field == "height_map" || field == "parallax_map")
+                    ov.heightMapPath = Trim(val);
                 else if (field == "albedo") {
                     std::array<float, 3> rgb{};
                     ok = ParseFloatArray(val, rgb);
-                    if (ok) ov.albedo = rgb;
+                    if (ok)
+                        ov.albedo = rgb;
                 } else if (field == "smoothness") {
                     float f = 0.0f;
                     ok = ParseFloat(val, f);
-                    if (ok) ov.smoothness = f;
+                    if (ok)
+                        ov.smoothness = f;
                 } else if (field == "metalness") {
                     float f = 0.0f;
                     ok = ParseFloat(val, f);
-                    if (ok) ov.metalness = f;
+                    if (ok)
+                        ov.metalness = f;
                 } else if (field == "emissive_intensity") {
                     float f = 0.0f;
                     ok = ParseFloat(val, f);
-                    if (ok) ov.emissiveIntensity = f;
+                    if (ok)
+                        ov.emissiveIntensity = f;
                 } else if (field == "normal_scale") {
                     float f = 1.0f;
                     ok = ParseFloat(val, f);
-                    if (ok) ov.normalScale = f;
+                    if (ok)
+                        ov.normalScale = f;
                 } else if (field == "parallax_scale") {
                     float f = 0.0f;
                     ok = ParseFloat(val, f);
-                    if (ok) ov.parallaxScale = f;
+                    if (ok)
+                        ov.parallaxScale = f;
                 } else if (field == "shading_model") {
                     const std::string lv = ToLower(Trim(val));
-                    if (lv == "default" || lv == "0") ov.shadingModel = RayShadingModel::Default;
-                    else if (lv == "skin" || lv == "1") ov.shadingModel = RayShadingModel::Skin;
-                    else if (lv == "emissive" || lv == "2") ov.shadingModel = RayShadingModel::Emissive;
-                    else if (lv == "anisotropy" || lv == "3") ov.shadingModel = RayShadingModel::Anisotropy;
-                    else if (lv == "glass" || lv == "4") ov.shadingModel = RayShadingModel::Glass;
-                    else if (lv == "cloth" || lv == "5") ov.shadingModel = RayShadingModel::Cloth;
+                    if (lv == "default" || lv == "0")
+                        ov.shadingModel = RayShadingModel::Default;
+                    else if (lv == "skin" || lv == "1")
+                        ov.shadingModel = RayShadingModel::Skin;
+                    else if (lv == "emissive" || lv == "2")
+                        ov.shadingModel = RayShadingModel::Emissive;
+                    else if (lv == "anisotropy" || lv == "3")
+                        ov.shadingModel = RayShadingModel::Anisotropy;
+                    else if (lv == "glass" || lv == "4")
+                        ov.shadingModel = RayShadingModel::Glass;
+                    else if (lv == "cloth" || lv == "5")
+                        ov.shadingModel = RayShadingModel::Cloth;
                     else if (lv == "clearcoat" || lv == "clear_coat" || lv == "6")
                         ov.shadingModel = RayShadingModel::ClearCoat;
-                    else if (lv == "subsurface" || lv == "7") ov.shadingModel = RayShadingModel::Subsurface;
-                    else if (lv == "cel" || lv == "8") ov.shadingModel = RayShadingModel::Cel;
-                    else ok = false;
+                    else if (lv == "subsurface" || lv == "7")
+                        ov.shadingModel = RayShadingModel::Subsurface;
+                    else if (lv == "cel" || lv == "8")
+                        ov.shadingModel = RayShadingModel::Cel;
+                    else
+                        ok = false;
                 }
             }
         }
@@ -361,9 +539,18 @@ bool LoadRayConfigForScene(const std::filesystem::path& scenePath, RayConfig& ou
                            std::filesystem::path* loadedPath, std::string* warning) {
     std::vector<std::filesystem::path> candidates;
     if (!scenePath.empty()) {
-        std::filesystem::path sidecar = scenePath;
-        sidecar += ".ray.txt";
-        candidates.push_back(sidecar);
+        // Both spellings are in use: `<scene>.pmm.ray.txt` keeps the whole
+        // project name, `<scene>.ray.txt` replaces the project extension (the
+        // checked-in Example/RayTracing sidecars). Try both before the
+        // directory-wide fallbacks.
+        std::filesystem::path appended = scenePath;
+        appended += ".ray.txt";
+        candidates.push_back(appended);
+        if (scenePath.has_extension()) {
+            std::filesystem::path replaced = scenePath;
+            replaced.replace_extension(".ray.txt");
+            candidates.push_back(replaced);
+        }
         if (scenePath.has_parent_path())
             candidates.push_back(scenePath.parent_path() / "ray.txt");
     }

@@ -16,12 +16,9 @@ RaySunShadowPass::RaySunShadowPass(const RayProgramLibrary& lib, const RaySceneI
                                    RayGraphHandles& handles, SubStage stage,
                                    RenderGraphTextureHandle inputTex,
                                    RenderGraphTextureHandle outputTarget)
-    : lib_(lib),
-      scene_(scene),
-      handles_(handles),
-      stage_(stage),
-      inputTex_(inputTex),
-      outputTarget_(outputTarget) {}
+    : lib_(lib), scene_(scene), handles_(handles), stage_(stage), inputTex_(inputTex),
+      outputTarget_(outputTarget) {
+}
 
 void RaySunShadowPass::Setup(RenderGraphPassBuilder& builder) {
     if (stage_ == SubStage::Generate) {
@@ -92,8 +89,10 @@ void RaySunShadowPass::Execute(RenderGraphContext& context) {
         cmd.SetTexture(5, context.ResolveSampled(handles_.gbufferOpaque[3]));
         cmd.DrawMesh(lib_.FullscreenMesh(), RayIdentityMatrix(), lib_.SunShadowGenMat());
     } else {
-        const float dx = (stage_ == SubStage::BlurX) ? (1.0f / static_cast<float>(scene_.width)) : 0.0f;
-        const float dy = (stage_ == SubStage::BlurY) ? (1.0f / static_cast<float>(scene_.height)) : 0.0f;
+        const float dx =
+            (stage_ == SubStage::BlurX) ? (1.0f / static_cast<float>(scene_.width)) : 0.0f;
+        const float dy =
+            (stage_ == SubStage::BlurY) ? (1.0f / static_cast<float>(scene_.height)) : 0.0f;
         SetVec4(c.param0, dx, dy, scene_.config.shadowBlurDepthScale, 0.0f);
         UploadConstants(cmd, c);
         cmd.SetTexture(0, context.ResolveSampled(inputTex_));
@@ -123,12 +122,9 @@ void AddRaySunShadowPasses(RenderGraph& graph, const RayProgramLibrary& lib,
 RaySSDOPass::RaySSDOPass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
                          RayGraphHandles& handles, SubStage stage,
                          RenderGraphTextureHandle inputTex, RenderGraphTextureHandle outputTarget)
-    : lib_(lib),
-      scene_(scene),
-      handles_(handles),
-      stage_(stage),
-      inputTex_(inputTex),
-      outputTarget_(outputTarget) {}
+    : lib_(lib), scene_(scene), handles_(handles), stage_(stage), inputTex_(inputTex),
+      outputTarget_(outputTarget) {
+}
 
 void RaySSDOPass::Setup(RenderGraphPassBuilder& builder) {
     if (stage_ == SubStage::Compute) {
@@ -167,8 +163,10 @@ void RaySSDOPass::Execute(RenderGraphContext& context) {
         cmd.SetTexture(2, context.ResolveSampled(handles_.ssaoVisibility));
         cmd.DrawMesh(lib_.FullscreenMesh(), RayIdentityMatrix(), lib_.SSDOMat());
     } else {
-        const float dx = (stage_ == SubStage::BlurX) ? (1.0f / static_cast<float>(scene_.width)) : 0.0f;
-        const float dy = (stage_ == SubStage::BlurY) ? (1.0f / static_cast<float>(scene_.height)) : 0.0f;
+        const float dx =
+            (stage_ == SubStage::BlurX) ? (1.0f / static_cast<float>(scene_.width)) : 0.0f;
+        const float dy =
+            (stage_ == SubStage::BlurY) ? (1.0f / static_cast<float>(scene_.height)) : 0.0f;
         SetVec4(c.param0, dx, dy, scene_.config.ssdoBlurDepthScale, 0.0f);
         UploadConstants(cmd, c);
         cmd.SetTexture(0, context.ResolveSampled(inputTex_));
@@ -197,11 +195,9 @@ RayDeferredOpaquePass::RayDeferredOpaquePass(const RayProgramLibrary& lib,
                                              const RaySceneInputs& scene, RayGraphHandles& handles,
                                              RenderGraphTextureHandle outputDiff,
                                              RenderGraphTextureHandle outputSpec)
-    : lib_(lib),
-      scene_(scene),
-      handles_(handles),
-      outputDiff_(outputDiff),
-      outputSpec_(outputSpec) {}
+    : lib_(lib), scene_(scene), handles_(handles), outputDiff_(outputDiff),
+      outputSpec_(outputSpec) {
+}
 
 void RayDeferredOpaquePass::Setup(RenderGraphPassBuilder& builder) {
     builder.SetName("RayDeferredOpaquePass");
@@ -213,10 +209,10 @@ void RayDeferredOpaquePass::Setup(RenderGraphPassBuilder& builder) {
     builder.ReadTexture(handles_.lightDiff);
     builder.ReadTexture(handles_.lightSpec);
 
-    handles_.shadingTemp = EnsureColor(builder, outputDiff_, scene_.width, scene_.height,
-                                       GraphicsFormat::Rgba16Float);
-    handles_.shadingSpec = EnsureColor(builder, outputSpec_, scene_.width, scene_.height,
-                                       GraphicsFormat::Rgba16Float);
+    handles_.shadingTemp =
+        EnsureColor(builder, outputDiff_, scene_.width, scene_.height, GraphicsFormat::Rgba16Float);
+    handles_.shadingSpec =
+        EnsureColor(builder, outputSpec_, scene_.width, scene_.height, GraphicsFormat::Rgba16Float);
     builder.UseColorBuffer(handles_.shadingTemp, 0, LoadOp::Clear, StoreOp::Store,
                            Color{0, 0, 0, 0});
     builder.UseColorBuffer(handles_.shadingSpec, 1, LoadOp::Clear, StoreOp::Store,
@@ -258,22 +254,20 @@ void RayDeferredOpaquePass::Execute(RenderGraphContext& context) {
 RaySSSSPass::RaySSSSPass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
                          RayGraphHandles& handles, SubStage stage,
                          RenderGraphTextureHandle inputTex, RenderGraphTextureHandle outputTarget)
-    : lib_(lib),
-      scene_(scene),
-      handles_(handles),
-      stage_(stage),
-      inputTex_(inputTex),
-      outputTarget_(outputTarget) {}
+    : lib_(lib), scene_(scene), handles_(handles), stage_(stage), inputTex_(inputTex),
+      outputTarget_(outputTarget) {
+}
 
 void RaySSSSPass::Setup(RenderGraphPassBuilder& builder) {
     if (stage_ == SubStage::StencilMark) {
         builder.SetName("RaySSSSStencilMarkPass");
         builder.ReadTexture(inputTex_);
-        auto dummyColor =
-            EnsureColor(builder, outputTarget_, scene_.width, scene_.height, GraphicsFormat::Rgba16Float);
+        auto dummyColor = EnsureColor(builder, outputTarget_, scene_.width, scene_.height,
+                                      GraphicsFormat::Rgba16Float);
         builder.UseColorBuffer(dummyColor, 0, LoadOp::Discard, StoreOp::Discard, Color{0, 0, 0, 0});
         if (!handles_.depthMain)
-            handles_.depthMain = builder.CreateTransientTexture(DepthDesc(scene_.width, scene_.height));
+            handles_.depthMain =
+                builder.CreateTransientTexture(DepthDesc(scene_.width, scene_.height));
         builder.UseDepthBuffer(handles_.depthMain, LoadOp::Clear, StoreOp::Store, 1.0f, 0);
     } else if (stage_ == SubStage::BlurX) {
         builder.SetName("RaySSSSBlurXPass");
@@ -313,8 +307,10 @@ void RaySSSSPass::Execute(RenderGraphContext& context) {
     } else if (stage_ == SubStage::BlurX || stage_ == SubStage::BlurY) {
         RayPassConstants c{};
         SetViewportConstants(c, scene_.width, scene_.height);
-        const float dx = (stage_ == SubStage::BlurX) ? (1.0f / static_cast<float>(scene_.width)) : 0.0f;
-        const float dy = (stage_ == SubStage::BlurY) ? (1.0f / static_cast<float>(scene_.height)) : 0.0f;
+        const float dx =
+            (stage_ == SubStage::BlurX) ? (1.0f / static_cast<float>(scene_.width)) : 0.0f;
+        const float dy =
+            (stage_ == SubStage::BlurY) ? (1.0f / static_cast<float>(scene_.height)) : 0.0f;
         SetVec4(c.param0, dx, dy, scene_.config.ssssWidth, scene_.config.ssssDepthFalloff);
         UploadConstants(cmd, c);
         cmd.SetTexture(0, context.ResolveSampled(inputTex_));
@@ -359,12 +355,9 @@ RayDeferredTransparentPass::RayDeferredTransparentPass(const RayProgramLibrary& 
                                                        bool outlineCompositeStage,
                                                        RenderGraphTextureHandle inputShading,
                                                        RenderGraphTextureHandle outputTarget)
-    : lib_(lib),
-      scene_(scene),
-      handles_(handles),
-      outlineCompositeStage_(outlineCompositeStage),
-      inputShading_(inputShading),
-      outputTarget_(outputTarget) {}
+    : lib_(lib), scene_(scene), handles_(handles), outlineCompositeStage_(outlineCompositeStage),
+      inputShading_(inputShading), outputTarget_(outputTarget) {
+}
 
 void RayDeferredTransparentPass::Setup(RenderGraphPassBuilder& builder) {
     if (!outlineCompositeStage_) {
@@ -455,13 +448,9 @@ void AddRayDeferredTransparentPasses(RenderGraph& graph, const RayProgramLibrary
 RaySSRPass::RaySSRPass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
                        RayGraphHandles& handles, SubStage stage, RenderGraphTextureHandle inputA,
                        RenderGraphTextureHandle inputB, RenderGraphTextureHandle outputTarget)
-    : lib_(lib),
-      scene_(scene),
-      handles_(handles),
-      stage_(stage),
-      inputA_(inputA),
-      inputB_(inputB),
-      outputTarget_(outputTarget) {}
+    : lib_(lib), scene_(scene), handles_(handles), stage_(stage), inputA_(inputA), inputB_(inputB),
+      outputTarget_(outputTarget) {
+}
 
 void RaySSRPass::Setup(RenderGraphPassBuilder& builder) {
     const std::uint32_t halfW = scene_.width > 1 ? scene_.width / 2 : 1u;
@@ -536,8 +525,8 @@ void RaySSRPass::Execute(RenderGraphContext& context) {
 
 void AddRaySSRPasses(RenderGraph& graph, const RayProgramLibrary& lib, const RaySceneInputs& scene,
                      RayGraphHandles& handles, RenderGraphTextureHandle outputTarget) {
-    const auto baseShading = handles.shadingAfterTransparent ? handles.shadingAfterTransparent
-                                                             : handles.shadingMap;
+    const auto baseShading =
+        handles.shadingAfterTransparent ? handles.shadingAfterTransparent : handles.shadingMap;
     handles.shadingAfterTransparent = baseShading;
     graph.AddPass<RaySSRPass>("RaySSRConeTracePass", lib, scene, handles,
                               RaySSRPass::SubStage::ConeTrace, baseShading);
@@ -552,7 +541,6 @@ void AddRaySSRPasses(RenderGraph& graph, const RayProgramLibrary& lib, const Ray
                               RaySSRPass::SubStage::Combine, ssrRaw, ssrBlurY, outputTarget);
 }
 
-
 // ============================================================================
 // Hybrid transparency: RayTransparentForwardPass + RayTransparentCompositePass
 // ============================================================================
@@ -561,7 +549,8 @@ RayTransparentForwardPass::RayTransparentForwardPass(const RayProgramLibrary& li
                                                      const RaySceneInputs& scene,
                                                      RayGraphHandles& handles,
                                                      RenderGraphTextureHandle outputTarget)
-    : lib_(lib), scene_(scene), handles_(handles), outputTarget_(outputTarget) {}
+    : lib_(lib), scene_(scene), handles_(handles), outputTarget_(outputTarget) {
+}
 
 void RayTransparentForwardPass::Setup(RenderGraphPassBuilder& builder) {
     builder.SetName("RayTransparentForwardPass");
@@ -732,7 +721,8 @@ void RayTransparentForwardPass::Execute(RenderGraphContext& context) {
                 draw.roughnessTexture ? 1.0f : 0.0f, draw.metallicTexture ? 1.0f : 0.0f,
                 draw.aoTexture ? 1.0f : 0.0f);
         SetVec4(c.param5, draw.emissiveTexture ? 1.0f : 0.0f,
-                draw.heightTexture ? draw.material.parallaxScale : 0.0f, 0.0f, 0.0f);
+                draw.heightTexture ? draw.material.parallaxScale : 0.0f,
+                draw.additive ? 1.0f : 0.0f, 0.0f);
         UploadConstants(cmd, c);
         cmd.SetTexture(0, draw.albedoTexture ? draw.albedoTexture : lib_.WhiteTexture());
         cmd.SetTexture(1, draw.normalTexture ? draw.normalTexture : lib_.FlatNormalTexture());
@@ -749,11 +739,9 @@ RayTransparentCompositePass::RayTransparentCompositePass(const RayProgramLibrary
                                                          RayGraphHandles& handles,
                                                          RenderGraphTextureHandle inputTransparent,
                                                          RenderGraphTextureHandle outputTarget)
-    : lib_(lib),
-      scene_(scene),
-      handles_(handles),
-      inputTransparent_(inputTransparent),
-      outputTarget_(outputTarget) {}
+    : lib_(lib), scene_(scene), handles_(handles), inputTransparent_(inputTransparent),
+      outputTarget_(outputTarget) {
+}
 
 void RayTransparentCompositePass::Setup(RenderGraphPassBuilder& builder) {
     builder.SetName("RayTransparentCompositePass");

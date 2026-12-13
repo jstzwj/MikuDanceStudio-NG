@@ -101,6 +101,10 @@ struct RayMeshDraw {
     graphics::TextureHandle emissiveTexture{};  // Optional emissive map
     graphics::TextureHandle heightTexture{};    // Optional parallax occlusion height map
     RayMaterialParams material{};
+    // MMD additive ("Add"/加算) material. Additive draws are shaded in the
+    // forward transparent pass and resolved as premultiplied light instead of
+    // alpha coverage, so they never occlude the scene behind them.
+    bool additive = false;
     bool transparent = false;
 };
 
