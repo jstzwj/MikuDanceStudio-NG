@@ -265,10 +265,18 @@ void RaySSSSPass::Setup(RenderGraphPassBuilder& builder) {
         auto dummyColor = EnsureColor(builder, outputTarget_, scene_.width, scene_.height,
                                       GraphicsFormat::Rgba16Float);
         builder.UseColorBuffer(dummyColor, 0, LoadOp::Discard, StoreOp::Discard, Color{0, 0, 0, 0});
-        if (!handles_.depthMain)
+        if (!handles_.depthMain) {
             handles_.depthMain =
                 builder.CreateTransientTexture(DepthDesc(scene_.width, scene_.height));
-        builder.UseDepthBuffer(handles_.depthMain, LoadOp::Clear, StoreOp::Store, 1.0f, 0);
+            builder.UseDepthBuffer(handles_.depthMain, LoadOp::Clear, StoreOp::Store, 1.0f, 0);
+        } else {
+            // The stencil marker is a fullscreen, depth-test-disabled draw that
+            // only needs the stencil ref. Load the scene depth the G-Buffer
+            // wrote: clearing it here would make every later depth-tested pass
+            // (the forward transparent layer, the editor ground grid) draw over
+            // the opaque scene instead of being occluded by it.
+            builder.UseDepthBuffer(handles_.depthMain, LoadOp::Load, StoreOp::Store, 1.0f, 0);
+        }
     } else if (stage_ == SubStage::BlurX) {
         builder.SetName("RaySSSSBlurXPass");
         builder.ReadTexture(inputTex_);
