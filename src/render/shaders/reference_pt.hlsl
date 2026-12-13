@@ -1,4 +1,5 @@
 #include "pt_sampling.hlsli"
+#include "reference_sampler.hlsli"
 #include "reference_spectrum.hlsli"
 #include "reference_bsdf.hlsli"
 
@@ -285,8 +286,13 @@ void ReferenceCS(uint3 id : SV_DispatchThreadID) {
         uint s = sampleStart + path/SpectralPaths;
         uint band = path%SpectralPaths;
         uint rng = (pixel.x*1973u + pixel.y*9277u + (s+image.w)*26699u)|1u;
-        float jx = Random01(rng), jy = Random01(rng);
-        float2 ndc = ((float2(pixel)+float2(jx,jy))/float2(image.xy)*2-1)*float2(1,-1);
+        // Consume the two draws that used to jitter the pixel: the rest of the
+        // path stream then matches the hash-only sampler, so an A/B isolates
+        // the camera sequence.
+        Random01(rng);
+        Random01(rng);
+        ReferenceSample2D jitter = ReferenceCameraJitter(pixel.x, pixel.y, s, image.w);
+        float2 ndc = ((float2(pixel)+float2(jitter.x,jitter.y))/float2(image.xy)*2-1)*float2(1,-1);
         float3 offset = scene[2].xyz*(ndc.x*scene[2].w) + scene[3].xyz*ndc.y;
         float ortho = scene[1].w;
         float3 dir = ortho>0 ? scene[1].xyz : normalize(scene[1].xyz+offset*scene[0].w);

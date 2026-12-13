@@ -58,6 +58,10 @@ if(BUILD_TESTING)
     target_link_libraries(rt_shading_normal_test PRIVATE mikudancestudio_rt_scene)
     add_test(NAME rt_shading_normal COMMAND rt_shading_normal_test)
     set_tests_properties(rt_shading_normal PROPERTIES LABELS "cpu;rt" TIMEOUT 180)
+    # Camera sample sequence: digital nets, per-pixel decorrelation, determinism.
+    add_executable(rt_sampler_test "${MDS_SOURCE}/tests/rt_sampler_test.cpp")
+    add_test(NAME rt_sampler COMMAND rt_sampler_test)
+    set_tests_properties(rt_sampler PROPERTIES LABELS "cpu;rt" TIMEOUT 60)
     if(WIN32 AND TARGET mds_rt_render)
         # End-to-end: PMM -> editor scene pipeline -> CPU path tracer -> PNG.
         add_test(NAME rt_render_example

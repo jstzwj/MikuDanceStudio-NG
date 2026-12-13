@@ -18,6 +18,7 @@ namespace mikudancestudio::rt {
 namespace {
 
 #include "../shaders/reference_spectrum.hlsli"
+#include "../shaders/reference_sampler.hlsli"
 
 using namespace detail;
 
@@ -474,10 +475,16 @@ bool RenderBatch(const RtScene& scene, const PreparedScene& prepared,
                         auto& hits = sample.hits;
                         for (std::uint32_t s = 0; s < options.samples; ++s) {
                             std::uint32_t rng = HashPixel(x, y, firstSample + s, options.seed);
-                            const float jx = Random01(rng);
-                            const float jy = Random01(rng);
-                            Ray ray = CameraRay(basis, scene.camera, float(x) + jx, float(y) + jy,
-                                                width, height, rng);
+                            // These two draws used to produce the camera jitter.
+                            // Consuming them keeps a pixel's path stream identical
+                            // to the hash-only sampler, so an A/B isolates the
+                            // camera sequence.
+                            Random01(rng);
+                            Random01(rng);
+                            const ReferenceSample2D jitter =
+                                ReferenceCameraJitter(x, y, firstSample + s, options.seed);
+                            Ray ray = CameraRay(basis, scene.camera, float(x) + jitter.x,
+                                                float(y) + jitter.y, width, height, rng);
                             bool covered = false;
                             const uint start =
                                 FirstBand(HashPixel(x, y, 0, options.seed), firstSample + s);

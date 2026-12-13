@@ -39,6 +39,23 @@ Imported glass uses its single IOR across wavelengths. A scene can specify
 `rt_glass_abbe = 58` in its reference sidecar for crown-like dispersion. Native
 materials can specify their individual `abbeNumber` for the two-term Cauchy fit. The spectral reference integrates this discrete material and sensor model.
 
+## Camera sample sequence
+
+The camera ray is jittered inside its pixel with a Sobol' (0,2)-sequence
+(dimensions 0 and 1) Owen-scrambled by a key that depends only on the pixel and
+the seed (`src/render/shaders/reference_sampler.hlsli`). Every 2^k prefix stays a
+digital net: 16 samples hit each 4x4 sub-pixel cell exactly once, and 64 samples
+hit each 8x8 cell once. Neighbouring pixels receive independent scrambles, so
+residual aliasing behaves like noise instead of a fixed pattern. A sample's
+value depends only on its absolute index, so a progressive preview reproduces
+the samples it already accumulated and a one-shot render matches the accumulated
+preview for the same seed.
+
+Path decisions and the spectral packet draw keep the stateless Wang hash
+(`pt_sampling.hlsli`). The integrators still consume the two hash draws that
+used to produce the camera jitter, so a pixel's path random stream is unchanged
+by this sequence and an A/B of fresh renders differs only in pixel coverage.
+
 ## Editor reference renderer
 
 Under **Preferences > Rendering > Render path**, choose **RayTracing (CPU)** for
@@ -102,8 +119,9 @@ direct connection through glass. Omit these flags for ground-truth measurements.
 
 ## Surface transport and validation
 
-The CPU, compute and inline ray-query paths all compile the same scattering and
-transport code in `reference_bsdf.hlsli` and `reference_transport.hlsli`.
+The CPU, compute and inline ray-query paths all compile the same camera-sample
+sequence, scattering and transport code in `reference_sampler.hlsli`,
+`reference_bsdf.hlsli` and `reference_transport.hlsli`.
 The expectation being estimated is camera radiance for the imported triangle
 scene, its discrete spectra and the following material model.
 
@@ -240,8 +258,9 @@ Sidecar keys read by the offline renderer (in addition to the shared
 | `rt_env_intensity` | multiplier for the environment map (also sky intensity) |
 
 The checked-in stills are `Example/RayTracing/*.png` (800x450, 128 spp,
-`--bounces 6`). Tests: `ctest -R "rt_"` runs `rt_path_tracer` (unit, portable)
-and `rt_render_example` (Windows end-to-end PMM -> PNG).
+`--bounces 6`). Tests: `ctest -R "rt_"` runs `rt_sampler` (camera sequence
+nets), `rt_path_tracer` (unit, portable) and `rt_render_example` (Windows
+end-to-end PMM -> PNG).
 
 ## GPU path tracer (VK_KHR_ray_query)
 
