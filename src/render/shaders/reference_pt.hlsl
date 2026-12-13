@@ -337,11 +337,20 @@ PtLighting SceneLighting(bool trackSolarCaustics) {
     lights.opticalCenter=scene[18].xyz; lights.opticalRadius=scene[18].w; lights.launchDistance=scene[19].x;
     return lights;
 }
+#include "reference_temporal.hlsli"
+
 [numthreads(8,8,1)]
 void ReferenceCS(uint3 id : SV_DispatchThreadID) {
     if (id.x>=tileWidth || id.y>=tileHeight) return;
     uint2 pixel = id.xy + tileOrigin;
     uint4 image = asuint(scene[12]);
+    if (saveLinear==MotionFilter) {
+        FilterMotion(pixel,uint2(tileWidth,tileHeight));
+        return;
+    }
+    bool motion=saveLinear==MotionTrace;
+    bool display=saveLinear==MotionDisplay;
+    if (motion) image.xy=uint2(tileWidth,tileHeight);
     if(saveLinear==2u) {
         uint base=ParticleOffset()+3u*(pixel.y*image.x+pixel.x);
         film[base]=0; film[base+1]=0; film[base+2]=0;
@@ -366,19 +375,21 @@ void ReferenceCS(uint3 id : SV_DispatchThreadID) {
     if (filmPixels) index = pixel.y * image.x + pixel.x;
     // Packed display pixels come first so a preview needs only one RGBA8 readback.
     uint radiance = (filmPixels ? filmPixels : tileWidth * tileHeight) + index * 4;
-    bool suppress = filmPixels != 0 && asuint(scene[13].w) != 0;
+    bool suppress = !motion && !display && filmPixels != 0 && asuint(scene[13].w) != 0;
     uint peakOffset = 5 * filmPixels + 4 * index;
     PreviewPeaks peaks = (PreviewPeaks)0;
-    bool particles=scene[18].w>0.f && filmPixels!=0u;
-    bool resolve=particles && saveLinear!=3u;
-    if (sampleStart || resolve) {
+    bool particles=!motion && !display && scene[18].w>0.f && filmPixels!=0u;
+    bool resolve=display || (particles && saveLinear!=3u);
+    if (!motion && !display && (sampleStart || resolve)) {
         [unroll] for (uint c=0; c<4; ++c) sum[c] = asfloat(film[radiance+c]);
         if (suppress) {
             [unroll] for (uint c=0; c<3; ++c) peaks.largest[c] = asfloat(film[peakOffset+c]);
             peaks.runnerUp = asfloat(film[peakOffset+3]);
         }
     }
-    if (resolve) {
+    if (display) {
+        sum=float4(ReconstructMotion(pixel,image.xy),1.f);
+    } else if (resolve) {
         uint base=ParticleOffset()+3u*index;
         [unroll] for(uint c=0;c<3;++c) sum[c]+=asfloat(film[base+c]);
     }
@@ -386,6 +397,14 @@ void ReferenceCS(uint3 id : SV_DispatchThreadID) {
     // integrator for every one of the 48 fixed quadrature bands.
     float4 integral = 0;
     float3 solarCaustic = 0;
+    float2 motionJitter=0;
+    PtLighting lights=SceneLighting(suppress);
+    if (motion) {
+        lights.connectionSamples=0u;
+        lights.traceSolarParticles=false;
+        lights.opaqueLimit=2u;
+        lights.glassLimit=6u;
+    }
     [loop] for (uint path=0; path<(resolve ? 0u : sampleCount*SpectralPaths); ++path) {
         uint s = sampleStart + path/SpectralPaths;
         uint band = path%SpectralPaths;
@@ -397,7 +416,8 @@ void ReferenceCS(uint3 id : SV_DispatchThreadID) {
         Random01(rng);
         ReferenceSample2D jitter = ReferenceCameraJitter(pixel.x, pixel.y, s, image.w);
         uint start = FirstBand(pixelSeed,s);
-        PtFilmSample result=TraceSensor(SceneLighting(suppress),camera,image.x,image.y,pixel.x,pixel.y,
+        motionJitter=float2(jitter.x,jitter.y);
+        PtFilmSample result=TraceSensor(lights,camera,image.x,image.y,pixel.x,pixel.y,
                                         jitter.x,jitter.y,rng,SpectralPaths==1 ? start : band,
                                         redistribute,pixelSeed,s);
         integral += float4(result.rgb, result.covered ? 1.f : 0.f);
@@ -410,8 +430,12 @@ void ReferenceCS(uint3 id : SV_DispatchThreadID) {
             integral = 0;
         }
     }
-    uint completed = sampleStart + sampleCount;
-    if (saveLinear || filmPixels || completed < image.z) {
+    if (motion) {
+        AccumulateMotion(pixel,image.xy,camera,motionJitter,sum.rgb,index^sampleStart);
+        return;
+    }
+    uint completed = display ? 1u : sampleStart + sampleCount;
+    if (!display && (saveLinear || filmPixels || completed < image.z)) {
         [unroll] for (uint c=0; c<4; ++c) film[radiance+c] = asuint(sum[c]);
     }
     if (!filmPixels && completed < image.z) return;

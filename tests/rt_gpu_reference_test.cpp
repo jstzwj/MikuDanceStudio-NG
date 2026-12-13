@@ -91,6 +91,47 @@ int main(int argc, char** argv) try {
             refined != gpu)
             throw std::runtime_error("cached camera preview mismatch: " + reason);
     }
+    {
+        auto motion = o;
+        motion.transparentBackground = false;
+        motion.previewHistoryMax = 32;
+        auto moving = scene;
+        auto draw = [&](const rt::RtScene& pose, bool cameraOnly) {
+            if (!rt::AdvanceGpuPreview(preview, &pose, motion, backend, refined, name, reason,
+                                       nullptr, cameraOnly))
+                throw std::runtime_error(reason);
+            if (preview.samples || refined.size() != size_t(motion.width) * motion.height * 4)
+                throw std::runtime_error("motion samples leaked into the stationary film");
+        };
+        draw(moving, false);
+        draw(moving, true);
+        if (refined[center] < 100)
+            throw std::runtime_error("missing temporal preview surface");
+        for (auto& p : moving.triangles[0].position)
+            p[0] += 2.f;
+        draw(moving, false);
+        if (refined[center] != 0)
+            throw std::runtime_error("disocclusion retained the old surface");
+        moving.camera.target[0] += 2.f;
+        draw(moving, true);
+        const auto cut = refined;
+        draw(moving, true);
+        motion.width += 2;
+        draw(moving, false);
+        const auto resized = refined;
+        preview = {};
+        draw(moving, false);
+        if (refined != resized)
+            throw std::runtime_error("resize retained temporal history");
+        motion.width -= 2;
+        draw(moving, false);
+        if (refined != cut)
+            throw std::runtime_error("camera cut retained temporal history");
+        if (!rt::AdvanceGpuPreview(preview, &scene, o, backend, refined, name, reason, nullptr) ||
+            preview.samples != 1 || !rt::RenderRtSceneGpu(scene, o, backend, gpu, name, reason) ||
+            refined != gpu)
+            throw std::runtime_error("stationary film retained the motion preview");
+    }
     o.samples = 5;
     scene.textures.front().rgba[3] = 0;
     if (!rt::RenderRtSceneGpu(scene, o, backend, gpu, name, reason) || gpu[center + 3] != 0)

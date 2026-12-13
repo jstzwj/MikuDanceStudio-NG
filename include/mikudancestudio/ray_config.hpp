@@ -223,6 +223,11 @@ struct RayConfig {
     float aaEdgeThreshold = 0.166f;
     float aaEdgeThresholdMin = 0.0333f;
     float taaBlendWeight = 0.85f;
+    bool svgfEnabled = false;
+    std::uint32_t svgfHistoryMax = 32;
+    float svgfDepthRel = .05f;
+    float svgfNormalDot = .9f;
+    float svgfAlphaMin = .05f;
 
     // Optional up to 4 analytic lights configured directly in ray.txt
     std::array<RayAnalyticLight, 4> lights{};

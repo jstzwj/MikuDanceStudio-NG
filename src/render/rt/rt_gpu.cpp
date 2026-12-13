@@ -89,6 +89,8 @@ struct PackedScene {
     std::vector<Row> rows = std::vector<Row>(22);
     std::vector<Float3> vertices;
     bool particles = false;
+    unsigned triangleCount = 0;
+    size_t sceneEnd = 0;
 };
 struct Bounds {
     Float3 low, high;
@@ -232,11 +234,11 @@ void WriteCameraRows(const RtScene& s, const RtRenderOptions& o, std::vector<Row
     rows[3] = Vector(Unit(Cross(forward, right)), o.exposure);
 }
 
-PackedScene Pack(const RtScene& s, const RtRenderOptions& o, bool query) {
+PackedScene Pack(const RtScene& s, const RtRenderOptions& o, bool query, bool motion = false) {
     if (!s.areaLights.empty()) {
         RtScene expanded = s;
         TessellateAreaLights(expanded);
-        return Pack(expanded, o, query);
+        return Pack(expanded, o, query, motion);
     }
     PackedScene data;
     auto& rows = data.rows;
@@ -350,7 +352,7 @@ PackedScene Pack(const RtScene& s, const RtRenderOptions& o, bool query) {
     rows[14] = Bits({emitters, Offset(rows.size() - emitters), 0, 0});
     rows[14][2] = totalArea;
     rows[14][3] = opaqueCoverage ? 1.f : 0.f;
-    const auto catalogue = BuildCatalogue(s);
+    const auto catalogue = motion ? CausticCatalogue{} : BuildCatalogue(s);
     rows[20] = Vector(catalogue.glassLow);
     rows[21] = Vector(catalogue.glassHigh);
     rows[15] = Bits({Offset(rows.size()), catalogue.connectionSamples,
@@ -404,7 +406,8 @@ PackedScene Pack(const RtScene& s, const RtRenderOptions& o, bool query) {
                      : o.refractedGlassShadows ? 2u
                                                : 0u,
                      uint32_t(o.suppressPreviewFireflies)});
-    Offset(rows.size());
+    data.triangleCount = Offset(s.triangles.size());
+    data.sceneEnd = Offset(rows.size());
     return data;
 }
 
@@ -418,6 +421,9 @@ struct Worker {
     std::string name;
     virtual ~Worker() = default;
     virtual void Prepare(const PackedScene&, size_t filmBytes = FilmBytes) = 0;
+    virtual void PrepareMotionCamera(const PackedScene& p, size_t filmBytes) {
+        Prepare(p, filmBytes);
+    }
     virtual void Dispatch(const DispatchParams&) = 0;
     virtual void Read(void* output, size_t count) = 0;
 };
@@ -633,7 +639,7 @@ class D3D12Worker final : public Worker {
     ComPtr<ID3D12Fence> fence;
     ComPtr<ID3D12RootSignature> root;
     ComPtr<ID3D12PipelineState> pipeline;
-    Resource scene, film, readback, blas, tlas;
+    Resource scene, film, readback, blas, tlas, cameraUpload;
     UINT64 serial = 0;
 
     Resource Buffer(UINT64 bytes, D3D12_HEAP_TYPE heap, D3D12_RESOURCE_STATES state,
@@ -801,6 +807,30 @@ public:
         if (query)
             BuildWorld(p.vertices);
     }
+    void PrepareMotionCamera(const PackedScene& p, size_t filmBytes) override {
+        if (!scene || scene->GetDesc().Width < p.rows.size() * sizeof(Row) ||
+            filmBytes > filmCapacity) {
+            Prepare(p, filmBytes);
+            return;
+        }
+        constexpr size_t header = 22 * sizeof(Row), camera = 6 * sizeof(Row);
+        if (!cameraUpload)
+            cameraUpload =
+                Buffer(header + camera, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
+        void* mapped = nullptr;
+        D3D12_RANGE empty{};
+        Check(cameraUpload->Map(0, &empty, &mapped), "D3D12 camera upload");
+        std::memcpy(mapped, p.rows.data(), header);
+        std::memcpy(static_cast<uint8_t*>(mapped) + header, p.rows.data() + p.sceneEnd, camera);
+        cameraUpload->Unmap(0, nullptr);
+        Transition(scene.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                   D3D12_RESOURCE_STATE_COPY_DEST);
+        list->CopyBufferRegion(scene.Get(), 0, cameraUpload.Get(), 0, header);
+        list->CopyBufferRegion(scene.Get(), p.sceneEnd * sizeof(Row), cameraUpload.Get(), header,
+                               camera);
+        Transition(scene.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+                   D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    }
     void Dispatch(const DispatchParams& p) override {
         list->SetPipelineState(pipeline.Get());
         list->SetComputeRootSignature(root.Get());
@@ -811,7 +841,9 @@ public:
             list->SetComputeRootShaderResourceView(3, tlas->GetGPUVirtualAddress());
         list->Dispatch((p.width + 7) / 8, (p.height + 7) / 8, 1);
         Barrier(film.Get());
-        Submit();
+        // Motion passes share a command list. Read submits it and waits once.
+        if (p.saveLinear < 4)
+            Submit();
     }
     void Read(void* output, size_t count) override {
         const size_t bytes = count * sizeof(uint32_t);
@@ -905,6 +937,39 @@ struct ReferencePreview::GpuState {
     // and environment rows and only rewrite the camera rows.
     PackedScene packed;
     size_t filmBytes = 0;
+    unsigned motionWidth = 0, motionHeight = 0, motionFrame = 0;
+
+    void PrepareMotion(const RtRenderOptions& options, const std::array<Row, 4>& previous,
+                       const PackedScene* oldGeometry) {
+        const uint64_t pixels = uint64_t(width) * height;
+        const double scale = std::min(1., std::sqrt(65536. / double(pixels)));
+        motionWidth = std::max(1u, unsigned(width * scale));
+        motionHeight = std::max(1u, unsigned(height * scale));
+        // RGBA8 output, two 11-word surface histories and a filtered RGB image.
+        const uint64_t words = pixels + uint64_t(motionWidth) * motionHeight * 25;
+        if (words > UINT32_MAX / sizeof(uint32_t))
+            throw std::invalid_argument("invalid temporal preview dimensions");
+        filmBytes = size_t(words) * sizeof(uint32_t);
+        auto& rows = packed.rows;
+        rows.resize(packed.sceneEnd);
+        rows[20][3] = Bits({Offset(rows.size()), 0, 0, 0})[0];
+        rows.insert(rows.end(), previous.begin(), previous.end());
+        rows.push_back({float(options.previewHistoryMax), options.previewDepthRel,
+                        options.previewNormalDot, options.previewAlphaMin});
+        rows.push_back({float(motionWidth), float(motionHeight), oldGeometry ? 1.f : 0.f, 0.f});
+        if (oldGeometry) {
+            // A posed mesh retains triangle order. Preserve the preceding
+            // positions for barycentric motion vectors only on geometry updates.
+            for (unsigned i = 0; i < packed.triangleCount; ++i) {
+                const size_t t = 22 + 7 * size_t(i);
+                if (rows[t + 6][0] != oldGeometry->rows[t + 6][0])
+                    motionFrame = 0;
+                for (unsigned v = 0; v < 3; ++v)
+                    rows.push_back(oldGeometry->rows[t + 2 * v]);
+            }
+        }
+        Offset(rows.size());
+    }
 };
 
 bool CanAdvanceGpuPreviewCamera(const GpuPreview& preview) {
@@ -924,9 +989,15 @@ bool AdvanceGpuPreview(GpuPreview& preview, const RtScene* newScene, const RtRen
         auto& state = *preview.gpu;
         if (newScene) {
             preview.samples = 0;
+            const bool motion = options.previewHistoryMax && !options.transparentBackground;
+            std::array<Row, 4> previous{};
+            std::copy_n(state.packed.rows.begin(), 4, previous.begin());
+            PackedScene oldGeometry;
+            if (!motion || state.width != options.width || state.height != options.height)
+                state.motionFrame = 0;
             if (cameraOnly) {
                 if (!CanAdvanceGpuPreviewCamera(preview) || state.width != options.width ||
-                    state.height != options.height)
+                    state.height != options.height || (!motion && state.motionWidth))
                     throw std::runtime_error("reference-camera-scene-missing");
                 auto& rows = state.packed.rows;
                 const auto& sun = newScene->sky.sunDirection;
@@ -935,7 +1006,7 @@ bool AdvanceGpuPreview(GpuPreview& preview, const RtScene* newScene, const RtRen
                 const auto sameDirection = [](float a, float b) {
                     return std::abs(a - b) <= 1e-4f * std::max({1.f, std::abs(a), std::abs(b)});
                 };
-                if (rows[16][3] > 0.f &&
+                if (!motion && rows[16][3] > 0.f &&
                     !std::equal(sun.begin(), sun.end(), rows[8].begin(), sameDirection))
                     throw std::runtime_error("reference-camera-scene-missing");
                 WriteCameraRows(*newScene, options, rows);
@@ -945,8 +1016,12 @@ bool AdvanceGpuPreview(GpuPreview& preview, const RtScene* newScene, const RtRen
                 if (!state.worker || geometry != state.hasGeometry) {
                     state.worker = OpenWorker(backend, geometry);
                     state.hasGeometry = geometry;
+                    state.motionFrame = 0;
                 }
-                state.packed = Pack(*newScene, options, state.worker->query);
+                oldGeometry = std::move(state.packed);
+                state.packed = Pack(*newScene, options, state.worker->query, motion);
+                if (oldGeometry.triangleCount != state.packed.triangleCount)
+                    state.motionFrame = 0;
                 // Camera-only requests omit the sidecar's preview settings.
                 const auto pixelBytes = BytesPerFilmPixel +
                                         (options.suppressPreviewFireflies ? sizeof(Row) : 0) +
@@ -957,10 +1032,42 @@ bool AdvanceGpuPreview(GpuPreview& preview, const RtScene* newScene, const RtRen
                 state.width = options.width;
                 state.height = options.height;
             }
-            state.worker->Prepare(state.packed, state.filmBytes);
+            if (motion) {
+                const auto& rows = state.packed.rows;
+                if (state.motionFrame &&
+                    (previous[1][3] != rows[1][3] || previous[0][3] != rows[0][3] ||
+                     previous[1][0] * rows[1][0] + previous[1][1] * rows[1][1] +
+                             previous[1][2] * rows[1][2] <
+                         .95f))
+                    state.motionFrame = 0;
+                state.PrepareMotion(options, previous,
+                                    state.motionFrame && !cameraOnly ? &oldGeometry : nullptr);
+            } else {
+                state.motionWidth = state.motionHeight = 0;
+            }
+            if (cameraOnly && motion)
+                state.worker->PrepareMotionCamera(state.packed, state.filmBytes);
+            else
+                state.worker->Prepare(state.packed, state.filmBytes);
         }
         if (!state.worker || state.width != options.width || state.height != options.height)
             throw std::logic_error("missing or resized GPU preview scene");
+        if (state.motionWidth) {
+            // Worker dispatches publish UAV writes before the next dispatch.
+            for (unsigned mode = 4; mode <= 6; ++mode) {
+                if (cancelled && cancelled->load())
+                    throw std::runtime_error("reference-render-cancelled");
+                const unsigned w = mode == 6 ? state.width : state.motionWidth;
+                const unsigned h = mode == 6 ? state.height : state.motionHeight;
+                state.worker->Dispatch({0, 0, w, state.motionFrame, 1, h, unsigned(pixels), mode});
+            }
+            rgba.resize(size_t(pixels) * 4);
+            state.worker->Read(rgba.data(), size_t(pixels));
+            ++state.motionFrame;
+            engine = state.worker->name + " (temporal)";
+            reason.clear();
+            return true;
+        }
         if (!newScene && preview.samples >= ReferencePreview::MaxSamples)
             throw std::logic_error("GPU preview already converged");
         // Start with one path per physical pixel. Keep its radiance as the first

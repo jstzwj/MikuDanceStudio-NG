@@ -406,7 +406,9 @@ bool TraceSceneFrame(const SceneRenderList& list, const SceneDisplayOptions& dis
                                          cancelled);
         return rt::AdvanceCpuPreview(*preview, scene, opts, rgba, reason, cancelled);
     };
-    if (preview && !restart) {
+    // A motion frame does not count toward the stationary integral. Rebuild
+    // the full transport catalogue on the first refinement after movement.
+    if (preview && !restart && preview->samples != 0) {
         const bool advanced = advance(nullptr);
         if (!advanced)
             return false;
@@ -433,6 +435,13 @@ bool TraceSceneFrame(const SceneRenderList& list, const SceneDisplayOptions& dis
                 ray::LoadRayConfigForScene(project, config, &sidecar);
         }
         unsigned samples = quality == ReferenceQuality::Preview ? 4 : 64;
+        if (preview && restart && gpu && !transparent && quality == ReferenceQuality::Preview &&
+            config.svgfEnabled) {
+            opts.previewHistoryMax = config.svgfHistoryMax;
+            opts.previewDepthRel = config.svgfDepthRel;
+            opts.previewNormalDot = config.svgfNormalDot;
+            opts.previewAlphaMin = config.svgfAlphaMin;
+        }
         bool advanced = false;
         if (cameraOnly && preview && gpu && rt::CanAdvanceGpuPreviewCamera(*preview)) {
             // Only the view matrices changed. Reuse the packed scene, its BVH

@@ -204,6 +204,21 @@ bool ParseRayConfigText(std::string_view text, RayConfig& out, std::string* warn
         const std::string val = Trim(std::string_view(trimmed).substr(eq + 1));
 
         bool ok = true;
+        if (key.rfind("svgf_", 0) == 0) {
+            if (key == "svgf_enabled")
+                ok = ParseBool(val, out.svgfEnabled);
+            else if (key == "svgf_history_max")
+                ok = ParseUint(val, out.svgfHistoryMax);
+            else if (key == "svgf_depth_rel")
+                ok = ParseFloat(val, out.svgfDepthRel);
+            else if (key == "svgf_normal_dot")
+                ok = ParseFloat(val, out.svgfNormalDot);
+            else if (key == "svgf_alpha_min")
+                ok = ParseFloat(val, out.svgfAlphaMin);
+            if (!ok)
+                warn(key);
+            continue;
+        }
         if (key == "enable_shadows")
             ok = ParseBool(val, out.enableShadows);
         else if (key == "enable_ssdo")
@@ -516,6 +531,10 @@ bool ParseRayConfigText(std::string_view text, RayConfig& out, std::string* warn
     // Clamp critical values to safe ranges
     out.shadowMapSize = std::clamp(out.shadowMapSize, 64u, 4096u);
     out.exposure = std::max(out.exposure, 0.01f);
+    out.svgfHistoryMax = std::clamp(out.svgfHistoryMax, 1u, 64u);
+    out.svgfDepthRel = std::clamp(out.svgfDepthRel, .01f, .2f);
+    out.svgfNormalDot = std::clamp(out.svgfNormalDot, .5f, 1.f);
+    out.svgfAlphaMin = std::clamp(out.svgfAlphaMin, .01f, 1.f);
     out.contrast = std::max(out.contrast, 0.05f);
     out.saturation = std::max(out.saturation, 0.0f);
     out.gamma = std::max(out.gamma, 0.1f);
@@ -657,6 +676,11 @@ std::string SerializeRayConfigText(const RayConfig& c) {
     o << "aa_edge_threshold = " << c.aaEdgeThreshold << "\n";
     o << "aa_edge_threshold_min = " << c.aaEdgeThresholdMin << "\n";
     o << "taa_blend_weight = " << c.taaBlendWeight << "\n";
+    o << "svgf_enabled = " << (c.svgfEnabled ? "true" : "false") << "\n";
+    o << "svgf_history_max = " << c.svgfHistoryMax << "\n";
+    o << "svgf_depth_rel = " << c.svgfDepthRel << "\n";
+    o << "svgf_normal_dot = " << c.svgfNormalDot << "\n";
+    o << "svgf_alpha_min = " << c.svgfAlphaMin << "\n";
     return o.str();
 }
 

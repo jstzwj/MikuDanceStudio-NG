@@ -134,6 +134,11 @@ struct RtRenderOptions {
     std::uint32_t threads = 0; // 0 = hardware concurrency
     // Progressive RGBA8 display only. Offline and linear outputs use the sample mean.
     bool suppressPreviewFireflies = false;
+    // Interactive GPU preview only. Zero disables temporal reconstruction.
+    std::uint32_t previewHistoryMax = 0;
+    float previewDepthRel = .05f;
+    float previewNormalDot = .9f;
+    float previewAlphaMin = .05f;
 };
 
 // Optional linear output contains signed, unexposed linear sRGB radiance per

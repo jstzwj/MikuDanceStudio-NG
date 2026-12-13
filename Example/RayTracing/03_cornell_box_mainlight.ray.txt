@@ -7,6 +7,7 @@ rt_camera_eye = 0,4.6,-13
 rt_camera_target = 0,4.2,0
 rt_camera_fov = 55
 rt_emission_scale = 0.20
+svgf_enabled = true
 sun_intensity = 3.4
 exposure = 0.80
 tonemap_operator = aces
