@@ -532,7 +532,10 @@ def build_scene2(root, objs):
              "accessory file=unity_ceiling.x pos=-2.99,9.47,0.35 scale=0.064"]
     for name, x, y, z in variants:
         lines.append(f"accessory file={name} pos={x},{y},{z} scale=0.075")
-    plate_positions = [(-0.05, -1.11), (-0.05, 1.81), (-0.05, 4.77),
+    # Two RGB triads of glass slabs: one stacks red/green/blue at z=-4.33, the
+    # other lines up along z. Both triads share the bottom slab's height (0.30)
+    # so the row floats as glass plates instead of lying flush on the floor.
+    plate_positions = [(0.30, -1.11), (0.30, 1.81), (0.30, 4.77),
                        (0.30, -4.33), (0.60, -4.33), (0.90, -4.33)]
     for index, (y, z) in enumerate(plate_positions):
         name = plates[index % 3]
