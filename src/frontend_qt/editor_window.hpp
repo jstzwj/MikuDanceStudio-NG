@@ -180,6 +180,12 @@ private:
     void ToggleSeparateOnTop();
     void SetFullScreenViewport(bool enabled);
     void UpdateFrame();
+    // Camera-only input (viewport drag/wheel) marks the readouts dirty and lets
+    // the frame timer refresh them once per frame.  The full Refresh() path is
+    // reserved for structural changes.
+    void RequestViewRefresh();
+    void RefreshViewReadouts();
+    bool viewRefreshPending_ = false;
     bool SeekFrame(unsigned, std::string&);
 };
 std::filesystem::path Path(const QString&);

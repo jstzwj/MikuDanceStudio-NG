@@ -235,6 +235,12 @@ void EditorWindow::Tick(double seconds) {
                               (physicsDialog_ && physicsDialog_->Active()));
     if (!idleRenderState_)
         return;
+    if (viewRefreshPending_) {
+        // Coalesced camera readout update: one set of control writes per frame,
+        // regardless of how many mouse/wheel events arrived since the last tick.
+        viewRefreshPending_ = false;
+        RefreshViewReadouts();
+    }
     const bool playing = session_.Playing();
     const double intervalMs = seconds * 1000.;
     QElapsedTimer tick, update;
@@ -534,10 +540,44 @@ void EditorWindow::RefreshFrameTimer() {
     if (timer_.interval() != interval)
         timer_.setInterval(interval);
 }
+void EditorWindow::RequestViewRefresh() {
+    // Keep the idle gate awake for the same reason a window message would, but
+    // do not rebuild the editor UI or present synchronously from the input
+    // event: the frame timer performs one readout refresh and one draw.
+    idleRenderState_ = 1;
+    viewRefreshPending_ = true;
+}
+void EditorWindow::RefreshViewReadouts() {
+    // Camera manipulation (viewport orbit/pan/zoom) only changes these seven
+    // readouts.  Updating them directly avoids the combo/menu/timeline/layout
+    // work in RefreshWidgets(), which used to run on every mouse move.
+    if (session_.Selected().model != 255)
+        return;
+    const auto camera = session_.Runtime().Session()->Pose().camera;
+    const auto readout = [&](int id, float value, bool angle = false) {
+        if (auto* field = qobject_cast<QLineEdit*>(Control(id)); field && !field->hasFocus())
+            field->setText(QString::asprintf(angle ? "%1.1f" : "%1.2f", double(value)));
+    };
+    const int pos[]{kReadoutPosXEdit, kReadoutPosYEdit, kReadoutPosZEdit};
+    const int rot[]{kReadoutRotXEdit, kReadoutRotYEdit, kReadoutRotZEdit};
+    for (int i = 0; i < 3; ++i) {
+        readout(pos[i],
+                i == 2 && camera.parentModel >= 0 ? -camera.position[i] : camera.position[i]);
+        float degrees = float(camera.rotation[i] / (i == 0 ? -3.141592f : 3.141592f)) * 180.f;
+        if (i == 0 && std::abs(degrees) < 1e-7f)
+            degrees = 0;
+        readout(rot[i], degrees, true);
+    }
+    float displayedDistance = camera.parentModel < 0 ? -camera.distance : 0;
+    if (std::abs(displayedDistance) < 1e-7f)
+        displayedDistance = 0;
+    readout(kReadoutDistEdit, displayedDistance);
+}
 void EditorWindow::Refresh() {
     RefreshWidgets(true);
 }
 void EditorWindow::RefreshWidgets(bool updateLayout) {
+    viewRefreshPending_ = false;
     idleRenderState_ = 1;
     refreshing_ = true;
     RefreshFrameTimer();
