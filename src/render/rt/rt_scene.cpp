@@ -302,6 +302,10 @@ PtRange CatalogueCell(const TraceContext& ctx, Float3 position) {
     const auto& r = ctx.catalogue.cells[ctx.catalogue.Cell(position)];
     return {r.begin, r.count, r.total};
 }
+Float3 IndirectDirection(const TraceContext& ctx, uint id) {
+    const auto& guide = ctx.catalogue.indirect;
+    return guide.empty() ? Float3{} : guide[id];
+}
 uint OpticalPatch(const TraceContext& ctx, uint id) {
     return ctx.catalogue.patches[id];
 }
@@ -373,15 +377,14 @@ bool Blocked(const TraceContext& ctx, Float3 origin, Float3 dir, float distance,
 Float3 Environment(const TraceContext& ctx, Float3 dir) {
     return ctx.scene.useSky ? SampleSky(ctx.scene, dir) : ctx.scene.backgroundColor;
 }
-PtLightSample SampleLight(const TraceContext& ctx, Float3 pos, uint& rng) {
-    float xi = Random01(rng);
+PtLightSample SampleLight(const TraceContext& ctx, Float3 pos, float xi, float u, float v) {
     auto it = std::lower_bound(ctx.emitters.begin(), ctx.emitters.end(), xi,
                                [](const auto& light, float x) { return light.cdf < x; });
     if (it == ctx.emitters.end())
         --it;
     const auto& t = ctx.scene.triangles[it->index];
     const auto& m = ctx.scene.materials[t.material];
-    float r = std::sqrt(Random01(rng)), v = Random01(rng);
+    float r = std::sqrt(u);
     float b1 = r * (1.f - v), b2 = r * v;
     PtLightSample ls;
     ls.position = t.position[0] * (1.f - r) + t.position[1] * b1 + t.position[2] * b2;
@@ -620,9 +623,9 @@ bool RenderBatch(const RtScene& scene, const PreparedScene& prepared,
                             for (uint band = 0; band < SpectralPaths; ++band) {
                                 auto pathRng = rng;
                                 const uint first = SpectralPaths == 1 ? start : band;
-                                auto result =
-                                    TraceSensor(ctx, lights, sensor, width, height, x, y, jitter.x,
-                                                jitter.y, pathRng, first, redistribute);
+                                auto result = TraceSensor(ctx, lights, sensor, width, height, x, y,
+                                                          jitter.x, jitter.y, pathRng, first,
+                                                          redistribute, pixelSeed, firstSample + s);
                                 integral = Add(integral, result.rgb);
                                 if (previewPeaks)
                                     solarCaustic = Add(solarCaustic, result.solarCaustic);

@@ -230,13 +230,6 @@ void WriteCameraRows(const RtScene& s, const RtRenderOptions& o, std::vector<Row
     rows[1] = Vector(forward, s.camera.orthographicHalfHeight);
     rows[2] = Vector(right, float(o.width) / float(o.height));
     rows[3] = Vector(Unit(Cross(forward, right)), o.exposure);
-    rows[4] = Vector(WorkingFromSrgb(s.sky.zenith), s.sky.intensity);
-    rows[5] = Vector(WorkingFromSrgb(s.sky.horizon), s.useSky);
-    rows[6] = Vector(WorkingFromSrgb(s.sky.ground), o.tonemap);
-    rows[7] = Vector(WorkingFromSrgb(s.backgroundColor), o.transparentBackground);
-    rows[8] = Vector(s.sky.sunDirection, s.sky.sunIntensity);
-    const float halfSine = std::sin(std::clamp(s.sky.sunAngularRadius, 0.f, 3.14159265f) * 0.5f);
-    rows[9] = Vector(WorkingFromSrgb(s.sky.sunColor), 2.f * halfSine * halfSine);
 }
 
 PackedScene Pack(const RtScene& s, const RtRenderOptions& o, bool query) {
@@ -248,6 +241,13 @@ PackedScene Pack(const RtScene& s, const RtRenderOptions& o, bool query) {
     PackedScene data;
     auto& rows = data.rows;
     WriteCameraRows(s, o, rows);
+    rows[4] = Vector(WorkingFromSrgb(s.sky.zenith), s.sky.intensity);
+    rows[5] = Vector(WorkingFromSrgb(s.sky.horizon), s.useSky);
+    rows[6] = Vector(WorkingFromSrgb(s.sky.ground), o.tonemap);
+    rows[7] = Vector(WorkingFromSrgb(s.backgroundColor), o.transparentBackground);
+    rows[8] = Vector(s.sky.sunDirection, s.sky.sunIntensity);
+    const float halfSine = std::sin(std::clamp(s.sky.sunAngularRadius, 0.f, 3.14159265f) * 0.5f);
+    rows[9] = Vector(WorkingFromSrgb(s.sky.sunColor), 2.f * halfSine * halfSine);
     const uint32_t triangles = Offset(rows.size());
     std::vector<Bounds> bounds;
     for (const auto& t : s.triangles) {
@@ -390,6 +390,11 @@ PackedScene Pack(const RtScene& s, const RtRenderOptions& o, bool query) {
         std::copy_n(catalogue.patches.begin() + i,
                     std::min<size_t>(4, catalogue.patches.size() - i), ids.begin());
         rows.push_back(Bits(ids));
+    }
+    if (!catalogue.indirect.empty()) {
+        rows[17][3] = Bits({Offset(rows.size()), 0, 0, 0})[0];
+        for (auto direction : catalogue.indirect)
+            rows.push_back(Vector(direction));
     }
     rows[10] = Bits({triangles, Offset(s.triangles.size()), materials, nodes});
     rows[11] = Bits(env);

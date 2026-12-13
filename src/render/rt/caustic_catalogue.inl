@@ -64,6 +64,7 @@ struct CausticCatalogue {
     std::vector<Entry> entries;
     // The low bit marks a shared patch. The other bits hold twice its seed ID.
     std::vector<uint32_t> patches;
+    std::vector<Float3> indirect;
     // A lobe encloses the last optical hits of nearby pilot paths. Projecting
     // it from the actual receiver accounts for parallax within a spatial cell.
     struct Lobe {
@@ -284,10 +285,87 @@ inline void FitSolarBeam(const RtScene& scene, CausticCatalogue::Entry& entry) {
     entry.axes = {e * radius / det, -b * radius / det, -c * radius / det, a * radius / det};
 }
 
+// A frozen first angular moment per receiver. Launch independently of camera
+// samples and deposit only after scattering, since NEE already covers emitters.
+inline std::vector<Float3> TrainIndirect(const RtScene& scene, const detail::Bvh& bvh) {
+    using namespace detail;
+    std::vector<std::pair<float, unsigned>> lights;
+    float total = 0;
+    for (unsigned i = 0; i < scene.triangles.size(); ++i) {
+        const auto& t = scene.triangles[i];
+        const auto& m = scene.materials[t.material];
+        float power = m.emissionScale * *std::max_element(m.emission.begin(), m.emission.end());
+        if (power <= 0.f)
+            continue;
+        auto area = Length(Cross(Sub(t.position[1], t.position[0]), Sub(t.position[2], t.position[0])));
+        if (area > 0.f)
+            lights.emplace_back(total += area * power * (m.oneSidedEmission ? 1.f : 2.f), i);
+    }
+    if (lights.empty())
+        return {};
+    std::vector<Float3> moment(scene.triangles.size());
+    std::vector<float> energy(moment.size());
+    uint32_t seed = 0xdbf495a1u;
+    auto cosine = [&](Float3 n) {
+        auto x = Normalize(Cross(std::abs(n[2]) < .9f ? Float3{0, 0, 1} : Float3{0, 1, 0}, n));
+        float u = Random01(seed), phi = 6.2831853f * Random01(seed);
+        return Add(Mul(n, std::sqrt(1.f - u)), Mul(Add(Mul(x, std::cos(phi)),
+                       Mul(Cross(n, x), std::sin(phi))), std::sqrt(u)));
+    };
+    for (unsigned trial = 0; trial < 16384; ++trial) {
+        const float pick = Random01(seed) * total;
+        auto light = std::lower_bound(lights.begin(), lights.end(), std::make_pair(pick, 0u));
+        const auto& t = scene.triangles[light->second];
+        auto a = Sub(t.position[1], t.position[0]), b = Sub(t.position[2], t.position[0]);
+        float r = std::sqrt(Random01(seed)), v = Random01(seed);
+        auto p = Add(t.position[0], Add(Mul(a, r * (1.f - v)), Mul(b, r * v)));
+        auto n = Normalize(Cross(a, b));
+        if (!scene.materials[t.material].oneSidedEmission && Random01(seed) < .5f)
+            n = Mul(n, -1.f);
+        auto dir = cosine(n);
+        auto start = Add(p, Mul(n, .0001f));
+        Hit first;
+        if (!bvh.Intersect({start, dir}, first, WangHash(seed)))
+            continue;
+        const auto& surface = scene.triangles[first.triangle];
+        const auto& m = scene.materials[surface.material];
+        if (m.transmission > .5f || IdealMaterial(m))
+            continue;
+        const float flux = std::clamp((m.albedo[0] + m.albedo[1] + m.albedo[2]) / 3.f, 0.f, 1.f);
+        n = Normalize(Cross(Sub(surface.position[1], surface.position[0]),
+                            Sub(surface.position[2], surface.position[0])));
+        if (Dot(dir, n) > 0.f)
+            n = Mul(n, -1.f);
+        p = Add(start, Mul(dir, first.t));
+        dir = cosine(n);
+        Hit receiver;
+        if (bvh.Intersect({Add(p, Mul(n, .0001f)), dir}, receiver, WangHash(seed))) {
+            auto& sum = moment[receiver.triangle];
+            sum = Sub(sum, Mul(dir, flux));
+            energy[receiver.triangle] += flux;
+        }
+    }
+    // Shrink sparse estimates and keep at least half the cosine density everywhere.
+    for (size_t i = 0; i < moment.size(); ++i)
+        moment[i] = Mul(moment[i], .33f / (energy[i] + 32.f));
+    return moment;
+}
+
 inline CausticCatalogue BuildCatalogue(const RtScene& scene,
                                        const detail::Bvh* prepared = nullptr) {
     using namespace detail;
     CausticCatalogue table;
+    Bvh trainingBvh;
+    const bool areaLight = std::any_of(scene.materials.begin(), scene.materials.end(), [](const auto& m) {
+        return m.emissionScale > 0 && *std::max_element(m.emission.begin(), m.emission.end()) > 0;
+    });
+    if (areaLight && !scene.triangles.empty()) {
+        if (!prepared) {
+            trainingBvh.Build(scene);
+            prepared = &trainingBvh;
+        }
+        table.indirect = TrainIndirect(scene, *prepared);
+    }
     for (const auto& triangle : scene.triangles) {
         if (scene.materials[triangle.material].transmission <= .5f)
             continue;
@@ -370,7 +448,6 @@ inline CausticCatalogue BuildCatalogue(const RtScene& scene,
     };
     const unsigned side = (table.grid + 3) / 4;
     std::vector<std::map<unsigned, Footprint>> footprints(1 + side * side * side);
-    Bvh trainingBvh;
     if (!prepared)
         trainingBvh.Build(scene);
     const Bvh& bvh = prepared ? *prepared : trainingBvh;

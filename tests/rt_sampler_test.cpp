@@ -98,6 +98,26 @@ int Run() {
     CHECK(std::abs(sumX / 64.0 - 0.5) < 0.1);
     CHECK(std::abs(sumY / 64.0 - 0.5) < 0.1);
 
+    // Each bounce dimension stratifies every power-of-two prefix, including
+    // the start of a new scramble block. Deep-path fallback stays in [0,1).
+    for (unsigned depth = 0; depth < 6; ++depth) {
+        for (unsigned slot = 0; slot < 9; ++slot) {
+            for (unsigned block = 0; block < 2; ++block) {
+                bool seen[256]{};
+                for (unsigned i = 0; i < 256; ++i) {
+                    ReferencePath path{3017u, block * 65536u + i};
+                    float value = ReferencePathSample(path, depth, slot);
+                    CHECK(value >= 0.f && value < 1.f);
+                    unsigned bin = unsigned(value * 256);
+                    CHECK(bin < 256 && !seen[bin]);
+                    if (bin < 256)
+                        seen[bin] = true;
+                }
+            }
+        }
+    }
+    const float tail = ReferencePathSample({3017u, 19u}, 12, 8);
+    CHECK(tail >= 0.f && tail < 1.f);
     if (failures) {
         std::fprintf(stderr, "rt_sampler_test failed: %d checks\n", failures);
         return 1;

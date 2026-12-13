@@ -222,6 +222,17 @@ int main(int argc, char** argv) try {
         scene.sky.sunDirection = {0, 0, -1};
         const double disk = 2 * pi * (1 - std::cos(double(scene.sky.sunAngularRadius)));
         scene.sky.sunIntensity = float(32 * disk);
+        // A perspective pixel sees a disk of radius 0.2 pixels in the mirror.
+        // Its exact projected area checks the conditional sensor proposal.
+        const auto orthoCamera = scene.camera;
+        scene.camera.orthographicHalfHeight = 0.f;
+        scene.camera.fovYRadians = 2.f * std::atan(2.5f * std::tan(scene.sky.sunAngularRadius));
+        o.width = o.height = 1;
+        o.samples = 8192;
+        quad(-1, 1, -1, 1, 0, 0);
+        checkMean(float(32 * pi * .04), "subpixel manifold solar disk in a perspective mirror");
+        scene.triangles.clear();
+        scene.camera = orthoCamera;
         o.width = 1;
         o.height = 16;
         o.samples = 256;

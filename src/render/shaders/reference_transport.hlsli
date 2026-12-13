@@ -922,7 +922,18 @@ float3 PreviewDisplaySum(PreviewPeaks peaks, float3 sum, uint samples) {
         return sum - peaks.largest*(1.f-limit/largest);
     return sum;
 }
-PtFilmSample Integrate(PT_SCENE PtLighting lights, float3 origin, float3 dir, uint rng, uint first) {
+// Keep the first few diffuse bounces more often. Fade the square-root
+// survival rule back to throughput roulette as the remaining path grows.
+float ScatterSurvival(float importance,uint depth,bool concentratedLight) {
+    float energy=saturate(importance);
+    float early=saturate((9.f-float(depth))/6.f);
+    float survival=energy+early*(sqrt(energy)-energy);
+    float floorProbability=concentratedLight ? .65f : .05f;
+    return max(floorProbability,min(.95f+.05f*early,survival));
+}
+
+PtFilmSample Integrate(PT_SCENE PtLighting lights, float3 origin, float3 dir, uint rng, uint first,
+                       ReferencePath samples) {
     PtFilmSample filmSample;
     filmSample.rgb = float3(0,0,0);
     filmSample.solarCaustic = float3(0,0,0);
@@ -1053,6 +1064,12 @@ PtFilmSample Integrate(PT_SCENE PtLighting lights, float3 origin, float3 dir, ui
                 normal = geometric;
             PtFrame frame = MakeFrame(normal);
             float3 wo = ToLocal(frame,-dir);
+            if (lights.emitterArea>0.f && !bsdf.glass && bsdf.glossy<1.f) {
+                float3 moment=IndirectDirection(PT_ARGS hit.primitiveId);
+                float3 tangent=float3(dot(moment,frame.x),dot(moment,frame.y),0.f);
+                // Suppress weak or mostly normal-incidence pilot moments.
+                bsdf.guide=tangent*saturate((length(tangent)-.15f)*8.f);
+            }
             if (fromConnection) {
                 float3 delta=hit.position-connectionPosition;
                 particlePrefix=ParticleReceiver(hit,bsdf) &&
@@ -1079,6 +1096,8 @@ PtFilmSample Integrate(PT_SCENE PtLighting lights, float3 origin, float3 dir, ui
                 if (lights.trackSolarCaustics) filmSample.solarCaustic+=ToFilm(solar,first);
                 fromConnection=true; connectionPosition=hit.position;
             }
+            uint depth=opaque+glass;
+            WangHash(rng);
             // Both proposals use solid-angle density. Delta events have no
             // competing continuous density. An intervening interface is a vertex.
             PT_LOOP for (uint light = 0; light < 2; ++light) {
@@ -1087,7 +1106,9 @@ PtFilmSample Integrate(PT_SCENE PtLighting lights, float3 origin, float3 dir, ui
                 float3 target = hit.position;
                 if (light == 0) {
                     if (lights.emitterArea <= 0.f) continue;
-                    PtLightSample ls = SampleLight(PT_ARGS hit.position,rng);
+                    PtLightSample ls = SampleLight(PT_ARGS hit.position,
+                        ReferencePathSample(samples,depth,0u),ReferencePathSample(samples,depth,1u),
+                        ReferencePathSample(samples,depth,2u));
                     if (ls.projectedArea <= 0.f) continue;
                     target = ls.position;
                     float3 delta = target-hit.position;
@@ -1101,8 +1122,8 @@ PtFilmSample Integrate(PT_SCENE PtLighting lights, float3 origin, float3 dir, ui
                     wi = lights.sunDirection;
                     lightPdf = 0.f;
                     if (lights.sunWidth > 0.f) {
-                        float h = Random01(rng)*lights.sunWidth;
-                        float r = sqrt(h*(2.f-h)), phi = 2.f*PT_PI*Random01(rng);
+                        float h = ReferencePathSample(samples,depth,3u)*lights.sunWidth;
+                        float r = sqrt(h*(2.f-h)), phi = 2.f*PT_PI*ReferencePathSample(samples,depth,4u);
                         wi = ToWorld(MakeFrame(wi),float3(r*cos(phi),r*sin(phi),1.f-h));
                         lightPdf = 1.f/(2.f*PT_PI*lights.sunWidth);
                     }
@@ -1126,7 +1147,9 @@ PtFilmSample Integrate(PT_SCENE PtLighting lights, float3 origin, float3 dir, ui
                     segmentSigma = transmittedMedium.sigma;
                 sum += weight*value.energy*visibility*ToSpectrum(incident,first)*Attenuate(segmentSigma,distance)*mis;
             }
-            float u = Random01(rng), v = Random01(rng), choice = Random01(rng);
+            float u = ReferencePathSample(samples,depth,5u);
+            float v = ReferencePathSample(samples,depth,6u);
+            float choice = ReferencePathSample(samples,depth,7u);
             BsdfSample bs = SampleBsdf(bsdf,wo,u,v,choice);
             if (lights.connectionSamples != 0u && IsSpecularChainVertex(bsdf)) {
                 particlePrefix=particlePrefix && opaque>0;
@@ -1200,10 +1223,9 @@ PtFilmSample Integrate(PT_SCENE PtLighting lights, float3 origin, float3 dir, ui
             // source. Repeated roulette at lossless interfaces gives the rare
             // survivors large weights. Defer it there, with a bound for closed optics.
             if (opaque+glass >= 3 && (!IsSpecularChainVertex(bsdf) || opaque+glass >= 32u)) {
-                float survival = min(0.95f,importance);
-                if (lights.connectionSamples != 0u) survival = max(.65f,survival);
-                if (IsSpecularChainVertex(bsdf)) survival=OpticalSurvival(opaque+glass);
-                if (Random01(rng) >= survival) break;
+                float survival = IsSpecularChainVertex(bsdf) ? OpticalSurvival(opaque+glass) :
+                    ScatterSurvival(importance,opaque+glass,lights.connectionSamples!=0u);
+                if (ReferencePathSample(samples,depth,8u) >= survival) break;
                 weight = weight/survival;
             }
             lastPdf = bs.pdf;
@@ -1215,12 +1237,81 @@ PtFilmSample Integrate(PT_SCENE PtLighting lights, float3 origin, float3 dir, ui
     return filmSample;
 }
 
+// A pilot follows the same random branch coordinates as the camera, holding
+// them fixed as the sensor position moves. It predicts angles, never energy.
+float3 ProbeGlint(PT_SCENE PtCamera camera,float3 offset,ReferencePath samples,
+                  uint first,uint seed) {
+    float3 origin=camera.orthographic ? camera.eye+offset*camera.halfHeight : camera.eye;
+    float3 dir=camera.orthographic ? camera.forward : normalize(camera.forward+offset*camera.halfHeight);
+    PtMedia media=SensorMedia(PT_ARGS origin,dir,first,seed^0xb0798b13u);
+    PT_LOOP for (uint depth=0u;depth<ChainCapacity;++depth) {
+        PtVertex hit;
+        if (!IntersectVertex(PT_ARGS origin,dir,seed,hit))
+            return depth>0u ? dir : float3(0,0,0);
+        bool entering=dot(dir,hit.geometricNormal)<0.f;
+        PtMedium target=AcrossBoundary(PT_ARGS media,hit,entering,dir,first,seed);
+        float eta=InterfaceEta(media,target,hit,first);
+        PtBsdf b=MakeBsdf(hit.color,hit.smoothness,hit.metallic,hit.roughness,eta,hit.glass);
+        if (!IsSpecularChainVertex(b)) return float3(0,0,0);
+        float3 boundary=entering ? hit.geometricNormal : -hit.geometricNormal;
+        float3 n=SpecularNormal(hit,dir,boundary,entering,b);
+        float f=hit.glass ? InterfaceFresnel(saturate(-dot(n,dir)),eta) : 1.f;
+        if (ReferencePathSample(samples,depth,7u)>=f) {
+            dir=refract(dir,n,1.f/eta);
+            if (dot(dir,dir)==0.f) return float3(0,0,0);
+            media=CrossBoundary(media,target,hit,entering);
+        } else dir=reflect(dir,n);
+        dir=normalize(dir);
+        origin=OffsetOrigin(hit.position,hit.geometricNormal,dir);
+    }
+    return dir;
+}
+
+// Conditional slice of the subpixel manifold. The fixed coordinate, branch
+// sequence and pilot seed are independent of the free camera coordinate.
+struct GlintSlice { float low, width; };
+GlintSlice LocateGlint(PT_SCENE PtLighting lights,PtCamera camera,float3 base,float3 axis,
+                       ReferencePath samples,uint first,uint seed) {
+    GlintSlice slice;
+    slice.low=0.f; slice.width=0.f;
+    float radius=sqrt(lights.sunWidth*(2.f-lights.sunWidth));
+    float t=.5f,previous=0.f;
+    float3 last=float3(0,0,0);
+    PT_LOOP for (uint iteration=0u;iteration<4u;++iteration) {
+        float3 outDir=ProbeGlint(PT_ARGS camera,base+axis*t,samples,first,seed);
+        if (!(dot(outDir,lights.sunDirection)>.98f)) break;
+        float next=.53125f;
+        if (iteration>0u) {
+            float3 slope=(outDir-last)/(t-previous);
+            float speed2=dot(slope,slope);
+            if (!(speed2>16.f*radius*radius)) break;
+            float3 residual=lights.sunDirection-outDir;
+            next=t+dot(residual,slope)/speed2;
+            float halfWidth=max(.0001f,1.5f*radius/sqrt(speed2));
+            if (!(next>-halfWidth && next<1.f+halfWidth)) break;
+            float3 miss=residual-slope*(next-t);
+            if (dot(miss,miss)<4.f*radius*radius) {
+                slice.low=max(0.f,next-halfWidth);
+                slice.width=min(1.f,next+halfWidth)-slice.low;
+            }
+            next=saturate(next);
+            if (abs(next-t)<.0001f) break;
+        }
+        previous=t; last=outDir; t=next;
+    }
+    return slice;
+}
+
 // Disintegrate the solar tail over a small film block, keeping the random
 // transport parameters fixed. Conditional on them, the transition from i
 // to j has probability g(j)/sum(g), where g is the unsigned excess. Thus
 // summing the seeds' g(i) reproduces each signed RGB tail at its own pixel.
 PtFilmSample TraceSensor(PT_SCENE PtLighting lights,PtCamera camera,uint width,uint height,
-                         uint x,uint y,float jx,float jy,uint rng,uint first,bool redistribute) {
+                         uint x,uint y,float jx,float jy,uint rng,uint first,bool redistribute,
+                         uint pixelSeed,uint sampleIndex) {
+    ReferencePath samples;
+    samples.key=ReferenceMix32(pixelSeed);
+    samples.index=sampleIndex;
     const uint side=8u, count=side*side;
     const float threshold=8.f;
     uint layout=rng^0x1bbcdc18u;
@@ -1243,9 +1334,49 @@ PtFilmSample TraceSensor(PT_SCENE PtLighting lights,PtCamera camera,uint width,u
         float nx=(float(px)+jx)/float(width)*2.f-1.f;
         float ny=1.f-(float(py)+jy)/float(height)*2.f;
         float3 offset=camera.right*(nx*camera.aspect)+camera.up*ny;
-        float3 origin=camera.orthographic ? camera.eye+offset*camera.halfHeight : camera.eye;
-        float3 dir=camera.orthographic ? camera.forward : normalize(camera.forward+offset*camera.halfHeight);
-        PtFilmSample path=Integrate(PT_ARGS lights,origin,dir,rng,first);
+        GlintSlice slice;
+        slice.low=0.f; slice.width=0.f;
+        // Pick slices independently of low Sobol index bits, which encode
+        // the camera strata. Share the schedule across redistribution visits.
+        uint schedule=ReferenceMix32(samples.key^(sampleIndex*0x9e3779b9u)^0xd5b970afu);
+        bool horizontal=(schedule&4u)==0u;
+        float freeCoord=horizontal ? jx : jy;
+        float3 axis=horizontal ? camera.right*(2.f*camera.aspect/float(width)) :
+                                camera.up*(-2.f/float(height));
+        if ((schedule&3u)==0u && lights.connectionSamples>0u && lights.sunWidth>0.f &&
+            !lights.transparent && dot(lights.sunEnergy,lights.sunEnergy)>0.f) {
+            float nx0=(float(px)+(horizontal ? 0.f : jx))/float(width)*2.f-1.f;
+            float ny0=1.f-(float(py)+(horizontal ? jy : 0.f))/float(height)*2.f;
+            float3 baseOffset=camera.right*(nx0*camera.aspect)+camera.up*ny0;
+            slice=LocateGlint(PT_ARGS lights,camera,baseOffset,axis,samples,first,rng);
+        }
+        PtFilmSample path;
+        path.rgb=path.solarCaustic=float3(0,0,0);
+        path.covered=false;
+        // Balance a uniform sample with an additional conditional strip draw.
+        // Both have weight width/(1+width) inside, and only the uniform
+        // sample covers the complement. Keep all non-solar terms and alpha
+        // on the original camera sequence.
+        PtLighting sensorLights=lights;
+        if (slice.width>0.f) sensorLights.trackSolarCaustics=true;
+        PT_LOOP for (uint draw=0u;draw<(slice.width>0.f ? 2u : 1u);++draw) {
+            float3 sensorOffset=offset;
+            if (draw!=0u) {
+                uint extraSeed=ReferenceMix32(samples.key^0x673a5471u^sampleIndex);
+                float coord=slice.low+slice.width*float(extraSeed>>8u)*(1.f/16777216.f);
+                sensorOffset+=axis*(coord-freeCoord);
+            }
+            float3 origin=camera.orthographic ? camera.eye+sensorOffset*camera.halfHeight : camera.eye;
+            float3 dir=camera.orthographic ? camera.forward : normalize(camera.forward+sensorOffset*camera.halfHeight);
+            PtFilmSample value=Integrate(PT_ARGS sensorLights,origin,dir,rng,first,samples);
+            bool inside=freeCoord>=slice.low && freeCoord<slice.low+slice.width;
+            float mis=draw!=0u || inside ? slice.width/(1.f+slice.width) : 1.f;
+            if (draw==0u) {
+                path.rgb=value.rgb-value.solarCaustic*(1.f-mis);
+                path.covered=value.covered;
+            } else path.rgb+=value.solarCaustic*mis;
+            path.solarCaustic+=value.solarCaustic*mis;
+        }
         float magnitude=SampleMagnitude(path.solarCaustic);
         if (k==0u) {
             base=path;

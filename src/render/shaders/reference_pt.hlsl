@@ -217,17 +217,17 @@ bool Blocked(float3 origin,float3 dir,float distance,inout uint rng) {
         return distance > 1e-4f && Closest(origin,dir,1e-4f,distance,true).triangleId!=Miss;
     return CoveredHit(origin,dir,distance,seed,s).triangleId!=Miss;
 }
-PtLightSample SampleLight(float3 pos,inout uint rng) {
+PtLightSample SampleLight(float3 pos,float xi,float u,float v) {
     uint start=asuint(scene[14].x), count=asuint(scene[14].y);
     float total=scene[14].z;
-    float area=Random01(rng)*total;
+    float area=xi*total;
     uint lo=0, hi=count-1;
     [loop] while (lo<hi) {
         uint mid=lo+(hi-lo)/2;
         if (scene[start+mid].y<area) lo=mid+1; else hi=mid;
     }
     uint t=TriangleRow(asuint(scene[start+lo].x));
-    float r=sqrt(Random01(rng)), v=Random01(rng);
+    float r=sqrt(u);
     float3 bary=float3(1-r,r*(1-v),r*v);
     float3 e1=scene[t+2].xyz-scene[t].xyz,e2=scene[t+4].xyz-scene[t].xyz;
     PtLightSample ls;
@@ -249,6 +249,10 @@ PtRange CatalogueCell(float3 position) {
     uint3 cell = asuint(scene[asuint(scene[15].x)+(p.x*grid+p.y)*grid+p.z].xyz);
     r.begin=cell.x; r.count=cell.y; r.total=cell.z;
     return r;
+}
+float3 IndirectDirection(uint id) {
+    uint base=asuint(scene[17].w);
+    return base==0u ? float3(0,0,0) : scene[base+id].xyz;
 }
 uint OpticalPatch(uint id) {
     return asuint(scene[asuint(scene[19].w)+id/4u])[id&3u];
@@ -395,7 +399,7 @@ void ReferenceCS(uint3 id : SV_DispatchThreadID) {
         uint start = FirstBand(pixelSeed,s);
         PtFilmSample result=TraceSensor(SceneLighting(suppress),camera,image.x,image.y,pixel.x,pixel.y,
                                         jitter.x,jitter.y,rng,SpectralPaths==1 ? start : band,
-                                        redistribute);
+                                        redistribute,pixelSeed,s);
         integral += float4(result.rgb, result.covered ? 1.f : 0.f);
         if (suppress) solarCaustic += result.solarCaustic;
         if (band+1==SpectralPaths) {

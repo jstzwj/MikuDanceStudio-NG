@@ -81,10 +81,29 @@ value depends only on its absolute index, so a progressive preview reproduces
 the samples it already accumulated and a one-shot render matches the accumulated
 preview for the same seed.
 
-Path decisions and the spectral packet draw keep the stateless Wang hash
-(`pt_sampling.hlsli`). The integrators still consume the two hash draws that
-used to produce the camera jitter, so a pixel's path random stream is unchanged
-by this sequence and an A/B of fresh renders differs only in pixel coverage.
+The first six camera-path vertices each reserve nine Owen-scrambled Sobol
+dimensions. Three select and sample an emitter, two sample the sun, three
+sample the BSDF and its discrete branch, and one controls roulette. Skipped
+decisions leave subsequent dimensions in place. The packed directions span
+65,536 samples per scramble block. Later vertices use a hash of the dimension,
+pixel key and absolute sample index. Coverage, auxiliary light walks and
+spectral packets keep their own streams.
+
+For scenes with finite emitters, 16,384 independent pilot walks estimate
+an incident direction moment per surface after a diffuse bounce. Sparse
+estimates shrink towards zero. A strong tangential component warps the
+azimuth of the cosine sample using a disk automorphism. The diffuse PDF
+includes its Poisson-kernel factor in both BSDF sampling and light MIS.
+Weak directional evidence leaves the cosine distribution intact.
+
+For opaque solar scenes, about one quarter of camera samples probe a
+horizontal or vertical slice of the pixel. Holding the other coordinate
+and branch draws fixed, up to four secant evaluations through up to twelve
+specular events estimate a narrow interval of width `w`. A successful fit
+adds one draw uniform on that interval. Inside it the two solar contributions
+each receive weight `w/(1+w)`. Outside it the original sample has unit weight.
+The ordinary camera sample supplies alpha and other lighting. Failed fits
+retain the full original sample.
 
 ## Editor reference renderer
 
@@ -281,6 +300,9 @@ scene, its discrete spectra and the following material model.
   their full camera contribution. The pilot rays contribute no energy to the film.
 * The reference film accumulates signed ACEScg radiance. Starting at the third
   scattering event, non-ideal vertices use compensated Russian roulette.
+  The early survival probability starts from the square root of the
+  eta-corrected peak throughput and blends back to throughput by depth nine.
+  Surviving paths divide their weight by the selected probability.
   Ideal interfaces defer roulette until path depth 32 to avoid repeatedly
   amplifying the few surviving glass paths. At depth `d >= 32`, ideal vertices
   survive with probability `(d/(d+1))^2`. The product over an uninterrupted

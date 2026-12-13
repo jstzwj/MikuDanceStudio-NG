@@ -46,6 +46,7 @@ float3 VisibleNormal(float3 wo, float alpha, float u, float v) {
 
 struct PtBsdf {
     float3 albedo;
+    float3 guide;
     float alpha, metal, glossy, eta;
     bool glass;
 };
@@ -53,6 +54,7 @@ PtBsdf MakeBsdf(float3 albedo, float smoothness, float metallic, float roughness
                 float eta, bool glass) {
     PtBsdf b;
     b.albedo = saturate(albedo);
+    b.guide = float3(0,0,0);
     b.metal = saturate(metallic);
     b.glossy = b.metal + (1.f-b.metal)*saturate(smoothness);
     float r = glass ? saturate(roughness) : 1.f-saturate(smoothness);
@@ -76,7 +78,13 @@ BsdfValue EvaluateBsdf(PtBsdf b, float3 wo, float3 wi) {
     BsdfValue result;
     float co = wo[2], ci = wi[2];
     float diffuse = b.glass ? 0.f : (1.f-b.glossy)*max(0.f,ci)/PT_PI;
+    // The conditional azimuth follows the Poisson kernel on the unit circle.
+    float guide2=dot(b.guide,b.guide);
     result.pdf = diffuse;
+    if (guide2>0.f && diffuse>0.f) {
+        float offset2=guide2*(wi[0]*wi[0]+wi[1]*wi[1]);
+        result.pdf *= (1.f-offset2)/(1.f+offset2-2.f*dot(b.guide,wi));
+    }
     result.energy = b.albedo*diffuse;
     if (co <= 0.f || ci == 0.f || b.alpha == 0.f || (!b.glass && (ci < 0.f || b.glossy == 0.f)))
         return result;
@@ -131,6 +139,14 @@ BsdfSample SampleBsdf(PtBsdf b, float3 wo, float u, float v, float choice) {
     } else {
         float r = sqrt(u), phi = 2.f*PT_PI*v;
         s.wi = float3(r*cos(phi),r*sin(phi),sqrt(1.f-u));
+        // Map azimuth z to (z+g)/(1+conj(g)*z), g=r*guide. This preserves
+        // the radial distribution and the ordering of the Sobol samples.
+        float guide2=dot(b.guide,b.guide);
+        if (guide2>0.f) {
+            float scale=(1.f-u*guide2)/(1.f+u*guide2+2.f*dot(b.guide,s.wi));
+            float3 warped=b.guide*u+(s.wi+b.guide*u)*scale;
+            s.wi=float3(warped[0],warped[1],s.wi[2]);
+        }
     }
     BsdfValue sampleValue = EvaluateBsdf(b,wo,s.wi);
     s.pdf = sampleValue.pdf;
