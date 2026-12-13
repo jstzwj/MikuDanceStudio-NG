@@ -141,7 +141,7 @@ BsdfSample SampleBsdf(PtBsdf b, float3 wo, float u, float v, float choice) {
 // Parameters are evaluated at an actual covered triangle. Surface radiance,
 // including radiance from visible emitters, is accumulated in linear units.
 struct PtVertex {
-    uint primitiveId;
+    uint primitiveId, materialId;
     float3 position, geometricNormal, shadingNormal, color, emission, extinction;
     float distance, smoothness, metallic, roughness, ior, abbe;
     bool glass;
@@ -158,11 +158,27 @@ struct PtLighting {
     uint shadowMode; // 0 = path transport, 1 = straight tint, 2 = refracted thickness.
     bool trackSolarCaustics;
     uint connectionSamples;
+    bool traceSolarParticles;
+    float3 opticalCenter; float opticalRadius, launchDistance;
 };
-struct PtChain { uint a,b,c,d; };
+static const uint ChainCapacity=12u;
+// Match the three packed catalogue rows. FXC cannot dynamically index an
+// array copied into a struct inside an unbounded transport loop.
+struct PtChain { uint4 head,middle,tail; };
+uint ChainEvent(PtChain chain,uint i) {
+    if (i<4u) return chain.head[i];
+    return i<8u ? chain.middle[i&3u] : chain.tail[i&3u];
+}
 struct PtRange { uint begin,count,total; };
+struct PtLobe { float3 center, direction; float radius, width, probability; };
 struct PtEntry {
-    PtChain key; uint hits,cumulative; float3 incoming; bool curved;
+    PtChain key; uint hits,cumulative,familyBegin,familyEnd; float3 incoming; bool curved;
     float3 anchor,gradientX,gradientY; float a,b,c,d;
 };
-struct PtFace { float3 normal, corner, edge1, edge2; float ior, abbe; };
+struct PtFace { float3 normal, corner, edge1, edge2; float ior, abbe; bool glass; };
+
+struct PtCamera {
+    float3 eye, forward, right, up;
+    float halfHeight, aspect;
+    bool orthographic;
+};

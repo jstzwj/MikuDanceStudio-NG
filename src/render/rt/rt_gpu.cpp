@@ -74,8 +74,9 @@ uint32_t Offset(size_t n) {
     return uint32_t(n);
 }
 struct PackedScene {
-    std::vector<Row> rows = std::vector<Row>(18);
+    std::vector<Row> rows = std::vector<Row>(22);
     std::vector<Float3> vertices;
+    bool particles = false;
 };
 struct Bounds {
     Float3 low, high;
@@ -120,45 +121,74 @@ void OrderPrimitives(const std::vector<Bounds>& bounds, PrimitiveIt first, Primi
     OrderPrimitives(bounds, mid, end);
 }
 
-// Choose a boundary between contiguous ranges of that order. Grouping by bounds
-// reduces traversal work without reordering coincident triangles in the shader.
+// A binned surface-area heuristic separates small optical parts from broad
+// stage triangles. A leaf retains its historical rank to resolve exact ties.
 PrimitiveIt SplitPrimitives(const std::vector<Bounds>& bounds, PrimitiveIt first, PrimitiveIt end,
                             unsigned depth) {
-    constexpr int groups = 12;
+    constexpr unsigned bins = 12;
     const auto count = end - first;
-    if (count < groups || depth >= 48)
+    if (count <= 4 || depth >= 48)
         return first + count / 2;
-    std::array<Bounds, groups> boxes;
-    const auto boundary = [&](int i) { return std::ptrdiff_t(uint64_t(count) * i / groups); };
-    for (int i = 0; i < groups; ++i) {
-        const auto limit = first + boundary(i + 1);
-        for (auto it = first + boundary(i); it != limit; ++it)
-            boxes[i].Add(bounds[*it]);
-    }
-    std::array<double, groups - 1> rightCost;
-    Bounds right;
-    for (int i = groups - 1; i > 0; --i) {
-        right.Add(boxes[i]);
-        rightCost[i - 1] = (count - boundary(i)) * right.HalfArea();
-    }
-    Bounds left;
+    const auto center = [&](uint32_t id, int axis) {
+        return .5 * (double(bounds[id].low[axis]) + bounds[id].high[axis]);
+    };
     double best = std::numeric_limits<double>::infinity();
-    int split = groups / 2;
-    for (int i = 0; i < groups - 1; ++i) {
-        left.Add(boxes[i]);
-        const double cost = boundary(i + 1) * left.HalfArea() + rightCost[i];
-        if (cost < best ||
-            (cost == best && std::abs(i + 1 - groups / 2) < std::abs(split - groups / 2))) {
-            split = i + 1;
-            best = cost;
+    int bestAxis = 0;
+    double split = 0;
+    for (int axis = 0; axis < 3; ++axis) {
+        double low = center(*first, axis), high = low;
+        for (auto it = first + 1; it != end; ++it) {
+            const double v = center(*it, axis);
+            low = std::min(low, v);
+            high = std::max(high, v);
+        }
+        if (high <= low)
+            continue;
+        const double scale = bins / (high - low);
+        std::array<Bounds, bins> boxes;
+        std::array<unsigned, bins> sizes{};
+        for (auto it = first; it != end; ++it) {
+            const unsigned i = std::min(bins - 1, unsigned((center(*it, axis) - low) * scale));
+            boxes[i].Add(bounds[*it]);
+            ++sizes[i];
+        }
+        Bounds right;
+        unsigned n = 0;
+        std::array<double, bins> rightCost{};
+        for (unsigned i = bins - 1; i > 0; --i) {
+            if (sizes[i])
+                right.Add(boxes[i]);
+            n += sizes[i];
+            rightCost[i] = n * right.HalfArea();
+        }
+        Bounds left;
+        n = 0;
+        for (unsigned i = 0; i + 1 < bins; ++i) {
+            if (!sizes[i])
+                continue;
+            left.Add(boxes[i]);
+            n += sizes[i];
+            const double cost = n * left.HalfArea() + rightCost[i + 1];
+            if (cost < best) {
+                best = cost;
+                bestAxis = axis;
+                split = low + (i + 1) / scale;
+            }
         }
     }
-    return first + boundary(split);
+    if (std::isfinite(best)) {
+        auto mid =
+            std::partition(first, end, [&](uint32_t id) { return center(id, bestAxis) < split; });
+        if (mid != first && mid != end)
+            return mid;
+    }
+    return first + count / 2;
 }
 // Preorder BVH. A miss jumps to the first node after the subtree, so threads
 // need neither a fixed-depth traversal stack nor a per-ray scratch buffer.
 void BuildNode(std::vector<Row>& rows, uint32_t base, const std::vector<Bounds>& bounds,
-               PrimitiveIt first, PrimitiveIt end, unsigned depth = 0) {
+               const std::vector<uint32_t>& rank, PrimitiveIt first, PrimitiveIt end,
+               unsigned depth = 0) {
     Bounds box;
     for (auto it = first; it != end; ++it)
         box.Add(bounds[*it]);
@@ -170,10 +200,10 @@ void BuildNode(std::vector<Row>& rows, uint32_t base, const std::vector<Bounds>&
         id = *first;
     else {
         const auto mid = SplitPrimitives(bounds, first, end, depth);
-        BuildNode(rows, base, bounds, first, mid, depth + 1);
-        BuildNode(rows, base, bounds, mid, end, depth + 1);
+        BuildNode(rows, base, bounds, rank, first, mid, depth + 1);
+        BuildNode(rows, base, bounds, rank, mid, end, depth + 1);
     }
-    uint32_t escape = Offset((rows.size() - base) / 2);
+    uint32_t escape = id == UINT32_MAX ? Offset((rows.size() - base) / 2) : rank[id];
     std::memcpy(&rows[node][3], &id, 4);
     std::memcpy(&rows[node + 1][3], &escape, 4);
 }
@@ -224,18 +254,29 @@ PackedScene Pack(const RtScene& s, const RtRenderOptions& o, bool query) {
         rows.push_back({Bits({t.material, 0, 0, 0})[0], boundary[0], boundary[1], boundary[2]});
     }
     std::vector<Words> textures(s.textures.size());
+    std::vector<bool> opaqueTextures(s.textures.size(), true);
     for (size_t i = 0; i < s.textures.size(); ++i) {
         const auto& tex = s.textures[i];
         const auto pixels = uint64_t(tex.width) * tex.height;
         if (!pixels || pixels > tex.rgba.size() / 4)
             continue;
+        for (size_t pixel = 0; pixel < pixels; ++pixel) {
+            if (tex.rgba[4 * pixel + 3] != 255) {
+                opaqueTextures[i] = false;
+                break;
+            }
+        }
         const size_t offset = rows.size();
         textures[i] = {Offset(offset), tex.width, tex.height, 0};
         rows.resize(Offset(offset + (pixels + 3) / 4));
         std::memcpy(rows.data() + offset, tex.rgba.data(), size_t(pixels) * 4);
     }
     const uint32_t materials = Offset(rows.size());
+    bool opaqueCoverage = true;
     for (const auto& m : s.materials) {
+        opaqueCoverage = opaqueCoverage && m.opacity >= 1.f &&
+                         (m.texture < 0 || size_t(m.texture) >= opaqueTextures.size() ||
+                          opaqueTextures[m.texture]);
         rows.push_back(Vector(m.albedo, m.smoothness));
         rows.push_back(Vector(m.emission, m.emissionScale));
         rows.push_back({m.metallic, m.ior, m.transmission, m.roughness});
@@ -253,7 +294,10 @@ PackedScene Pack(const RtScene& s, const RtRenderOptions& o, bool query) {
         std::vector<uint32_t> ids(bounds.size());
         std::iota(ids.begin(), ids.end(), 0u);
         OrderPrimitives(bounds, ids.begin(), ids.end());
-        BuildNode(rows, nodes, bounds, ids.begin(), ids.end());
+        std::vector<uint32_t> rank(ids.size());
+        for (uint32_t i = 0; i < ids.size(); ++i)
+            rank[ids[i]] = i;
+        BuildNode(rows, nodes, bounds, rank, ids.begin(), ids.end());
     }
     Words env{Offset((rows.size() - nodes) / 2), Offset(rows.size()), 0, 0};
     const int e = s.sky.environmentTexture;
@@ -286,21 +330,47 @@ PackedScene Pack(const RtScene& s, const RtRenderOptions& o, bool query) {
     }
     rows[14] = Bits({emitters, Offset(rows.size() - emitters), 0, 0});
     rows[14][2] = totalArea;
+    rows[14][3] = opaqueCoverage ? 1.f : 0.f;
     const auto catalogue = BuildCatalogue(s);
+    rows[20] = Vector(catalogue.glassLow);
+    rows[21] = Vector(catalogue.glassHigh);
     rows[15] = Bits({Offset(rows.size()), catalogue.connectionSamples,
                      Offset(rows.size() + catalogue.cells.size()), Offset(catalogue.cells.size())});
     rows[16] = Vector(catalogue.minimum, float(catalogue.grid));
     rows[17] = Vector(catalogue.scale);
+    data.particles =
+        UseSolarParticles(catalogue, o) && uint64_t(o.width) * o.height <= UINT32_MAX / 48u;
+    rows[18] = Vector(catalogue.opticalCenter, data.particles ? catalogue.opticalRadius : 0.f);
+    rows[19][0] = catalogue.launchDistance;
     for (const auto& cell : catalogue.cells)
         rows.push_back(Bits({cell.begin, cell.count, cell.total, 0}));
     for (const auto& entry : catalogue.entries) {
-        rows.push_back(Bits(entry.chain));
-        rows.push_back(Bits({entry.hits, entry.cumulative, 0, 0}));
+        static_assert(std::tuple_size_v<CausticCatalogue::Key> == 12);
+        for (unsigned i = 0; i < entry.chain.size(); i += 4)
+            rows.push_back(
+                Bits({entry.chain[i], entry.chain[i + 1], entry.chain[i + 2], entry.chain[i + 3]}));
+        rows.push_back(Bits({entry.hits, entry.cumulative, entry.familyBegin, entry.familyEnd}));
         rows.push_back(Vector(entry.incoming, float(entry.curved)));
         rows.push_back(Vector(entry.anchor));
         rows.push_back(Vector(entry.gradientX));
         rows.push_back(Vector(entry.gradientY));
         rows.push_back(entry.axes);
+    }
+    rows[19][1] = Bits({Offset(rows.size()), 0, 0, 0})[0];
+    for (const auto& r : catalogue.guides)
+        rows.push_back(Bits({r.begin, r.count, 0, 0}));
+    rows[19][2] = Bits({Offset(rows.size()), 0, 0, 0})[0];
+    for (const auto& l : catalogue.lobes) {
+        rows.push_back(Vector(l.center, l.radius));
+        rows.push_back(Vector(l.direction, l.width));
+        rows.push_back({l.probability, 0, 0, 0});
+    }
+    rows[19][3] = Bits({Offset(rows.size()), 0, 0, 0})[0];
+    for (size_t i = 0; i < catalogue.patches.size(); i += 4) {
+        std::array<uint32_t, 4> ids{};
+        std::copy_n(catalogue.patches.begin() + i,
+                    std::min<size_t>(4, catalogue.patches.size() - i), ids.begin());
+        rows.push_back(Bits(ids));
     }
     rows[10] = Bits({triangles, Offset(s.triangles.size()), materials, nodes});
     rows[11] = Bits(env);
@@ -782,11 +852,30 @@ std::unique_ptr<Worker> OpenWorker(const rhi::BackendOptions& backend, bool geom
     throw std::runtime_error("GPU reference renderer requires a compute backend in this build");
 #endif
 }
+// Complete the light pass over the whole sensor before camera tiles consume
+// any splats. Each dispatch has the same cancellation/work bound as the preview.
+void DispatchFilm(Worker& worker, unsigned w, unsigned h, unsigned start, unsigned batch,
+                  bool particles, const std::atomic_bool* cancelled) {
+    const unsigned rows = unsigned(PreviewPixelBudget / (uint64_t(w) * batch));
+    const unsigned strip = rows >= 8 ? rows / 8 * 8 : std::max(1u, rows);
+    const auto pass = [&](unsigned mode) {
+        for (unsigned y = 0; y < h; y += strip) {
+            if (cancelled && cancelled->load())
+                throw std::runtime_error("reference-render-cancelled");
+            worker.Dispatch({0, y, w, start, batch, std::min(strip, h - y), w * h, mode});
+        }
+    };
+    if (particles) {
+        pass(2);
+        pass(3);
+    }
+    pass(0);
+}
 } // namespace
 
 struct ReferencePreview::GpuState {
     std::unique_ptr<Worker> worker;
-    bool hasGeometry = false;
+    bool hasGeometry = false, particles = false;
     unsigned width = 0, height = 0;
 };
 
@@ -812,8 +901,10 @@ bool AdvanceGpuPreview(GpuPreview& preview, const RtScene* newScene, const RtRen
                 state.worker = OpenWorker(backend, geometry);
                 state.hasGeometry = geometry;
             }
-            state.worker->Prepare(Pack(*newScene, options, state.worker->query),
-                                  size_t(pixels) * pixelBytes);
+            auto packed = Pack(*newScene, options, state.worker->query);
+            state.particles = packed.particles;
+            state.worker->Prepare(
+                packed, size_t(pixels) * (pixelBytes + (state.particles ? 3 * sizeof(float) : 0)));
         }
         if (!state.worker || state.width != options.width || state.height != options.height)
             throw std::logic_error("missing or resized GPU preview scene");
@@ -824,14 +915,7 @@ bool AdvanceGpuPreview(GpuPreview& preview, const RtScene* newScene, const RtRen
         const unsigned batch =
             newScene ? 1u : std::min(SampleBatch, ReferencePreview::MaxSamples - preview.samples);
         const auto w = options.width, h = options.height;
-        const unsigned rows = unsigned(PreviewPixelBudget / (uint64_t(w) * batch));
-        const unsigned strip = rows >= 8 ? (rows / 8) * 8 : std::max(1u, rows);
-        for (unsigned y = 0; y < h; y += strip) {
-            if (cancelled && cancelled->load())
-                throw std::runtime_error("reference-render-cancelled");
-            state.worker->Dispatch(
-                {0, y, w, preview.samples, batch, std::min(strip, h - y), uint32_t(pixels)});
-        }
+        DispatchFilm(*state.worker, w, h, preview.samples, batch, state.particles, cancelled);
         rgba.resize(size_t(pixels) * 4);
         state.worker->Read(rgba.data(), size_t(pixels));
         preview.samples += batch;
@@ -860,7 +944,34 @@ bool RenderRtSceneGpu(const RtScene& scene, const RtRenderOptions& options,
         if (!pixels || pixels > SIZE_MAX / 4 || !options.samples)
             throw std::invalid_argument("invalid GPU reference image dimensions or samples");
         auto worker = OpenWorker(backend, !scene.triangles.empty());
-        worker->Prepare(Pack(scene, options, worker->query));
+        auto packed = Pack(scene, options, worker->query);
+        if (packed.particles) {
+            // Still exports use the raw estimator, including when preview suppression is requested.
+            packed.rows[13][3] = 0.f;
+            worker->Prepare(packed, size_t(pixels) * 8 * sizeof(float));
+            for (unsigned start = 0; start < options.samples;) {
+                unsigned batch = std::min(SampleBatch, options.samples - start);
+                DispatchFilm(*worker, options.width, options.height, start, batch, true, cancelled);
+                start += batch;
+            }
+            std::vector<uint32_t> buffer(size_t(pixels) * (linear ? 5u : 1u));
+            worker->Read(buffer.data(), buffer.size());
+            rgba.resize(size_t(pixels) * 4);
+            std::memcpy(rgba.data(), buffer.data(), rgba.size());
+            if (linear) {
+                linear->resize(size_t(pixels));
+                for (size_t i = 0; i < pixels; ++i) {
+                    auto& rgb = (*linear)[i];
+                    std::memcpy(rgb.data(), buffer.data() + pixels + 4 * i, 3 * sizeof(float));
+                    for (auto& c : rgb)
+                        c /= float(options.samples);
+                }
+            }
+            engine = worker->name;
+            reason.clear();
+            return true;
+        }
+        worker->Prepare(packed);
         std::vector<uint8_t> result(size_t(pixels) * 4);
         std::vector<Float3> radiance(linear ? size_t(pixels) : 0);
         std::vector<uint32_t> tile(TileWidth * TileHeight * (linear ? 5u : 1u));

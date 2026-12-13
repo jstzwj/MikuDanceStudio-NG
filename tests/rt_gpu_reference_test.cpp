@@ -146,6 +146,198 @@ int main(int argc, char** argv) try {
         }
     };
     checkMean(1.f / 12.f, "air-to-glass radiance");
+    {
+        const auto savedScene = scene;
+        const auto savedOptions = o;
+        scene = {};
+        scene.useSky = false;
+        scene.camera.eye = {0, 0, -2};
+        scene.camera.target = {0, 0, 0};
+        scene.camera.orthographicHalfHeight = .0001f;
+        scene.sky.sunDirection = {0, 0, 1};
+        scene.sky.sunColor = {1, 1, 1};
+        scene.sky.sunIntensity = 1;
+        scene.sky.sunAngularRadius = .01f;
+        rt::RtMaterial white, clear, black;
+        clear.transmission = clear.ior = 1;
+        black.albedo = {};
+        scene.materials = {white, clear, black};
+        auto quad = [&](float left, float right, float bottom, float top, float z,
+                        unsigned material) {
+            rt::RtTriangle t;
+            t.material = material;
+            const rt::Float3 p0{left, bottom, z}, p1{right, bottom, z}, p2{right, top, z},
+                p3{left, top, z};
+            t.position = {p0, p1, p2};
+            scene.triangles.push_back(t);
+            t.position = {p0, p2, p3};
+            scene.triangles.push_back(t);
+        };
+        // The camera sees a small diffuse patch through clear glass. Only
+        // indirect solar illumination from the facing rectangle reaches it.
+        quad(-.003f, .003f, -.003f, .003f, 0, 0);
+        quad(-.015f, .015f, -.015f, .015f, -.25f, 1);
+        quad(.6f, 1.4f, -.35f, .35f, -1, 0);
+        quad(.57f, 1.43f, -.38f, .38f, .4f, 1);
+        o = {};
+        o.width = o.height = 16;
+        o.samples = 1024;
+        double projected = 0;
+        constexpr int n = 128;
+        for (int ix = 0; ix < n; ++ix)
+            for (int iy = 0; iy < n; ++iy) {
+                double x = .6 + .8 * (ix + .5) / n, y = -.35 + .7 * (iy + .5) / n;
+                double r2 = 1 + x * x + y * y;
+                projected += .8 * .7 / (n * n * r2 * r2);
+            }
+        const double pi = std::acos(-1.);
+        checkMean(float(projected * (1 + std::cos(scene.sky.sunAngularRadius)) / (2 * pi * pi)),
+                  "solar indirect light between two diffuse vertices through glass");
+        quad(.25f, .75f, -.2f, .2f, -.5f, 2);
+        checkMean(0, "blocked light-subpath connection");
+
+        // The mirror covers exactly half of every pixel. The finite disk
+        // has radiance 32. A direct view of the background is black.
+        scene.triangles.clear();
+        scene.materials[0].smoothness = scene.materials[0].metallic = 1.f;
+        scene.camera.orthographicHalfHeight = 8.f;
+        scene.sky.sunDirection = {0, 0, -1};
+        const double disk = 2 * pi * (1 - std::cos(double(scene.sky.sunAngularRadius)));
+        scene.sky.sunIntensity = float(32 * disk);
+        o.width = 1;
+        o.height = 16;
+        o.samples = 256;
+        quad(-1, 0, -9, 9, 0, 0);
+        checkMean(16.f, "half-pixel mirror retains solar radiance");
+        // Moving a finite sun beyond the reflected direction removes the glint.
+        scene.sky.sunDirection = {std::sin(.04f), 0, -std::cos(.04f)};
+        checkMean(0.f, "mirror direction outside the solar disk");
+        scene.sky.sunDirection = {0, 0, -1};
+        // Place a black occluder behind the camera, covering half of the
+        // mirror. The reflected sun now occupies one quarter of each pixel.
+        quad(-1, -.25f, -9, 9, -3, 2);
+        checkMean(8.f, "subpixel solar visibility in mirror");
+        auto glintOptions = o;
+        glintOptions.exposure = 1.f / 32.f;
+        rt::ReferencePreview cpuView;
+        auto copy = scene;
+        if (!rt::AdvanceCpuPreview(cpuView, &copy, glintOptions, refined, reason, nullptr) ||
+            !rt::AdvanceCpuPreview(cpuView, nullptr, glintOptions, refined, reason, nullptr))
+            throw std::runtime_error(reason);
+        glintOptions.samples = cpuView.samples;
+        if (!rt::RenderRtScene(scene, glintOptions, cpu, reason) || refined != cpu)
+            throw std::runtime_error("progressive CPU glint mismatch: " + reason);
+        if (!rt::AdvanceGpuPreview(preview, &scene, glintOptions, backend, refined, name, reason,
+                                   nullptr) ||
+            !rt::AdvanceGpuPreview(preview, nullptr, glintOptions, backend, refined, name, reason,
+                                   nullptr))
+            throw std::runtime_error(reason);
+        glintOptions.samples = preview.samples;
+        if (!rt::RenderRtSceneGpu(scene, glintOptions, backend, gpu, name, reason) ||
+            refined != gpu)
+            throw std::runtime_error("progressive GPU glint mismatch: " + reason);
+        quad(-1, 1, -9, 9, -4, 2);
+        checkMean(0.f, "fully occluded mirror glint");
+
+        // Aim an orthographic camera at the shared diagonal of a black
+        // occluder. Use opposite origins for the two edge tests. Every
+        // subpixel ray must be blocked, including hits on the diagonal.
+        scene.triangles.clear();
+        scene.camera.orthographicHalfHeight = 1.e-6f;
+        o.width = o.height = 16;
+        o.samples = 8;
+        quad(-1, 1, -1, 1, 0, 0);
+        quad(-1.7f, 1.7f, -.65f, .65f, -4, 2);
+        auto& diagonal = scene.triangles.back().position;
+        diagonal = {diagonal[1], diagonal[2], diagonal[0]};
+        checkMean(0.f, "no solar leak along a shared triangle edge");
+        scene = savedScene;
+        o = savedOptions;
+    }
+    {
+        const auto previousScene = scene;
+        const auto previousOptions = o;
+        scene = {};
+        scene.camera.eye = {0, 0, 0};
+        scene.camera.target = {0, 0, 1};
+        scene.camera.orthographicHalfHeight = .01f;
+        scene.useSky = false;
+        scene.backgroundColor = {1, 1, 1};
+        rt::RtMaterial outer;
+        outer.ior = 1;
+        outer.transmission = 1;
+        outer.albedo = {0, 0, 0};
+        outer.extinction = {1, 1, 1};
+        auto inner = outer;
+        inner.extinction = {};
+        scene.materials = {outer, inner};
+        auto boundary = [&](float z, bool entering, unsigned material) {
+            rt::RtTriangle t;
+            t.position = {rt::Float3{-10, -10, z}, rt::Float3{10, -10, z}, rt::Float3{0, 10, z}};
+            if (entering)
+                std::swap(t.position[0], t.position[1]);
+            t.material = material;
+            scene.triangles.push_back(t);
+        };
+        o = {};
+        o.width = o.height = 4;
+        o.samples = 256;
+        boundary(1, true, 0);
+        boundary(4, false, 0);
+        checkMean(std::exp(-3.f), "single absorbing slab");
+        boundary(2, true, 1);
+        boundary(3, false, 1);
+        checkMean(std::exp(-2.f), "outer absorption resumes after nested clear slab");
+        scene.camera.eye[2] = 2.5f;
+        scene.camera.target[2] = 5.f;
+        checkMean(std::exp(-1.f), "camera inside nested clear slab");
+        scene.camera.eye[2] = 0;
+        scene.camera.target[2] = 1;
+        boundary(2.25f, true, 0);
+        boundary(2.75f, false, 0);
+        checkMean(std::exp(-2.5f), "three nested slabs");
+        scene.triangles.resize(4);
+        scene.camera.eye[2] = 2.5f;
+        scene.camera.target[2] = 5.f;
+        scene.backgroundColor = {};
+        scene.materials[0].extinction = {};
+        scene.materials[0].ior = 1.3f;
+        scene.materials[1].ior = 1.6f;
+        rt::RtMaterial emitter;
+        emitter.emission = {1, 1, 1};
+        scene.materials.push_back(emitter);
+        boundary(3.5f, true, 2);
+        o.maxTransparentBounces = 1;
+        const float eta = 1.3f / 1.6f;
+        const float reflection = (1.f - eta) / (1.f + eta);
+        checkMean((1.f - reflection * reflection) / (eta * eta),
+                  "radiance from inner dielectric into outer dielectric");
+        scene.camera.eye[2] = 0;
+        scene.camera.target[2] = 1;
+        scene.backgroundColor = {1, 1, 1};
+        scene.materials = {inner, outer};
+        scene.triangles.clear();
+        o.maxTransparentBounces = UINT32_MAX;
+        // A enters, B enters, A exits while B is still active. B absorbs
+        // throughout [2,4], even after crossing A's back face at 3.
+        boundary(1, true, 0);
+        boundary(2, true, 1);
+        boundary(3, false, 0);
+        boundary(4, false, 1);
+        checkMean(std::exp(-2.f), "overlapping dielectric volumes");
+        scene.triangles.clear();
+        // Travel from air through an index-matched sheet, then encounter
+        // unpaired back faces in air. No crossing can increase radiance.
+        scene.materials[1].ior = 1.729f;
+        scene.materials[1].extinction = {};
+        boundary(1, true, 0);
+        boundary(2, false, 0);
+        for (unsigned i = 0; i < 6; ++i)
+            boundary(3.f + i, false, 1);
+        checkMean(1.f, "unpaired exits after returning to air");
+        scene = previousScene;
+        o = previousOptions;
+    }
 #ifdef MDS_EXPECT_HERO
     // The split estimate must approach the same analytic energy as dispersion vanishes.
     scene.materials[0].abbeNumber = 1e7f;
@@ -330,6 +522,16 @@ int main(int argc, char** argv) try {
     o.maxTransparentBounces = 0;
     const float direct = c / 3.14159265f;
     checkMean(direct, "unobstructed directional light");
+    layer(5, false, 2);
+    scene.materials[2].opacity = 0.f;
+    checkMean(direct, "zero-coverage material on shadow ray");
+    scene.materials[2].opacity = 1.f;
+    scene.textures.push_back({1, 1, {255, 255, 255, 0}});
+    scene.materials[2].texture = 0;
+    checkMean(direct, "zero-coverage texel on shadow ray");
+    scene.textures.clear();
+    scene.materials[2].texture = -1;
+    scene.triangles.pop_back();
     layer(5, false, 1);
     layer(7, true, 1);
     checkMean(0, "glass requires a transport event");
@@ -362,6 +564,124 @@ int main(int argc, char** argv) try {
     scene.triangles[1].normal[1][1] -= .12f;
     checkMean(direct * .5f * (1.f + std::cos(scene.sky.sunAngularRadius)),
               "finite solar disk through smooth index-matched glass");
+    // Split the illuminated face down the center of the solar disk. Both
+    // pilot beams cover the same directions across this smooth edge.
+    const auto smoothFace = scene.triangles[1];
+    auto rightHalf = smoothFace;
+    const rt::Float3 mid{5 * c, -2, -5 * c};
+    scene.triangles[1].position[1] = rightHalf.position[0] = mid;
+    scene.triangles[1].normal[1] = rightHalf.normal[0] = flatNormals[0];
+    scene.triangles.push_back(rightHalf);
+    checkMean(direct * .5f * (1.f + std::cos(scene.sky.sunAngularRadius)),
+              "overlapping solar beams across a smooth edge");
+    layer(6, false, 2);
+    checkMean(0, "blocked solar beams across a smooth edge");
+    scene.triangles.resize(3);
+    scene.triangles[1] = smoothFace;
+    // With unrestricted transport these paths are launched from the sun.
+    // The analytic irradiance must survive the change of sampling direction.
+    const auto bounded = o;
+    o.width = o.height = 48;
+    o.samples = 1024;
+    o.maxOpaqueBounces = o.maxTransparentBounces = UINT32_MAX;
+    scene.camera.orthographicHalfHeight = .24f;
+    checkMean(direct * .5f * (1.f + std::cos(scene.sky.sunAngularRadius)),
+              "solar particle flux through index-matched panes");
+    // View the same receiver through a second slab that lies outside the sun
+    // beam. Its index matches air, so the reference radiance stays analytic
+    // even though both the camera and the light paths now cross glass.
+    const auto lightSideFaces = scene.triangles.size();
+    for (float z : {-2.1f, -2.f}) {
+        rt::RtTriangle face;
+        face.material = 1;
+        face.position = {rt::Float3{-.9f, -.9f, z}, rt::Float3{0, .9f, z},
+                         rt::Float3{.9f, -.9f, z}};
+        if (z == -2.f)
+            std::swap(face.position[0], face.position[2]);
+        scene.triangles.push_back(face);
+    }
+    checkMean(direct * .5f * (1.f + std::cos(scene.sky.sunAngularRadius)),
+              "solar caustic seen through camera-side glass");
+    layer(6, false, 2);
+    checkMean(0, "blocked solar caustic seen through camera-side glass");
+    scene.triangles.pop_back();
+    // Exercise the second and third packed rows, then exceed the catalogue capacity.
+    for (float depth : {5.25f, 5.5f, 6.f, 6.5f})
+        layer(depth, depth == 5.5f || depth == 6.5f, 1);
+    checkMean(direct * .5f * (1.f + std::cos(scene.sky.sunAngularRadius)),
+              "solar connection through six optical interfaces");
+    const auto transmissionScene = scene;
+    for (float depth : {5.6f, 5.8f, 6.6f, 6.8f})
+        layer(depth, depth == 5.8f || depth == 6.8f, 1);
+    checkMean(direct * .5f * (1.f + std::cos(scene.sky.sunAngularRadius)),
+              "solar connection through ten optical interfaces");
+    for (float depth : {6.1f, 6.2f})
+        layer(depth, depth == 6.2f, 1);
+    checkMean(direct * .5f * (1.f + std::cos(scene.sky.sunAngularRadius)),
+              "solar connection through twelve optical interfaces");
+    layer(6.3f, false, 2);
+    checkMean(0, "blocked solar connection through twelve optical interfaces");
+    scene.triangles.pop_back();
+    for (float depth : {6.3f, 6.4f})
+        layer(depth, depth == 6.4f, 1);
+    checkMean(direct * .5f * (1.f + std::cos(scene.sky.sunAngularRadius)),
+              "directional guide through fourteen optical interfaces");
+    // Turn the incident beam at a mirror. Its direction at the diffuse
+    // receiver differs from its direction at the sun, while the mirror
+    // preserves both solid angle and radiance.
+    scene.triangles.erase(scene.triangles.begin() + 1, scene.triangles.begin() + lightSideFaces);
+    scene.triangles.resize(3); // receiver and the two camera-side interfaces
+    scene.sky.sunDirection = {0, c, c};
+    rt::RtMaterial mirror;
+    mirror.albedo.fill(1.f);
+    mirror.smoothness = mirror.metallic = 1.f;
+    rt::RtTriangle facet;
+    facet.material = unsigned(scene.materials.size());
+    scene.materials.push_back(mirror);
+    const auto onMirror = [c](float u, float v) -> rt::Float3 {
+        float d = v / std::sqrt(3.f);
+        return {5.f * c + u * c + d, u * c - d, -5.f * c + d};
+    };
+    facet.position = {onMirror(-2, -1), onMirror(2, -1), onMirror(0, 2)};
+    scene.triangles.push_back(facet);
+    checkMean(direct * .5f * (1.f + std::cos(scene.sky.sunAngularRadius)),
+              "mirror redirects finite solar disk behind camera-side glass");
+    {
+        // For a 30-degree authored mirror normal and a sun at 45 degrees,
+        // both camera directions reach the same sun. The +15-degree branch
+        // uses the authored normal. The -45-degree branch uses the geometric
+        // fallback because its authored reflection would enter the triangle.
+        scene.triangles.clear();
+        scene.sky.sunDirection = {c, 0, c};
+        scene.sky.sunAngularRadius = .015f;
+        auto patch = [&](float x, float z, float r, unsigned material, rt::Float3 normal) {
+            rt::RtTriangle face;
+            face.material = material;
+            face.normal.fill(normal);
+            const rt::Float3 corners[] = {
+                {x - r, -r, z}, {x + r, -r, z}, {x + r, r, z}, {x - r, r, z}};
+            face.position = {corners[0], corners[1], corners[2]};
+            scene.triangles.push_back(face);
+            face.position = {corners[0], corners[2], corners[3]};
+            scene.triangles.push_back(face);
+        };
+        patch(0, 0, .2f, facet.material, {.5f, 0, std::sqrt(.75f)});
+        scene.camera.orthographicHalfHeight = .065f;
+        for (float x : {-1.f, 2.f - std::sqrt(3.f)}) {
+            scene.triangles.resize(2);
+            patch(x, 1, .08f, 0, {0, 0, 1});
+            scene.camera.eye = {x, 0, .5f};
+            scene.camera.target = {x, 0, 1};
+            const float cosine = 1.f / std::sqrt(1.f + x * x);
+            const float irradiance = cosine * .5f * (1.f + std::cos(scene.sky.sunAngularRadius));
+            checkMean(irradiance / 3.14159265f,
+                      x < 0.f ? "geometric preimage of mirror" : "authored preimage of mirror");
+        }
+    }
+    scene = transmissionScene;
+    scene.triangles.resize(lightSideFaces);
+    o = bounded;
+    scene.camera.orthographicHalfHeight = .001f;
     scene.triangles[1].normal = flatNormals;
     o.maxTransparentBounces = 1;
     checkMean(0, "specular solar connection respects depth limit");
@@ -413,6 +733,40 @@ int main(int argc, char** argv) try {
             lit += pixel[0] > 0.f || pixel[1] > 0.f || pixel[2] > 0.f;
         if (lit < .9f * film->size())
             throw std::runtime_error("single-sample solar reflection lost Fresnel energy");
+    }
+    // A high-radiance mirror image extends to the edge of an incomplete film
+    // block. The black mask covers exactly the left half of the sensor.
+    {
+        auto masked = scene;
+        masked.sky.sunIntensity = .2f;
+        masked.camera.orthographicHalfHeight = .16f;
+        rt::RtTriangle mask;
+        mask.material = 2;
+        mask.position = {rt::Float3{0, -1, 1}, rt::Float3{1, -1, 1}, rt::Float3{1, 1, 1}};
+        masked.triangles.push_back(mask);
+        mask.position = {rt::Float3{0, -1, 1}, rt::Float3{1, 1, 1}, rt::Float3{0, 1, 1}};
+        masked.triangles.push_back(mask);
+        auto opts = o;
+        opts.width = 14;
+        opts.height = 9;
+        opts.samples = 192;
+        opts.maxOpaqueBounces = opts.maxTransparentBounces = UINT32_MAX;
+        if (!rt::RenderRtScene(masked, opts, cpu, reason, {}, nullptr, &cpuFilm) ||
+            !rt::RenderRtSceneGpu(masked, opts, backend, gpu, name, reason, nullptr, &gpuFilm))
+            throw std::runtime_error(reason);
+        const float expected =
+            .04f * masked.sky.sunIntensity / (4.f * 3.14159265f * halfSine * halfSine);
+        for (const auto* film : {&cpuFilm, &gpuFilm}) {
+            double sum = 0;
+            for (size_t i = 0; i < film->size(); ++i) {
+                const auto& rgb = (*film)[i];
+                if (i % opts.width < opts.width / 2 && (rgb[0] != 0 || rgb[1] != 0 || rgb[2] != 0))
+                    throw std::runtime_error("solar tail crossed an opaque camera mask");
+                sum += rgb[1];
+            }
+            if (std::abs(2.0 * sum / film->size() - expected) > .02 * expected)
+                throw std::runtime_error("solar tail lost flux at the film boundary");
+        }
     }
     o.samples = 192;
     scene.sky.sunIntensity = 0;

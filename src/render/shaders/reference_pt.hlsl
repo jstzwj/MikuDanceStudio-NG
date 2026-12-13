@@ -27,7 +27,20 @@ struct Hit {
 static const uint Miss = 0xffffffffu;
 uint TriangleRow(uint id) { return asuint(scene[10].x) + id * 7; }
 
-Hit Closest(float3 origin, float3 direction, float nearT, float farT) {
+#ifndef MDS_RAY_QUERY
+// Project into ray space with the largest direction component as z.
+// Evaluate a shared edge from its two endpoints only. Prevent asymmetric
+// multiply-add contraction when the adjacent face reverses the edge.
+float3 RayAxes(float3 v,uint major) {
+    return major==0u ? v.yzx : (major==1u ? v.zxy : v);
+}
+float EdgeFunction(float2 a,float2 b) {
+    precise float edge=a.x*b.y-a.y*b.x;
+    return edge;
+}
+#endif
+
+Hit Closest(float3 origin, float3 direction, float nearT, float farT, bool anyHit) {
     Hit hit;
     hit.triangleId = Miss;
     hit.distance = farT;
@@ -39,7 +52,7 @@ Hit Closest(float3 origin, float3 direction, float nearT, float farT) {
     ray.TMin = nearT;
     ray.TMax = farT;
     RayQuery<RAY_FLAG_FORCE_OPAQUE> query;
-    query.TraceRayInline(world, RAY_FLAG_FORCE_OPAQUE, 255, ray);
+    query.TraceRayInline(world, anyHit ? RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH : RAY_FLAG_NONE, 255, ray);
     while (query.Proceed()) {}
     if (query.CommittedStatus() == COMMITTED_TRIANGLE_HIT) {
         hit.triangleId = query.CommittedPrimitiveIndex();
@@ -48,31 +61,41 @@ Hit Closest(float3 origin, float3 direction, float nearT, float farT) {
     }
 #else
     float3 inv = 1.0 / (sign(direction) * max(abs(direction), 1e-20) + (direction == 0) * 1e-20);
+    float3 ad=abs(direction);
+    uint major=ad.x>ad.y ? (ad.x>ad.z ? 0u : 2u) : (ad.y>ad.z ? 1u : 2u);
+    float3 d=RayAxes(direction,major);
+    float2 shear=d.xy/d.z;
     uint nodes = asuint(scene[10].w);
     uint count = asuint(scene[11].x);
+    uint bestRank = Miss;
     [loop] for (uint i = 0; i < count;) {
         float4 lo = scene[nodes + 2 * i], hi = scene[nodes + 2 * i + 1];
         float3 a = (lo.xyz - origin) * inv, b = (hi.xyz - origin) * inv;
         float3 t0 = min(a, b), t1 = max(a, b);
         if (max(nearT, max(t0.x, max(t0.y, t0.z))) > min(hit.distance, min(t1.x, min(t1.y, t1.z)))) {
-            i = asuint(hi.w); // first node after this subtree
+            i = asuint(lo.w) == Miss ? asuint(hi.w) : i + 1;
             continue;
         }
         ++i;
         uint id = asuint(lo.w);
         if (id == Miss) continue;
         uint base = TriangleRow(id);
-        float3 p = scene[base].xyz;
-        float3 e1 = scene[base + 2].xyz - p, e2 = scene[base + 4].xyz - p;
-        float3 h = cross(direction, e2);
-        float det = dot(e1, h);
-        if (abs(det) < 1e-9) continue;
-        float3 d = origin - p, q = cross(d, e1);
-        float u = dot(d, h) / det, v = dot(direction, q) / det, t = dot(e2, q) / det;
-        if (u >= 0 && v >= 0 && u + v <= 1 && t >= nearT && t < hit.distance) {
+        float3 p=RayAxes(scene[base].xyz-origin,major);
+        float3 q=RayAxes(scene[base+2].xyz-origin,major);
+        float3 r=RayAxes(scene[base+4].xyz-origin,major);
+        p.xy-=shear*p.z; q.xy-=shear*q.z; r.xy-=shear*r.z;
+        float3 weights=float3(EdgeFunction(q.xy,r.xy),EdgeFunction(r.xy,p.xy),EdgeFunction(p.xy,q.xy));
+        if (any(weights<0.f) && any(weights>0.f)) continue;
+        float det=weights.x+weights.y+weights.z;
+        if (det==0.f) continue;
+        float t=dot(weights,float3(p.z,q.z,r.z))/(det*d.z);
+        if (t >= nearT &&
+            (t < hit.distance || (t == hit.distance && hit.triangleId != Miss && asuint(hi.w) < bestRank))) {
+            bestRank = asuint(hi.w);
             hit.triangleId = id;
             hit.distance = t;
-            hit.bary = float2(u, v);
+            hit.bary = weights.yz/det;
+            if (anyHit) return hit;
         }
     }
 #endif
@@ -144,7 +167,7 @@ Hit CoveredHit(float3 origin, float3 dir, float farT, inout uint rng, out Surfac
     float nearT = 1e-4;
     surface = (Surface)0;
     [loop] for (;;) {
-        Hit h = Closest(origin, dir, nearT, farT);
+        Hit h = Closest(origin, dir, nearT, farT, false);
         if (h.triangleId == Miss) return h;
         surface = GetSurface(h);
         uint coverageSeed = rng ^ (h.triangleId * 0x9e3779b9u);
@@ -154,6 +177,11 @@ Hit CoveredHit(float3 origin, float3 dir, float farT, inout uint rng, out Surfac
     }
 }
 
+float3 CatalogueShading(uint id,float u,float v,float3 boundary) {
+    uint t=TriangleRow(id);
+    float3 n=(1.f-u-v)*scene[t+1].xyz+u*scene[t+3].xyz+v*scene[t+5].xyz;
+    return dot(n,n)>=1e-12f && dot(n,boundary)>0.f ? normalize(n) : boundary;
+}
 bool IntersectVertex(float3 origin,float3 dir,inout uint rng,out PtVertex vertex) {
     vertex=(PtVertex)0;
     Surface s;
@@ -162,11 +190,9 @@ bool IntersectVertex(float3 origin,float3 dir,inout uint rng,out PtVertex vertex
     if (h.triangleId==Miss) return false;
     uint t=TriangleRow(h.triangleId), m=s.material;
     vertex.geometricNormal=scene[t+6].yzw;
-    float3 shading=(1.f-h.bary.x-h.bary.y)*scene[t+1].xyz+
-                   h.bary.x*scene[t+3].xyz+h.bary.y*scene[t+5].xyz;
-    vertex.shadingNormal=dot(shading,shading)>=1e-12f && dot(shading,vertex.geometricNormal)>0.f
-                         ? normalize(shading) : vertex.geometricNormal;
+    vertex.shadingNormal=CatalogueShading(h.triangleId,h.bary.x,h.bary.y,vertex.geometricNormal);
     vertex.primitiveId=h.triangleId;
+    vertex.materialId=asuint(scene[t+6].x);
     vertex.position=origin+h.distance*dir;
     vertex.distance=h.distance;
     vertex.color=s.color.rgb;
@@ -185,6 +211,8 @@ float3 Environment(float3 dir) { return Sky(dir); }
 bool Blocked(float3 origin,float3 dir,float distance,inout uint rng) {
     Surface s;
     uint seed=WangHash(rng);
+    if (scene[14].w != 0.f)
+        return distance > 1e-4f && Closest(origin,dir,1e-4f,distance,true).triangleId!=Miss;
     return CoveredHit(origin,dir,distance,seed,s).triangleId!=Miss;
 }
 PtLightSample SampleLight(float3 pos,inout uint rng) {
@@ -220,16 +248,40 @@ PtRange CatalogueCell(float3 position) {
     r.begin=cell.x; r.count=cell.y; r.total=cell.z;
     return r;
 }
+uint OpticalPatch(uint id) {
+    return asuint(scene[asuint(scene[19].w)+id/4u])[id&3u];
+}
 PtEntry CatalogueEntry(uint i) {
-    uint row=asuint(scene[15].z)+7*i;
-    uint4 key=asuint(scene[row]);
+    uint row=asuint(scene[15].z)+(ChainCapacity/4u+6u)*i;
     PtEntry entry;
-    entry.key.a=key.x; entry.key.b=key.y; entry.key.c=key.z; entry.key.d=key.w;
+    entry.key.head=asuint(scene[row]);
+    entry.key.middle=asuint(scene[row+1]);
+    entry.key.tail=asuint(scene[row+2]);
+    row+=2u;
     entry.hits=asuint(scene[row+1].x); entry.cumulative=asuint(scene[row+1].y);
+    entry.familyBegin=asuint(scene[row+1].z); entry.familyEnd=asuint(scene[row+1].w);
     entry.incoming=scene[row+2].xyz; entry.curved=scene[row+2].w!=0;
     entry.anchor=scene[row+3].xyz; entry.gradientX=scene[row+4].xyz; entry.gradientY=scene[row+5].xyz;
     entry.a=scene[row+6].x; entry.b=scene[row+6].y; entry.c=scene[row+6].z; entry.d=scene[row+6].w;
     return entry;
+}
+PtRange DirectionGuide(float3 position) {
+    PtRange r = (PtRange)0;
+    uint grid=uint(scene[16].w);
+    if (!grid) return r;
+    uint3 p=uint3(clamp((position-scene[16].xyz)*scene[17].xyz,0.f,float(grid-1)))/4u;
+    uint side=(grid+3u)/4u, base=asuint(scene[19].y);
+    uint2 range=asuint(scene[base+1u+(p.x*side+p.y)*side+p.z].xy);
+    if (!range.y) range=asuint(scene[base].xy);
+    r.begin=range.x; r.count=range.y;
+    return r;
+}
+PtLobe GuideLobe(uint i) {
+    uint base=asuint(scene[19].z)+3u*i;
+    PtLobe l;
+    l.center=scene[base].xyz; l.radius=scene[base].w;
+    l.direction=scene[base+1].xyz; l.width=scene[base+1].w; l.probability=scene[base+2].x;
+    return l;
 }
 PtFace CatalogueFace(uint id) {
     uint t=TriangleRow(id);
@@ -237,13 +289,33 @@ PtFace CatalogueFace(uint id) {
     PtFace f;
     f.normal=scene[t+6].yzw;
     f.ior=scene[m+2].y; f.abbe=scene[m+3].w;
+    f.glass=scene[m+2].z>.5f;
     f.corner=scene[t].xyz; f.edge1=scene[t+2].xyz-f.corner; f.edge2=scene[t+4].xyz-f.corner;
     return f;
+}
+bool InsideGlassBounds(float3 p) {
+    return all(p>scene[20].xyz) && all(p<scene[21].xyz);
+}
+uint ParticleOffset() {
+    return (asuint(scene[13].w)!=0u ? 9u : 5u)*filmPixels;
+}
+void DepositParticle(float x,float y,float3 value) {
+    uint2 size=asuint(scene[12].xy);
+    uint2 pixel=min(uint2(float2(x,y)*size),size-1u);
+    uint base=ParticleOffset()+3u*(pixel.y*size.x+pixel.x);
+    [unroll] for(uint c=0;c<3;++c) {
+        uint previous=film[base+c], found;
+        [allow_uav_condition] for(;;) {
+            InterlockedCompareExchange(film[base+c],previous,asuint(asfloat(previous)+value[c]),found);
+            if(found==previous) break;
+            previous=found;
+        }
+    }
 }
 #define PT_ARGS
 #define PT_LOOP [loop]
 #include "reference_transport.hlsli"
-PtFilmSample Trace(float3 origin,float3 dir,uint rng,uint first,bool trackSolarCaustics) {
+PtLighting SceneLighting(bool trackSolarCaustics) {
     PtLighting lights;
     lights.sunDirection=normalize(scene[8].xyz);
     lights.sunEnergy=scene[9].rgb*scene[8].w;
@@ -255,13 +327,34 @@ PtFilmSample Trace(float3 origin,float3 dir,uint rng,uint first,bool trackSolarC
     lights.shadowMode=asuint(scene[13].z);
     lights.trackSolarCaustics=trackSolarCaustics;
     lights.connectionSamples=asuint(scene[15].y);
-    return Integrate(lights,origin,dir,rng,first);
+    lights.traceSolarParticles=scene[18].w>0.f && filmPixels!=0u;
+    lights.opticalCenter=scene[18].xyz; lights.opticalRadius=scene[18].w; lights.launchDistance=scene[19].x;
+    return lights;
 }
 [numthreads(8,8,1)]
 void ReferenceCS(uint3 id : SV_DispatchThreadID) {
     if (id.x>=tileWidth || id.y>=tileHeight) return;
     uint2 pixel = id.xy + tileOrigin;
     uint4 image = asuint(scene[12]);
+    if(saveLinear==2u) {
+        uint base=ParticleOffset()+3u*(pixel.y*image.x+pixel.x);
+        film[base]=0; film[base+1]=0; film[base+2]=0;
+        return;
+    }
+    PtCamera camera;
+    camera.eye=scene[0].xyz; camera.forward=scene[1].xyz;
+    camera.right=scene[2].xyz; camera.up=scene[3].xyz;
+    camera.orthographic=scene[1].w>0.f;
+    camera.halfHeight=camera.orthographic ? scene[1].w : scene[0].w;
+    camera.aspect=scene[2].w;
+    if(saveLinear==3u) {
+        uint stream=(pixel.y*image.x+pixel.x)^0x969a349bu; WangHash(stream);
+        [loop] for(uint k=0;k<sampleCount;++k) {
+            uint idx=sampleStart+k, rng=stream^(image.w+idx)*0x9e3779b9u; WangHash(rng);
+            TraceSolarParticle(SceneLighting(false),camera,scene[18].xyz,scene[18].w,scene[19].x,
+                               rng,FirstBand(stream^image.w,idx));
+        }
+    }
     uint index = id.y*tileWidth + id.x;
     float4 sum = 0;
     if (filmPixels) index = pixel.y * image.x + pixel.x;
@@ -270,29 +363,38 @@ void ReferenceCS(uint3 id : SV_DispatchThreadID) {
     bool suppress = filmPixels != 0 && asuint(scene[13].w) != 0;
     uint peakOffset = 5 * filmPixels + 4 * index;
     PreviewPeaks peaks = (PreviewPeaks)0;
-    if (sampleStart) {
+    bool particles=scene[18].w>0.f && filmPixels!=0u;
+    bool resolve=particles && saveLinear!=3u;
+    if (sampleStart || resolve) {
         [unroll] for (uint c=0; c<4; ++c) sum[c] = asfloat(film[radiance+c]);
         if (suppress) {
             [unroll] for (uint c=0; c<3; ++c) peaks.largest[c] = asfloat(film[peakOffset+c]);
             peaks.runnerUp = asfloat(film[peakOffset+3]);
         }
     }
+    if (resolve) {
+        uint base=ParticleOffset()+3u*index;
+        [unroll] for(uint c=0;c<3;++c) sum[c]+=asfloat(film[base+c]);
+    }
     // A dynamic dispatch loop also keeps FXC from specializing the entire
     // integrator for every one of the 48 fixed quadrature bands.
     float4 integral = 0;
     float3 solarCaustic = 0;
-    [loop] for (uint path=0; path<sampleCount*SpectralPaths; ++path) {
+    [loop] for (uint path=0; path<(resolve ? 0u : sampleCount*SpectralPaths); ++path) {
         uint s = sampleStart + path/SpectralPaths;
         uint band = path%SpectralPaths;
-        uint rng = (pixel.x*1973u + pixel.y*9277u + (s+image.w)*26699u)|1u;
+        uint pixelSeed=(pixel.x*1973u+pixel.y*9277u+image.w*26699u)|1u;
+        bool redistribute=particles && !suppress && scene[7].w==0.f;
+        uint rng=redistribute ? pixelSeed^(s*0x9e3779b9u) : ((pixel.x*1973u+pixel.y*9277u+(s+image.w)*26699u)|1u);
         float jx = Random01(rng), jy = Random01(rng);
-        float2 ndc = ((float2(pixel)+float2(jx,jy))/float2(image.xy)*2-1)*float2(1,-1);
-        float3 offset = scene[2].xyz*(ndc.x*scene[2].w) + scene[3].xyz*ndc.y;
-        float ortho = scene[1].w;
-        float3 dir = ortho>0 ? scene[1].xyz : normalize(scene[1].xyz+offset*scene[0].w);
-        uint start = FirstBand((pixel.x*1973u + pixel.y*9277u + image.w*26699u)|1u,s);
-        PtFilmSample result = Trace(scene[0].xyz + offset*ortho,dir,rng,
-                                    SpectralPaths==1 ? start : band,suppress);
+        if (scene[18].w>0.f && filmPixels!=0u) {
+            float3 jitter=SensorJitter(pixelSeed,s);
+            jx=jitter.x; jy=jitter.y;
+        }
+        uint start = FirstBand(pixelSeed,s);
+        PtFilmSample result=TraceSensor(SceneLighting(suppress),camera,image.x,image.y,pixel.x,pixel.y,
+                                        jx,jy,rng,SpectralPaths==1 ? start : band,
+                                        redistribute);
         integral += float4(result.rgb, result.covered ? 1.f : 0.f);
         if (suppress) solarCaustic += result.solarCaustic;
         if (band+1==SpectralPaths) {
@@ -313,6 +415,7 @@ void ReferenceCS(uint3 id : SV_DispatchThreadID) {
         film[peakOffset+3] = asuint(peaks.runnerUp);
         sum.rgb = PreviewDisplaySum(peaks, sum.rgb, completed);
     }
+    if (saveLinear==3u) return;
     if (filmPixels || completed == image.z) {
         float3 x = max(0,sum.rgb * scene[3].w / (scene[7].w ? max(1,sum.a) : float(completed)));
         if (scene[6].w) x = saturate((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14));

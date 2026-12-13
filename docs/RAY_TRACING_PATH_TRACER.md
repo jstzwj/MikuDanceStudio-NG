@@ -61,7 +61,12 @@ D3D11 compute fallback and checks the pixels read back from that device.
 
 The GPU worker owns its device independently of the window. It traces small tiles,
 accumulates linear radiance over bounded sample batches and returns straight RGBA
-to the viewport or export. An empty scene uses compute for its background. The
+to the viewport or export. The compute fallback builds its triangle BVH using a
+binned surface-area heuristic on all three axes. At an exact distance tie it
+uses the original primitive order. If every surface has full coverage, shadow
+rays can stop at the first intersection. Materials and textures with partial
+coverage use the stochastic visibility test. An empty scene uses compute for
+its background. The
 `reference_executor` column in `MDS_FRAME_TIMINGS` records the selected executor. The DX12 build uses DXC to
 embed both DXIL variants. Vulkan builds embed the corresponding SPIR-V. Shader
 execution and floating-point rounding can produce differences from the CPU
@@ -120,7 +125,13 @@ scene, its discrete spectra and the following material model.
   masking. Glass uses exact unpolarized dielectric Fresnel, Snell refraction
   and the squared incident/transmitted IOR ratio for camera radiance. Roughness
   below 0.01 selects the ideal specular limit. Absorption follows Beer-Lambert
-  along actual path segments in homogeneous glass.
+  along actual path segments in homogeneous glass. A transmitted ray enters
+  the new medium or resumes the enclosing one. Each interface uses the ratio
+  of the two wavelength-dependent indices. An interior camera starts in the
+  medium containing its origin. A back face can end the active medium only
+  when its material matches the entered material. Exiting a cached enclosing
+  volume before the active one removes that parent. An unmatched secondary
+  exit has unit relative IOR, so repeated back faces cannot amplify radiance.
 * A sample on an emitting triangle and a BSDF continuation use matching
   solid-angle PDFs and balance-heuristic MIS. Rectangle lights enter the same
   geometry table. The sun samples its angular disk and can be hit by a bounce.
@@ -134,7 +145,56 @@ scene, its discrete spectra and the following material model.
   the sky or sun. The Fresnel masses, radiance-mode IOR factor and segment
   absorption weight these contributions. One branch continues among the
   endpoints that hit geometry. Its next hit and emission are reused.
-* For concentrated lighting, scene preparation traces pilot rays from the solar
+* With a finite concentrated sun and ideal glass or mirrors, the unrestricted
+  integrator also traces flux from the solar disk. A disk perpendicular to each
+  sampled direction encloses the ideal optics. After the first ideal event,
+  the light walk connects visible diffuse or rough opaque surfaces to the
+  camera, and can continue through further scattering events. Each connection
+  adds signed linear radiance to its projected pixel using the camera Jacobian.
+  At a smooth ideal interface the camera can switch to the geometric normal
+  to keep reflection and transmission on the correct sides of the boundary.
+  A single incident light direction can then have two valid camera directions.
+  The adjoint walk tests both inverse normal choices against the camera rule,
+  samples their sum by projected flux, and counts coincident normals once.
+  The camera leaves this class of solar paths to the light walk. Light walks use roulette and
+  can traverse arbitrarily many ideal interfaces. This runs on the CPU and
+  GPU in both the progressive viewport and still renders.
+* Looking through glass can hide the receiver from the light walk's camera
+  connection. At the first opaque receiver with continuous scattering, the
+  camera walk draws an additional direction from the solar pilots. The guide
+  samples cones around the last optical footprints or collimated incident directions.
+  Each draw follows the actual reflection, refraction and visibility through
+  ideal surfaces to the finite sun. At every such interface, both outgoing
+  directions that intersect the solar disk contribute with their Fresnel
+  weights and visibility. Sampling one branch continues the walk to the
+  next surface. The guide and the existing camera and
+  connection estimators use complementary weights for this solar contribution.
+  They evaluate the competing directional density at the receiver using the
+  ray before the first light-side reflection or refraction.
+  The same receiver also connects to diffusely or roughly scattering vertices
+  on an independent walk from the sun through the optics. Each visible pair
+  uses both BSDFs, projected solid angle and segment absorption. The first
+  continuous camera receiver after the glass owns this connection. Its camera
+  continuation covers close pairs within one tenth of the optical launch
+  radius, where the inverse-square connection factor would have high variance.
+  The two walks use the same eligibility rule to account for each path once.
+  Other illumination follows the usual camera walk. Camera jitter in this mode
+  uses a per-pixel digitally shifted two-dimensional Sobol sequence.
+* On an opaque raw film, a rare, large solar-caustic sample also evaluates
+  the same wavelengths, subpixel offset and transport random numbers at the
+  camera rays in a randomly aligned 8-by-8 pixel block. Let `g_i` be the
+  positive excess of the maximum absolute linear RGB component above 8 at
+  pixel `i`. A seed of mass `g_i` assigns the fraction
+  `g_j / sum(g)` to pixel `j`, with the signed colour evaluated at
+  that pixel. At fixed random parameters the sum over seeds gives each pixel
+  its own excess. The remaining radiance is accumulated at its original
+  pixel. Blocks at the film boundary use only valid pixels. This conditional
+  energy redistribution applies to CPU and GPU caustic films, including exports.
+* Compute BVH traversal projects triangles into ray space and evaluates
+  each edge from its two endpoints with symmetric floating-point operations.
+  Adjacent triangles then agree on a shared edge even for a very small
+  sensor footprint. Hardware ray queries retain native triangle tests.
+* For camera paths outside that partition, scene preparation traces pilot rays from the solar
   disk direction through ideal glass and mirror facets. Each spatial cell stores
   the observed facet sequences and their selection frequencies. At a diffuse
   receiver the integrator draws one sequence when the catalogue contains curved
@@ -144,32 +204,58 @@ scene, its discrete spectra and the following material model.
   traces the connection back through the scene to test occlusion and absorption.
   For smooth optical normals the pilot also records a receiver position and
   direction. Perturbing each in the observed facet sequence estimates where
-  the solar disk falls in the receiver's tangent plane. The integrator samples
-  a parallelogram there, evaluates its solid-angle density, and checks the
-  actual reflected or refracted ray against the disk. Fits can
-  miss a caustic, especially near silhouettes, and sequences with more than
-  four ideal interfaces still rely on camera sampling.
+  the solar disk falls in the receiver's tangent plane. At the actual receiver,
+  a trial ray through the supporting planes measures the angular error at the
+  sun. With one or two interfaces the pilot inverse Jacobian recenters the
+  proposal in a single step. For longer sequences a shooting solver eliminates
+  the intermediate specular vertices and solves for the two incident direction
+  coordinates. It uses up to four evaluations and inverse Broyden updates,
+  retaining the best measured direction if the residual grows or the branch
+  becomes invalid. Sampling and density evaluation use the same deterministic
+  correction. The pilot axes still define a finite sampling window.
+  Within a cell, sequences sharing the same ordered optical patches and
+  reflection or transmission events form a mixture. A patch joins up to 32
+  smooth facets across common edges with matching materials, continuous
+  endpoint normals and similar geometric normals. Flat facets remain singletons.
+  Each observed sequence keeps its own proposal and selection probability.
+  A singleton first facet clips the parallelogram to its projected bounding box.
+  A shared first patch uses the whole parallelogram so the ray can cross an edge.
+  Both estimators sum the selection-weighted solid-angle densities of all beams
+  in the matching group. A connection traces actual intersections, checks patch
+  membership at every bounce and tests the outgoing ray against the disk and
+  occluders. The competing camera
+  density includes the product of the Fresnel branch probabilities. Fits can
+  miss a caustic, especially near silhouettes. Longer sequences can also be
+  sampled by the directional guide after camera-side glass.
   The film uses the actual BSDF and radiance of this path. Camera paths carry
   the complementary weight for the same sequence. Unobserved sequences retain
   their full camera contribution. The pilot rays contribute no energy to the film.
 * The reference film accumulates signed linear radiance. Starting at the third
   scattering event, non-ideal vertices use compensated Russian roulette.
   Ideal interfaces defer roulette until path depth 32 to avoid repeatedly
-  amplifying the few surviving glass paths. At depth 32 and beyond all vertices
-  use roulette with survival at most 0.95, including in closed mirror rooms. Explicit CLI
+  amplifying the few surviving glass paths. At depth `d >= 32`, ideal vertices
+  survive with probability `(d/(d+1))^2`. The product over an uninterrupted
+  optical chain telescopes, giving finite expected work even in a closed
+  mirror room and quadratic compensation along long chains. Explicit CLI
   `--bounces N` requests a truncated diagnostic with N opaque and N+2 glass
   events. The editor and default CLI use roulette.
-* The medium model assumes glass solids in air with consistently oriented
-  boundaries. Nested media, participating volumes and measured conductor
-  optical constants are outside this model. An open PMM effect mesh imported
-  as glass can therefore behave differently from an artist's intended beam.
+* The medium model supports closed, consistently oriented glass solids nested
+  in air. Interpenetrating volumes with ambiguous boundaries, participating
+  media and measured conductor optical constants are outside this model.
+  An open PMM effect mesh imported as glass can therefore behave differently
+  from an artist's intended beam.
   Finite precision, ray-origin offsets, 48-band quadrature and the imported
   material approximations limit comparisons to a physical object.
 
 The regression suite compares the unexposed film with analytic radiance for a
 plane dielectric interface, a rough white conductor, an HDR environment and a
 closed emitting Lambertian box. A finite area emitter behind rough glass also
-checks transmission MIS against independent numerical quadrature.
+checks transmission MIS against independent numerical quadrature. Nested slabs
+exercise absorption, relative IOR and an interior camera. Overlapping slabs
+and unpaired exits check medium identity. Six, ten, twelve and fourteen light-side interfaces
+exercise both packed catalogue rows and the longer directional walk. Two facing diffuse
+patches seen through clear glass check the solar light-subpath connection
+against a projected solid-angle integral and against complete occlusion.
 
 The sampling and radiance conventions follow [Heitz's GGX visible-normal sampler](https://jcgt.org/published/0007/04/01/),
 [PBRT's dielectric model](https://pbr-book.org/4ed/Reflection_Models/Dielectric_BSDF)
@@ -290,6 +376,8 @@ path tracer is the verified reference renderer.
   editor and `mds_rt_render` uses the shared reference integrators described above.
 * No next-event estimation for environment lighting (sky is sampled only when a
   path escapes), no depth of field.
-* The solar connection sampler covers observed sequences of up to four ideal
-  interfaces with flat or smooth normals. Longer chains and caustics from
-  rough glass, mesh lights or HDR environments can still have high variance.
+* The explicit solar connection covers observed sequences of up to twelve ideal
+  interfaces. Behind camera-side glass, a second proposal can follow longer
+  sequences. Its efficiency depends on how well the pilot rays predict the
+  direction at each receiver. Caustics from rough glass, small mesh emitters
+  and bright HDR environments can still produce isolated high-energy samples.

@@ -42,7 +42,7 @@ inline bool HasConcentratedLight(const RtScene& scene) {
 }
 
 struct CausticCatalogue {
-    using Key = std::array<uint32_t, 4>;
+    using Key = std::array<uint32_t, 12>;
     struct Entry {
         Key chain;
         unsigned hits, cumulative;
@@ -50,14 +50,28 @@ struct CausticCatalogue {
         bool curved;
         Float3 anchor{}, gradientX{}, gradientY{};
         std::array<float, 4> axes{};
+        unsigned familyBegin = 0, familyEnd = 0;
     };
     struct Range {
         unsigned begin = 0, count = 0, total = 0;
     };
+    Float3 glassLow{INFINITY, INFINITY, INFINITY}, glassHigh{-INFINITY, -INFINITY, -INFINITY};
+    Float3 opticalCenter{};
+    float opticalRadius = 0.f, launchDistance = 0.f;
     unsigned grid = 0;
     Float3 minimum{}, scale{};
     std::vector<Range> cells;
     std::vector<Entry> entries;
+    // The low bit marks a shared patch. The other bits hold twice its seed ID.
+    std::vector<uint32_t> patches;
+    // A lobe encloses the last optical hits of nearby pilot paths. Projecting
+    // it from the actual receiver accounts for parallax within a spatial cell.
+    struct Lobe {
+        Float3 center, direction;
+        float radius, width, probability;
+    };
+    std::vector<Range> guides;
+    std::vector<Lobe> lobes;
     unsigned connectionSamples = 0;
     unsigned Cell(Float3 p) const {
         unsigned id = 0;
@@ -66,10 +80,25 @@ struct CausticCatalogue {
                  unsigned(std::clamp((p[k] - minimum[k]) * scale[k], 0.f, float(grid - 1)));
         return id;
     }
+    unsigned GuideCell(unsigned cell) const {
+        const unsigned side = (grid + 3) / 4;
+        return 1 +
+               ((cell / grid / grid / 4 * side + cell / grid % grid / 4) * side + cell % grid / 4);
+    }
 };
 
+inline bool UseSolarParticles(const CausticCatalogue& table, const RtRenderOptions& o) {
+    return table.opticalRadius > 0.f && o.maxOpaqueBounces == UINT32_MAX &&
+           o.maxTransparentBounces == UINT32_MAX && !o.legacyGlassShadows &&
+           !o.refractedGlassShadows;
+}
+
 inline bool IdealMaterial(const RtMaterial& m) {
-    return m.transmission > .5f ? m.roughness < .01f : m.smoothness >= 1.f;
+    if (m.transmission > .5f)
+        return m.roughness < .01f || m.ior == 1.f;
+    const float smooth = std::clamp(m.smoothness, 0.f, 1.f),
+                metal = std::clamp(m.metallic, 0.f, 1.f);
+    return 1.f - smooth < .01f && metal + (1.f - metal) * smooth == 1.f;
 }
 
 // Imported normals may all have the opposite orientation to triangle winding.
@@ -115,6 +144,78 @@ inline bool SmoothOptics(const RtTriangle& tri) {
         tilted |= Dot(tangent, tangent) > n2 * 1e-10f;
     }
     return tilted;
+}
+
+// Grow small connected patches so that a beam can move across a tessellation
+// edge. Keep hard edges, separate media and non-manifold edges independent.
+inline std::vector<uint32_t> OpticalPatches(const RtScene& scene) {
+    using namespace detail;
+    struct Edge {
+        unsigned count = 0;
+        unsigned face[2]{}, start[2]{}, end[2]{};
+    };
+    std::map<std::array<Float3, 2>, Edge> edges;
+    const auto& triangles = scene.triangles;
+    std::vector<uint32_t> patches(triangles.size());
+    std::vector<Float3> normals(triangles.size());
+    for (unsigned i = 0; i < triangles.size(); ++i) {
+        patches[i] = 2 * i;
+        const auto& t = triangles[i];
+        if (!IdealMaterial(scene.materials[t.material]) || !SmoothOptics(t))
+            continue;
+        const auto winding =
+            Cross(Sub(t.position[1], t.position[0]), Sub(t.position[2], t.position[0]));
+        normals[i] = BoundaryNormal(t, Normalize(winding));
+        for (unsigned k = 0; k < 3; ++k) {
+            unsigned a = k, b = (k + 1) % 3;
+            if (t.position[b] < t.position[a])
+                std::swap(a, b);
+            auto& edge = edges[{t.position[a], t.position[b]}];
+            const unsigned slot = edge.count++;
+            if (slot < 2) {
+                edge.face[slot] = i;
+                edge.start[slot] = a;
+                edge.end[slot] = b;
+            }
+        }
+    }
+    std::vector<std::array<unsigned, 3>> neighbors(triangles.size());
+    std::vector<unsigned> degree(triangles.size());
+    for (const auto& item : edges) {
+        const auto& edge = item.second;
+        if (edge.count != 2)
+            continue;
+        const auto i = edge.face[0], j = edge.face[1];
+        const auto& a = triangles[i];
+        const auto& b = triangles[j];
+        const auto continuous = [&](unsigned u, unsigned v) {
+            return Dot(Normalize(a.normal[u]), Normalize(b.normal[v])) > .9999f;
+        };
+        if (i == j || a.material != b.material || Dot(normals[i], normals[j]) < .95f ||
+            !continuous(edge.start[0], edge.start[1]) || !continuous(edge.end[0], edge.end[1]))
+            continue;
+        neighbors[i][degree[i]++] = j;
+        neighbors[j][degree[j]++] = i;
+    }
+    // Limit both the change of orientation and the cost of evaluating overlap
+    // between proposals on densely tessellated surfaces.
+    for (unsigned i = 0; i < triangles.size(); ++i) {
+        if (degree[i] == 0 || (patches[i] & 1u))
+            continue;
+        std::array<unsigned, 32> queue{i};
+        unsigned count = 1;
+        for (unsigned k = 0; k < count && count < queue.size(); ++k) {
+            const auto face = queue[k];
+            for (unsigned e = 0; e < degree[face] && count < queue.size(); ++e) {
+                const auto j = neighbors[face][e];
+                if ((patches[j] & 1u) || Dot(normals[i], normals[j]) < .9f)
+                    continue;
+                patches[j] = patches[i] = 2 * i + 1;
+                queue[count++] = j;
+            }
+        }
+    }
+    return patches;
 }
 
 // Differentiate the direction reaching the sun along one observed sequence.
@@ -187,6 +288,15 @@ inline CausticCatalogue BuildCatalogue(const RtScene& scene,
                                        const detail::Bvh* prepared = nullptr) {
     using namespace detail;
     CausticCatalogue table;
+    for (const auto& triangle : scene.triangles) {
+        if (scene.materials[triangle.material].transmission <= .5f)
+            continue;
+        for (const auto& p : triangle.position)
+            for (unsigned k = 0; k < 3; ++k) {
+                table.glassLow[k] = std::min(table.glassLow[k], p[k]);
+                table.glassHigh[k] = std::max(table.glassHigh[k], p[k]);
+            }
+    }
     if (std::none_of(scene.materials.begin(), scene.materials.end(), IdealMaterial) ||
         !HasConcentratedLight(scene))
         return table;
@@ -201,6 +311,7 @@ inline CausticCatalogue BuildCatalogue(const RtScene& scene,
     std::vector<Source> sources;
     double total = 0;
     Float3 lo = scene.triangles.front().position[0], hi = lo;
+    Float3 opticalLo{INFINITY, INFINITY, INFINITY}, opticalHi{-INFINITY, -INFINITY, -INFINITY};
     for (unsigned i = 0; i < scene.triangles.size(); ++i) {
         const auto& tri = scene.triangles[i];
         for (const auto& p : tri.position)
@@ -210,6 +321,11 @@ inline CausticCatalogue BuildCatalogue(const RtScene& scene,
             }
         if (!IdealMaterial(scene.materials[tri.material]))
             continue;
+        for (const auto& p : tri.position)
+            for (unsigned k = 0; k < 3; ++k) {
+                opticalLo[k] = std::min(opticalLo[k], p[k]);
+                opticalHi[k] = std::max(opticalHi[k], p[k]);
+            }
         const float projected =
             std::abs(Dot(sunlight, Cross(Sub(tri.position[1], tri.position[0]),
                                          Sub(tri.position[2], tri.position[0]))));
@@ -218,6 +334,9 @@ inline CausticCatalogue BuildCatalogue(const RtScene& scene,
     }
     if (sources.empty() || !std::isfinite(total))
         return table;
+    table.opticalCenter = Mul(Add(opticalLo, opticalHi), .5f);
+    table.opticalRadius = .5f * Length(Sub(opticalHi, opticalLo));
+    table.launchDistance = Length(Sub(hi, lo)) + .01f;
     const size_t trials = std::clamp(sources.size(), size_t(32), size_t(4096)) * 64;
     // Scale spatial resolution with the pilot budget so sparse scenes retain
     // observations near cell boundaries.
@@ -231,7 +350,26 @@ inline CausticCatalogue BuildCatalogue(const RtScene& scene,
         Float3 direction{}, anchor{};
         bool curved = false;
     };
-    std::vector<std::map<CausticCatalogue::Key, Observation>> observations(table.cells.size());
+    table.patches = OpticalPatches(scene);
+    // Sort by patch sequence for MIS, retaining each observed facet sequence
+    // as a separate local linearization and proposal in the mixture.
+    using BeamKey = std::pair<CausticCatalogue::Key, CausticCatalogue::Key>;
+    std::vector<std::map<BeamKey, Observation>> observations(table.cells.size());
+    struct Footprint {
+        Float3 low{INFINITY, INFINITY, INFINITY}, high{-INFINITY, -INFINITY, -INFINITY};
+        std::array<double, 3> incoming{};
+        double flux = 0;
+        void Add(const Float3& point, Float3 direction, double weight) {
+            flux += weight;
+            for (unsigned k = 0; k < 3; ++k) {
+                low[k] = std::min(low[k], point[k]);
+                high[k] = std::max(high[k], point[k]);
+                incoming[k] += weight * direction[k];
+            }
+        }
+    };
+    const unsigned side = (table.grid + 3) / 4;
+    std::vector<std::map<unsigned, Footprint>> footprints(1 + side * side * side);
     Bvh trainingBvh;
     if (!prepared)
         trainingBvh.Build(scene);
@@ -255,7 +393,20 @@ inline CausticCatalogue BuildCatalogue(const RtScene& scene,
             continue;
         CausticCatalogue::Key chain{};
         bool curved = false;
-        for (unsigned depth = 0; depth < chain.size(); ++depth) {
+        double flux = 1.;
+        uint32_t tail = 0;
+        for (unsigned depth = 0;; ++depth) {
+            // Keep the tail on its original stream, but train through every
+            // catalogue slot before applying roulette to longer guide paths.
+            constexpr unsigned tailStart = 8;
+            if (depth == tailStart)
+                tail = rng ^ 0x69fc3527u;
+            auto& walk = depth < tailStart ? rng : tail;
+            if (depth >= chain.size()) {
+                if (Random01(walk) >= .75f)
+                    break;
+                flux /= .75;
+            }
             const auto& tri = scene.triangles[id];
             const auto& m = scene.materials[tri.material];
             const bool smooth = SmoothOptics(tri);
@@ -272,21 +423,47 @@ inline CausticCatalogue BuildCatalogue(const RtScene& scene,
             Float3 transmitted = Refract(dir, optical, eta);
             // Training only selects families of paths. Both branches retain
             // exploration even at small normal-incidence Fresnel reflectance.
-            bool transmit =
-                m.transmission > .5f && Dot(transmitted, transmitted) > 0 && Random01(rng) < .8f;
+            const bool canTransmit = m.transmission > .5f && Dot(transmitted, transmitted) > 0;
+            bool transmit = canTransmit;
+            if (canTransmit && eta != 1.f) {
+                const float ci = std::abs(Dot(dir, optical)),
+                            ct = std::abs(Dot(transmitted, optical));
+                const float rs = (eta * ci - ct) / std::max(1e-12f, eta * ci + ct);
+                const float rp = (ci - eta * ct) / std::max(1e-12f, ci + eta * ct);
+                const float f = .5f * (rs * rs + rp * rp);
+                transmit = Random01(walk) < .8f;
+                flux *= transmit ? (1. - f) / .8 : f / .2;
+            }
             std::move_backward(chain.begin(), chain.end() - 1, chain.end());
             chain[0] = 1 + 2 * id + unsigned(transmit);
             dir = Normalize(transmit ? transmitted : Reflect(dir, optical));
             const Float3 start = Add(p, Mul(n, Dot(n, dir) < 0 ? -.0001f : .0001f));
             Hit h;
-            if (!bvh.Intersect({start, dir}, h, WangHash(rng)))
+            if (!bvh.Intersect({start, dir}, h, WangHash(walk)))
                 break;
+            const Float3 lastOptic = p;
             p = Add(start, Mul(dir, h.t));
             id = h.triangle;
             u = h.u;
             v = h.v;
             if (!IdealMaterial(scene.materials[scene.triangles[id].material])) {
-                auto& obs = observations[table.Cell(p)][chain];
+                const auto cell = table.Cell(p);
+                if (flux > 0 && std::isfinite(flux)) {
+                    const auto direction = Mul(dir, -1.f);
+                    footprints[0][tri.material].Add(lastOptic, direction, flux);
+                    footprints[table.GuideCell(cell)][table.Cell(lastOptic)].Add(lastOptic,
+                                                                                 direction, flux);
+                }
+                if (depth >= chain.size())
+                    break;
+                auto family = chain;
+                for (auto& code : family) {
+                    if (!code)
+                        break;
+                    const auto bits = code - 1u;
+                    code = 1u + (table.patches[bits / 2] & ~1u) + (bits & 1u);
+                }
+                auto& obs = observations[cell][{family, chain}];
                 ++obs.hits;
                 if (obs.hits == 1) {
                     obs.direction = Mul(dir, -1);
@@ -297,19 +474,53 @@ inline CausticCatalogue BuildCatalogue(const RtScene& scene,
             }
         }
     }
+    for (const auto& group : footprints) {
+        std::vector<Footprint> ranked;
+        for (const auto& item : group)
+            ranked.push_back(item.second);
+        std::stable_sort(ranked.begin(), ranked.end(),
+                         [](const Footprint& a, const Footprint& b) { return a.flux > b.flux; });
+        if (ranked.size() > 8)
+            ranked.resize(8);
+        double mass = 0;
+        for (const auto& lobe : ranked)
+            mass += std::sqrt(lobe.flux);
+        table.guides.push_back({unsigned(table.lobes.size()), unsigned(ranked.size()), 0});
+        for (const auto& lobe : ranked) {
+            Float3 mean{};
+            for (unsigned k = 0; k < 3; ++k)
+                mean[k] = float(lobe.incoming[k] / lobe.flux);
+            const float sinHalf = std::sin(.5f * std::min(scene.sky.sunAngularRadius, 3.14159265f));
+            table.lobes.push_back(
+                {Mul(Add(lobe.low, lobe.high), .5f), Normalize(mean),
+                 .5f * Length(Sub(lobe.high, lobe.low)),
+                 std::clamp(6.f * (1.f - Length(mean)) + 8.f * sinHalf * sinHalf, .0001f, 2.f),
+                 float(std::sqrt(lobe.flux) / mass)});
+        }
+    }
     for (unsigned cell = 0; cell < table.cells.size(); ++cell) {
         auto& range = table.cells[cell];
         range.begin = unsigned(table.entries.size());
-        for (const auto& entry : observations[cell]) {
-            const auto& obs = entry.second;
-            range.total += obs.hits;
-            table.entries.push_back(
-                {entry.first, obs.hits, range.total, obs.direction, obs.curved, obs.anchor});
-            if (obs.curved) {
-                // Curved proposals trace actual intersections at each wavelength.
-                // Spend the remaining time on independent camera paths.
-                table.connectionSamples = 1;
-                FitSolarBeam(scene, table.entries.back());
+        const auto& beams = observations[cell];
+        for (auto it = beams.begin(); it != beams.end();) {
+            const auto& family = it->first.first;
+            const auto begin = unsigned(table.entries.size());
+            do {
+                const auto& obs = it->second;
+                range.total += obs.hits;
+                table.entries.push_back(
+                    {it->first.second, obs.hits, range.total, obs.direction, obs.curved, obs.anchor});
+                if (obs.curved) {
+                    // Curved proposals trace actual intersections at each wavelength.
+                    // Spend the remaining time on independent camera paths.
+                    table.connectionSamples = 1;
+                    FitSolarBeam(scene, table.entries.back());
+                }
+                ++it;
+            } while (it != beams.end() && it->first.first == family);
+            for (auto i = begin; i < table.entries.size(); ++i) {
+                table.entries[i].familyBegin = begin;
+                table.entries[i].familyEnd = unsigned(table.entries.size());
             }
         }
         range.count = unsigned(table.entries.size()) - range.begin;

@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <limits>
 #include <map>
+#include <mutex>
 #include <thread>
 
 #include "area_light_geometry.inl"
@@ -132,26 +133,6 @@ CameraBasis MakeCamera(const RtCamera& camera, std::uint32_t width, std::uint32_
     return basis;
 }
 
-Ray CameraRay(const CameraBasis& basis, const RtCamera& camera, float px, float py,
-              std::uint32_t width, std::uint32_t height, std::uint32_t rng) {
-    const float ndcX = (px / float(width)) * 2.0f - 1.0f;
-    const float ndcY = 1.0f - (py / float(height)) * 2.0f;
-    const Float3 dir =
-        Normalize(Add(basis.forward, Add(Mul(basis.right, ndcX * basis.aspect * basis.tanHalfFovY),
-                                         Mul(basis.up, ndcY * basis.tanHalfFovY))));
-    (void)rng;
-    Ray ray;
-    ray.origin = camera.eye;
-    ray.direction = dir;
-    if (camera.orthographicHalfHeight > 0) {
-        ray.origin = Add(camera.eye,
-                         Add(Mul(basis.right, ndcX * basis.aspect * camera.orthographicHalfHeight),
-                             Mul(basis.up, ndcY * camera.orthographicHalfHeight)));
-        ray.direction = basis.forward;
-    }
-    return ray;
-}
-
 Float3 MaterialAlbedo(const RtScene& scene, const RtMaterial& material, const RtTriangle& tri,
                       float u, float v) {
     const float w = 1.0f - u - v;
@@ -214,6 +195,7 @@ void BuildEmissiveTriangleLights(const RtScene& scene, std::vector<EmissiveTrian
 
 // Small C++ adapters for the same vector math compiled by FXC/DXC.
 using float3 = Float3;
+using uint4 = std::array<unsigned, 4>;
 #define float3(...)                                                                                \
     Float3 {                                                                                       \
         __VA_ARGS__                                                                                \
@@ -276,40 +258,72 @@ Float3 exp(Float3 a) {
 }
 #include "../shaders/reference_bsdf.hlsli"
 
+struct ParticleFilm {
+    unsigned width, height;
+    std::vector<Float3> sum;
+    std::array<std::mutex, 256> locks;
+};
 struct TraceContext {
     const RtScene& scene;
     const Bvh& bvh;
     const std::vector<EmissiveTriangle>& emitters;
     float area;
     const CausticCatalogue& catalogue;
+    ParticleFilm* particles = nullptr;
 };
+bool InsideGlassBounds(const TraceContext& ctx, Float3 p) {
+    for (unsigned k = 0; k < 3; ++k)
+        if (p[k] <= ctx.catalogue.glassLow[k] || p[k] >= ctx.catalogue.glassHigh[k])
+            return false;
+    return true;
+}
+void DepositParticle(const TraceContext& ctx, float x, float y, Float3 flux) {
+    auto& film = *ctx.particles;
+    auto index = size_t(std::min(film.height - 1, unsigned(y * film.height))) * film.width +
+                 std::min(film.width - 1, unsigned(x * film.width));
+    std::lock_guard<std::mutex> guard(film.locks[index % film.locks.size()]);
+    film.sum[index] += flux;
+}
 PtRange CatalogueCell(const TraceContext& ctx, Float3 position) {
     if (ctx.catalogue.cells.empty())
         return {};
     const auto& r = ctx.catalogue.cells[ctx.catalogue.Cell(position)];
     return {r.begin, r.count, r.total};
 }
+uint OpticalPatch(const TraceContext& ctx, uint id) {
+    return ctx.catalogue.patches[id];
+}
 PtEntry CatalogueEntry(const TraceContext& ctx, uint i) {
     const auto& e = ctx.catalogue.entries[i];
-    return {{e.chain[0], e.chain[1], e.chain[2], e.chain[3]},
-            e.hits,
-            e.cumulative,
-            e.incoming,
-            e.curved,
-            e.anchor,
-            e.gradientX,
-            e.gradientY,
-            e.axes[0],
-            e.axes[1],
-            e.axes[2],
-            e.axes[3]};
+    static_assert(std::tuple_size_v<CausticCatalogue::Key> == ChainCapacity);
+    PtChain chain{};
+    std::copy_n(e.chain.begin(), 4, chain.head.begin());
+    std::copy_n(e.chain.begin() + 4, 4, chain.middle.begin());
+    std::copy_n(e.chain.begin() + 8, 4, chain.tail.begin());
+    return {chain,    e.hits,      e.cumulative, e.familyBegin, e.familyEnd, e.incoming, e.curved,
+            e.anchor, e.gradientX, e.gradientY,  e.axes[0],     e.axes[1],   e.axes[2],  e.axes[3]};
+}
+PtRange DirectionGuide(const TraceContext& ctx, Float3 p) {
+    const auto& t = ctx.catalogue;
+    if (t.guides.empty())
+        return {};
+    const auto& local = t.guides[t.GuideCell(t.Cell(p))];
+    const auto& r = local.count ? local : t.guides.front();
+    return {r.begin, r.count, 0};
+}
+PtLobe GuideLobe(const TraceContext& ctx, uint i) {
+    const auto& l = ctx.catalogue.lobes[i];
+    return {l.center, l.direction, l.radius, l.width, l.probability};
 }
 PtFace CatalogueFace(const TraceContext& ctx, uint id) {
     const auto& t = ctx.scene.triangles[id];
     const auto& p = t.position;
     const auto& m = ctx.scene.materials[t.material];
     auto n = BoundaryNormal(t, Normalize(Cross(p[1] - p[0], p[2] - p[0])));
-    return {n, p[0], p[1] - p[0], p[2] - p[0], m.ior, m.abbeNumber};
+    return {n, p[0], p[1] - p[0], p[2] - p[0], m.ior, m.abbeNumber, m.transmission > .5f};
+}
+Float3 CatalogueShading(const TraceContext& ctx, uint id, float u, float v, Float3 boundary) {
+    return ShadingNormal(ctx.scene.triangles[id], u, v, boundary);
 }
 bool IntersectVertex(const TraceContext& ctx, Float3 origin, Float3 dir, uint& rng, PtVertex& v) {
     Hit hit;
@@ -319,6 +333,7 @@ bool IntersectVertex(const TraceContext& ctx, Float3 origin, Float3 dir, uint& r
     const auto& tri = ctx.scene.triangles[hit.triangle];
     const auto& m = ctx.scene.materials[tri.material];
     v.primitiveId = hit.triangle;
+    v.materialId = tri.material;
     v.position = origin + dir * hit.t;
     const auto& p = tri.position;
     const auto windingNormal = Normalize(Cross(p[1] - p[0], p[2] - p[0]));
@@ -421,8 +436,10 @@ bool RenderBatch(const RtScene& scene, const PreparedScene& prepared,
     const std::uint32_t width = options.width, height = options.height;
     outRgba.assign(std::size_t(width) * height * 4u, 0);
 
-    TraceContext ctx{scene, prepared.bvh, prepared.emissiveLights, prepared.emissiveArea,
-                     prepared.catalogue};
+    ParticleFilm particles{width, height};
+    TraceContext ctx{
+        scene,     prepared.bvh, prepared.emissiveLights, prepared.emissiveArea, prepared.catalogue,
+        &particles};
     const float sunHalfSine = std::sin(std::clamp(scene.sky.sunAngularRadius, 0.f, kPi) * 0.5f);
     PtLighting lights{Normalize(scene.sky.sunDirection),
                       Mul(scene.sky.sunColor, scene.sky.sunIntensity),
@@ -435,7 +452,11 @@ bool RenderBatch(const RtScene& scene, const PreparedScene& prepared,
                       : options.refractedGlassShadows ? 2u
                                                       : 0u,
                       previewPeaks != nullptr,
-                      ctx.catalogue.connectionSamples};
+                      ctx.catalogue.connectionSamples,
+                      UseSolarParticles(ctx.catalogue, options),
+                      ctx.catalogue.opticalCenter,
+                      ctx.catalogue.opticalRadius,
+                      ctx.catalogue.launchDistance};
     if (linear)
         linear->resize(std::size_t(width) * height);
     const CameraBasis basis = MakeCamera(scene.camera, width, height);
@@ -455,6 +476,72 @@ bool RenderBatch(const RtScene& scene, const PreparedScene& prepared,
 
     std::vector<std::thread> workers;
     workers.reserve(threadCount);
+    const auto& camera = scene.camera;
+    const bool ortho = camera.orthographicHalfHeight > 0.f;
+    PtCamera sensor{camera.eye,
+                    basis.forward,
+                    basis.right,
+                    basis.up,
+                    ortho ? camera.orthographicHalfHeight : basis.tanHalfFovY,
+                    basis.aspect,
+                    ortho};
+    if (lights.traceSolarParticles) {
+        particles.sum.resize(size_t(width) * height);
+        for (unsigned t = 0; t < threadCount; ++t)
+            workers.emplace_back([&] {
+                for (;;) {
+                    unsigned tile = nextTile.fetch_add(1, std::memory_order_relaxed);
+                    if (tile >= tileCount || (cancelled && cancelled->load()))
+                        break;
+                    unsigned left = tile % tilesX * kTile, top = tile / tilesX * kTile;
+                    for (unsigned y = top; y < std::min(height, top + kTile); ++y)
+                        for (unsigned x = left; x < std::min(width, left + kTile); ++x) {
+                            uint stream = (y * width + x) ^ 0x969a349bu;
+                            WangHash(stream);
+                            for (unsigned k = 0; k < options.samples; ++k) {
+                                uint index = firstSample + k;
+                                uint rng = stream ^ (options.seed + index) * 0x9e3779b9u;
+                                WangHash(rng);
+                                TraceSolarParticle(ctx, lights, sensor, ctx.catalogue.opticalCenter,
+                                                   ctx.catalogue.opticalRadius,
+                                                   ctx.catalogue.launchDistance, rng,
+                                                   FirstBand(stream ^ options.seed, index));
+                            }
+                        }
+                }
+            });
+        for (auto& worker : workers)
+            worker.join();
+        workers.clear();
+        nextTile.store(0);
+    }
+    std::vector<FilmPixel> localFilm;
+    if (lights.traceSolarParticles && !film) {
+        localFilm.resize(size_t(width) * height);
+        film = localFilm.data();
+    }
+    const auto resolve = [&](size_t pixel, FilmPixel sample) {
+        auto sum = sample.sum;
+        const auto hits = sample.hits;
+        PreviewPeaks peaks = previewPeaks ? previewPeaks[pixel] : PreviewPeaks{};
+        if (linear)
+            (*linear)[pixel] = Div(sum, float(totalSamples));
+        if (previewPeaks) {
+            sum = PreviewDisplaySum(peaks, sum, totalSamples);
+        }
+        Float3 color =
+            Div(sum, float(options.transparentBackground ? std::max(1u, hits) : totalSamples));
+        color = Mul(color, options.exposure);
+        if (options.tonemap)
+            color = ACESFilmic(color);
+        const std::size_t index = pixel * 4;
+        outRgba[index + 0] = LinearToSrgbByte(color[0]);
+        outRgba[index + 1] = LinearToSrgbByte(color[1]);
+        outRgba[index + 2] = LinearToSrgbByte(color[2]);
+        outRgba[index + 3] = options.transparentBackground
+                                 ? std::uint8_t(std::lround(255.0 * hits / totalSamples))
+                                 : 255;
+    };
     for (std::uint32_t t = 0; t < threadCount; ++t) {
         workers.emplace_back([&]() {
             for (;;) {
@@ -471,23 +558,31 @@ bool RenderBatch(const RtScene& scene, const PreparedScene& prepared,
                         FilmPixel sample = film ? film[pixel] : FilmPixel{};
                         PreviewPeaks peaks = previewPeaks ? previewPeaks[pixel] : PreviewPeaks{};
                         auto& sum = sample.sum;
+
                         auto& hits = sample.hits;
+                        const uint pixelSeed = HashPixel(x, y, 0, options.seed);
+                        const bool redistribute = lights.traceSolarParticles && !previewPeaks &&
+                                                  !options.transparentBackground;
                         for (std::uint32_t s = 0; s < options.samples; ++s) {
-                            std::uint32_t rng = HashPixel(x, y, firstSample + s, options.seed);
-                            const float jx = Random01(rng);
-                            const float jy = Random01(rng);
-                            Ray ray = CameraRay(basis, scene.camera, float(x) + jx, float(y) + jy,
-                                                width, height, rng);
+                            std::uint32_t rng =
+                                redistribute ? pixelSeed ^ ((firstSample + s) * 0x9e3779b9u)
+                                             : HashPixel(x, y, firstSample + s, options.seed);
+                            float jx = Random01(rng);
+                            float jy = Random01(rng);
+                            if (lights.traceSolarParticles) {
+                                const auto jitter = SensorJitter(pixelSeed, firstSample + s);
+                                jx = jitter[0];
+                                jy = jitter[1];
+                            }
                             bool covered = false;
-                            const uint start =
-                                FirstBand(HashPixel(x, y, 0, options.seed), firstSample + s);
+                            const uint start = FirstBand(pixelSeed, firstSample + s);
                             Float3 integral{};
                             Float3 solarCaustic{};
                             for (uint band = 0; band < SpectralPaths; ++band) {
                                 auto pathRng = rng;
                                 const uint first = SpectralPaths == 1 ? start : band;
-                                auto result = Integrate(ctx, lights, ray.origin, ray.direction,
-                                                        pathRng, first);
+                                auto result = TraceSensor(ctx, lights, sensor, width, height, x, y,
+                                                          jx, jy, pathRng, first, redistribute);
                                 integral = Add(integral, result.rgb);
                                 if (previewPeaks)
                                     solarCaustic = Add(solarCaustic, result.solarCaustic);
@@ -502,26 +597,10 @@ bool RenderBatch(const RtScene& scene, const PreparedScene& prepared,
                         }
                         if (film)
                             film[pixel] = sample;
-                        if (linear)
-                            (*linear)[pixel] = Div(sum, float(totalSamples));
-                        if (previewPeaks) {
+                        if (previewPeaks)
                             previewPeaks[pixel] = peaks;
-                            sum = PreviewDisplaySum(peaks, sum, totalSamples);
-                        }
-                        Float3 color =
-                            Div(sum, float(options.transparentBackground ? std::max(1u, hits)
-                                                                         : totalSamples));
-                        color = Mul(color, options.exposure);
-                        if (options.tonemap)
-                            color = ACESFilmic(color);
-                        const std::size_t index = (std::size_t(y) * width + x) * 4;
-                        outRgba[index + 0] = LinearToSrgbByte(color[0]);
-                        outRgba[index + 1] = LinearToSrgbByte(color[1]);
-                        outRgba[index + 2] = LinearToSrgbByte(color[2]);
-                        outRgba[index + 3] =
-                            options.transparentBackground
-                                ? std::uint8_t(std::lround(255.0 * hits / totalSamples))
-                                : 255;
+                        if (!lights.traceSolarParticles)
+                            resolve(pixel, sample);
                     }
                 }
                 doneTiles.fetch_add(1, std::memory_order_relaxed);
@@ -548,6 +627,12 @@ bool RenderBatch(const RtScene& scene, const PreparedScene& prepared,
     if (cancelled && cancelled->load()) {
         reason = "reference-render-cancelled";
         return false;
+    }
+    if (lights.traceSolarParticles) {
+        for (size_t pixel = 0; pixel < particles.sum.size(); ++pixel) {
+            film[pixel].sum += particles.sum[pixel];
+            resolve(pixel, film[pixel]);
+        }
     }
     if (progress)
         progress(1.0);
