@@ -41,6 +41,27 @@ RayMeshDraw MakeTransparentQuad(MeshHandle mesh, float z, std::array<float, 3> c
     return d;
 }
 
+RayMeshDraw MakeOpaqueQuad(MeshHandle mesh, float z, std::array<float, 3> color,
+                           float scale = 1.0f) {
+    RayMeshDraw d = MakeTransparentQuad(mesh, z, color, 1.0f);
+    d.transparent = false;
+    d.world.m[0] = d.world.m[5] = d.world.m[10] = scale;
+    return d;
+}
+
+// Emissive glow layer. `additive` selects MMD's "Add" blend; without it the
+// same layer is an ordinary alpha blend that replaces the background.
+RayMeshDraw MakeGlowQuad(MeshHandle mesh, float z, std::array<float, 3> glow, bool additive,
+                         float scale = 1.0f) {
+    RayMeshDraw d = MakeTransparentQuad(mesh, z, {0.02f, 0.02f, 0.02f}, 0.5f);
+    d.material.shadingModel = RayShadingModel::Emissive;
+    d.material.emissiveIntensity = 1.0f;
+    d.material.customDataB = glow;
+    d.additive = additive;
+    d.world.m[0] = d.world.m[5] = d.world.m[10] = scale;
+    return d;
+}
+
 RaySceneInputs MakeScene(std::uint32_t w, std::uint32_t h, std::vector<RayMeshDraw> draws) {
     RaySceneInputs s;
     s.width = w;
@@ -79,7 +100,8 @@ int Run() {
     std::string reason;
     auto hostPtr = GraphicsHost::CreateOffscreen(96, 96, GraphicsDeviceType::Vulkan, reason);
     if (!hostPtr) {
-        std::printf("ray_transparent_order_test skipped: Vulkan unavailable (%s)\n", reason.c_str());
+        std::printf("ray_transparent_order_test skipped: Vulkan unavailable (%s)\n",
+                    reason.c_str());
         return 77;
     }
     GraphicsHost& host = *hostPtr;
@@ -145,7 +167,43 @@ int Run() {
     // neither the forward two-layer composite nor stable under draw order.
     CHECK(fwdAB != gbAB);
 
+    // Additive ("Add") layers must add light over the scene instead of
+    // replacing it, and must not touch the background where they do not cover.
+    const auto glow = MakeGlowQuad(quad, -10.0f, {0.35f, 0.05f, 0.02f}, true, 6.0f);
+    const auto blend = MakeGlowQuad(quad, -10.0f, {0.35f, 0.05f, 0.02f}, false, 6.0f);
+    std::vector<std::uint8_t> emptyImg, additiveImg, blendImg;
+    CHECK(render(MakeScene(W, H, {}), emptyImg));
+    CHECK(render(MakeScene(W, H, {glow}), additiveImg));
+    CHECK(render(MakeScene(W, H, {blend}), blendImg));
+    const auto pixel = [](const std::vector<std::uint8_t>& img, std::size_t p) {
+        return std::array<int, 4>{img[p * 4], img[p * 4 + 1], img[p * 4 + 2], img[p * 4 + 3]};
+    };
+    // Probe the pixel the additive glow affects most; the quad need not cover
+    // the image centre at this camera framing.
+    std::size_t probe = 0;
+    int bestDelta = -1;
+    for (std::size_t p = 0; p < std::size_t(W) * H; ++p) {
+        const int delta = int(additiveImg[p * 4]) - int(emptyImg[p * 4]);
+        if (delta > bestDelta) {
+            bestDelta = delta;
+            probe = p;
+        }
+    }
+    const auto base = pixel(emptyImg, probe), added = pixel(additiveImg, probe),
+               blended = pixel(blendImg, probe);
+    std::printf("  additive probe: base R=%d G=%d B=%d / added R=%d G=%d B=%d / "
+                "blend R=%d G=%d B=%d\n",
+                base[0], base[1], base[2], added[0], added[1], added[2], blended[0], blended[1],
+                blended[2]);
+    // The glow adds red without dimming the green/blue background.
+    CHECK(added[0] > base[0]);
+    CHECK(added[1] >= base[1] && added[2] >= base[2]);
+    // The same layer without "Add" covers the background instead.
+    CHECK(blendImg != additiveImg);
+    CHECK(blended[1] < base[1] && blended[2] < base[2]);
+
     std::printf("  [PASS] forward transparent order-independent and two-layer composite\n");
+    std::printf("  [PASS] additive layers add light and never occlude the scene\n");
 
     Graphics::Destroy(rtComposite);
     Graphics::Destroy(quad);

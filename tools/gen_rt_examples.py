@@ -522,7 +522,10 @@ def build_scene2(root, objs):
                        ("plate_green.x", (0.28, 0.95, 0.30)),
                        ("plate_blue.x", (0.25, 0.30, 0.95))]:
         mesh = Mesh()
-        mesh.materials.append(mat_glass(tint, 1.3, power=96.0, alpha=0.7, extinction=1.5))
+        # Thin slabs seen at a shallow angle: a grazing ray crosses several
+        # units of glass, so the Beer-Lambert absorption has to stay low or the
+        # slabs read as dark tiles instead of colored glass.
+        mesh.materials.append(mat_glass(tint, 1.3, power=96.0, alpha=0.7, extinction=0.45))
         add_box(mesh, (0.0, 0.0, 0.0), (1.25, 0.02, 1.25), 0)
         emit_x(os.path.join(root, name), mesh.finish())
         plates.append(name)
@@ -532,7 +535,10 @@ def build_scene2(root, objs):
              "accessory file=unity_ceiling.x pos=-2.99,9.47,0.35 scale=0.064"]
     for name, x, y, z in variants:
         lines.append(f"accessory file={name} pos={x},{y},{z} scale=0.075")
-    plate_positions = [(-0.05, -1.11), (-0.05, 1.81), (-0.05, 4.77),
+    # Two RGB triads of glass slabs: one stacks red/green/blue at z=-4.33, the
+    # other lines up along z. Both triads share the bottom slab's height (0.30)
+    # so the row floats as glass plates instead of lying flush on the floor.
+    plate_positions = [(0.30, -1.11), (0.30, 1.81), (0.30, 4.77),
                        (0.30, -4.33), (0.60, -4.33), (0.90, -4.33)]
     for index, (y, z) in enumerate(plate_positions):
         name = plates[index % 3]

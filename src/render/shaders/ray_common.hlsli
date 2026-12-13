@@ -352,7 +352,11 @@ SurfaceSample SampleSurface(MeshVSOut i, bool isAlphaPass) {
         clip(s.alpha - 0.999f);
     } else {
         clip(s.alpha - 0.01f);
-        if (s.alpha > 0.999f)
+        // The alpha/forward layer normally rejects opaque coverage: opaque
+        // materials belong to the deferred G-Buffer. Additive ("Add") layers
+        // are light, not coverage, so they stay in the forward pass even with
+        // full material alpha.
+        if (s.alpha > 0.999f && Param5.z < 0.5f)
             clip(-1.0f);
     }
     s.albedoSrgb = saturate(baseTex.rgb * Param0.rgb);

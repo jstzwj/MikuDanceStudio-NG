@@ -280,9 +280,16 @@ bool TryBuildSoftwareRTFrame(BridgeRuntime& bridge, const render::SceneRenderLis
 } // namespace
 
 bool SupportsRayDefault(const render::SceneRenderList& sceneList) {
-    for (const auto& draw : sceneList.draws)
-        if (draw.material.additive || draw.material.materialTintMorphs)
+    for (const auto& draw : sceneList.draws) {
+        if (draw.material.materialTintMorphs)
             return false;
+        // Additive accessories are shaded as premultiplied additive layers by
+        // the forward transparent pass. An additive MMD model material needs
+        // the native second pass (normal + add) that the Ray path does not
+        // split, so those scenes keep the legacy pixels.
+        if (draw.material.additive && draw.sceneObject < 257u)
+            return false;
+    }
     return true;
 }
 
@@ -457,6 +464,12 @@ bool BuildRaySceneFrame(const render::SceneRenderList& sceneList, const RayConfi
     scene.width = width;
     scene.height = height;
     scene.config = inConfig;
+    // Additive layers are resolved by the forward transparent pass; the
+    // single-layer deferred alpha path cannot express them.
+    if (!scene.config.transparentForward &&
+        std::any_of(sceneList.draws.begin(), sceneList.draws.end(),
+                    [](const render::SceneDrawItem& draw) { return draw.material.additive; }))
+        scene.config.transparentForward = true;
     scene.camera.view = ToMat4(sceneList.camera.view);
     scene.camera.viewInverse = RayInverseRigid(scene.camera.view);
     scene.camera.proj = ToMat4(sceneList.camera.projection);
@@ -569,8 +582,12 @@ bool BuildRaySceneFrame(const render::SceneRenderList& sceneList, const RayConfi
         md.material.specularF0 = {0.04f, 0.04f, 0.04f};
         md.material.ssaoVisibility = 1.0f;
         md.material.doubleSided = item.material.doubleSided;
-        md.material.castShadow = true;
-        md.material.drawOutline = scene.config.enableOutline && (alpha >= 0.99f) &&
+        md.additive = item.material.additive;
+        md.transparent = (alpha < 0.99f) || md.additive;
+        // Additive layers are light, not surfaces: they never write depth,
+        // cast shadows or receive the outline treatment.
+        md.material.castShadow = !md.additive;
+        md.material.drawOutline = scene.config.enableOutline && !md.additive && (alpha >= 0.99f) &&
                                   (accessory || item.material.drawsOutline);
         if (md.material.drawOutline) {
             if (accessory || !item.material.drawsOutline) {
@@ -588,9 +605,8 @@ bool BuildRaySceneFrame(const render::SceneRenderList& sceneList, const RayConfi
             }
         }
 
-        md.transparent = (alpha < 0.99f);
         const float emiLum = 0.299f * emi[0] + 0.587f * emi[1] + 0.114f * emi[2];
-        if (md.transparent) {
+        if (md.transparent && !md.additive) {
             md.material.shadingModel = RayShadingModel::Default;
             if ((specLum > 0.35f && power >= 15.0f) || (accessory && alpha <= 0.6f)) {
                 md.material.shadingModel = RayShadingModel::Glass;
@@ -601,7 +617,7 @@ bool BuildRaySceneFrame(const render::SceneRenderList& sceneList, const RayConfi
             md.material.shadingModel = RayShadingModel::Emissive;
             md.material.emissiveIntensity = std::clamp(emiLum * 0.6f, 0.2f, 2.0f);
             md.material.customDataB = {emi[0], emi[1], emi[2]};
-        } else if (dif[0] > dif[2] + 0.06f && dif[0] >= 0.75f && dif[1] >= 0.55f &&
+        } else if (!md.additive && dif[0] > dif[2] + 0.06f && dif[0] >= 0.75f && dif[1] >= 0.55f &&
                    dif[2] >= 0.40f && power <= 15.0f) {
             md.material.shadingModel = RayShadingModel::Skin;
             md.material.customDataA = 0.45f;

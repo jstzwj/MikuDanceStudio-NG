@@ -629,6 +629,11 @@ float4 TransparentForwardPS(MeshVSOut i) : SV_TARGET0 {
         color += m.customDataB * m.customDataA;
 
     float alpha = s.alpha;
+    // MMD additive ("Add") layers contribute premultiplied light and no
+    // coverage; the composite then adds them over the shaded scene instead of
+    // blending them in front of it.
+    if (Param5.z > 0.5f)
+        return float4(color * alpha, 0.0f);
     if (m.lightModel == SHADINGMODELID_GLASS) {
         float2 refUv = saturate(i.uv + m.normal.xy * m.customDataA * 0.04f);
         float3 background = Tex12.SampleLevel(SampLinear, refUv, 0).rgb +
