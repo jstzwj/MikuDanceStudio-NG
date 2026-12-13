@@ -38,6 +38,18 @@ namespace mikudancestudio::rt {
 namespace {
 using Row = std::array<float, 4>;
 using Words = std::array<uint32_t, 4>;
+// Reference RGB working space; see src/render/shaders/acescg.hlsli.
+using SpectralVector = Float3;
+#include "../shaders/acescg.hlsli"
+
+inline Float3 WorkingFromSrgb(const Float3& c) {
+    return SrgbLinearToAcescg(c);
+}
+
+inline Float3 SrgbFromWorking(const Float3& c) {
+    return AcescgToSrgbLinear(c);
+}
+
 // Bound work between submissions and cancellation points in dense spectral builds.
 constexpr unsigned TileWidth = 256;
 #ifdef MDS_RT_DENSE_QUADRATURE
@@ -218,6 +230,13 @@ void WriteCameraRows(const RtScene& s, const RtRenderOptions& o, std::vector<Row
     rows[1] = Vector(forward, s.camera.orthographicHalfHeight);
     rows[2] = Vector(right, float(o.width) / float(o.height));
     rows[3] = Vector(Unit(Cross(forward, right)), o.exposure);
+    rows[4] = Vector(WorkingFromSrgb(s.sky.zenith), s.sky.intensity);
+    rows[5] = Vector(WorkingFromSrgb(s.sky.horizon), s.useSky);
+    rows[6] = Vector(WorkingFromSrgb(s.sky.ground), o.tonemap);
+    rows[7] = Vector(WorkingFromSrgb(s.backgroundColor), o.transparentBackground);
+    rows[8] = Vector(s.sky.sunDirection, s.sky.sunIntensity);
+    const float halfSine = std::sin(std::clamp(s.sky.sunAngularRadius, 0.f, 3.14159265f) * 0.5f);
+    rows[9] = Vector(WorkingFromSrgb(s.sky.sunColor), 2.f * halfSine * halfSine);
 }
 
 PackedScene Pack(const RtScene& s, const RtRenderOptions& o, bool query) {
@@ -229,13 +248,6 @@ PackedScene Pack(const RtScene& s, const RtRenderOptions& o, bool query) {
     PackedScene data;
     auto& rows = data.rows;
     WriteCameraRows(s, o, rows);
-    rows[4] = Vector(s.sky.zenith, s.sky.intensity);
-    rows[5] = Vector(s.sky.horizon, s.useSky);
-    rows[6] = Vector(s.sky.ground, o.tonemap);
-    rows[7] = Vector(s.backgroundColor, o.transparentBackground);
-    rows[8] = Vector(s.sky.sunDirection, s.sky.sunIntensity);
-    const float halfSine = std::sin(std::clamp(s.sky.sunAngularRadius, 0.f, 3.14159265f) * 0.5f);
-    rows[9] = Vector(s.sky.sunColor, 2.f * halfSine * halfSine);
     const uint32_t triangles = Offset(rows.size());
     std::vector<Bounds> bounds;
     for (const auto& t : s.triangles) {
@@ -281,17 +293,17 @@ PackedScene Pack(const RtScene& s, const RtRenderOptions& o, bool query) {
         opaqueCoverage = opaqueCoverage && m.opacity >= 1.f &&
                          (m.texture < 0 || size_t(m.texture) >= opaqueTextures.size() ||
                           opaqueTextures[m.texture]);
-        rows.push_back(Vector(m.albedo, m.smoothness));
-        rows.push_back(Vector(m.emission, m.emissionScale));
+        rows.push_back(Vector(WorkingFromSrgb(m.albedo), m.smoothness));
+        rows.push_back(Vector(WorkingFromSrgb(m.emission), m.emissionScale));
         rows.push_back({m.metallic, m.ior, m.transmission, m.roughness});
-        rows.push_back(Vector(m.extinction, m.abbeNumber));
+        rows.push_back(Vector(WorkingFromSrgb(m.extinction), m.abbeNumber));
         Words texture{};
         if (m.texture >= 0 && size_t(m.texture) < textures.size())
             texture = textures[m.texture];
         texture[3] = m.checker;
         rows.push_back(Bits(texture));
         rows.push_back({float(m.oneSidedEmission), 0, 0, m.opacity});
-        rows.push_back(Vector(m.checkerColor, m.checkerScale));
+        rows.push_back(Vector(WorkingFromSrgb(m.checkerColor), m.checkerScale));
     }
     const uint32_t nodes = Offset(rows.size());
     if (!bounds.empty()) {
@@ -311,8 +323,11 @@ PackedScene Pack(const RtScene& s, const RtRenderOptions& o, bool query) {
         if (count && count <= map.rgb.size() / 3) {
             env[2] = map.width;
             env[3] = map.height;
-            for (size_t i = 0; i < count; ++i)
-                rows.push_back({map.rgb[3 * i], map.rgb[3 * i + 1], map.rgb[3 * i + 2], 0});
+            for (size_t i = 0; i < count; ++i) {
+                const Float3 color =
+                    WorkingFromSrgb({map.rgb[3 * i], map.rgb[3 * i + 1], map.rgb[3 * i + 2]});
+                rows.push_back({color[0], color[1], color[2], 0});
+            }
         }
     }
     const uint32_t emitters = Offset(rows.size());
@@ -1031,6 +1046,7 @@ bool RenderRtSceneGpu(const RtScene& scene, const RtRenderOptions& options,
                                         3 * sizeof(float));
                             for (auto& c : pixel)
                                 c /= float(options.samples);
+                            pixel = SrgbFromWorking(pixel);
                         }
                     }
                     std::memcpy(result.data() + dest, tile.data() + row * width,

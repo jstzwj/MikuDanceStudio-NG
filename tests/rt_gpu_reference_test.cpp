@@ -401,7 +401,10 @@ int main(int argc, char** argv) try {
         !rt::RenderRtSceneGpu(scene, o, backend, gpu, name, reason))
         throw std::runtime_error(reason);
 #ifdef MDS_EXPECT_RGB
-    const int sheet[] = {113, 170, 60};
+    // The RGB diagnostic integrates Beer-Lambert attenuation in ACEScg, so its
+    // bytes differ from the spectral path and from the former sRGB working
+    // space. CPU and GPU use the same conversion.
+    const int sheet[] = {111, 170, 36};
 #else
     const int sheet[] = {117, 166, 49};
 #endif

@@ -109,6 +109,7 @@ float4 Texel(uint4 info, int2 p) {
     uint packed = asuint(scene[info.x + pixel / 4])[pixel % 4];
     float4 rgba = float4(packed & 255, (packed >> 8) & 255, (packed >> 16) & 255, packed >> 24) / 255.0;
     rgba.rgb = lerp(rgba.rgb / 12.92, pow((rgba.rgb + 0.055) / 1.055, 2.4), step(0.04045, rgba.rgb));
+    rgba.rgb = SrgbLinearToAcescg(rgba.rgb);
     return rgba;
 }
 float MaterialCoverage(uint mat, uint4 info, float2 uv) {
@@ -417,7 +418,8 @@ void ReferenceCS(uint3 id : SV_DispatchThreadID) {
     }
     if (saveLinear==3u) return;
     if (filmPixels || completed == image.z) {
-        float3 x = max(0,sum.rgb * scene[3].w / (scene[7].w ? max(1,sum.a) : float(completed)));
+        float3 x = AcescgToSrgbLinear(sum.rgb);
+        x = max(0, x * scene[3].w / (scene[7].w ? max(1,sum.a) : float(completed)));
         if (scene[6].w) x = saturate((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14));
         x = saturate(x);
         x = lerp(12.92*x,1.055*pow(x,1.0/2.4)-0.055,step(0.0031308,x));

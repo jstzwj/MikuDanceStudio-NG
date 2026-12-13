@@ -1,5 +1,9 @@
 """Generate the reference tracer's 48-band linear-sRGB spectral basis and sensor.
 
+The checked-in table stays linear-sRGB even though the integrator works in
+ACEScg; reference_spectrum.hlsli applies the exact change of primaries around
+the basis lookup.
+
 Usage: python tools/gen_rt_spectral_table.py CIE_xyz_1931_2deg.csv CIE_std_illum_D65.csv
 Requires NumPy and SciPy only when regenerating the checked-in table.
 """

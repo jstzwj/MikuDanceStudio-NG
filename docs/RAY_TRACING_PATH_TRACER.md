@@ -17,17 +17,23 @@ editor viewport, still exports and `mds_rt_render`.
 | `HERO` (default) | Three wavelength bands share one path up to the first dispersive interface. Each band then traces its own continuation with its wavelength-specific IOR. |
 | `FULL` | Trace all 48 bands for the same camera ray and average their sensor contributions. The wavelength integral is deterministic for a fixed set of geometric samples. |
 
-All spectral modes use the same 48 midpoint bands from 380 to 780 nm. Linear
-sRGB material colours map to smooth, bounded reflectance spectra. Light spectra
-use D65 as the white reference. The CIE 1931 observer projects spectral energy
-to signed linear sRGB before accumulation, exposure and tonemapping. An
-unfiltered visible RGB emitter or background can be integrated analytically.
-HERO samples three-band packets with positive weights. Every packet reconstructs
-the chromaticity of neutral D65 light. Across packets, each of the 48 bands has
-the weight of the full quadrature. The offline fit minimizes variance on the RGB
-reflectance primaries. Each pixel uses a shifted additive sequence to sample the
-integer packet CDF across successive viewport refinements. SINGLE visits each
-band once in 48 samples. FULL traces 48 paths per camera sample.
+All spectral modes use the same 48 midpoint bands from 380 to 780 nm. Material
+colours are authored in linear sRGB (Rec.709 primaries, D65) at the reference
+API boundary. The integrator's RGB working space is ACEScg (ACES AP1 primaries,
+D60 white, Bradford-adapted from D65): scene colours, material/texture
+modulation and the film are ACEScg. The spectral basis is fitted on linear
+sRGB, so `ToSpectrum`/`ToFilm` apply the exact ACEScg change of primaries; the
+reconstructed spectra are unchanged. Light spectra use D65 as the white
+reference. The CIE 1931 observer projects spectral energy to signed linear
+sRGB, which is converted to ACEScg before accumulation, exposure and
+tonemapping. An unfiltered visible RGB emitter or background can be integrated
+analytically. HERO samples three-band packets with positive weights. Every
+packet reconstructs the chromaticity of neutral D65 light. Across packets, each
+of the 48 bands has the weight of the full quadrature. The offline fit
+minimizes variance on the RGB reflectance primaries. Each pixel uses a shifted
+additive sequence to sample the integer packet CDF across successive viewport
+refinements. SINGLE visits each band once in 48 samples. FULL traces 48 paths
+per camera sample.
 
 At a dispersive interface the renderer saves the hit and incoming throughput.
 The three continuations start with the same random numbers. Each follows its
@@ -38,6 +44,30 @@ PMM materials contain RGB values and a single IOR. Their spectra are reconstruct
 Imported glass uses its single IOR across wavelengths. A scene can specify
 `rt_glass_abbe = 58` in its reference sidecar for crown-like dispersion. Native
 materials can specify their individual `abbeNumber` for the two-term Cauchy fit. The spectral reference integrates this discrete material and sensor model.
+
+## Color space
+
+| Layer | Space |
+| --- | --- |
+| Public `RtScene` / `RtRenderOptions` colours | linear sRGB (Rec.709 primaries, D65) |
+| Texture/material modulation, transport and film | ACEScg (ACES AP1 primaries, D60) |
+| Display RGBA8 and PNG | ACEScg converted to linear sRGB, then exposure, ACESFilmic fit and exact sRGB OETF |
+| `.pfm` / optional linear film | signed, unexposed linear sRGB |
+
+The boundary conversion is a Bradford adaptation from D65 to D60 followed by
+the sRGB-to-AP1 change of primaries (`src/render/shaders/acescg.hlsli`). Rows
+sum to one, so neutral RGB values are preserved. The 48-band basis stays in its
+original linear-sRGB parameterization; `ToSpectrum` and `ToFilm` convert before
+and after the basis lookup. This is exactly equivalent to expressing the
+checked-in table in AP1 coordinates and keeps the optimized reflectance
+spectra. Texture bytes remain sRGB and are decoded and converted per texel.
+
+ACEScc is a logarithmic encoding for colour grading, not a transport space, so
+the path tracer never integrates in ACEScc. A grading or output step can
+convert the ACEScg film to ACEScc without changing the integrator; the
+checked-in display path keeps the ACESFilmic fit plus sRGB encoding for
+compatibility. The `.pfm`/linear API output converts back to signed linear sRGB so existing
+comparisons and downstream tools keep their convention.
 
 ## Camera sample sequence
 
@@ -77,21 +107,21 @@ no DX9 window presenter. The `dx9` case in `rt_gpu_reference_test` exercises the
 D3D11 compute fallback and checks the pixels read back from that device.
 
 The GPU worker owns its device independently of the window. It traces small tiles,
-accumulates linear radiance over bounded sample batches and returns straight RGBA
-to the viewport or export. The compute fallback builds its triangle BVH using a
-binned surface-area heuristic on all three axes. At an exact distance tie it
-uses the original primitive order. If every surface has full coverage, shadow
-rays can stop at the first intersection. Materials and textures with partial
-coverage use the stochastic visibility test. An empty scene uses compute for
-its background. The
+accumulates ACEScg radiance over bounded sample batches and converts the result
+to display RGBA for the viewport or export. The compute fallback builds its
+triangle BVH using a binned surface-area heuristic on all three axes. At an exact
+distance tie it uses the original primitive order. If every surface has full
+coverage, shadow rays can stop at the first intersection. Materials and textures
+with partial coverage use the stochastic visibility test. An empty scene uses
+compute for its background. The
 `reference_executor` column in `MDS_FRAME_TIMINGS` records the selected executor. The DX12 build uses DXC to
 embed both DXIL variants. Vulkan builds embed the corresponding SPIR-V. Shader
 execution and floating-point rounding can produce differences from the CPU
 reference. Native Metal tracing is outside the current implementation.
 
-Reference previews accumulate independent samples at native resolution before
-exposure, tonemapping and sRGB conversion. CPU starts with four samples per
-pixel and GPU with one. Both add four per update while the traced view is
+Reference previews accumulate independent samples at native resolution in
+ACEScg before the display conversion, exposure, tonemapping and sRGB encoding.
+CPU starts with four samples per pixel and GPU with one. Both add four per update while the traced view is
 unchanged, including playback of a static pose. Camera, geometry, material,
 lighting, configuration or viewport-size changes start a new film. The timing
 CSV records the displayed sample count in `reference_spp`. The FP32 film stops
@@ -113,8 +143,9 @@ and CLI output always use the arithmetic mean.
 The reference covers scene geometry, base textures, direct and indirect lighting,
 reflection, refraction and emissive geometry. MMD toon ramps, outlines, sphere
 maps, custom MME effects, background media and editor guides are outside its
-material model. PNGs apply exposure, ACES and sRGB encoding. A reference render
-with a `.pfm` output path stores signed, unexposed linear RGB in 32-bit floats.
+material model. PNGs convert the ACEScg film to linear sRGB, then apply
+exposure, ACES and sRGB encoding. A reference render
+with a `.pfm` output path stores signed, unexposed linear sRGB in 32-bit floats.
 Use the linear film to compare energy or compute a mean across seeds.
 
 For comparisons with older renders, the CLI accepts `--legacy-glass-shadows`
@@ -248,7 +279,7 @@ scene, its discrete spectra and the following material model.
   The film uses the actual BSDF and radiance of this path. Camera paths carry
   the complementary weight for the same sequence. Unobserved sequences retain
   their full camera contribution. The pilot rays contribute no energy to the film.
-* The reference film accumulates signed linear radiance. Starting at the third
+* The reference film accumulates signed ACEScg radiance. Starting at the third
   scattering event, non-ideal vertices use compensated Russian roulette.
   Ideal interfaces defer roulette until path depth 32 to avoid repeatedly
   amplifying the few surviving glass paths. At depth `d >= 32`, ideal vertices
@@ -358,6 +389,10 @@ Mesa Lavapipe:
 | `include/mikudancestudio/ray_pt_passes.hpp` | public mesh/material/camera/sky/light types, `RayPTSceneResources`, `RayTracedPathTracePass` |
 | `src/render/scene_passes/ray/ray_pt_pass.cpp` | merged BLAS/TLAS, geometry and material SSBOs, parameter UBO, compute program, RenderGraph import |
 | `src/render/shaders/ray_pt_passes.hlsl` | `RayTracedPathTraceCS`: inline `RayQuery` path tracer with the Unity lobe sampling, glass, Russian roulette, sun and 4 area lights |
+
+`RayTracedPathTracePass` is the standalone graphics API example. It keeps its
+own linear-sRGB inputs and ACES + 2.2 output, so it is not the ACEScg reference
+executor used by the editor, `mds_rt_render` or the export path.
 
 Descriptor layout (set 0): `0` TLAS, `1` RGBA8 output storage image, `2` params
 UBO, `3` positions, `4` normals, `5` uvs, `6` indices, `7` per-triangle material,

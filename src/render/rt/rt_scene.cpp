@@ -34,6 +34,16 @@ inline std::uint8_t LinearToSrgbByte(float v) {
     return static_cast<std::uint8_t>(Saturate(s) * 255.0f + 0.5f);
 }
 
+// Reference RGB working space. See acescg.hlsli for the primaries and the
+// Bradford-adapted white point.
+inline Float3 WorkingFromSrgb(const Float3& c) {
+    return SrgbLinearToAcescg(c);
+}
+
+inline Float3 SrgbFromWorking(const Float3& c) {
+    return AcescgToSrgbLinear(c);
+}
+
 inline Float3 ACESFilmic(const Float3& x) {
     const float a = 2.51f, b = 0.03f, c = 2.43f, d = 0.59f, e = 0.14f;
     Float3 out;
@@ -62,8 +72,9 @@ Float3 SampleTexture(const RtScene& scene, int texture, float u, float v) {
         x = ((x % w) + w) % w;
         y = ((y % h) + h) % h;
         const std::size_t i = (std::size_t(y) * tex.width + std::size_t(x)) * 4;
-        return {SrgbByteToLinear(tex.rgba[i + 0]), SrgbByteToLinear(tex.rgba[i + 1]),
-                SrgbByteToLinear(tex.rgba[i + 2])};
+        return WorkingFromSrgb({SrgbByteToLinear(tex.rgba[i + 0]),
+                                SrgbByteToLinear(tex.rgba[i + 1]),
+                                SrgbByteToLinear(tex.rgba[i + 2])});
     };
     const Float3 c00 = texel(x0, y0), c10 = texel(x0 + 1, y0), c01 = texel(x0, y0 + 1),
                  c11 = texel(x0 + 1, y0 + 1);
@@ -401,6 +412,35 @@ struct FilmPixel {
     Float3 sum{};
     unsigned hits = 0;
 };
+
+// The public scene uses linear sRGB. Move every RGB-valued input into the
+// ACEScg working space once, before the BVH and emitter tables are built.
+// Texture bytes stay sRGB and are converted per texel after decoding.
+void ConvertSceneToWorking(RtScene& scene) {
+    for (auto& material : scene.materials) {
+        material.albedo = WorkingFromSrgb(material.albedo);
+        material.emission = WorkingFromSrgb(material.emission);
+        material.extinction = WorkingFromSrgb(material.extinction);
+        material.checkerColor = WorkingFromSrgb(material.checkerColor);
+    }
+    for (auto& environment : scene.environments) {
+        const std::size_t count = environment.rgb.size() / 3;
+        for (std::size_t i = 0; i < count; ++i) {
+            const Float3 color = WorkingFromSrgb(
+                {environment.rgb[3 * i], environment.rgb[3 * i + 1], environment.rgb[3 * i + 2]});
+            environment.rgb[3 * i] = color[0];
+            environment.rgb[3 * i + 1] = color[1];
+            environment.rgb[3 * i + 2] = color[2];
+        }
+    }
+    scene.sky.zenith = WorkingFromSrgb(scene.sky.zenith);
+    scene.sky.horizon = WorkingFromSrgb(scene.sky.horizon);
+    scene.sky.ground = WorkingFromSrgb(scene.sky.ground);
+    scene.sky.sunColor = WorkingFromSrgb(scene.sky.sunColor);
+    scene.backgroundColor = WorkingFromSrgb(scene.backgroundColor);
+    for (auto& light : scene.areaLights)
+        light.emission = WorkingFromSrgb(light.emission);
+}
 bool PrepareTrace(const RtScene& scene, const RtRenderOptions& options, PreparedScene& prepared,
                   std::string& reason) {
     if (!options.width || !options.height || !options.samples) {
@@ -526,12 +566,12 @@ bool RenderBatch(const RtScene& scene, const PreparedScene& prepared,
         const auto hits = sample.hits;
         PreviewPeaks peaks = previewPeaks ? previewPeaks[pixel] : PreviewPeaks{};
         if (linear)
-            (*linear)[pixel] = Div(sum, float(totalSamples));
+            (*linear)[pixel] = SrgbFromWorking(Div(sum, float(totalSamples)));
         if (previewPeaks) {
             sum = PreviewDisplaySum(peaks, sum, totalSamples);
         }
-        Float3 color =
-            Div(sum, float(options.transparentBackground ? std::max(1u, hits) : totalSamples));
+        Float3 color = SrgbFromWorking(
+            Div(sum, float(options.transparentBackground ? std::max(1u, hits) : totalSamples)));
         color = Mul(color, options.exposure);
         if (options.tonemap)
             color = ACESFilmic(color);
@@ -646,14 +686,13 @@ bool RenderRtScene(const RtScene& scene, const RtRenderOptions& options,
                    std::vector<std::uint8_t>& outRgba, std::string& reason,
                    const std::function<void(double)>& progress, const std::atomic_bool* cancelled,
                    std::vector<Float3>* linear) {
-    if (!scene.areaLights.empty()) {
-        RtScene expanded = scene;
-        TessellateAreaLights(expanded);
-        return RenderRtScene(expanded, options, outRgba, reason, progress, cancelled, linear);
-    }
+    RtScene working = scene;
+    if (!working.areaLights.empty())
+        TessellateAreaLights(working);
+    ConvertSceneToWorking(working);
     PreparedScene prepared;
-    return PrepareTrace(scene, options, prepared, reason) &&
-           RenderBatch(scene, prepared, options, 0, nullptr, outRgba, reason, progress, cancelled,
+    return PrepareTrace(working, options, prepared, reason) &&
+           RenderBatch(working, prepared, options, 0, nullptr, outRgba, reason, progress, cancelled,
                        linear);
 }
 
@@ -674,6 +713,7 @@ bool AdvanceCpuPreview(ReferencePreview& preview, RtScene* newScene, const RtRen
         auto& state = *preview.cpu;
         state.scene = std::move(*newScene);
         TessellateAreaLights(state.scene);
+        ConvertSceneToWorking(state.scene);
         state.options = options;
         if (!PrepareTrace(state.scene, options, state.prepared, reason)) {
             preview.cpu.reset();

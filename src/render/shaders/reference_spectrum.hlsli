@@ -1,4 +1,7 @@
 // Shared by the CPU integrator, FXC and DXC. Spectra are relative to D65.
+// ToSpectrum/ToFilm exchange ACEScg RGB with the integrator. The 48-band basis
+// below is fitted on linear sRGB; the include applies the exact ACEScg change
+// of primaries so the reconstructed spectra stay unchanged.
 #define MDS_RT_RGB 0
 #define MDS_RT_SINGLE 1
 #define MDS_RT_HERO 2
@@ -13,6 +16,8 @@ using uint = std::uint32_t;
 #else
 #define SpectralVector float3
 #endif
+
+#include "acescg.hlsli"
 
 static const uint SpectralBands = 48;
 #if MDS_RT_SPECTRAL_MODE == MDS_RT_FULL
@@ -62,10 +67,13 @@ SpectralVector ToSpectrum(SpectralVector rgb, uint first) {
 #if MDS_RT_SPECTRAL_MODE == MDS_RT_RGB
     return rgb;
 #else
+    // The basis is linear-sRGB parameterized; evaluate it for the ACEScg
+    // working-space color.
+    const SpectralVector srgb = AcescgToSrgbLinear(rgb);
     SpectralVector value;
     for (uint lane = 0; lane < 3; ++lane) {
         SpectralVector b = SpectralBasis[PacketBand(first, lane)];
-        value[lane] = rgb[0]*b[0] + rgb[1]*b[1] + rgb[2]*b[2];
+        value[lane] = srgb[0]*b[0] + srgb[1]*b[1] + srgb[2]*b[2];
     }
     return value;
 #endif
@@ -87,7 +95,7 @@ SpectralVector ToFilm(SpectralVector value, uint first) {
         result[c] = value[0]*SpectralSensor[first][c];
 #endif
     }
-    return result;
+    return SrgbLinearToAcescg(result);
 #endif
 }
 

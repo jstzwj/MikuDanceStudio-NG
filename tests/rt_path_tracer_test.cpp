@@ -16,6 +16,9 @@ using namespace mikudancestudio::rt;
 
 namespace {
 
+using SpectralVector = Float3;
+#include "../src/render/shaders/acescg.hlsli"
+
 int Fail(int line, const char* what) {
     std::printf("rt_path_tracer_test FAILED at line %d: %s\n", line, what);
     return 1;
@@ -130,6 +133,17 @@ double Luma(const std::vector<std::uint8_t>& rgba, std::uint32_t width, std::uin
 }
 
 int Run() {
+    // The ACEScg boundary must preserve neutral RGB and round-trip authored
+    // linear-sRGB colors before the spectral basis is evaluated.
+    {
+        const Float3 white = SrgbLinearToAcescg({1.0f, 1.0f, 1.0f});
+        const Float3 authored{0.85f, 0.25f, 0.2f};
+        const Float3 round = AcescgToSrgbLinear(SrgbLinearToAcescg(authored));
+        for (int c = 0; c < 3; ++c) {
+            CHECK(std::abs(white[c] - 1.0f) < 1e-5f);
+            CHECK(std::abs(round[c] - authored[c]) < 1e-5f);
+        }
+    }
     RtScene scene = BuildScene();
     RtRenderOptions options;
     options.width = 160;

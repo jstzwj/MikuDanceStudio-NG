@@ -2,6 +2,12 @@
 #include <atomic>
 // Portable (CPU) Monte-Carlo path tracer.
 //
+// RGB colors at this API boundary and in the optional linear output are linear
+// sRGB (Rec.709 primaries, D65). The reference integrator performs its light
+// transport in ACEScg (ACES AP1 primaries, D60) and converts the display and
+// linear outputs back. ACEScc is a logarithmic grading encoding, not a
+// transport space, and is not used for path tracing.
+//
 // RenderRtScene is portable CPU code. The editor GPU entry point consumes the same scene.
 #include <array>
 #include <cstdint>
@@ -19,8 +25,10 @@ using Float3 = std::array<float, 3>;
 using Float2 = std::array<float, 2>;
 
 // Per-triangle shading parameters. `texture` indexes RtScene::textures; -1 means
-// flat albedo. When `transmission` is 0 the surface is opaque, otherwise it is
-// treated as a refractive dielectric.
+// flat albedo. Albedo, emission, checkerColor and extinction are linear sRGB at
+// this boundary; the renderer converts them to ACEScg for transport. When
+// `transmission` is 0 the surface is opaque, otherwise it is treated as a
+// refractive dielectric.
 struct RtMaterial {
     Float3 albedo{1.0f, 1.0f, 1.0f};
     Float3 emission{0.0f, 0.0f, 0.0f};
@@ -48,8 +56,9 @@ struct RtTexture {
     std::vector<std::uint8_t> rgba; // width * height * 4, sRGB bytes
 };
 
-// Equirectangular HDR environment (linear RGB, no alpha). Used for IBL and for
-// the background of scenes that ship a skybox texture.
+// Equirectangular HDR environment (linear sRGB, no alpha). Used for IBL and for
+// the background of scenes that ship a skybox texture. Converted to ACEScg by
+// the renderer.
 struct RtEnvMap {
     std::uint32_t width = 0, height = 0;
     std::vector<float> rgb; // width * height * 3
@@ -71,7 +80,8 @@ struct RtCamera {
 };
 
 // Procedural sky used when no environment texture is supplied. The sun disc is
-// optional; when `sunIntensity` is zero only the gradient contributes.
+// optional; when `sunIntensity` is zero only the gradient contributes. Colors
+// are linear sRGB and are converted to ACEScg by the renderer.
 struct RtSky {
     Float3 zenith{0.55f, 0.62f, 0.72f};
     Float3 horizon{0.86f, 0.88f, 0.92f};
@@ -102,7 +112,8 @@ struct RtScene {
         bool doubleSided = false;
     };
     std::vector<AreaLight> areaLights;
-    Float3 backgroundColor{0.0f, 0.0f, 0.0f}; // used when the ray escapes and sky is disabled
+    // Linear sRGB; used when the ray escapes and sky is disabled.
+    Float3 backgroundColor{0.0f, 0.0f, 0.0f};
     bool useSky = true;
 };
 
@@ -125,8 +136,10 @@ struct RtRenderOptions {
     bool suppressPreviewFireflies = false;
 };
 
-// Optional linear output contains signed, unexposed RGB radiance per camera sample
-// (premultiplied by coverage for a transparent background). RGBA8 is display-referred.
+// Optional linear output contains signed, unexposed linear sRGB radiance per
+// camera sample (premultiplied by coverage for a transparent background). The
+// integrator converts its ACEScg film back to this API space. RGBA8 is
+// display-referred.
 // `progress` receives 0..1 sample progress.
 bool RenderRtScene(const RtScene& scene, const RtRenderOptions& options,
                    std::vector<std::uint8_t>& outRgba, std::string& reason,
