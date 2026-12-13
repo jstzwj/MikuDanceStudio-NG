@@ -216,18 +216,6 @@ PtCone ReceiverCone(PtLobe lobe, float3 position) {
     }
     return c;
 }
-// Digitally shifted 2D Sobol points stratify the camera footprint over
-// progressive updates. Use independent shifts for each pixel and coordinate.
-float3 SensorJitter(uint pixelSeed,uint index) {
-    uint seed=pixelSeed^0xa511e9b3u;
-    uint x=WangHash(seed),y=WangHash(seed);
-    uint vx=0x80000000u,vy=vx;
-    PT_LOOP while (index!=0u) {
-        if ((index&1u)!=0u) { x^=vx; y^=vy; }
-        index>>=1u; vx>>=1u; vy^=vy>>1u;
-    }
-    return float3(float(x>>8u),float(y>>8u),0.f)/16777216.f;
-}
 float GuidePdf(PT_SCENE PtRange guide,float3 position,float3 wi) {
     float pdf=0.f;
     PT_LOOP for(uint i=0;i<guide.count;++i) {

@@ -208,14 +208,7 @@ void BuildNode(std::vector<Row>& rows, uint32_t base, const std::vector<Bounds>&
     std::memcpy(&rows[node + 1][3], &escape, 4);
 }
 
-PackedScene Pack(const RtScene& s, const RtRenderOptions& o, bool query) {
-    if (!s.areaLights.empty()) {
-        RtScene expanded = s;
-        TessellateAreaLights(expanded);
-        return Pack(expanded, o, query);
-    }
-    PackedScene data;
-    auto& rows = data.rows;
+void WriteCameraRows(const RtScene& s, const RtRenderOptions& o, std::vector<Row>& rows) {
     const auto forward = Unit(Difference(s.camera.target, s.camera.eye));
     auto up = s.camera.up;
     if (std::abs(Dot(up, forward)) > 0.999f)
@@ -225,6 +218,17 @@ PackedScene Pack(const RtScene& s, const RtRenderOptions& o, bool query) {
     rows[1] = Vector(forward, s.camera.orthographicHalfHeight);
     rows[2] = Vector(right, float(o.width) / float(o.height));
     rows[3] = Vector(Unit(Cross(forward, right)), o.exposure);
+}
+
+PackedScene Pack(const RtScene& s, const RtRenderOptions& o, bool query) {
+    if (!s.areaLights.empty()) {
+        RtScene expanded = s;
+        TessellateAreaLights(expanded);
+        return Pack(expanded, o, query);
+    }
+    PackedScene data;
+    auto& rows = data.rows;
+    WriteCameraRows(s, o, rows);
     rows[4] = Vector(s.sky.zenith, s.sky.intensity);
     rows[5] = Vector(s.sky.horizon, s.useSky);
     rows[6] = Vector(s.sky.ground, o.tonemap);
@@ -875,36 +879,65 @@ void DispatchFilm(Worker& worker, unsigned w, unsigned h, unsigned start, unsign
 
 struct ReferencePreview::GpuState {
     std::unique_ptr<Worker> worker;
-    bool hasGeometry = false, particles = false;
+    bool hasGeometry = false;
     unsigned width = 0, height = 0;
+    // Cached packed scene so a camera-only update can reuse its BVH, texture
+    // and environment rows and only rewrite the camera rows.
+    PackedScene packed;
+    size_t filmBytes = 0;
 };
+
+bool CanAdvanceGpuPreviewCamera(const GpuPreview& preview) {
+    return preview.gpu && preview.gpu->worker && preview.gpu->filmBytes != 0;
+}
 
 bool AdvanceGpuPreview(GpuPreview& preview, const RtScene* newScene, const RtRenderOptions& options,
                        const rhi::BackendOptions& backend, std::vector<uint8_t>& rgba,
-                       std::string& engine, std::string& reason,
-                       const std::atomic_bool* cancelled) {
+                       std::string& engine, std::string& reason, const std::atomic_bool* cancelled,
+                       bool cameraOnly) {
     try {
         const uint64_t pixels = uint64_t(options.width) * options.height;
-        const auto pixelBytes =
-            BytesPerFilmPixel + (options.suppressPreviewFireflies ? sizeof(Row) : 0);
-        if (!pixels || pixels > UINT32_MAX / pixelBytes)
+        if (!pixels || pixels > UINT32_MAX / BytesPerFilmPixel)
             throw std::invalid_argument("invalid GPU preview dimensions");
         if (!preview.gpu)
             preview.gpu = std::make_shared<ReferencePreview::GpuState>();
         auto& state = *preview.gpu;
         if (newScene) {
             preview.samples = 0;
-            state.width = options.width;
-            state.height = options.height;
-            const bool geometry = !newScene->triangles.empty();
-            if (!state.worker || geometry != state.hasGeometry) {
-                state.worker = OpenWorker(backend, geometry);
-                state.hasGeometry = geometry;
+            if (cameraOnly) {
+                if (!CanAdvanceGpuPreviewCamera(preview) || state.width != options.width ||
+                    state.height != options.height)
+                    throw std::runtime_error("reference-camera-scene-missing");
+                auto& rows = state.packed.rows;
+                const auto& sun = newScene->sky.sunDirection;
+                // Match SameSceneGeometry's orbit tolerance. The pilot catalogue
+                // needs a rebuild if the world-space light actually moved.
+                const auto sameDirection = [](float a, float b) {
+                    return std::abs(a - b) <= 1e-4f * std::max({1.f, std::abs(a), std::abs(b)});
+                };
+                if (rows[16][3] > 0.f &&
+                    !std::equal(sun.begin(), sun.end(), rows[8].begin(), sameDirection))
+                    throw std::runtime_error("reference-camera-scene-missing");
+                WriteCameraRows(*newScene, options, rows);
+                std::copy(sun.begin(), sun.end(), rows[8].begin());
+            } else {
+                const bool geometry = !newScene->triangles.empty();
+                if (!state.worker || geometry != state.hasGeometry) {
+                    state.worker = OpenWorker(backend, geometry);
+                    state.hasGeometry = geometry;
+                }
+                state.packed = Pack(*newScene, options, state.worker->query);
+                // Camera-only requests omit the sidecar's preview settings.
+                const auto pixelBytes = BytesPerFilmPixel +
+                                        (options.suppressPreviewFireflies ? sizeof(Row) : 0) +
+                                        (state.packed.particles ? 3 * sizeof(float) : 0);
+                if (pixels > UINT32_MAX / pixelBytes)
+                    throw std::invalid_argument("invalid GPU preview dimensions");
+                state.filmBytes = size_t(pixels) * pixelBytes;
+                state.width = options.width;
+                state.height = options.height;
             }
-            auto packed = Pack(*newScene, options, state.worker->query);
-            state.particles = packed.particles;
-            state.worker->Prepare(
-                packed, size_t(pixels) * (pixelBytes + (state.particles ? 3 * sizeof(float) : 0)));
+            state.worker->Prepare(state.packed, state.filmBytes);
         }
         if (!state.worker || state.width != options.width || state.height != options.height)
             throw std::logic_error("missing or resized GPU preview scene");
@@ -915,7 +948,8 @@ bool AdvanceGpuPreview(GpuPreview& preview, const RtScene* newScene, const RtRen
         const unsigned batch =
             newScene ? 1u : std::min(SampleBatch, ReferencePreview::MaxSamples - preview.samples);
         const auto w = options.width, h = options.height;
-        DispatchFilm(*state.worker, w, h, preview.samples, batch, state.particles, cancelled);
+        DispatchFilm(*state.worker, w, h, preview.samples, batch, state.packed.particles,
+                     cancelled);
         rgba.resize(size_t(pixels) * 4);
         state.worker->Read(rgba.data(), size_t(pixels));
         preview.samples += batch;

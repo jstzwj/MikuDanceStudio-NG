@@ -1,5 +1,7 @@
 # Called from mds_add_qt_editor, after the application target exists.
 include(GNUInstallDirs)
+set(MDS_DIST_DIR "${root}/out/dist" CACHE PATH "Deployed editor including Qt and renderer runtimes")
+set(MDS_DIST_ARCHIVE_DIR "${root}/out/releases" CACHE PATH "Packaged editor archives and checksums")
 file(STRINGS "${root}/VERSION" mds_product_version LIMIT_COUNT 1)
 target_compile_definitions(MikuDanceStudioNG PRIVATE MDS_PRODUCT_VERSION="${mds_product_version}")
 target_compile_definitions(mikudancestudio_frontend_qt PUBLIC MDS_PRODUCT_VERSION="${mds_product_version}")
@@ -9,6 +11,38 @@ set_target_properties(MikuDanceStudioNG PROPERTIES
     MACOSX_BUNDLE_BUNDLE_NAME "MikuDanceStudio-NG"
     MACOSX_BUNDLE_SHORT_VERSION_STRING "${mds_product_version}"
     MACOSX_BUNDLE_BUNDLE_VERSION "${mds_product_version}")
+# Build the editor straight into the runnable portable directory. A plain
+# build then launches next to the already-deployed Qt and media runtimes
+# instead of producing an executable in the CMake binary tree that cannot find
+# its DLLs. macOS keeps the bundle in the build tree; `dist` assembles the .app.
+if(WIN32 OR (UNIX AND NOT APPLE))
+    set_target_properties(MikuDanceStudioNG PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${MDS_DIST_DIR}"
+        RUNTIME_OUTPUT_DIRECTORY_DEBUG "${MDS_DIST_DIR}"
+        RUNTIME_OUTPUT_DIRECTORY_RELEASE "${MDS_DIST_DIR}"
+        RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO "${MDS_DIST_DIR}"
+        RUNTIME_OUTPUT_DIRECTORY_MINSIZEREL "${MDS_DIST_DIR}")
+endif()
+if(WIN32 AND NOT CMAKE_CROSSCOMPILING)
+    get_target_property(mds_deploy_qmake Qt6::qmake IMPORTED_LOCATION)
+    if(NOT mds_deploy_qmake)
+        get_target_property(mds_deploy_qmake Qt6::qmake IMPORTED_LOCATION_RELEASE)
+    endif()
+    get_filename_component(mds_qt_bin "${mds_deploy_qmake}" DIRECTORY)
+    find_program(MDS_WINDEPLOYQT_EXECUTABLE NAMES windeployqt HINTS "${mds_qt_bin}")
+    if(MDS_WINDEPLOYQT_EXECUTABLE)
+        # A build must leave a launchable directory, not just an executable that
+        # cannot find its Qt DLLs. The full `dist` target still owns archives.
+        add_custom_command(TARGET MikuDanceStudioNG POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${MDS_DIST_DIR}"
+            COMMAND "${CMAKE_COMMAND}" -E touch "${MDS_DIST_DIR}/.mds-dist"
+            COMMAND "${MDS_WINDEPLOYQT_EXECUTABLE}"
+                --release --no-compiler-runtime --no-opengl-sw --no-system-d3d-compiler
+                --dir "${MDS_DIST_DIR}" "$<TARGET_FILE:MikuDanceStudioNG>"
+            COMMENT "Deploy Qt runtime beside the editor in out/dist"
+            VERBATIM)
+    endif()
+endif()
 if(WIN32)
     set(CMAKE_INSTALL_BINDIR ".")
     set(CMAKE_INSTALL_LIBDIR ".")
@@ -71,8 +105,6 @@ if(NOT mds_qmake)
 endif()
 set(MDS_MOLTENVK_LIBRARY "" CACHE FILEPATH "MoltenVK dylib to include in the macOS distribution")
 set(MDS_DXC_RUNTIME_DIR "" CACHE PATH "Pinned DXC distribution (defaults to the configured compiler's parent)")
-set(MDS_DIST_DIR "${root}/out/dist" CACHE PATH "Deployed editor including Qt and renderer runtimes")
-set(MDS_DIST_ARCHIVE_DIR "${root}/out/releases" CACHE PATH "Packaged editor archives and checksums")
 set(MDS_RELEASE_TAG "" CACHE STRING "Exact version tag for a clean, tagged release; empty for development packages")
 if(BUILD_TESTING)
     add_test(NAME release_contract COMMAND "${Python3_EXECUTABLE}" "${root}/tests/test_release_contract.py")

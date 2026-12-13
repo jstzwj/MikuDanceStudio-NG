@@ -19,6 +19,7 @@ namespace mikudancestudio::rt {
 namespace {
 
 #include "../shaders/reference_spectrum.hlsli"
+#include "../shaders/reference_sampler.hlsli"
 
 using namespace detail;
 
@@ -567,13 +568,11 @@ bool RenderBatch(const RtScene& scene, const PreparedScene& prepared,
                             std::uint32_t rng =
                                 redistribute ? pixelSeed ^ ((firstSample + s) * 0x9e3779b9u)
                                              : HashPixel(x, y, firstSample + s, options.seed);
-                            float jx = Random01(rng);
-                            float jy = Random01(rng);
-                            if (lights.traceSolarParticles) {
-                                const auto jitter = SensorJitter(pixelSeed, firstSample + s);
-                                jx = jitter[0];
-                                jy = jitter[1];
-                            }
+                            // Preserve both path streams when replacing their camera draws.
+                            Random01(rng);
+                            Random01(rng);
+                            const ReferenceSample2D jitter =
+                                ReferenceCameraJitter(x, y, firstSample + s, options.seed);
                             bool covered = false;
                             const uint start = FirstBand(pixelSeed, firstSample + s);
                             Float3 integral{};
@@ -581,8 +580,9 @@ bool RenderBatch(const RtScene& scene, const PreparedScene& prepared,
                             for (uint band = 0; band < SpectralPaths; ++band) {
                                 auto pathRng = rng;
                                 const uint first = SpectralPaths == 1 ? start : band;
-                                auto result = TraceSensor(ctx, lights, sensor, width, height, x, y,
-                                                          jx, jy, pathRng, first, redistribute);
+                                auto result =
+                                    TraceSensor(ctx, lights, sensor, width, height, x, y, jitter.x,
+                                                jitter.y, pathRng, first, redistribute);
                                 integral = Add(integral, result.rgb);
                                 if (previewPeaks)
                                     solarCaustic = Add(solarCaustic, result.solarCaustic);

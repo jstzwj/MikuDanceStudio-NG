@@ -62,7 +62,9 @@ void EditorWindow::CreateViewport(const rhi::BackendOptions& options) {
     viewport_->zoom = [this](int delta) {
         std::string r;
         Result(session_.WheelView(delta, r), r);
-        Refresh();
+        // Camera-only interaction: defer the readout/render work to the next
+        // frame tick instead of rebuilding the whole editor UI per wheel event.
+        RequestViewRefresh();
     };
     viewport_->drag = [this](QPoint delta, Qt::MouseButtons buttons,
                              Qt::KeyboardModifiers modifiers) {
@@ -77,7 +79,11 @@ void EditorWindow::CreateViewport(const rhi::BackendOptions& options) {
             ok = session_.DragView(true, delta.x(), delta.y(), modifiers & Qt::ShiftModifier,
                                    modifiers & Qt::ControlModifier, r);
         Result(ok, r);
-        Refresh();
+        // Viewport drags change only the camera.  Refreshing every control and
+        // laying the editor out per mouse move repaints the full chrome dozens
+        // of times and starves the frame timer; update the readouts and draw on
+        // the next timer tick instead.
+        RequestViewRefresh();
     };
     Layout();
     // A replacement child of an already-visible QWidget is not implicitly

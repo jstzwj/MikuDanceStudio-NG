@@ -73,6 +73,24 @@ int main(int argc, char** argv) try {
     }
     if (!rt::RenderRtSceneGpu(scene, o, backend, gpu, name, reason) || refined != gpu)
         throw std::runtime_error("progressive preview differs from the single render: " + reason);
+    // An orbit carries only camera and sun data. Reuse the packed geometry,
+    // restart accumulation and compare against a fresh one-sample render.
+    {
+        rt::RtScene view;
+        view.camera = scene.camera;
+        view.sky.sunDirection = scene.sky.sunDirection;
+        view.camera.eye[0] += .25f;
+        view.camera.target[0] += .25f;
+        auto moved = scene;
+        moved.camera = view.camera;
+        o.samples = 1;
+        if (!rt::CanAdvanceGpuPreviewCamera(preview) ||
+            !rt::AdvanceGpuPreview(preview, &view, o, backend, refined, name, reason, nullptr,
+                                   true) ||
+            preview.samples != 1 || !rt::RenderRtSceneGpu(moved, o, backend, gpu, name, reason) ||
+            refined != gpu)
+            throw std::runtime_error("cached camera preview mismatch: " + reason);
+    }
     o.samples = 5;
     scene.textures.front().rgba[3] = 0;
     if (!rt::RenderRtSceneGpu(scene, o, backend, gpu, name, reason) || gpu[center + 3] != 0)

@@ -1,5 +1,6 @@
 #include "viewport.hpp"
 #include "mikudancestudio/rt_scene.hpp"
+#include "mikudancestudio/cpu_math.hpp"
 #include "mikudancestudio/background_placement.hpp"
 #include "mikudancestudio/ray_scene_frame.hpp"
 #include "mikudancestudio/rhi_vulkan.hpp"
@@ -601,6 +602,89 @@ static bool SameReferencePose(const render::SceneRenderList& a, const render::Sc
     }
     return true;
 }
+static bool NearlyEqualMatrix(const cpu_math::Matrix& a, const cpu_math::Matrix& b) {
+    for (size_t k = 0; k < a.size(); ++k) {
+        const float scale = std::max(1.f, std::max(std::abs(a[k]), std::abs(b[k])));
+        if (std::abs(a[k] - b[k]) > 1e-4f * scale)
+            return false;
+    }
+    return true;
+}
+static bool NearlyEqualVector(const cpu_math::Vec3& a, const cpu_math::Vec3& b) {
+    for (size_t k = 0; k < a.size(); ++k) {
+        const float scale = std::max(1.f, std::max(std::abs(a[k]), std::abs(b[k])));
+        if (std::abs(a[k] - b[k]) > 1e-4f * scale)
+            return false;
+    }
+    return true;
+}
+// Everything the reference BVH, materials, textures and sky depend on, except
+// the view/projection camera. Camera-only drags then reuse the packed scene.
+static bool SameSceneGeometry(const render::SceneRenderList& a, const render::SceneRenderList& b) {
+    if (a.draws.size() != b.draws.size())
+        return false;
+    if (a.camera.width != b.camera.width || a.camera.height != b.camera.height)
+        return false;
+    if (a.light.enabled != b.light.enabled || a.light.color != b.light.color)
+        return false;
+    // MMD folds the camera orbit into the camera world, every object's world
+    // and the stored main-light direction. Compare the effective reference
+    // transforms so an orbit that cancels out still counts as unchanged.
+    cpu_math::Matrix undoA, undoB;
+    if (!cpu_math::Inverse(a.camera.world, undoA) || !cpu_math::Inverse(b.camera.world, undoB))
+        return false;
+    const auto sunA = cpu_math::TransformDirection(
+        cpu_math::Vec3{-a.light.direction[0], -a.light.direction[1], -a.light.direction[2]}, undoA);
+    const auto sunB = cpu_math::TransformDirection(
+        cpu_math::Vec3{-b.light.direction[0], -b.light.direction[1], -b.light.direction[2]}, undoB);
+    if (!NearlyEqualVector(sunA, sunB))
+        return false;
+    const auto meshEqual = [](const auto& x, const auto& y) {
+        return x == y || (x && y && x->indexFormat == y->indexFormat && x->bytes == y->bytes);
+    };
+    for (size_t i = 0; i < a.draws.size(); ++i) {
+        const auto& x = a.draws[i];
+        const auto& y = b.draws[i];
+        if (x.sceneObject != y.sceneObject)
+            return false;
+        if (x.sceneSubset != y.sceneSubset)
+            return false;
+        if (!NearlyEqualMatrix(cpu_math::Multiply(x.world, undoA),
+                               cpu_math::Multiply(y.world, undoB)))
+            return false;
+        if (x.vertexLayout != y.vertexLayout)
+            return false;
+        if (x.firstIndex != y.firstIndex)
+            return false;
+        if (x.indexCount != y.indexCount)
+            return false;
+        if (!meshEqual(x.vertices, y.vertices))
+            return false;
+        if (!meshEqual(x.indices, y.indices))
+            return false;
+        if (x.material.diffuse != y.material.diffuse)
+            return false;
+        if (x.material.ambient != y.material.ambient)
+            return false;
+        if (x.material.specular != y.material.specular)
+            return false;
+        if (x.material.emissive != y.material.emissive)
+            return false;
+        if (x.material.shininess != y.material.shininess)
+            return false;
+        if (x.material.doubleSided != y.material.doubleSided)
+            return false;
+        if (x.material.additive != y.material.additive)
+            return false;
+        if (x.material.materialTintMorphs != y.material.materialTintMorphs)
+            return false;
+        if (x.material.baseTexture != y.material.baseTexture)
+            return false;
+        if (x.material.objectOpacity != y.material.objectOpacity)
+            return false;
+    }
+    return true;
+}
 
 bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std::string& reason) {
     const QSize extent(int(settings.width), int(settings.height));
@@ -653,6 +737,7 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
     }
     const auto updates = session_.Runtime().Counters().frames;
     bool restart = !compatible || !frameCached_ || !previewPose_;
+    bool cameraOnly = false;
     auto pose = previewPose_;
     // A tick (including playback or a seek) can change the posed scene. The
     // frame number itself is metadata and does not invalidate accumulated light.
@@ -661,7 +746,15 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
         auto latest = std::make_shared<render::SceneRenderList>();
         if (!producer_.ExtractScene(session_.Runtime(), settings, *latest, reason, false))
             return false;
-        restart = restart || !SameReferencePose(*pose, *latest);
+        const bool samePose = pose && SameReferencePose(*pose, *latest);
+        // A view-only change can keep the packed reference scene and its BVH;
+        // only the camera rows need to be rewritten for the next sample. This
+        // also applies while the previous async frame has not been presented
+        // yet (frameCached_ == false), which is the normal state during a drag.
+        if (compatible && pose && !samePose && path == SceneRenderPath::RayTracingGpu &&
+            SameSceneGeometry(*pose, *latest))
+            cameraOnly = true;
+        restart = restart || !samePose;
         pose = std::move(latest);
     }
     if (!compatible)
@@ -669,6 +762,11 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
     previewPose_ = pose;
     previewPoseUpdates_ = updates;
     if (!restart && referencePreview_->samples >= rt::ReferencePreview::MaxSamples)
+        return true;
+    // Do not start a long refinement batch while the camera is being dragged:
+    // it would occupy the single reference job and stall the next camera sample.
+    if (!restart && path == SceneRenderPath::RayTracingGpu && CameraInteracting() &&
+        !referenceFrame_.passes.empty())
         return true;
     referenceRayConfig_ = settings.display.rayConfigPath;
     referenceCancel_ = std::make_shared<std::atomic_bool>(false);
@@ -683,12 +781,12 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
     auto backend = options_;
     backend.surface.reset();
     auto render = [pose, display = settings.display, project = session_.Path(), backend,
-                   preview = referencePreview_, restart, cancel = referenceCancel_] {
+                   preview = referencePreview_, restart, cameraOnly, cancel = referenceCancel_] {
         ReferenceResult result;
         try {
             if (!render::TraceSceneFrame(*pose, display, project, render::ReferenceQuality::Preview,
                                          result.frame, result.error, backend, false, cancel.get(),
-                                         preview.get(), restart) &&
+                                         preview.get(), restart, cameraOnly) &&
                 result.error.empty())
                 result.error = "reference-render-failed";
             result.samples = preview->samples;
@@ -876,6 +974,7 @@ bool Viewport::BeginHeaderDrag(unsigned operation, QPoint position, QPoint resto
         return false;
     headerDragOperation_ = operation;
     pressed_ = true;
+    MarkCameraInteraction();
     previous_ = position;
     restoreCursor_ = restore;
     if (!BeginCenteredCursor(int(operation), inputSurface))
@@ -968,6 +1067,7 @@ void Viewport::mousePressEvent(QMouseEvent* e) {
     if (boneDragMode_ || physicsDragMode_ || sceneDragMode_ || headerDragOperation_)
         return;
     pressed_ = true;
+    MarkCameraInteraction();
     previous_ = e->position();
     const int operation = e->button() == Qt::LeftButton ? ToolAt(previous_) : 0;
     if (operation == 21) {
@@ -1131,6 +1231,7 @@ void Viewport::mouseMoveEvent(QMouseEvent* e) {
         drag(delta, e->buttons(), e->modifiers());
 }
 void Viewport::ToolMotion(QPoint point, Qt::KeyboardModifiers modifiers) {
+    MarkCameraInteraction();
     const auto motion = point - toolPrevious_;
     const auto previous = toolPrevious_;
     toolPrevious_ = point;
@@ -1223,9 +1324,19 @@ void Viewport::mouseReleaseEvent(QMouseEvent* e) {
     }
     pressed_ = false;
 }
+void Viewport::MarkCameraInteraction() {
+    // Keep refinement paused long enough that a slow camera sample plus input
+    // dispatch cannot let a long refinement batch slip between two drag moves.
+    cameraInteractionUntil_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(1000);
+}
+bool Viewport::CameraInteracting() const {
+    return pressed_ || std::chrono::steady_clock::now() < cameraInteractionUntil_;
+}
 void Viewport::wheelEvent(QWheelEvent* e) {
-    if (zoom)
+    if (zoom) {
+        MarkCameraInteraction();
         zoom(e->angleDelta().y());
+    }
 }
 bool RenderImage(const runtime::SceneRuntime& scene, const editor::EditorAssets& assets,
                  const std::filesystem::path& builtins, const rhi::BackendOptions& options,

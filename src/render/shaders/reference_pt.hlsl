@@ -1,4 +1,5 @@
 #include "pt_sampling.hlsli"
+#include "reference_sampler.hlsli"
 #include "reference_spectrum.hlsli"
 #include "reference_bsdf.hlsli"
 
@@ -386,14 +387,13 @@ void ReferenceCS(uint3 id : SV_DispatchThreadID) {
         uint pixelSeed=(pixel.x*1973u+pixel.y*9277u+image.w*26699u)|1u;
         bool redistribute=particles && !suppress && scene[7].w==0.f;
         uint rng=redistribute ? pixelSeed^(s*0x9e3779b9u) : ((pixel.x*1973u+pixel.y*9277u+(s+image.w)*26699u)|1u);
-        float jx = Random01(rng), jy = Random01(rng);
-        if (scene[18].w>0.f && filmPixels!=0u) {
-            float3 jitter=SensorJitter(pixelSeed,s);
-            jx=jitter.x; jy=jitter.y;
-        }
+        // Preserve both path streams when replacing their camera draws.
+        Random01(rng);
+        Random01(rng);
+        ReferenceSample2D jitter = ReferenceCameraJitter(pixel.x, pixel.y, s, image.w);
         uint start = FirstBand(pixelSeed,s);
         PtFilmSample result=TraceSensor(SceneLighting(suppress),camera,image.x,image.y,pixel.x,pixel.y,
-                                        jx,jy,rng,SpectralPaths==1 ? start : band,
+                                        jitter.x,jitter.y,rng,SpectralPaths==1 ? start : band,
                                         redistribute);
         integral += float4(result.rgb, result.covered ? 1.f : 0.f);
         if (suppress) solarCaustic += result.solarCaustic;
