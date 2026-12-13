@@ -277,18 +277,20 @@ bool ReadReferenceSettings(const std::filesystem::path& sidecar, bool useStillCa
     return true;
 }
 
-bool BuildReferenceScene(const SceneRenderList& list, const ray::RayConfig& config,
-                         rt::RtScene& out, std::string& reason) {
-    rt::RtScene scene;
-    // MMD folds its orbit/pivot into every object's world transform. Remove it
-    // from geometry so the environment stays fixed in PMM world coordinates.
-    cpu_math::Matrix undoOrbit, cameraToWorld;
-    if (!cpu_math::Inverse(list.camera.world, undoOrbit) ||
+// Refresh the reference camera from the MMD view matrices. Geometry-only
+// callers pass undoOrbit to keep the environment fixed in PMM world space; a
+// camera-only preview update leaves the cached triangles and sky untouched.
+bool UpdateReferenceCamera(const SceneRenderList& list, rt::RtScene& scene,
+                           cpu_math::Matrix* undoOrbit, std::string& reason) {
+    cpu_math::Matrix orbit, cameraToWorld;
+    if (!cpu_math::Inverse(list.camera.world, orbit) ||
         !cpu_math::Inverse(cpu_math::Multiply(list.camera.world, list.camera.view),
                            cameraToWorld)) {
         reason = "invalid_reference_camera";
         return false;
     }
+    if (undoOrbit)
+        *undoOrbit = orbit;
     scene.camera.eye = cpu_math::TransformPoint({0, 0, 0}, cameraToWorld);
     scene.camera.target = cpu_math::TransformPoint({0, 0, 1}, cameraToWorld);
     scene.camera.up = cpu_math::TransformDirection({0, 1, 0}, cameraToWorld);
@@ -302,6 +304,18 @@ bool BuildReferenceScene(const SceneRenderList& list, const ray::RayConfig& conf
         scene.camera.orthographicHalfHeight = halfHeight;
     else
         scene.camera.fovYRadians = 2.f * std::atan(halfHeight);
+    reason.clear();
+    return true;
+}
+
+bool BuildReferenceScene(const SceneRenderList& list, const ray::RayConfig& config,
+                         rt::RtScene& out, std::string& reason) {
+    rt::RtScene scene;
+    // MMD folds its orbit/pivot into every object's world transform. Remove it
+    // from geometry so the environment stays fixed in PMM world coordinates.
+    cpu_math::Matrix undoOrbit;
+    if (!UpdateReferenceCamera(list, scene, &undoOrbit, reason))
+        return false;
     scene.sky.zenith = config.skyZenithColor;
     scene.sky.horizon = config.skyHorizonColor;
     scene.sky.ground = config.skyGroundColor;
@@ -378,8 +392,8 @@ bool TraceSceneFrame(const SceneRenderList& list, const SceneDisplayOptions& dis
                      const std::filesystem::path& project, ReferenceQuality quality,
                      rhi::RenderFrame& result, std::string& reason,
                      const rhi::BackendOptions& backend, bool transparent,
-                     const std::atomic_bool* cancelled, rt::ReferencePreview* preview,
-                     bool restart) {
+                     const std::atomic_bool* cancelled, rt::ReferencePreview* preview, bool restart,
+                     bool cameraOnly) {
     rt::RtRenderOptions opts;
     opts.width = list.camera.width;
     opts.height = list.camera.height;
@@ -393,7 +407,8 @@ bool TraceSceneFrame(const SceneRenderList& list, const SceneDisplayOptions& dis
         return rt::AdvanceCpuPreview(*preview, scene, opts, rgba, reason, cancelled);
     };
     if (preview && !restart) {
-        if (!advance(nullptr))
+        const bool advanced = advance(nullptr);
+        if (!advanced)
             return false;
     } else {
         ray::RayConfig config;
@@ -418,24 +433,50 @@ bool TraceSceneFrame(const SceneRenderList& list, const SceneDisplayOptions& dis
                 ray::LoadRayConfigForScene(project, config, &sidecar);
         }
         unsigned samples = quality == ReferenceQuality::Preview ? 4 : 64;
-        rt::RtScene scene;
-        if (!BuildReferenceScene(list, config, scene, reason) ||
-            !ReadReferenceSettings(sidecar, false, scene, reason,
-                                   quality == ReferenceQuality::Export ? &samples : nullptr,
-                                   preview && quality == ReferenceQuality::Preview
-                                       ? &opts.suppressPreviewFireflies
-                                       : nullptr))
-            return false;
-        opts.samples = samples;
-        opts.transparentBackground = transparent;
-        opts.exposure = config.exposure;
-        if (preview) {
-            if (!advance(&scene))
+        bool advanced = false;
+        if (cameraOnly && preview && gpu && rt::CanAdvanceGpuPreviewCamera(*preview)) {
+            // Only the view matrices changed. Reuse the packed scene, its BVH
+            // and all textures; rewrite the camera rows and restart at sample 0.
+            rt::RtScene cameraScene;
+            cpu_math::Matrix undoOrbit;
+            if (!UpdateReferenceCamera(list, cameraScene, &undoOrbit, reason))
                 return false;
-        } else if (gpu) {
-            if (!rt::RenderRtSceneGpu(scene, opts, backend, rgba, engine, reason, cancelled))
+            // The camera world also rotates the reference sun; the cached rows
+            // keep its intensity/colour, only the direction is refreshed below.
+            for (int c = 0; c < 3; ++c)
+                cameraScene.sky.sunDirection[c] = -list.light.direction[c];
+            cameraScene.sky.sunDirection =
+                cpu_math::TransformDirection(cameraScene.sky.sunDirection, undoOrbit);
+            opts.samples = samples;
+            opts.transparentBackground = transparent;
+            opts.exposure = config.exposure;
+            advanced = rt::AdvanceGpuPreview(*preview, &cameraScene, opts, backend, rgba, engine,
+                                             reason, cancelled, true);
+            if (!advanced && reason != "reference-camera-scene-missing")
                 return false;
-        } else if (!rt::RenderRtScene(scene, opts, rgba, reason, {}, cancelled))
+        }
+        if (!advanced) {
+            rt::RtScene scene;
+            if (!BuildReferenceScene(list, config, scene, reason) ||
+                !ReadReferenceSettings(sidecar, false, scene, reason,
+                                       quality == ReferenceQuality::Export ? &samples : nullptr,
+                                       preview && quality == ReferenceQuality::Preview
+                                           ? &opts.suppressPreviewFireflies
+                                           : nullptr))
+                return false;
+            opts.samples = samples;
+            opts.transparentBackground = transparent;
+            opts.exposure = config.exposure;
+            if (preview) {
+                advanced = advance(&scene);
+            } else if (gpu) {
+                advanced =
+                    rt::RenderRtSceneGpu(scene, opts, backend, rgba, engine, reason, cancelled);
+            } else {
+                advanced = rt::RenderRtScene(scene, opts, rgba, reason, {}, cancelled);
+            }
+        }
+        if (!advanced)
             return false;
     }
     static std::atomic<std::uint64_t> version{1};

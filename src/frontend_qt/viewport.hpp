@@ -9,6 +9,7 @@
 #include <QElapsedTimer>
 #include <QWindow>
 #include <QImage>
+#include <chrono>
 #include <functional>
 #include <future>
 #include <QTimer>
@@ -70,6 +71,10 @@ public:
     bool BeginHeaderDrag(unsigned operation, QPoint position, QPoint restore,
                          QWindow* inputSurface = nullptr);
     bool HeaderDragging() const { return headerDragOperation_ != 0; }
+    // True while a viewport drag or a recent wheel event is manipulating the
+    // camera.  Used to skip path-tracer refinement until the view settles.
+    bool CameraInteracting() const;
+    void MarkCameraInteraction();
     void CancelInput();
 #ifdef __ANDROID__
     QAccessibleInterface* accessibleRoot() const override;
@@ -145,6 +150,7 @@ private:
     bool informationWasOn_ = false;
     FrameCpuTimings cpuTimings_;
     bool loadedAssets_ = false, pressed_ = false;
+    std::chrono::steady_clock::time_point cameraInteractionUntil_{};
 #ifdef __ANDROID__
     QSize androidSurfaceSize_;
 #endif

@@ -156,7 +156,11 @@ bool AdvanceCpuPreview(ReferencePreview&, RtScene* newScene, const RtRenderOptio
                        const std::atomic_bool* cancelled);
 bool AdvanceGpuPreview(GpuPreview&, const RtScene* newScene, const RtRenderOptions&,
                        const rhi::BackendOptions&, std::vector<std::uint8_t>&, std::string& engine,
-                       std::string& reason, const std::atomic_bool* cancelled);
+                       std::string& reason, const std::atomic_bool* cancelled,
+                       bool cameraOnly = false);
+// True when a previous full preview exists and AdvanceGpuPreview can update
+// only the camera rows without repacking the scene or rebuilding its BVH.
+bool CanAdvanceGpuPreviewCamera(const GpuPreview&);
 
 // Minimal PPM (P6, binary) writer for visual inspection without an image library.
 bool WriteRtPpm(const std::string& path, std::uint32_t width, std::uint32_t height,

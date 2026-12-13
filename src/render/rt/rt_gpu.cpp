@@ -178,14 +178,8 @@ void BuildNode(std::vector<Row>& rows, uint32_t base, const std::vector<Bounds>&
     std::memcpy(&rows[node + 1][3], &escape, 4);
 }
 
-PackedScene Pack(const RtScene& s, const RtRenderOptions& o, bool query) {
-    if (!s.areaLights.empty()) {
-        RtScene expanded = s;
-        TessellateAreaLights(expanded);
-        return Pack(expanded, o, query);
-    }
-    PackedScene data;
-    auto& rows = data.rows;
+void WriteCameraRows(const RtScene& s, const RtRenderOptions& o, std::vector<Row>& rows) {
+    rows.resize(18);
     const auto forward = Unit(Difference(s.camera.target, s.camera.eye));
     auto up = s.camera.up;
     if (std::abs(Dot(up, forward)) > 0.999f)
@@ -202,6 +196,17 @@ PackedScene Pack(const RtScene& s, const RtRenderOptions& o, bool query) {
     rows[8] = Vector(s.sky.sunDirection, s.sky.sunIntensity);
     const float halfSine = std::sin(std::clamp(s.sky.sunAngularRadius, 0.f, 3.14159265f) * 0.5f);
     rows[9] = Vector(s.sky.sunColor, 2.f * halfSine * halfSine);
+}
+
+PackedScene Pack(const RtScene& s, const RtRenderOptions& o, bool query) {
+    if (!s.areaLights.empty()) {
+        RtScene expanded = s;
+        TessellateAreaLights(expanded);
+        return Pack(expanded, o, query);
+    }
+    PackedScene data;
+    auto& rows = data.rows;
+    WriteCameraRows(s, o, rows);
     const uint32_t triangles = Offset(rows.size());
     std::vector<Bounds> bounds;
     for (const auto& t : s.triangles) {
@@ -788,12 +793,20 @@ struct ReferencePreview::GpuState {
     std::unique_ptr<Worker> worker;
     bool hasGeometry = false;
     unsigned width = 0, height = 0;
+    // Cached packed scene so a camera-only update can reuse its BVH, texture
+    // and environment rows and only rewrite the camera rows.
+    PackedScene packed;
+    bool hasPacked = false;
 };
+
+bool CanAdvanceGpuPreviewCamera(const GpuPreview& preview) {
+    return preview.gpu && preview.gpu->worker && preview.gpu->hasPacked;
+}
 
 bool AdvanceGpuPreview(GpuPreview& preview, const RtScene* newScene, const RtRenderOptions& options,
                        const rhi::BackendOptions& backend, std::vector<uint8_t>& rgba,
-                       std::string& engine, std::string& reason,
-                       const std::atomic_bool* cancelled) {
+                       std::string& engine, std::string& reason, const std::atomic_bool* cancelled,
+                       bool cameraOnly) {
     try {
         const uint64_t pixels = uint64_t(options.width) * options.height;
         const auto pixelBytes =
@@ -807,13 +820,29 @@ bool AdvanceGpuPreview(GpuPreview& preview, const RtScene* newScene, const RtRen
             preview.samples = 0;
             state.width = options.width;
             state.height = options.height;
-            const bool geometry = !newScene->triangles.empty();
-            if (!state.worker || geometry != state.hasGeometry) {
-                state.worker = OpenWorker(backend, geometry);
-                state.hasGeometry = geometry;
+            if (cameraOnly) {
+                if (!state.worker || !state.hasPacked || state.packed.rows.size() < 10)
+                    throw std::runtime_error("reference-camera-scene-missing");
+                std::vector<Row> cameraRows;
+                WriteCameraRows(*newScene, options, cameraRows);
+                // Rows 0..3 hold eye/forward/right/up, FOV, aspect and exposure.
+                // Rows 4..7 and 9 hold sky, background and sun colour, which the
+                // geometry key already guarantees is unchanged. Only the sun
+                // direction in row 8 follows the camera orbit.
+                std::copy_n(cameraRows.begin(), 4, state.packed.rows.begin());
+                for (int c = 0; c < 3; ++c)
+                    state.packed.rows[8][c] = cameraRows[8][c];
+                state.worker->Prepare(state.packed, size_t(pixels) * pixelBytes);
+            } else {
+                const bool geometry = !newScene->triangles.empty();
+                if (!state.worker || geometry != state.hasGeometry) {
+                    state.worker = OpenWorker(backend, geometry);
+                    state.hasGeometry = geometry;
+                }
+                state.packed = Pack(*newScene, options, state.worker->query);
+                state.hasPacked = true;
+                state.worker->Prepare(state.packed, size_t(pixels) * pixelBytes);
             }
-            state.worker->Prepare(Pack(*newScene, options, state.worker->query),
-                                  size_t(pixels) * pixelBytes);
         }
         if (!state.worker || state.width != options.width || state.height != options.height)
             throw std::logic_error("missing or resized GPU preview scene");
