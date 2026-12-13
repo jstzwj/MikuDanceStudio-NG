@@ -5,6 +5,7 @@
 #include <cstring>
 #include <limits>
 
+#include <future>
 namespace mikudancestudio::rhi::vk_internal {
 
 void VulkanDevice::Barrier(VkCommandBuffer cmd, Resource& r, VkImageLayout layout,
@@ -194,6 +195,8 @@ void VulkanDevice::BeginNative(Resource* color, Resource* depth, const PassAttac
     info.colorAttachmentCount = unsigned(colorInfos.size());
     info.pColorAttachments = colorInfos.data();
     info.pDepthAttachment = info.pStencilAttachment = depth ? &depthInfo : nullptr;
+    if (parallelPass)
+        info.flags = VK_RENDERING_CONTENTS_SECONDARY_COMMAND_BUFFERS_BIT;
     vkCmdBeginRendering(cmd, &info);
     rendering = true;
 }
@@ -209,6 +212,8 @@ bool VulkanDevice::BeginFrame(ClearColor clear) {
         ++stats.frameWaits;
     if (f.completion && !WaitCompletion({identity, f.completion}, 5000))
         return false;
+    f.usedPairs = 0;
+    parallelPass = false;
     if (f.drawCapacity < requiredDraws) {
         VkDescriptorPool replacement = VK_NULL_HANDLE;
         if (!AllocateDrawDescriptors(requiredDraws, replacement))
@@ -245,11 +250,11 @@ bool VulkanDevice::BeginFrame(ClearColor clear) {
 #else
         constexpr std::uint64_t acquireTimeout = 5000000000ull;
 #endif
-        const auto result =
-            deferAcquire    ? VK_NOT_READY
-            : loseAtAcquire ? VK_ERROR_SURFACE_LOST_KHR
-                            : vkAcquireNextImageKHR(native, chain, acquireTimeout, f.acquired,
-                                                    VK_NULL_HANDLE, &activeImage);
+        const auto result = deferAcquire ? VK_NOT_READY
+                            : loseAtAcquire
+                                ? VK_ERROR_SURFACE_LOST_KHR
+                                : vkAcquireNextImageKHR(native, chain, acquireTimeout, f.acquired,
+                                                        VK_NULL_HANDLE, &activeImage);
         loseAtAcquire = deferAcquire = false;
         if (profiling)
             stats.acquireNanoseconds += Nanoseconds(start);
@@ -286,6 +291,104 @@ bool VulkanDevice::BeginFrame(ClearColor clear) {
     return true;
 }
 
+bool VulkanDevice::PrepareSecondaries() {
+    auto& f = frames[frameIndex];
+    if (f.usedPairs == f.secondary.size())
+        f.secondary.emplace_back();
+    auto& pair = f.secondary[f.usedPairs];
+    for (unsigned i = 0; i < 2; ++i) {
+        auto& pool = pair.pools[i];
+        if (!pool) {
+            VkCommandPoolCreateInfo info{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+            info.queueFamilyIndex = family;
+            if (vkCreateCommandPool(native, &info, nullptr, &pool) != VK_SUCCESS)
+                return false;
+        } else if (vkResetCommandPool(native, pool, 0) != VK_SUCCESS)
+            return false;
+        if (!pair.commands[i]) {
+            VkCommandBufferAllocateInfo alloc{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+            alloc.level = VK_COMMAND_BUFFER_LEVEL_SECONDARY;
+            alloc.commandBufferCount = 1;
+            alloc.commandPool = pool;
+            if (vkAllocateCommandBuffers(native, &alloc, &pair.commands[i]) != VK_SUCCESS)
+                return false;
+        }
+    }
+    ++f.usedPairs;
+    batch.clear();
+    return true;
+}
+
+void VulkanDevice::BindRaster(VkPipeline selected, VkViewport view, unsigned stencil) {
+    const VkRect2D scissor{{0, 0}, {RenderWidth(), RenderHeight()}};
+    if (parallelPass) {
+        recording.pipeline = selected;
+        recording.viewport = view;
+        recording.scissor = scissor;
+        recording.stencil = stencil;
+        return;
+    }
+    const auto cmd = frames[frameIndex].commands;
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, selected);
+    vkCmdSetViewport(cmd, 0, 1, &view);
+    vkCmdSetScissor(cmd, 0, 1, &scissor);
+    vkCmdSetStencilReference(cmd, VK_STENCIL_FACE_FRONT_AND_BACK, stencil);
+}
+
+bool VulkanDevice::ExecuteSecondaries() {
+    if (batch.empty())
+        return true;
+    auto& f = frames[frameIndex];
+    const auto& pair = f.secondary[f.usedPairs - 1];
+    std::vector<VkFormat> formats;
+    for (const auto& color : ColorAttachments(passes.Current()))
+        formats.push_back(Find(color.texture)->format);
+    VkCommandBufferInheritanceRenderingInfo renderingInfo{
+        VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_RENDERING_INFO};
+    renderingInfo.colorAttachmentCount = unsigned(formats.size());
+    renderingInfo.pColorAttachmentFormats = formats.data();
+    if (auto* depth = ActiveDepth())
+        renderingInfo.depthAttachmentFormat = renderingInfo.stencilAttachmentFormat = depth->format;
+    renderingInfo.rasterizationSamples = static_cast<VkSampleCountFlagBits>(passes.Samples());
+    VkCommandBufferInheritanceInfo inheritance{VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO};
+    inheritance.pNext = &renderingInfo;
+    VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    begin.flags = VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT |
+                  VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    begin.pInheritanceInfo = &inheritance;
+    // Descriptor writes and resource transitions have finished on the owner.
+    // Each thread now reads an immutable range and touches only its own pool.
+    auto record = [&](unsigned lane) {
+        auto cmd = pair.commands[lane];
+        if (vkBeginCommandBuffer(cmd, &begin) != VK_SUCCESS)
+            return false;
+        const VkDeviceSize offset = 0;
+        for (size_t i = lane * batch.size() / 2; i < (lane + 1) * batch.size() / 2; ++i) {
+            const auto& draw = batch[i];
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, draw.pipeline);
+            vkCmdSetViewport(cmd, 0, 1, &draw.viewport);
+            vkCmdSetScissor(cmd, 0, 1, &draw.scissor);
+            vkCmdSetStencilReference(cmd, VK_STENCIL_FACE_FRONT_AND_BACK, draw.stencil);
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, draw.layout, 0, 1,
+                                    &draw.descriptors, 0, nullptr);
+            vkCmdBindVertexBuffers(cmd, 0, 1, &draw.vertices, &offset);
+            if (draw.indices) {
+                vkCmdBindIndexBuffer(cmd, draw.indices, 0, draw.indexType);
+                vkCmdDrawIndexed(cmd, draw.count, 1, draw.first, 0, 0);
+            } else {
+                vkCmdDraw(cmd, draw.count, 1, draw.first, 0);
+            }
+        }
+        return vkEndCommandBuffer(cmd) == VK_SUCCESS;
+    };
+    auto second = std::async(std::launch::async | std::launch::deferred, record, 1u);
+    const bool first = record(0);
+    if (!second.get() || !first)
+        return false;
+    vkCmdExecuteCommands(f.commands, 2, pair.commands);
+    return true;
+}
+
 bool VulkanDevice::BeginRenderPass(const RenderPassDesc& pass) {
     // Dynamic rendering has no portable way to skip a color slot: the
     // attachment array is dense, so a hole would either shift later slots or
@@ -310,6 +413,7 @@ bool VulkanDevice::BeginRenderPass(const RenderPassDesc& pass) {
         Barrier(cmd, *sampled, SampledLayout(*sampled), VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
                 VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
     }
+    parallelPass = pass.drawCountHint >= 64 && PrepareSecondaries();
     BeginNative(ActiveColor(), ActiveDepth(), pass.color ? &*pass.color : nullptr,
                 pass.depthStencil ? &*pass.depthStencil : nullptr, RenderWidth(), RenderHeight());
     modelReady = false;
@@ -321,12 +425,14 @@ bool VulkanDevice::BeginRenderPass(const RenderPassDesc& pass) {
 bool VulkanDevice::EndRenderPass() {
     if (!Live() || !inFrame || !passes.Active() || !rendering)
         return false;
+    const bool recorded = !parallelPass || ExecuteSecondaries();
+    parallelPass = false;
     vkCmdEndRendering(frames[frameIndex].commands);
     rendering = false;
     modelReady = false;
     textures = {};
     shadow = {};
-    return passes.End();
+    return passes.End() && recorded;
 }
 
 bool VulkanDevice::CopyToFrameOutput(Handle h) {
@@ -676,8 +782,12 @@ bool VulkanDevice::BindGenericDescriptors() {
                                                         : &sampling[i - 4 - GraphicsTextureSlots];
     }
     vkUpdateDescriptorSets(native, 4 + 2 * GraphicsTextureSlots, writes, 0, nullptr);
-    vkCmdBindDescriptorSets(f.commands, VK_PIPELINE_BIND_POINT_GRAPHICS, genericPipelineLayout, 0, 1,
-                            &set, 0, nullptr);
+    if (parallelPass) {
+        recording.layout = genericPipelineLayout;
+        recording.descriptors = set;
+    } else
+        vkCmdBindDescriptorSets(f.commands, VK_PIPELINE_BIND_POINT_GRAPHICS, genericPipelineLayout,
+                                0, 1, &set, 0, nullptr);
     ++f.draws;
     return true;
 }
@@ -770,8 +880,12 @@ bool VulkanDevice::BindDraw() {
     writes[7].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;
     writes[7].pImageInfo = samplerInfo + 3;
     vkUpdateDescriptorSets(native, 8, writes, 0, nullptr);
-    vkCmdBindDescriptorSets(f.commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 0, 1, &set,
-                            0, nullptr);
+    if (parallelPass) {
+        recording.layout = pipelineLayout;
+        recording.descriptors = set;
+    } else
+        vkCmdBindDescriptorSets(f.commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 0, 1,
+                                &set, 0, nullptr);
     ++f.draws;
     return true;
 }
@@ -790,6 +904,14 @@ bool VulkanDevice::Draw(NonIndexedDraw d) {
     if (!BindDraw())
         return false;
     v->lastUse = issued + 1;
+    if (parallelPass) {
+        recording.vertices = v->buffer.native;
+        recording.indices = VK_NULL_HANDLE;
+        recording.first = d.firstVertex;
+        recording.count = d.vertexCount;
+        batch.push_back(recording);
+        return true;
+    }
     VkDeviceSize offset = 0;
     const auto cmd = frames[frameIndex].commands;
     vkCmdBindVertexBuffers(cmd, 0, 1, &v->buffer.native, &offset);
@@ -817,6 +939,15 @@ bool VulkanDevice::DrawIndexed(IndexedDraw d) {
     if (!BindDraw())
         return false;
     v->lastUse = i->lastUse = issued + 1;
+    if (parallelPass) {
+        recording.vertices = v->buffer.native;
+        recording.indices = i->buffer.native;
+        recording.indexType = step == 2 ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32;
+        recording.first = d.firstIndex;
+        recording.count = d.indexCount;
+        batch.push_back(recording);
+        return true;
+    }
     VkDeviceSize offset = 0;
     const auto cmd = frames[frameIndex].commands;
     vkCmdBindVertexBuffers(cmd, 0, 1, &v->buffer.native, &offset);

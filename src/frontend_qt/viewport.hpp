@@ -12,6 +12,7 @@
 #include <chrono>
 #include <functional>
 #include <future>
+#include <thread>
 #include <QTimer>
 namespace mikudancestudio::qt {
 render::SceneRenderSources EditorRenderSources(const editor::EditorAssets&);
@@ -21,6 +22,7 @@ void ResizeAndroidSurface(QWindow&, QSize);
 #endif
 unsigned SceneAntialiasSamples(const rhi::Device&);
 struct FrameCpuTimings {
+    std::thread::id renderThread, rhiThread;
     double view = 0, assets = 0, scene = 0, overlay = 0, build = 0;
     rhi::PreviewDrawTimings draw;
     bool reusedSchedule = false;
@@ -30,6 +32,11 @@ public:
     explicit Viewport(editor::EditorSession&, const std::filesystem::path& assets);
     ~Viewport() override;
     bool Render(std::string&, bool hiddenAcceptance = false);
+    // Interactive Ray frames may complete after the call. Render and PrepareFrame
+    // remain synchronization points for callers inspecting the finished frame.
+    bool QueueFrame(std::string&, bool hiddenAcceptance = false);
+    bool FlushFrames(std::string&);
+    unsigned FramesInFlight() const;
     // Physical-pixel CPU preparation, also usable before a native surface
     // exists. This never creates a device, submits work or advances history.
     bool PrepareFrame(unsigned width, unsigned height, std::string&);
@@ -59,14 +66,14 @@ public:
     std::uint64_t Submissions() const;
     unsigned ReferenceSamples() const { return referenceSamples_; }
     std::uint64_t FrameBuilds() const { return frameBuilds_; }
-    rhi::PreviewState PresentationState() const { return controller_.State(); }
+    rhi::PreviewState PresentationState() const;
     const std::string& EffectReport() const {
         return deviceError_.empty() ? effects_.Report() : deviceError_;
     }
     std::shared_ptr<const mme::EffectDefinition> EffectDefinition(editor::EffectAddress a) {
         return effects_.Inspect(a, session_.Effects(), session_.EffectRevision());
     }
-    const std::string& PresentationReason() const { return controller_.Reason(); }
+    const std::string& PresentationReason() const;
     std::uint64_t SurfaceRebuilds() const;
     bool BeginHeaderDrag(unsigned operation, QPoint position, QPoint restore,
                          QWindow* inputSurface = nullptr);
@@ -90,7 +97,14 @@ protected:
 private:
     editor::EditorSession& session_;
     rhi::BackendOptions options_;
-    rhi::ScenePreviewController controller_;
+    struct Pipeline;
+    std::unique_ptr<Pipeline> pipeline_;
+    QTimer completionPoll_;
+    bool RetireFrames(unsigned keep, bool wait, std::string&);
+    bool RenderImpl(std::string&, bool hiddenAcceptance, bool allowQueue);
+    bool PrepareScene(unsigned width, unsigned height, std::string&, std::future<bool>* submitted,
+                      bool allowQueue = false);
+    void ResetReference();
     render::SceneFrameProducer producer_;
     render::SceneEffects effects_;
     VideoPreview video_;

@@ -48,7 +48,18 @@ public:
     qulonglong generation = 0;
 };
 struct AndroidLease : QtWindowLease {
-    using QtWindowLease::QtWindowLease;
+    explicit AndroidLease(QWindow& value) : QtWindowLease(value) {
+        active = QGuiApplication::applicationState() == Qt::ApplicationActive;
+        connect(qGuiApp, &QGuiApplication::applicationStateChanged, this,
+                [this](Qt::ApplicationState state) { active = state == Qt::ApplicationActive; });
+    }
+    std::atomic_bool active{false};
+    bool eventFilter(QObject* object, QEvent* event) override {
+        if (event->type() == QEvent::DynamicPropertyChange &&
+            window->property("android.surfaceGeneration").toULongLong() != generation)
+            nativeAlive = false;
+        return QtWindowLease::eventFilter(object, event);
+    }
     QJniObject surface;
     QJniObject holder;
     QSize extent;
@@ -138,10 +149,7 @@ std::shared_ptr<const rhi::WindowSurfaceSource> QtSurface(QWindow& window, std::
     QJniEnvironment env;
     lease->native = ANativeWindow_fromSurface(env.jniEnv(), lease->surface.object());
     const auto health = [lease] {
-        if (!lease->window || !lease->nativeAlive ||
-            lease->window->property("android.surfaceGeneration").toULongLong() !=
-                lease->generation ||
-            !lease->surface.callMethod<jboolean>("isValid"))
+        if (!lease->nativeAlive || !lease->surface.callMethod<jboolean>("isValid"))
             return rhi::SurfaceHealth::Removed;
         // SurfaceView can replace its BufferQueue on resize without destroying
         // the QWindow or invalidating the Java Surface object. An acquired
@@ -158,9 +166,7 @@ std::shared_ptr<const rhi::WindowSurfaceSource> QtSurface(QWindow& window, std::
         if (QSize(frame.callMethod<jint>("width"), frame.callMethod<jint>("height")) !=
             lease->extent)
             return rhi::SurfaceHealth::Removed;
-        return QGuiApplication::applicationState() == Qt::ApplicationActive
-                   ? rhi::SurfaceHealth::Ready
-                   : rhi::SurfaceHealth::Suspended;
+        return lease->active ? rhi::SurfaceHealth::Ready : rhi::SurfaceHealth::Suspended;
     };
     return rhi::CreateWindowSurface(
         {rhi::WindowSystem::Android, reinterpret_cast<std::uintptr_t>(lease->native)}, 0, lease,

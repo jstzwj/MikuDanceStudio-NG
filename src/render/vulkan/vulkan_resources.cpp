@@ -42,11 +42,11 @@ Handle VulkanDevice::CreateBuffer(BufferDesc d, const void* initial) {
         return {};
     Resource r;
     r.description = d;
-    const auto usage = d.usage == BufferUsage::Vertex    ? VK_BUFFER_USAGE_VERTEX_BUFFER_BIT
-                       : d.usage == BufferUsage::Index   ? VK_BUFFER_USAGE_INDEX_BUFFER_BIT
-                       : d.usage == BufferUsage::Storage ? VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
-                                                               VK_BUFFER_USAGE_TRANSFER_SRC_BIT
-                                                         : VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
+    const auto usage = d.usage == BufferUsage::Vertex  ? VK_BUFFER_USAGE_VERTEX_BUFFER_BIT
+                       : d.usage == BufferUsage::Index ? VK_BUFFER_USAGE_INDEX_BUFFER_BIT
+                       : d.usage == BufferUsage::Storage
+                           ? VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT
+                           : VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
     if (!AllocateBuffer(d.size, usage, r.buffer))
         return {};
     if (initial) {
@@ -160,9 +160,9 @@ Handle VulkanDevice::CreateModelTexture(const ModelTextureData& data) {
 }
 
 Handle VulkanDevice::CreateTexture(TextureDesc d) {
-    const bool allowedStorageFormat = d.storage && (d.format == TextureFormat::Rgba8 ||
-                                                    d.format == TextureFormat::Rgba16Float ||
-                                                    d.format == TextureFormat::R32Float);
+    const bool allowedStorageFormat =
+        d.storage && (d.format == TextureFormat::Rgba8 || d.format == TextureFormat::Rgba16Float ||
+                      d.format == TextureFormat::R32Float);
     if (!Live() || inFrame || !d.width || !d.height || d.width > 4096 || d.height > 4096 ||
         (!allowedStorageFormat && d.format != TextureFormat::Rgba8) ||
         d.mips != TextureDesc::Mips::SingleLevel)
@@ -608,15 +608,10 @@ bool VulkanDevice::SetShaderPipeline(const ShaderPipeline& p) {
         c.load = d.load = AttachmentLoad::Load;
         BeginNative(&legacyColor, &legacyDepth, &c, &d, width, height);
     }
-    const auto cmd = frames[frameIndex].commands;
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, selected);
     const VkViewport nativeView{float(view.x),     float(view.y + view.height),
                                 float(view.width), -float(view.height),
                                 view.minDepth,     view.maxDepth};
-    const VkRect2D scissor{{0, 0}, {RenderWidth(), RenderHeight()}};
-    vkCmdSetViewport(cmd, 0, 1, &nativeView);
-    vkCmdSetScissor(cmd, 0, 1, &scissor);
-    vkCmdSetStencilReference(cmd, VK_STENCIL_FACE_FRONT_AND_BACK, adapter.stencilReference);
+    BindRaster(selected, nativeView, adapter.stencilReference);
     pipeline = adapter;
     viewport = view;
     genericPipeline = p;
@@ -713,16 +708,11 @@ bool VulkanDevice::SetModelPipeline(const ModelPipeline& p) {
         c.load = d.load = AttachmentLoad::Load;
         BeginNative(&legacyColor, &legacyDepth, &c, &d, width, height);
     }
-    const auto cmd = frames[frameIndex].commands;
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, selected);
     const float offset = p.shadow.mode == BuiltinShadowMode::None ? 0 : .5f;
     const VkViewport v{float(view.x) + offset, float(view.y + view.height) + offset,
                        float(view.width),      -float(view.height),
                        view.minDepth,          view.maxDepth};
-    const VkRect2D scissor{{0, 0}, {RenderWidth(), RenderHeight()}};
-    vkCmdSetViewport(cmd, 0, 1, &v);
-    vkCmdSetScissor(cmd, 0, 1, &scissor);
-    vkCmdSetStencilReference(cmd, VK_STENCIL_FACE_FRONT_AND_BACK, p.stencilReference);
+    BindRaster(selected, v, p.stencilReference);
     pipeline = p;
     viewport = view;
     modelReady = true;

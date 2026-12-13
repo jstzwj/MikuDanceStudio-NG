@@ -103,6 +103,7 @@ inline std::uint64_t Nanoseconds(ProfileClock::time_point start) {
     X(CmdCopyImage) \
     X(CmdBlitImage) \
     X(CmdBeginRendering) \
+    X(CmdExecuteCommands) \
     X(CmdEndRendering) \
     X(CreateDescriptorSetLayout) \
     X(DestroyDescriptorSetLayout) \
@@ -161,7 +162,24 @@ struct Resource {
     VkDeviceAddress accelerationStructureAddress = 0;
 };
 
+struct SecondaryPair {
+    VkCommandPool pools[2]{};
+    VkCommandBuffer commands[2]{};
+};
+struct RecordedDraw {
+    VkPipeline pipeline{};
+    VkPipelineLayout layout{};
+    VkDescriptorSet descriptors{};
+    VkViewport viewport{};
+    VkRect2D scissor{};
+    unsigned stencil = 0;
+    VkBuffer vertices{}, indices{};
+    VkIndexType indexType{};
+    unsigned first = 0, count = 0;
+};
 struct Frame {
+    std::vector<SecondaryPair> secondary;
+    size_t usedPairs = 0;
     unsigned drawCapacity = InitialDraws;
     VkDeviceSize uniformCapacity = UniformBytes;
     VkQueryPool timing = VK_NULL_HANDLE;
@@ -320,6 +338,12 @@ public:
     bool profiling = false;
     unsigned timestampBits = 0;
     std::array<Frame, FrameCount> frames;
+    bool parallelPass = false;
+    RecordedDraw recording{};
+    std::vector<RecordedDraw> batch;
+    bool PrepareSecondaries();
+    bool ExecuteSecondaries();
+    void BindRaster(VkPipeline, VkViewport, unsigned);
     std::vector<Resource> resources;
     std::vector<Resource> retiring;
     // Failed transfer waits do not make queued allocations safe to destroy.

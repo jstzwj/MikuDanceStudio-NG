@@ -7,9 +7,15 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <string>
 
 namespace mikudancestudio::ray {
+
+// Rows contain a pixel guard, three projected vertices per occluder, then
+// two rows per candidate (NDC rectangle and nearest depth).
+using HiZDispatch = std::function<bool(const std::vector<std::array<float, 4>>&, unsigned,
+                                       std::vector<std::uint32_t>&)>;
 
 // Resolve the active render path, honoring explicit options and the optional
 // `MDS_RENDER_PATH=legacy|ray` environment override.
@@ -35,7 +41,7 @@ bool SupportsRayDefault(const render::SceneRenderList& sceneList);
 // or scraping a legacy fixed-function RenderFrame.
 bool BuildRaySceneFrame(const render::SceneRenderList& sceneList, const RayConfig& config,
                         rhi::RenderFrame& outFrame, std::string& reason,
-                        bool* reusedSchedule = nullptr);
+                        bool* reusedSchedule = nullptr, const HiZDispatch& hiz = {});
 
 // Compatibility bridge: extracts a SceneRenderList from an already-built legacy
 // RenderFrame and delegates to the primary SceneRenderList overload.

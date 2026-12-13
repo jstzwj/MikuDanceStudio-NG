@@ -30,6 +30,179 @@ graphics::Matrix4x4 ToMat4(const std::array<float, 16>& a) {
     return m;
 }
 
+struct ScreenPoint {
+    float x, y, depth;
+};
+struct ScreenBounds {
+    float left = 1, bottom = 1, right = -1, top = -1, nearest = 1;
+    bool inside = false;
+};
+
+// Only admit triangles that are guaranteed to write every covered sample.
+// A subset is hidden when its entire projected box is behind one such triangle.
+// The pixel guard absorbs subpixel rasterization and floating-point differences.
+struct Occluder {
+    ScreenPoint a, b, c;
+    bool Covers(const ScreenBounds& box, float dx, float dy) const {
+        if (std::max({a.depth, b.depth, c.depth}) + 1e-4f >= box.nearest)
+            return false;
+        auto inside = [&](ScreenPoint p, ScreenPoint q, ScreenPoint opposite) {
+            float nx = p.y - q.y, ny = q.x - p.x;
+            const float side = nx * (opposite.x - p.x) + ny * (opposite.y - p.y);
+            if (side < 0) {
+                nx = -nx;
+                ny = -ny;
+            }
+            const float x = nx > 0 ? box.left - dx : box.right + dx;
+            const float y = ny > 0 ? box.bottom - dy : box.top + dy;
+            return nx * (x - p.x) + ny * (y - p.y) > 0;
+        };
+        return inside(a, b, c) && inside(b, c, a) && inside(c, a, b);
+    }
+};
+
+// Index ranges are per material, even when a model shares its posed vertices.
+// Project a local AABB instead of transforming each vertex for each pass.
+bool ProjectSubset(const render::SceneDrawItem& item, const Matrix4x4& m, ScreenBounds& bounds,
+                   std::vector<Occluder>* occluders) {
+    const size_t stride = 32u + AdditionalVertexUvs(item.vertexLayout) * 16u;
+    const auto& bytes = item.vertices->bytes;
+    const size_t count = bytes.size() / stride;
+    const bool indexed = item.indices && !item.indices->bytes.empty();
+    const size_t elem = indexed && item.indices->indexFormat == rhi::IndexFormat::UInt32 ? 4 : 2;
+    const size_t available = indexed ? item.indices->bytes.size() / elem : count;
+    if (!item.indexCount || item.firstIndex > available ||
+        item.indexCount > available - item.firstIndex)
+        return true;
+    using Point = std::array<float, 3>;
+    const auto position = [&](size_t offset, Point& p) {
+        size_t index = item.firstIndex + offset;
+        if (indexed) {
+            std::uint32_t value = 0;
+            std::memcpy(&value, item.indices->bytes.data() + index * elem, elem);
+            index = value;
+        }
+        if (index >= count)
+            return false;
+        std::memcpy(p.data(), bytes.data() + index * stride, sizeof(float) * 3);
+        return std::isfinite(p[0]) && std::isfinite(p[1]) && std::isfinite(p[2]);
+    };
+    Point lo{}, hi{};
+    if (!position(0, lo))
+        return true;
+    hi = lo;
+    for (size_t i = 1; i < item.indexCount; ++i) {
+        Point p;
+        if (!position(i, p))
+            return true;
+        for (int axis = 0; axis < 3; ++axis) {
+            lo[axis] = std::min(lo[axis], p[axis]);
+            hi[axis] = std::max(hi[axis], p[axis]);
+        }
+    }
+    auto clip = [&](const Point& p) {
+        std::array<float, 4> v;
+        for (int i = 0; i < 4; ++i)
+            v[i] = p[0] * m.m[i] + p[1] * m.m[4 + i] + p[2] * m.m[8 + i] + m.m[12 + i];
+        return v;
+    };
+    unsigned outside = 63;
+    bool enclosed = true;
+    for (unsigned i = 0; i < 8; ++i) {
+        const auto [x, y, z, w] =
+            clip({(i & 1) ? hi[0] : lo[0], (i & 2) ? hi[1] : lo[1], (i & 4) ? hi[2] : lo[2]});
+        if (!std::isfinite(x + y + z + w))
+            return true;
+        const float guard = 1e-5f * std::max(1.f, std::abs(w));
+        const float limit = w + guard;
+        outside &= (x < -limit ? 1u : 0u) | (x > limit ? 2u : 0u) | (y < -limit ? 4u : 0u) |
+                   (y > limit ? 8u : 0u) | (z < -guard ? 16u : 0u) | (z > limit ? 32u : 0u);
+        if (w <= guard || z <= guard || z >= w - guard || std::abs(x) >= w - guard ||
+            std::abs(y) >= w - guard) {
+            enclosed = false;
+            continue;
+        }
+        bounds.left = std::min(bounds.left, x / w);
+        bounds.right = std::max(bounds.right, x / w);
+        bounds.bottom = std::min(bounds.bottom, y / w);
+        bounds.top = std::max(bounds.top, y / w);
+        bounds.nearest = std::min(bounds.nearest, z / w);
+    }
+    if (outside)
+        return false;
+    bounds.inside = enclosed;
+    if (enclosed && occluders) {
+        auto project = [&](size_t i) {
+            Point p;
+            position(i, p);
+            auto [x, y, z, w] = clip(p);
+            return ScreenPoint{x / w, y / w, z / w};
+        };
+        // Bound the cost independently of model complexity. Small triangles
+        // rarely cover a complete material subset.
+        for (size_t i = 0; i + 2 < item.indexCount && occluders->size() < 32; i += 3) {
+            Occluder tri{project(i), project(i + 1), project(i + 2)};
+            const auto& [a, b, c] = tri;
+            if (std::abs((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)) > .01f)
+                occluders->push_back(tri);
+        }
+    }
+    return true;
+}
+
+void CullCameraDraws(RaySceneInputs& scene,
+                     const std::vector<const render::SceneDrawItem*>& sources,
+                     const HiZDispatch& hiz) {
+    const auto viewProjection = RayMultiplyMatrix(scene.camera.view, scene.camera.proj);
+    std::vector<ScreenBounds> bounds(scene.draws.size());
+    std::vector<Occluder> occluders;
+    for (size_t i = 0; i < scene.draws.size(); ++i) {
+        auto& draw = scene.draws[i];
+        const bool solid = draw.material.doubleSided && !draw.transparent && !draw.albedoTexture &&
+                           draw.material.albedo[3] == 1.f && !draw.heightTexture;
+        draw.cameraVisible =
+            ProjectSubset(*sources[i], RayMultiplyMatrix(draw.world, viewProjection), bounds[i],
+                          solid ? &occluders : nullptr);
+    }
+    if (occluders.empty())
+        return;
+    std::vector<size_t> candidates;
+    for (size_t i = 0; i < scene.draws.size(); ++i) {
+        auto& draw = scene.draws[i];
+        if (!bounds[i].inside || draw.transparent || draw.albedoTexture)
+            continue;
+        candidates.push_back(i);
+    }
+    // Avoid a dispatch and readback for a handful of subsets.
+    if (hiz && candidates.size() >= 32) {
+        std::vector<std::array<float, 4>> rows;
+        rows.reserve(1 + 3 * occluders.size() + 2 * candidates.size());
+        rows.push_back({2.f / scene.width, 2.f / scene.height, 0, 0});
+        for (const auto& triangle : occluders)
+            for (auto p : {triangle.a, triangle.b, triangle.c})
+                rows.push_back({p.x, p.y, p.depth, 0});
+        for (auto i : candidates) {
+            const auto& b = bounds[i];
+            rows.push_back({b.left, b.bottom, b.right, b.top});
+            rows.push_back({b.nearest, 0, 0, 0});
+        }
+        std::vector<uint32_t> hidden(candidates.size());
+        if (hiz(rows, unsigned(occluders.size()), hidden)) {
+            for (size_t j = 0; j < candidates.size(); ++j)
+                scene.draws[candidates[j]].cameraVisible = !hidden[j];
+            return;
+        }
+    }
+    for (auto i : candidates) {
+        auto& draw = scene.draws[i];
+        for (const auto& blocker : occluders)
+            if (blocker.Covers(bounds[i], 2.f / scene.width, 2.f / scene.height)) {
+                draw.cameraVisible = false;
+                break;
+            }
+    }
+}
+
 struct CachedDiskTexture {
     TextureHandle handle{};
     float rgbmMaxRange = 0.0f;
@@ -326,7 +499,8 @@ RayConfig ResolveRayConfig(const SceneDisplayOptions& display,
 }
 
 bool BuildRaySceneFrame(const render::SceneRenderList& sceneList, const RayConfig& inConfig,
-                        RenderFrame& outFrame, std::string& reason, bool* reusedSchedule) {
+                        RenderFrame& outFrame, std::string& reason, bool* reusedSchedule,
+                        const HiZDispatch& hiz) {
     if (reusedSchedule)
         *reusedSchedule = false;
     const std::uint32_t width = sceneList.camera.width;
@@ -499,6 +673,8 @@ bool BuildRaySceneFrame(const render::SceneRenderList& sceneList, const RayConfi
             scene.lightIesTextures[li] = getCachedIes(scene.config.lights[li].iesProfilePath);
     }
 
+    std::vector<const render::SceneDrawItem*> sources;
+    sources.reserve(sceneList.draws.size());
     for (const auto& item : sceneList.draws) {
         if (!item.vertices || item.vertices->bytes.empty())
             continue;
@@ -675,6 +851,7 @@ bool BuildRaySceneFrame(const render::SceneRenderList& sceneList, const RayConfi
                     applyOverride(itSub->second);
             }
         }
+        sources.push_back(&item);
         scene.draws.push_back(std::move(md));
     }
 
@@ -704,6 +881,7 @@ bool BuildRaySceneFrame(const render::SceneRenderList& sceneList, const RayConfi
         return false;
 
     RenderGraphOptions graphOpts;
+    CullCameraDraws(scene, sources, hiz);
     graphOpts.allowPassCulling = true;
     graphOpts.nativePassBatching = false;
     graphOpts.trimIntermediateStores = false;

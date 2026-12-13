@@ -36,11 +36,9 @@ std::shared_ptr<const rhi::WindowSurfaceSource> QtSurface(QWindow& window, std::
     }
 #endif
     const auto health = [lease] {
-        if (!lease->window || !lease->nativeAlive)
+        if (!lease->nativeAlive)
             return rhi::SurfaceHealth::Removed;
-        return lease->window->width() > 0 && lease->window->height() > 0
-                   ? rhi::SurfaceHealth::Ready
-                   : rhi::SurfaceHealth::Suspended;
+        return lease->drawable ? rhi::SurfaceHealth::Ready : rhi::SurfaceHealth::Suspended;
     };
     return rhi::CreateWindowSurface(native, display, lease, health, reason);
 }

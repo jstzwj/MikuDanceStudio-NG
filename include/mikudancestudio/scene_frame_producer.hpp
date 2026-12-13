@@ -7,6 +7,7 @@
 #include "bone_selection.hpp"
 #include "scene_display_options.hpp"
 #include <filesystem>
+#include <functional>
 #include <atomic>
 
 namespace mikudancestudio::rt {
@@ -37,7 +38,9 @@ bool TraceSceneFrame(const SceneRenderList&, const SceneDisplayOptions&,
                      std::string&, const rhi::BackendOptions&, bool transparent = false,
                      const std::atomic_bool* cancelled = nullptr,
                      rt::ReferencePreview* preview = nullptr, bool restart = true,
-                     bool cameraOnly = false);
+                     bool cameraOnly = false,
+                     // Synchronous dispatch to the host's device owner, when present.
+                     const std::function<bool(std::function<bool()>)>& submitGpu = {});
 
 struct SceneRenderSources {
     std::map<std::uint8_t, std::filesystem::path> models, accessories;

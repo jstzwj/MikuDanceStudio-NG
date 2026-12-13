@@ -24,7 +24,9 @@ VKAPI_ATTR VkBool32 VKAPI_CALL Validation(VkDebugUtilsMessageSeverityFlagBitsEXT
 
 } // namespace
 
-RasterCapabilities VulkanDevice::RasterFeatures() const { return {wireframeSupported}; }
+RasterCapabilities VulkanDevice::RasterFeatures() const {
+    return {wireframeSupported};
+}
 
 ShaderCapabilities VulkanDevice::ShaderFeatures() const {
     auto caps = GraphicsShaderProfile(detail::RuntimeSpirvCompilerAvailable(), true);
@@ -52,8 +54,8 @@ TextureFormatCapabilities VulkanDevice::FormatFeatures(TextureFormat f) const {
     const auto flags = data.optimalTilingFeatures;
     const bool depth = IsDepthStencil(f);
     VkImageFormatProperties image{};
-    const auto usage = depth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
-                             : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    const auto usage =
+        depth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     unsigned samples = 1;
     if (vkGetPhysicalDeviceImageFormatProperties(physical, Format(f), VK_IMAGE_TYPE_2D,
                                                  VK_IMAGE_TILING_OPTIMAL, usage, 0,
@@ -160,6 +162,10 @@ VulkanDevice::~VulkanDevice() {
             Release(f.uniforms);
             if (f.descriptors)
                 vkDestroyDescriptorPool(native, f.descriptors, nullptr);
+            for (auto& pair : f.secondary)
+                for (auto pool : pair.pools)
+                    if (pool)
+                        vkDestroyCommandPool(native, pool, nullptr);
             if (f.pool)
                 vkDestroyCommandPool(native, f.pool, nullptr);
         }
@@ -257,8 +263,7 @@ void VulkanDevice::Release(Resource& r) {
 
 unsigned VulkanDevice::MemoryType(unsigned bits, VkMemoryPropertyFlags flags) const {
     for (unsigned i = 0; i < memoryProperties.memoryTypeCount; ++i)
-        if ((bits & (1u << i)) &&
-            (memoryProperties.memoryTypes[i].propertyFlags & flags) == flags)
+        if ((bits & (1u << i)) && (memoryProperties.memoryTypes[i].propertyFlags & flags) == flags)
             return i;
     return UINT32_MAX;
 }
@@ -902,8 +907,8 @@ bool VulkanDevice::Initialize(unsigned w, unsigned h, VulkanDriver driver, Vulka
             VkPhysicalDeviceProperties2 props2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
             props2.pNext = &asProps;
             vkGetPhysicalDeviceProperties2(physical, &props2);
-            asScratchAlignment =
-                (std::max)(std::uint32_t(16), asProps.minAccelerationStructureScratchOffsetAlignment);
+            asScratchAlignment = (std::max)(std::uint32_t(16),
+                                            asProps.minAccelerationStructureScratchOffsetAlignment);
             f12.bufferDeviceAddress = VK_TRUE;
             asFeatures.accelerationStructure = VK_TRUE;
             rqFeatures.rayQuery = VK_TRUE;
@@ -942,12 +947,10 @@ bool VulkanDevice::Initialize(unsigned w, unsigned h, VulkanDriver driver, Vulka
         vkGetAccelerationStructureBuildSizesKHR =
             reinterpret_cast<PFN_vkGetAccelerationStructureBuildSizesKHR>(
                 vkGetDeviceProcAddr(native, "vkGetAccelerationStructureBuildSizesKHR"));
-        vkCreateAccelerationStructureKHR =
-            reinterpret_cast<PFN_vkCreateAccelerationStructureKHR>(
-                vkGetDeviceProcAddr(native, "vkCreateAccelerationStructureKHR"));
-        vkDestroyAccelerationStructureKHR =
-            reinterpret_cast<PFN_vkDestroyAccelerationStructureKHR>(
-                vkGetDeviceProcAddr(native, "vkDestroyAccelerationStructureKHR"));
+        vkCreateAccelerationStructureKHR = reinterpret_cast<PFN_vkCreateAccelerationStructureKHR>(
+            vkGetDeviceProcAddr(native, "vkCreateAccelerationStructureKHR"));
+        vkDestroyAccelerationStructureKHR = reinterpret_cast<PFN_vkDestroyAccelerationStructureKHR>(
+            vkGetDeviceProcAddr(native, "vkDestroyAccelerationStructureKHR"));
         vkCmdBuildAccelerationStructuresKHR =
             reinterpret_cast<PFN_vkCmdBuildAccelerationStructuresKHR>(
                 vkGetDeviceProcAddr(native, "vkCmdBuildAccelerationStructuresKHR"));

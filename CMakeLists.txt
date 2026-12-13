@@ -230,6 +230,15 @@ endif()
 # All shader compilers, including the runtime D3DCompile fallback, consume
 # this same self-contained source. Changing modes invalidates existing blobs.
 set(reference_sources "${PROJECT_SOURCE_DIR}/src/render/shaders")
+if(WIN32)
+    set(hiz_header "${CMAKE_CURRENT_BINARY_DIR}/generated/ray_hiz.hpp")
+    add_custom_command(OUTPUT "${hiz_header}"
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/embed_hlsl.py"
+            --output "${hiz_header}" "ray_hiz_cs=${reference_sources}/ray_hiz.hlsl"
+        DEPENDS "${PROJECT_SOURCE_DIR}/tools/embed_hlsl.py" "${reference_sources}/ray_hiz.hlsl"
+        VERBATIM)
+    target_sources(mikudancestudio_ray_scene_passes PRIVATE "${hiz_header}")
+endif()
 set(reference_shader "${CMAKE_CURRENT_BINARY_DIR}/generated/reference_pt.hlsl")
 file(READ "${reference_sources}/reference_pt.hlsl" reference_body)
 foreach(part IN ITEMS reference_spectrum.hlsli acescg.hlsli spectral_table.hlsli pt_sampling.hlsli reference_sampler.hlsli reference_bsdf.hlsli reference_transport.hlsli reference_temporal.hlsli)

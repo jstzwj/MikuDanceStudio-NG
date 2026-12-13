@@ -11,6 +11,7 @@
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #include <wrl/client.h>
+#include "ray_hiz.hpp"
 #ifdef MDS_REFERENCE_DXBC
 #include "reference_dxbc.hpp"
 #else
@@ -420,6 +421,7 @@ struct alignas(16) DispatchParams {
     uint32_t x, y, width, start, samples, height, filmPixels = 0, saveLinear = 0;
 };
 struct Worker {
+    bool hiz = false;
     bool query = false;
     size_t filmCapacity = 0;
     size_t readbackCapacity = 0;
@@ -493,6 +495,12 @@ public:
             program.name = name;
             program.module.entry = "ReferenceCS";
             program.module.spirv.assign(first, first + bytes);
+            if (hiz) {
+                program.name = "Ray Hi-Z";
+                program.module.entry = "HiZCS";
+                const auto* data = reinterpret_cast<const uint8_t*>(rhi::spirv::ray_hiz_cs);
+                program.module.spirv.assign(data, data + sizeof(rhi::spirv::ray_hiz_cs));
+            }
             using K = rhi::ShaderBindingKind;
             program.bindings = {{K::StorageBuffer, 0, 4},
                                 {K::StorageBuffer, 1, 4},
@@ -537,6 +545,17 @@ void Check(HRESULT hr, const char* message) {
     if (FAILED(hr))
         throw std::runtime_error(std::string(message) + " (HRESULT " + std::to_string(hr) + ")");
 }
+const ComPtr<ID3DBlob>& HiZBytecode() {
+    static const auto shader = [] {
+        ComPtr<ID3DBlob> code;
+        Check(D3DCompile(rhi::hlsl::ray_hiz_cs, sizeof(rhi::hlsl::ray_hiz_cs), "ray_hiz.hlsl",
+                         nullptr, nullptr, "HiZCS", "cs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0,
+                         &code, nullptr),
+              "Hi-Z compilation");
+        return code;
+    }();
+    return shader;
+}
 class D3D11Worker final : public Worker {
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
@@ -571,6 +590,12 @@ public:
         name = "RayTracing (GPU, D3D11 compute)";
     }
     void Prepare(const PackedScene& p, size_t filmBytes) override {
+        if (!shader && hiz) {
+            const auto& code = HiZBytecode();
+            Check(device->CreateComputeShader(code->GetBufferPointer(), code->GetBufferSize(),
+                                              nullptr, &shader),
+                  "D3D11 Hi-Z shader");
+        }
         if (!shader) {
 #ifdef MDS_REFERENCE_DXBC
             Check(device->CreateComputeShader(reference_dxbc, sizeof(reference_dxbc), nullptr,
@@ -794,6 +819,10 @@ public:
             cs.pRootSignature = root.Get();
             cs.CS = {query ? reference_query_dxil : reference_compute_dxil,
                      query ? sizeof(reference_query_dxil) : sizeof(reference_compute_dxil)};
+            if (hiz) {
+                const auto& code = HiZBytecode();
+                cs.CS = {code->GetBufferPointer(), code->GetBufferSize()};
+            }
             Check(device->CreateComputePipelineState(&cs, IID_PPV_ARGS(&pipeline)),
                   "D3D12 reference compute pipeline");
         }
@@ -933,6 +962,37 @@ void DispatchFilm(Worker& worker, unsigned w, unsigned h, unsigned start, unsign
     pass(0);
 }
 } // namespace
+
+bool DispatchHiZ(const rhi::BackendOptions& options, const std::vector<Row>& rows,
+                 unsigned triangles, std::vector<uint32_t>& hidden) {
+    if (hidden.empty() || hidden.size() > UINT32_MAX / sizeof(Row) / 2 ||
+        rows.size() != 1 + size_t(triangles) * 3 + hidden.size() * 2 ||
+        rows.size() > UINT32_MAX / sizeof(Row))
+        return false;
+    // A worker owns its compute device on the calling RHI thread. Never
+    // replace the tracing pipeline or share its history buffers with raster.
+    static thread_local std::unique_ptr<Worker> worker;
+    static thread_local rhi::BackendOptions current;
+    try {
+        if (!worker || current.backend != options.backend || current.driver != options.driver ||
+            current.vulkanLibrary != options.vulkanLibrary) {
+            current = options;
+            current.surface.reset();
+            worker = OpenWorker(current, false);
+            worker->hiz = true;
+        }
+        PackedScene input;
+        input.rows = rows;
+        worker->Prepare(input, hidden.size() * sizeof(uint32_t));
+        // One workgroup builds and queries the complete hierarchy.
+        worker->Dispatch({triangles, unsigned(hidden.size()), 1, 0, 0, 1, 0, 4});
+        worker->Read(hidden.data(), hidden.size());
+        return true;
+    } catch (const std::runtime_error&) {
+        worker.reset();
+        return false;
+    }
+}
 
 struct ReferencePreview::GpuState {
     std::unique_ptr<Worker> worker;

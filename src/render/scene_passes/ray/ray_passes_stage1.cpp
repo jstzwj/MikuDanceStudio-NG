@@ -52,7 +52,7 @@ void RayForwardBasePass::Execute(RenderGraphContext& context) {
 
     // 1b. Forward base matcap meshes (opaque draws)
     for (const auto& draw : scene_.draws) {
-        if (draw.transparent || !draw.mesh)
+        if (!draw.cameraVisible || draw.transparent || !draw.mesh)
             continue;
         RayPassConstants mc{};
         mc.matWorld = draw.world;
@@ -102,7 +102,7 @@ void RayGBufferOpaquePass::Execute(RenderGraphContext& context) {
     auto& cmd = context.Commands();
     cmd.SetViewport(Viewport{0, 0, scene_.width, scene_.height, 0.0f, 1.0f});
     for (const auto& draw : scene_.draws) {
-        if (draw.transparent || !draw.mesh)
+        if (!draw.cameraVisible || draw.transparent || !draw.mesh)
             continue;
         RayPassConstants c{};
         c.matWorld = draw.world;
@@ -167,7 +167,7 @@ void RayGBufferAlphaPass::Execute(RenderGraphContext& context) {
     auto& cmd = context.Commands();
     cmd.SetViewport(Viewport{0, 0, scene_.width, scene_.height, 0.0f, 1.0f});
     for (const auto& draw : scene_.draws) {
-        if ((!draw.transparent && !draw.albedoTexture) || !draw.mesh)
+        if (!draw.cameraVisible || (!draw.transparent && !draw.albedoTexture) || !draw.mesh)
             continue;
         RayPassConstants c{};
         c.matWorld = draw.world;
@@ -283,7 +283,7 @@ void RaySSAOVisibilityPass::Execute(RenderGraphContext& context) {
     auto& cmd = context.Commands();
     cmd.SetViewport(Viewport{0, 0, scene_.width, scene_.height, 0.0f, 1.0f});
     for (const auto& draw : scene_.draws) {
-        if (draw.transparent || !draw.mesh)
+        if (!draw.cameraVisible || draw.transparent || !draw.mesh)
             continue;
         RayPassConstants c{};
         c.matWorld = draw.world;

@@ -282,7 +282,7 @@
       ]
     },
     "rhi::RenderPassDesc": {
-      "summary": "原生显式渲染通道描述：单颜色/深度、采样纹理和 MRT 颜色列表。`color` 旧拼写不能与 `colors` 混用；同一 Pass 内不允许采样反馈。",
+      "summary": "原生显式渲染通道描述，包含单颜色、深度、采样纹理和 MRT 颜色列表。旧字段 `color` 与 `colors` 互斥，同一 Pass 内禁止采样反馈。`drawCountHint` 提供预计绘制次数，供后端选择并行录制策略。零值使用串行录制。",
       "examples": [
         {
           "title": "直接使用 Device 记录一个空 Pass",

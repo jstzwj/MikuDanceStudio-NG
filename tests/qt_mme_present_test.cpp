@@ -29,8 +29,6 @@ int main(int argc, char** argv) {
     CHECK(session.ImportModel(root / "triangle.pmx", reason));
     CHECK(session.ImportAccessory(root / "bound.x", reason));
     const editor::EffectAddress model{false, 0, -1}, carrier{true, 0, -1};
-    CHECK(session.AssignEffect(model, root / "effects/Material.fx", reason));
-    CHECK(session.AssignEffect(carrier, root / "effects/Scene.fx", reason));
     qt::Viewport viewport(session, std::filesystem::absolute(argv[2]));
     rhi::BackendOptions options;
     const auto api = qEnvironmentVariable("MDS_GPU_BACKEND");
@@ -43,6 +41,7 @@ int main(int argc, char** argv) {
         options.driver = rhi::BackendDriver::Software;
     options.vulkanLibrary = qEnvironmentVariable("MDS_TEST_VULKAN_LIBRARY").toStdString();
     viewport.SetOptions(options);
+    std::thread::id renderThread, rhiThread;
     viewport.resize(127, 95);
     const auto expose = [&] {
 #ifndef _WIN32
@@ -56,11 +55,42 @@ int main(int argc, char** argv) {
 #endif
     };
     expose();
+    session.SetRenderPath(SceneRenderPath::RayDefault);
+    for (unsigned n = 0; n < 4; ++n) {
+        CHECK(session.Seek(n, reason));
+        CHECK(viewport.QueueFrame(reason, true));
+        CHECK(viewport.FramesInFlight() == (n == 0 ? 1u : 2u));
+    }
+    CHECK(viewport.FlushFrames(reason));
+    CHECK(viewport.FramesInFlight() == 0 && viewport.Submissions() == 4);
+    CHECK(viewport.PreparedFrame().source.frame == 3);
+    CHECK(session.Seek(4, reason));
+    CHECK(viewport.QueueFrame(reason, true));
+    CHECK(viewport.FramesInFlight() == 1);
+    viewport.resize(133, 97);
+    CHECK(session.Seek(5, reason));
+    CHECK(viewport.QueueFrame(reason, true));
+    CHECK(viewport.FramesInFlight() == 1 && viewport.Submissions() == 5);
+    CHECK(session.AssignEffect(model, root / "effects/Material.fx", reason));
+    CHECK(session.AssignEffect(carrier, root / "effects/Scene.fx", reason));
+    CHECK(viewport.QueueFrame(reason, true));
+    CHECK(viewport.FramesInFlight() == 0 && viewport.Submissions() == 7);
+    CHECK(viewport.EffectReport().find("submitted-and-committed") == 0);
+    viewport.SetFrameProfiling(true);
     for (unsigned n = 0; n < 3; ++n) {
         CHECK(session.Seek(n, reason));
         const auto updates = session.Runtime().Counters().frames;
         viewport.resize(127 + 2 * n, 95 + 2 * n);
         CHECK(viewport.Render(reason, true));
+        const auto& timing = viewport.CpuTimings();
+        if (!n) {
+            renderThread = timing.renderThread;
+            rhiThread = timing.rhiThread;
+            CHECK(renderThread != std::thread::id{} && rhiThread != std::thread::id{});
+            CHECK(renderThread != std::this_thread::get_id());
+            CHECK(rhiThread != std::this_thread::get_id() && renderThread != rhiThread);
+        }
+        CHECK(timing.renderThread == renderThread && timing.rhiThread == rhiThread);
         CHECK(viewport.EffectReport().find("submitted-and-committed") == 0);
         const auto submissions = viewport.Submissions();
         CHECK(viewport.Render(reason, true));
@@ -68,6 +98,7 @@ int main(int argc, char** argv) {
         CHECK(session.Runtime().Counters().frames == updates);
         CHECK(viewport.Reset(reason));
         CHECK(viewport.Render(reason, true));
+        CHECK(viewport.CpuTimings().rhiThread == rhiThread);
     }
     viewport.destroy();
     expose();

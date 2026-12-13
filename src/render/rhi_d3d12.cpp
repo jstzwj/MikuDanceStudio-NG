@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cstring>
 #include <cstdio>
+#include <future>
 #include <limits>
 #include <map>
 #include <mutex>
@@ -94,7 +95,22 @@ struct Retirement {
     UINT64 fence = 0;
     ComPtr<IUnknown> object;
 };
+struct BundleDraw {
+    ID3D12PipelineState* pipeline = nullptr;
+    D3D12_VERTEX_BUFFER_VIEW vertices{};
+    D3D12_INDEX_BUFFER_VIEW indices{};
+    D3D12_GPU_VIRTUAL_ADDRESS constants[4]{};
+    D3D12_GPU_DESCRIPTOR_HANDLE views{}, samplers{};
+    D3D12_PRIMITIVE_TOPOLOGY topology{};
+    UINT first = 0, count = 0;
+};
+struct Bundle {
+    ComPtr<ID3D12CommandAllocator> allocator;
+    ComPtr<ID3D12GraphicsCommandList> commands;
+};
 struct Frame {
+    std::vector<Bundle> bundles;
+    size_t usedBundles = 0;
     unsigned drawCapacity = InitialDraws;
     UINT64 constantCapacity = ConstantBytes;
     ComPtr<ID3D12CommandAllocator> allocator;
@@ -125,6 +141,74 @@ public:
     ShaderPipeline genericPipeline;
     ShaderResourceBindings genericBindings;
     bool genericReady = false, genericBound = false;
+    bool parallelPass = false;
+    BundleDraw recording{};
+    D3D12_VIEWPORT batchViewport{};
+    unsigned batchStencil = 0;
+    std::vector<BundleDraw> batch;
+
+    // Bundles inherit the parent viewport, scissor, stencil reference and
+    // attachments. All remaining bindings are explicit per draw.
+    void FlushBundles() {
+        if (batch.empty())
+            return;
+        auto& f = frames[frameIndex];
+        auto emit = [&](ID3D12GraphicsCommandList* list, size_t start, size_t end) {
+            list->SetGraphicsRootSignature(genericRoot.Get());
+            for (size_t i = start; i < end; ++i) {
+                const auto& draw = batch[i];
+                list->SetPipelineState(draw.pipeline);
+                list->IASetPrimitiveTopology(draw.topology);
+                for (unsigned j = 0; j < 4; ++j)
+                    list->SetGraphicsRootConstantBufferView(j, draw.constants[j]);
+                list->SetGraphicsRootDescriptorTable(4, draw.views);
+                list->SetGraphicsRootDescriptorTable(5, draw.samplers);
+                list->IASetVertexBuffers(0, 1, &draw.vertices);
+                if (draw.indices.BufferLocation) {
+                    list->IASetIndexBuffer(&draw.indices);
+                    list->DrawIndexedInstanced(draw.count, 1, draw.first, 0, 0);
+                } else
+                    list->DrawInstanced(draw.count, 1, draw.first, 0);
+            }
+        };
+        if (batch.size() < 64) {
+            emit(f.commands.Get(), 0, batch.size());
+            batch.clear();
+            return;
+        }
+        if (f.bundles.size() < f.usedBundles + 2)
+            f.bundles.resize(f.usedBundles + 2);
+        auto* bundles = f.bundles.data() + f.usedBundles;
+        f.usedBundles += 2;
+        auto record = [&](size_t lane) {
+            auto& b = bundles[lane];
+            constexpr auto type = D3D12_COMMAND_LIST_TYPE_BUNDLE;
+            if (!b.allocator &&
+                FAILED(native->CreateCommandAllocator(type, IID_PPV_ARGS(&b.allocator))))
+                return false;
+            if (!b.commands) {
+                if (FAILED(native->CreateCommandList(0, type, b.allocator.Get(), nullptr,
+                                                     IID_PPV_ARGS(&b.commands))))
+                    return false;
+            } else if (FAILED(b.allocator->Reset()) ||
+                       FAILED(b.commands->Reset(b.allocator.Get(), nullptr)))
+                return false;
+            ID3D12DescriptorHeap* heaps[] = {f.views.Get(), f.samplers.Get()};
+            b.commands->SetDescriptorHeaps(2, heaps);
+            emit(b.commands.Get(), lane * batch.size() / 2, (lane + 1) * batch.size() / 2);
+            return SUCCEEDED(b.commands->Close());
+        };
+        auto second = std::async(std::launch::async | std::launch::deferred, record, 1u);
+        const bool first = record(0);
+        const bool ok = second.get() && first;
+        if (ok) {
+            f.commands->ExecuteBundle(bundles[0].commands.Get());
+            f.commands->ExecuteBundle(bundles[1].commands.Get());
+        } else {
+            emit(f.commands.Get(), 0, batch.size());
+        }
+        batch.clear();
+    }
     std::string genericError;
     RasterCapabilities RasterFeatures() const override { return {true}; }
     ShaderCapabilities ShaderFeatures() const override {
@@ -214,12 +298,12 @@ public:
         if (!empty)
             return false;
         for (unsigned i = 0; i < 4; ++i)
-            f.commands->SetGraphicsRootConstantBufferView(i, empty);
+            recording.constants[i] = empty;
         for (const auto& c : genericBindings.constants) {
             const auto address = Constants(c.bytes.data(), c.bytes.size());
             if (!address)
                 return false;
-            f.commands->SetGraphicsRootConstantBufferView(c.slot, address);
+            recording.constants[c.slot] = address;
         }
         auto views = f.views->GetCPUDescriptorHandleForHeapStart(),
              samplers = f.samplers->GetCPUDescriptorHandleForHeapStart();
@@ -274,8 +358,15 @@ public:
         gpuViews.ptr += UINT64(offset) * viewStride;
         if (!SamplerTable(samplerSet, GraphicsTextureSlots, gpuSamplers))
             return false;
-        f.commands->SetGraphicsRootDescriptorTable(4, gpuViews);
-        f.commands->SetGraphicsRootDescriptorTable(5, gpuSamplers);
+        if (parallelPass) {
+            recording.views = gpuViews;
+            recording.samplers = gpuSamplers;
+        } else {
+            for (unsigned j = 0; j < 4; ++j)
+                f.commands->SetGraphicsRootConstantBufferView(j, recording.constants[j]);
+            f.commands->SetGraphicsRootDescriptorTable(4, gpuViews);
+            f.commands->SetGraphicsRootDescriptorTable(5, gpuSamplers);
+        }
         ++f.drawCount;
         return true;
     }
@@ -435,6 +526,7 @@ public:
     bool BeginRenderPass(const RenderPassDesc& p) override {
         if (!Live() || !inFrame || !passes.Begin(p))
             return false;
+        parallelPass = p.drawCountHint >= 64;
         auto* list = frames[frameIndex].commands.Get();
         for (auto h : p.sampled) {
             auto& r = *Find(h);
@@ -473,6 +565,8 @@ public:
     bool EndRenderPass() override {
         if (!inFrame || !passes.Active())
             return false;
+        FlushBundles();
+        parallelPass = false;
         frames[frameIndex].commands->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
         auto* list = frames[frameIndex].commands.Get();
         for (const auto& a : ColorAttachments(passes.Current()))
@@ -1031,6 +1125,9 @@ public:
         auto& f = frames[index];
         if (f.fence && !WaitCompletion({identity, f.fence}, 5000))
             return false;
+        f.usedBundles = 0;
+        batch.clear();
+        parallelPass = false;
         if (f.drawCapacity < requiredDraws) {
             D3D12_DESCRIPTOR_HEAP_DESC description{};
             description.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
@@ -1184,8 +1281,8 @@ public:
         auto* d = Find(destination);
         const auto* target = passes.Description(destination);
         if (!Live() || !inFrame || passes.Active() || !s || !d || !s->texture || !d->texture ||
-            !s->uploaded || !s->native || !d->native || !target ||
-            passes.Description(source) || s == d)
+            !s->uploaded || !s->native || !d->native || !target || passes.Description(source) ||
+            s == d)
             return false;
         const auto sd = s->native->GetDesc();
         const auto dd = d->native->GetDesc();
@@ -1416,6 +1513,14 @@ public:
             return false;
         D3D12_VERTEX_BUFFER_VIEW vb{v->native->GetGPUVirtualAddress(),
                                     static_cast<UINT>(v->buffer.size), stride};
+        if (parallelPass && genericReady) {
+            recording.vertices = vb;
+            recording.indices = {};
+            recording.first = d.firstVertex;
+            recording.count = d.vertexCount;
+            batch.push_back(recording);
+            return true;
+        }
         auto* list = frames[frameIndex].commands.Get();
         list->IASetVertexBuffers(0, 1, &vb);
         list->DrawInstanced(d.vertexCount, 1, d.firstVertex, 0);
@@ -1446,6 +1551,14 @@ public:
         D3D12_INDEX_BUFFER_VIEW ib{i->native->GetGPUVirtualAddress(),
                                    static_cast<UINT>(i->buffer.size),
                                    step == 2 ? DXGI_FORMAT_R16_UINT : DXGI_FORMAT_R32_UINT};
+        if (parallelPass && genericReady) {
+            recording.vertices = vb;
+            recording.indices = ib;
+            recording.first = d.firstIndex;
+            recording.count = d.indexCount;
+            batch.push_back(recording);
+            return true;
+        }
         auto* list = frames[frameIndex].commands.Get();
         list->IASetVertexBuffers(0, 1, &vb);
         list->IASetIndexBuffer(&ib);
@@ -1694,7 +1807,8 @@ bool D3D12Device::UsePipeline(const ModelPipeline& p, VertexLayout layout, ID3DB
         state = pipelines.emplace(std::move(key), std::move(created)).first;
         ++stats.pipelineCreations;
     }
-    frames[frameIndex].commands->SetPipelineState(state->second.Get());
+    recording.pipeline = state->second.Get();
+    frames[frameIndex].commands->SetPipelineState(recording.pipeline);
     return true;
 }
 
@@ -1774,6 +1888,16 @@ bool D3D12Device::SetShaderPipeline(const ShaderPipeline& p) {
                                      : D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     D3D12_VIEWPORT viewport{float(view.x),      float(view.y), float(view.width),
                             float(view.height), view.minDepth, view.maxDepth};
+    if (parallelPass) {
+        if (batchStencil != adapter.stencilReference ||
+            std::memcmp(&batchViewport, &viewport, sizeof(viewport)))
+            FlushBundles();
+        batchViewport = viewport;
+        batchStencil = adapter.stencilReference;
+        recording.topology = p.topology == PrimitiveTopology::LineList
+                                 ? D3D_PRIMITIVE_TOPOLOGY_LINELIST
+                                 : D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
+    }
     list->RSSetViewports(1, &viewport);
     list->OMSetStencilRef(adapter.stencilReference);
     pipeline = adapter;
@@ -1783,6 +1907,7 @@ bool D3D12Device::SetShaderPipeline(const ShaderPipeline& p) {
     return true;
 }
 bool D3D12Device::SetModelPipeline(const ModelPipeline& p) {
+    FlushBundles();
     genericReady = genericBound = false;
     if (ActiveColorFormats().size() > 1)
         return false;
@@ -1911,6 +2036,7 @@ bool D3D12Device::SetModelPipeline(const ModelPipeline& p) {
     return true;
 }
 bool D3D12Device::SetFixedPipeline(FixedPipelineState f) {
+    FlushBundles();
     genericReady = genericBound = false;
     if (ActiveColorFormats().size() > 1)
         return false;

@@ -696,7 +696,7 @@ void RayTransparentForwardPass::Execute(RenderGraphContext& context) {
     order.reserve(scene_.draws.size());
     for (std::size_t i = 0; i < scene_.draws.size(); ++i) {
         const auto& d = scene_.draws[i];
-        if ((!d.transparent && !d.albedoTexture) || !d.mesh)
+        if (!d.cameraVisible || (!d.transparent && !d.albedoTexture) || !d.mesh)
             continue;
         order.push_back(i);
     }

@@ -58,6 +58,8 @@ struct RenderPassDesc {
     // Dense ordered attachments, mapped to SV_Target0..N-1. Common blend and
     // write-mask state applies to every target; independent blending is absent.
     std::vector<PassAttachment> colors;
+    // Scheduling hint only. Zero selects the normal serial recording path.
+    std::uint32_t drawCountHint = 0;
 };
 template <class Pass> auto ColorAttachments(const Pass& p) {
     auto result = p.colors;

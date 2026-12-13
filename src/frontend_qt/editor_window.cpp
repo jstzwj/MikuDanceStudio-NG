@@ -767,7 +767,7 @@ void EditorWindow::RefreshWidgets(bool updateLayout) {
 void EditorWindow::UpdateFrame() {
     if (!testing_ && !windowTransition_) {
         std::string reason;
-        if (!viewport_->Render(reason)) {
+        if (!viewport_->QueueFrame(reason)) {
             lastError_ = QString::fromStdString(reason);
             statusBar()->showMessage(lastError_);
             statusBar()->show();

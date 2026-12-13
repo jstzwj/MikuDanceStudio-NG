@@ -393,18 +393,23 @@ bool TraceSceneFrame(const SceneRenderList& list, const SceneDisplayOptions& dis
                      rhi::RenderFrame& result, std::string& reason,
                      const rhi::BackendOptions& backend, bool transparent,
                      const std::atomic_bool* cancelled, rt::ReferencePreview* preview, bool restart,
-                     bool cameraOnly) {
+                     bool cameraOnly, const std::function<bool(std::function<bool()>)>& submitGpu) {
     rt::RtRenderOptions opts;
     opts.width = list.camera.width;
     opts.height = list.camera.height;
     std::vector<std::uint8_t> rgba;
     std::string engine = "RayTracing";
     const bool gpu = ray::ResolveSceneRenderPath(display) == SceneRenderPath::RayTracingGpu;
-    auto advance = [&](rt::RtScene* scene) {
-        if (gpu)
+    auto advance = [&](rt::RtScene* scene, bool camera = false) {
+        if (!gpu)
+            return rt::AdvanceCpuPreview(*preview, scene, opts, rgba, reason, cancelled);
+        auto dispatch = [&] {
+            if (!preview)
+                return rt::RenderRtSceneGpu(*scene, opts, backend, rgba, engine, reason, cancelled);
             return rt::AdvanceGpuPreview(*preview, scene, opts, backend, rgba, engine, reason,
-                                         cancelled);
-        return rt::AdvanceCpuPreview(*preview, scene, opts, rgba, reason, cancelled);
+                                         cancelled, camera);
+        };
+        return submitGpu ? submitGpu(dispatch) : dispatch();
     };
     // A motion frame does not count toward the stationary integral. Rebuild
     // the full transport catalogue on the first refinement after movement.
@@ -459,8 +464,7 @@ bool TraceSceneFrame(const SceneRenderList& list, const SceneDisplayOptions& dis
             opts.samples = samples;
             opts.transparentBackground = transparent;
             opts.exposure = config.exposure;
-            advanced = rt::AdvanceGpuPreview(*preview, &cameraScene, opts, backend, rgba, engine,
-                                             reason, cancelled, true);
+            advanced = advance(&cameraScene, true);
             if (!advanced && reason != "reference-camera-scene-missing")
                 return false;
         }
@@ -476,11 +480,8 @@ bool TraceSceneFrame(const SceneRenderList& list, const SceneDisplayOptions& dis
             opts.samples = samples;
             opts.transparentBackground = transparent;
             opts.exposure = config.exposure;
-            if (preview) {
+            if (preview || gpu) {
                 advanced = advance(&scene);
-            } else if (gpu) {
-                advanced =
-                    rt::RenderRtSceneGpu(scene, opts, backend, rgba, engine, reason, cancelled);
             } else {
                 advanced = rt::RenderRtScene(scene, opts, rgba, reason, {}, cancelled);
             }

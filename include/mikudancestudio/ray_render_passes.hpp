@@ -106,6 +106,8 @@ struct RayMeshDraw {
     // alpha coverage, so they never occlude the scene behind them.
     bool additive = false;
     bool transparent = false;
+    // Camera mesh passes only. Shadows and expanded outlines have different coverage.
+    bool cameraVisible = true;
 };
 
 struct RayCameraParams {

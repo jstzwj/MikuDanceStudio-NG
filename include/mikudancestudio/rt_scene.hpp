@@ -152,6 +152,8 @@ bool RenderRtScene(const RtScene& scene, const RtRenderOptions& options,
                    const std::atomic_bool* cancelled = nullptr,
                    std::vector<Float3>* linear = nullptr);
 
+bool DispatchHiZ(const rhi::BackendOptions&, const std::vector<std::array<float, 4>>& rows,
+                 unsigned triangles, std::vector<std::uint32_t>& hidden);
 bool RenderRtSceneGpu(const RtScene&, const RtRenderOptions&, const rhi::BackendOptions&,
                       std::vector<std::uint8_t>& rgba, std::string& engine, std::string& reason,
                       const std::atomic_bool* cancelled = nullptr,

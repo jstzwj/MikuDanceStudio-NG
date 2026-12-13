@@ -147,7 +147,7 @@ bool SceneEditorOverlay::Append(const runtime::SceneRuntime& scene,
     std::vector<SpriteVertex> sprites;
     FramePass axisPass;
     auto toolState = tools ? *tools : ViewportTools{};
-    const bool showTools = content == Content::All;
+    const bool showTools = content == Content::All || content == Content::Detached;
     const bool physicsEditing = toolState.physicsEdit.edit != nullptr;
     std::vector<PhysicsGizmoDraw> gizmos;
     pendingDebugColor_ = debugColor_;
@@ -382,7 +382,7 @@ bool SceneEditorOverlay::Append(const runtime::SceneRuntime& scene,
                               vertex(right, bottom, u1, v1), vertex(left, bottom, u0, v1)})
             text.push_back(v);
     };
-    if (settings.framesPerSecond != 0 || (content != Content::All && doc.view.fpsOverlay)) {
+    if (settings.framesPerSecond != 0 || (!showTools && doc.view.fpsOverlay)) {
         const float fpsScale = float(width) * 1.2f / 1280.0f;
         const float top = float(int(float(height) - 30.0f * fpsScale));
         const auto buildText = [&](float offsetX, float offsetY) {
@@ -414,10 +414,10 @@ bool SceneEditorOverlay::Append(const runtime::SceneRuntime& scene,
     }
     // The replay contract requires a pure clear to have no upload resources.
     // Drop leases only for that case and publish fresh versions on revival.
-    if (lines.empty() && sprites.empty() && text.empty() && axisPass.draws.empty() &&
-        gizmos.empty() && std::none_of(frame.passes.begin(), frame.passes.end(), [](const auto& p) {
-            return !p.draws.empty();
-        })) {
+    if (content != Content::Detached && lines.empty() && sprites.empty() && text.empty() &&
+        axisPass.draws.empty() && gizmos.empty() &&
+        std::none_of(frame.passes.begin(), frame.passes.end(),
+                     [](const auto& p) { return !p.draws.empty(); })) {
         retired_ = true;
         const auto valid = ValidateRenderFrame(frame);
         if (!valid)
@@ -587,10 +587,28 @@ bool SceneEditorOverlay::Append(const runtime::SceneRuntime& scene,
         frame.passes.push_back(std::move(axisPass));
     if (!pass.draws.empty())
         frame.passes.push_back(std::move(pass));
+    if (content == Content::Detached)
+        return true;
     const auto valid = ValidateRenderFrame(frame);
     if (!valid)
         return Fail(reason, valid.reason.c_str());
     reason.clear();
+    return true;
+}
+bool SceneEditorOverlay::Compose(rhi::RenderFrame& scene, rhi::RenderFrame&& layer,
+                                 std::string& reason) {
+    for (auto& pass : layer.passes) {
+        if (pass.color)
+            pass.color->target = scene.finalColor;
+        scene.passes.push_back(std::move(pass));
+    }
+    for (auto& target : layer.targets)
+        scene.targets.push_back(std::move(target));
+    for (auto& resource : layer.resources)
+        scene.resources.push_back(std::move(resource));
+    const auto valid = ValidateRenderFrame(scene);
+    if (!valid)
+        return Fail(reason, valid.reason.c_str());
     return true;
 }
 }

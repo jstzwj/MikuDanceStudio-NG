@@ -7,6 +7,12 @@ namespace {
 struct Lease : QtWindowLease {
     using QtWindowLease::QtWindowLease;
     CAMetalLayer* __strong layer;
+    bool eventFilter(QObject* object, QEvent* event) override {
+        if (event->type() == QEvent::DevicePixelRatioChange ||
+            event->type() == QEvent::ScreenChangeInternal)
+            layer.contentsScale = window->devicePixelRatio();
+        return QtWindowLease::eventFilter(object, event);
+    }
 };
 }
 std::shared_ptr<const rhi::WindowSurfaceSource> QtSurface(QWindow& window, std::string& reason) {
@@ -26,12 +32,9 @@ std::shared_ptr<const rhi::WindowSurfaceSource> QtSurface(QWindow& window, std::
     return rhi::CreateWindowSurface(
         native, 0, lease,
         [lease] {
-            if (!lease->window || !lease->nativeAlive)
+            if (!lease->nativeAlive)
                 return rhi::SurfaceHealth::Removed;
-            lease->layer.contentsScale = lease->window->devicePixelRatio();
-            return lease->window->width() > 0 && lease->window->height() > 0
-                       ? rhi::SurfaceHealth::Ready
-                       : rhi::SurfaceHealth::Suspended;
+            return lease->drawable ? rhi::SurfaceHealth::Ready : rhi::SurfaceHealth::Suspended;
         },
         reason);
 }

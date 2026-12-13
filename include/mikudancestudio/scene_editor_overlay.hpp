@@ -12,12 +12,14 @@ public:
     enum class Content {
         All,
         InformationOnly,
-        ViewportHud // Screen-space controls and information over a completed scene image.
+        ViewportHud, // Screen-space controls and information over a completed scene image.
+        Detached     // Capture all draws before the scene compiler assigns the final target.
     };
     bool Load(const rhi::AssetSource&, std::string&);
     bool Append(const runtime::SceneRuntime&, const SceneRenderSettings&,
                 const std::vector<std::uint32_t>& selected, bool playing, rhi::RenderFrame&,
                 std::string&, const ViewportTools* tools = nullptr, Content = Content::All);
+    static bool Compose(rhi::RenderFrame& scene, rhi::RenderFrame&& layer, std::string& reason);
     // Commit native gizmo color history only after successful submission.
     bool Commit() {
         const bool changed = debugColor_ != pendingDebugColor_;

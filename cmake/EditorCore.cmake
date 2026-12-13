@@ -36,6 +36,7 @@ function(mds_add_editor_core)
                 MDS_TEST_SOURCE_DIR="${root}"
                 MDS_TEST_ASSETS_DIR="${CMAKE_BINARY_DIR}/assets")
             add_test(NAME ray_default_scene COMMAND ray_default_scene_test)
+            add_test(NAME ray_camera_visibility COMMAND ray_default_scene_test --visibility)
             set_tests_properties(ray_default_scene PROPERTIES LABELS "graphics;gpu;ray"
                 SKIP_RETURN_CODE 77)
             add_executable(graphics_lavapipe_rt_test "${root}/tests/graphics_lavapipe_rt_test.cpp")

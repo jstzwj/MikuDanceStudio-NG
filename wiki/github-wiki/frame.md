@@ -23,7 +23,7 @@ RenderFrame 是不可变 CPU 帧快照：目标、资源版本和有序 Pass 都
 | [`FrameTarget`](#frametarget) | 结构体 | 帧图中的渲染目标：id、RenderTextureDesc、可选跨帧历史清屏色和外部初始化标记 |
 | [`PassAttachment`](#passattachment) | 结构体 | 原生 Pass 附件：纹理句柄、load/store、清屏值、resolve 目标 |
 | [`RenderFrame`](#renderframe) | 结构体 | 后端渲染帧：targets/resources/passes/finalColor，并支持 shadowOnly 无 RGBA8 最终颜色的阴影输出 |
-| [`RenderPassDesc`](#renderpassdesc) | 结构体 | 原生显式渲染通道描述：单颜色/深度、采样纹理和 MRT 颜色列表 |
+| [`RenderPassDesc`](#renderpassdesc) | 结构体 | 原生显式渲染通道描述，包含单颜色、深度、采样纹理和 MRT 颜色列表 |
 | [`RenderPassState`](#renderpassstate) | 类 | 后端共享的 Pass 状态跟踪器：注册渲染纹理、校验 Pass、mip 生成、采样/读取权限、初始化状态和拷贝后的目标初始化标记 |
 | [`RenderTextureDesc`](#rendertexturedesc) | 结构体 | 离屏渲染纹理描述：尺寸、格式、访问位、mip/层/样本数 |
 | [`SharedFrameTargets`](#sharedframetargets) | 类 | 帧内共享目标注册表：按 CPU 身份声明唯一目标，并发放可解析的租约 |
@@ -60,7 +60,7 @@ enum class AttachmentLoad
 struct AttachmentReadback
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp:88`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp#L88)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp:90`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp#L90)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -429,7 +429,7 @@ if (!ValidateRenderFrame(frame))
 
 *结构体*
 
-原生显式渲染通道描述：单颜色/深度、采样纹理和 MRT 颜色列表。`color` 旧拼写不能与 `colors` 混用；同一 Pass 内不允许采样反馈。
+原生显式渲染通道描述，包含单颜色、深度、采样纹理和 MRT 颜色列表。旧字段 `color` 与 `colors` 互斥，同一 Pass 内禁止采样反馈。`drawCountHint` 提供预计绘制次数，供后端选择并行录制策略。零值使用串行录制。
 
 ```cpp
 struct RenderPassDesc
@@ -460,6 +460,7 @@ return device.EndFrame() && recorded;
 | `depthStencil` | `std::optional<PassAttachment>` | - | - |
 | `sampled` | `std::vector<Handle>` | - | Every render-texture sample must be declared here, including Load passes. Same-pass feedback and reading undefined/discarded contents are invalid. |
 | `colors` | `std::vector<PassAttachment>` | - | Dense ordered attachments, mapped to SV_Target0..N-1. Common blend and write-mask state applies to every target; independent blending is absent. |
+| `drawCountHint` | `std::uint32_t` | `0` | Scheduling hint only. Zero selects the normal serial recording path. |
 
 ---
 
@@ -475,7 +476,7 @@ return device.EndFrame() && recorded;
 class RenderPassState
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp:97`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp#L97)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp:99`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp#L99)
 
 **方法**
 
@@ -908,7 +909,7 @@ auto ColorAttachments(const Pass& p)
 auto result = ColorAttachments(p);
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp:62`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp#L62)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp:64`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp#L64)
 
 ---
 
@@ -1069,7 +1070,7 @@ auto PrimaryAttachment(const Pass& p) -> const typename decltype(p.colors)::valu
 auto result = PrimaryAttachment(p);
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp:69`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp#L69)
+来源：[`src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp:71`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp#L71)
 
 ---
 

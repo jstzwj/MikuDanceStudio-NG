@@ -5,6 +5,7 @@
 #include "mikudancestudio/editor_session.hpp"
 #include "mikudancestudio/ray_config.hpp"
 #include "mikudancestudio/ray_scene_frame.hpp"
+#include "mikudancestudio/rt_scene.hpp"
 #include "mikudancestudio/rhi_backend.hpp"
 #include "mikudancestudio/rhi_scene_renderer.hpp"
 #include "mikudancestudio/scene_editor_overlay.hpp"
@@ -44,6 +45,115 @@ bool WriteRawRgba(const std::filesystem::path& path, const std::vector<std::uint
     return bool(f);
 }
 
+int CheckVisibility(const char* gpu = nullptr) {
+    render::SceneRenderList list;
+    list.camera.width = 320;
+    list.camera.height = 240;
+    const float positions[3][8] = {
+        {-.9f, -.9f, 0, 0, 0, -1, 0, 0},
+        {0, .9f, 0, 0, 0, -1, 0, 0},
+        {.9f, -.9f, 0, 0, 0, -1, 0, 0},
+    };
+    auto vertices = std::make_shared<rhi::ModelReplayResource>();
+    vertices->key = {9001, 1};
+    vertices->bytes = rhi::SnapshotBytes::CopySealed(positions, sizeof(positions));
+    const std::uint16_t order[]{0, 1, 2};
+    auto indices = std::make_shared<rhi::ModelReplayResource>();
+    indices->kind = rhi::ReplayResourceKind::Indices;
+    indices->key = {9002, 1};
+    indices->bytes = rhi::SnapshotBytes::CopySealed(order, sizeof(order));
+    auto add = [&](float x, float z, float scale) {
+        render::SceneDrawItem draw;
+        draw.vertices = vertices;
+        draw.indices = indices;
+        draw.indexCount = 3;
+        draw.material.doubleSided = true;
+        draw.world[0] = draw.world[5] = scale;
+        draw.world[12] = x;
+        draw.world[14] = z;
+        list.draws.push_back(draw);
+    };
+    add(0, .25f, 1.f);   // opaque blocker
+    add(0, .75f, .1f);   // fully behind it
+    add(2, .5f, .1f);    // outside the camera
+    add(.95f, .5f, .2f); // straddles the right plane
+    ray::RayConfig config;
+    config.enableShadows = true;
+    config.aaMode = ray::RayAntiAliasingMode::Off;
+    rhi::RenderFrame frame;
+    std::string reason;
+    if (gpu) {
+        rhi::BackendOptions options;
+        options.backend = std::string(gpu) == "vulkan"  ? rhi::Backend::Vulkan
+                          : std::string(gpu) == "d3d11" ? rhi::Backend::D3D11
+                                                        : rhi::Backend::D3D12;
+        for (unsigned i = 0; i < 32; ++i)
+            add(0, .75f, .06f);
+        add(0, .1f, .06f);
+        bool dispatched = false;
+        const auto hiz = [&](const auto& rows, unsigned count, auto& hidden) {
+            dispatched = rt::DispatchHiZ(options, rows, count, hidden);
+            return dispatched;
+        };
+        CHECK(ray::BuildRaySceneFrame(list, config, frame, reason, nullptr, hiz));
+        CHECK(dispatched);
+        bool gbuffer = false;
+        for (const auto& pass : frame.passes)
+            if (pass.colors.size() == 4 && !pass.draws.empty()) {
+                CHECK(pass.draws.size() == 3);
+                gbuffer = true;
+            }
+        CHECK(gbuffer);
+        auto backend =
+            rhi::CreateOffscreenBackendDevice(list.camera.width, list.camera.height, options);
+        CHECK(backend);
+        rhi::SceneRenderer renderer(*backend.device);
+        std::vector<uint8_t> serial;
+        for (unsigned iteration = 0; iteration < 6; ++iteration) {
+            if (iteration == 1) {
+                for (auto& pass : frame.passes) {
+                    if (pass.colors.size() != 4 || pass.draws.empty())
+                        continue;
+                    // The nearest opaque surface wins. Repeating these draws
+                    // exercises both halves of a native parallel command list.
+                    const auto draws = pass.draws;
+                    for (unsigned i = 1; i < 32; ++i)
+                        pass.draws.insert(pass.draws.end(), draws.begin(), draws.end());
+                }
+            }
+            rhi::PreparedModelFrame prepared;
+            rhi::CompletionToken token;
+            CHECK(renderer.Prepare(1, frame, prepared));
+            CHECK(renderer.Submit(prepared, token));
+            rhi::AttachmentReadback pixels;
+            CHECK(renderer.ReadTarget(1, frame.finalColor, pixels));
+            CHECK(pixels.bytes.size() == 320 * 240 * 4);
+            if (!iteration)
+                serial = std::move(pixels.bytes);
+            else
+                CHECK(serial == pixels.bytes);
+        }
+        return 0;
+    }
+    for (bool doubleSided : {true, false}) {
+        list.draws.front().material.doubleSided = doubleSided;
+        CHECK(ray::BuildRaySceneFrame(list, config, frame, reason));
+        unsigned cascades = 0;
+        bool gbuffer = false;
+        for (const auto& pass : frame.passes) {
+            if (pass.colors.size() == 4 && !pass.draws.empty()) {
+                CHECK(pass.draws.size() == (doubleSided ? 2u : 3u));
+                gbuffer = true;
+            }
+            if (pass.depthStencil && pass.draws.size() == list.draws.size() &&
+                pass.draws.front().vertices.id == vertices->key.id)
+                ++cascades;
+        }
+        CHECK(gbuffer && cascades == 4);
+    }
+    return 0;
+}
+
 int Run() {
     // Verify default SceneDisplayOptions selects RayDefault
     SceneDisplayOptions defaultDisplay;
@@ -55,8 +165,10 @@ int Run() {
     CHECK(ray::ResolveSceneRenderPath(legacyDisplay) == SceneRenderPath::Legacy);
 
     const std::filesystem::path srcRoot(MDS_TEST_SOURCE_DIR);
-    const std::filesystem::path pmmPath = srcRoot / "out" / "evidence" / "ui-launch" / "miku-shot.pmm";
-    const std::filesystem::path modelPath = "/home/xiahan/Public/mmd_resource/sour-miku/miku/miku.pmx";
+    const std::filesystem::path pmmPath =
+        srcRoot / "out" / "evidence" / "ui-launch" / "miku-shot.pmm";
+    const std::filesystem::path modelPath =
+        "/home/xiahan/Public/mmd_resource/sour-miku/miku/miku.pmx";
     if (!std::filesystem::is_regular_file(modelPath)) {
         std::printf("ray_default_scene_test skipped: Sour Miku model not present\n");
         return 77;
@@ -72,16 +184,19 @@ int Run() {
     } else {
         CHECK(session.New(reason));
         CHECK(session.ImportModel(modelPath, reason));
-        CHECK(session.Edit("camera", [](auto& doc, std::string&) {
-            auto& key = doc.cameraKeys.dense.front();
-            key.eye = {0.0f, 10.0f, 0.0f};
-            key.target = {0.0f, 0.0f, 0.0f};
-            key.distance = -45.0f;
-            key.fov = 30;
-            key.parentModel = -1;
-            key.parentBone = -1;
-            return true;
-        }, reason));
+        CHECK(session.Edit(
+            "camera",
+            [](auto& doc, std::string&) {
+                auto& key = doc.cameraKeys.dense.front();
+                key.eye = {0.0f, 10.0f, 0.0f};
+                key.target = {0.0f, 0.0f, 0.0f};
+                key.distance = -45.0f;
+                key.fov = 30;
+                key.parentModel = -1;
+                key.parentBone = -1;
+                return true;
+            },
+            reason));
         CHECK(session.SelectModel(255, reason));
     }
     CHECK(session.PrepareView(reason));
@@ -91,7 +206,8 @@ int Run() {
     opts.backend = rhi::Backend::Vulkan;
     auto backend = rhi::CreateOffscreenBackendDevice(W, H, opts);
     if (!backend) {
-        std::printf("ray_default_scene_test skipped: Vulkan unavailable (%s)\n", backend.reason.c_str());
+        std::printf("ray_default_scene_test skipped: Vulkan unavailable (%s)\n",
+                    backend.reason.c_str());
         return 77;
     }
 
@@ -212,18 +328,21 @@ int Run() {
         editor::EditorSession abSession;
         CHECK(abSession.New(reason));
         CHECK(abSession.ImportModel(modelPath, reason));
-        CHECK(abSession.Edit("camera", [](auto& doc, std::string&) {
-            doc.view.groundGrid = 0;
-            doc.view.groundShadow = 0;
-            auto& key = doc.cameraKeys.dense.front();
-            key.eye = {0.0f, 10.0f, 0.0f};
-            key.target = {0.0f, 0.0f, 0.0f};
-            key.distance = -45.0f;
-            key.fov = 30;
-            key.parentModel = -1;
-            key.parentBone = -1;
-            return true;
-        }, reason));
+        CHECK(abSession.Edit(
+            "camera",
+            [](auto& doc, std::string&) {
+                doc.view.groundGrid = 0;
+                doc.view.groundShadow = 0;
+                auto& key = doc.cameraKeys.dense.front();
+                key.eye = {0.0f, 10.0f, 0.0f};
+                key.target = {0.0f, 0.0f, 0.0f};
+                key.distance = -45.0f;
+                key.fov = 30;
+                key.parentModel = -1;
+                key.parentBone = -1;
+                return true;
+            },
+            reason));
         CHECK(abSession.SelectModel(255, reason));
         CHECK(abSession.PrepareView(reason));
 
@@ -324,7 +443,8 @@ int Run() {
                     sumNgSq += nl * nl;
                     sumProd += rl * nl;
                     for (int c = 0; c < 3; ++c) {
-                        const double dc = (double(refBytes[idx + c]) - double(rb.bytes[idx + c])) / 255.0;
+                        const double dc =
+                            (double(refBytes[idx + c]) - double(rb.bytes[idx + c])) / 255.0;
                         sqErr += dc * dc;
                     }
                     ++fgCount;
@@ -334,8 +454,11 @@ int Run() {
             const double meanRefL = fgCount > 0 ? sumRefL / double(fgCount) : 0.0;
             const double meanNgL = fgCount > 0 ? sumNgL / double(fgCount) : 0.0;
             const double fgRmse = fgCount > 0 ? std::sqrt(sqErr / double(fgCount * 3)) : 1.0;
-            const double varRef = fgCount > 0 ? std::max(1e-9, sumRefSq / double(fgCount) - meanRefL * meanRefL) : 1.0;
-            const double varNg = fgCount > 0 ? std::max(1e-9, sumNgSq / double(fgCount) - meanNgL * meanNgL) : 1.0;
+            const double varRef =
+                fgCount > 0 ? std::max(1e-9, sumRefSq / double(fgCount) - meanRefL * meanRefL)
+                            : 1.0;
+            const double varNg =
+                fgCount > 0 ? std::max(1e-9, sumNgSq / double(fgCount) - meanNgL * meanNgL) : 1.0;
             const double cov = fgCount > 0 ? (sumProd / double(fgCount) - meanRefL * meanNgL) : 0.0;
             const double ncc = cov / std::sqrt(varRef * varNg);
 
@@ -349,12 +472,17 @@ int Run() {
         }
     }
 
-    std::printf("ray_default_scene_test ALL PASSED (RayDefault != Legacy != CustomTxt, %ux%u)\n", W, H);
+    std::printf("ray_default_scene_test ALL PASSED (RayDefault != Legacy != CustomTxt, %ux%u)\n", W,
+                H);
     return 0;
 }
 
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc == 3 && std::string(argv[1]) == "--hiz")
+        return CheckVisibility(argv[2]);
+    if (argc == 2 && std::string(argv[1]) == "--visibility")
+        return CheckVisibility();
     return Run();
 }

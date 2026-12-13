@@ -551,6 +551,7 @@ ModelReplayResult SceneRenderer::PrepareImpl(std::uint64_t id, const ModelReplay
                                  ? 0
                                  : data->passes.back().firstDraw + data->passes.back().draws;
             pass.draws = p.draws.size();
+            pass.description.drawCountHint = static_cast<std::uint32_t>(pass.draws);
             if (p.copy) {
                 pass.copy = true;
                 pass.copySource = scene.resources.at(p.copy->source).handle;

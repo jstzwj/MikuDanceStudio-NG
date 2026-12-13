@@ -107,6 +107,7 @@ endfunction()
 
 mds_ray_pt_spirv(ray_pt_path_cs RayTracedPathTraceCS "${PROJECT_SOURCE_DIR}/src/render/shaders/ray_pt_passes.hlsl")
 mds_ray_pt_spirv(reference_compute_cs ReferenceCS "${reference_shader}")
+mds_ray_pt_spirv(ray_hiz_cs HiZCS "${PROJECT_SOURCE_DIR}/src/render/shaders/ray_hiz.hlsl")
 mds_ray_pt_spirv(reference_query_cs ReferenceCS "${reference_shader}" -DMDS_RAY_QUERY=1)
 
 set(MDS_RAY_SPIRV_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/ray_builtin_spirv.hpp")
