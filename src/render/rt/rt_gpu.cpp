@@ -46,8 +46,13 @@ inline Float3 WorkingFromSrgb(const Float3& c) {
     return SrgbLinearToAcescg(c);
 }
 
-inline Float3 SrgbFromWorking(const Float3& c) {
-    return AcescgToSrgbLinear(c);
+// Both GPU film layouts store ACEScg sums. The public linear film is linear sRGB.
+Float3 ReadLinearPixel(const uint32_t* film, unsigned samples) {
+    Float3 rgb;
+    std::memcpy(rgb.data(), film, 3 * sizeof(float));
+    for (auto& channel : rgb)
+        channel /= float(samples);
+    return AcescgToSrgbLinear(rgb);
 }
 
 // Bound work between submissions and cancellation points in dense spectral builds.
@@ -1121,12 +1126,8 @@ bool RenderRtSceneGpu(const RtScene& scene, const RtRenderOptions& options,
             std::memcpy(rgba.data(), buffer.data(), rgba.size());
             if (linear) {
                 linear->resize(size_t(pixels));
-                for (size_t i = 0; i < pixels; ++i) {
-                    auto& rgb = (*linear)[i];
-                    std::memcpy(rgb.data(), buffer.data() + pixels + 4 * i, 3 * sizeof(float));
-                    for (auto& c : rgb)
-                        c /= float(options.samples);
-                }
+                for (size_t i = 0; i < pixels; ++i)
+                    (*linear)[i] = ReadLinearPixel(buffer.data() + pixels + 4 * i, options.samples);
             }
             engine = worker->name;
             reason.clear();
@@ -1152,14 +1153,10 @@ bool RenderRtSceneGpu(const RtScene& scene, const RtRenderOptions& options,
                 for (unsigned row = 0; row < height; ++row) {
                     size_t dest = (size_t(y + row) * options.width + x) * 4;
                     if (linear) {
-                        for (unsigned col = 0; col < width; ++col) {
-                            auto& pixel = radiance[dest / 4 + col];
-                            std::memcpy(pixel.data(), tile.data() + count + 4 * (row * width + col),
-                                        3 * sizeof(float));
-                            for (auto& c : pixel)
-                                c /= float(options.samples);
-                            pixel = SrgbFromWorking(pixel);
-                        }
+                        const auto* sums = tile.data() + count + 4 * row * width;
+                        for (unsigned col = 0; col < width; ++col)
+                            radiance[dest / 4 + col] =
+                                ReadLinearPixel(sums + 4 * col, options.samples);
                     }
                     std::memcpy(result.data() + dest, tile.data() + row * width,
                                 width * sizeof(uint32_t));

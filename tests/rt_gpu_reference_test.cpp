@@ -6,8 +6,70 @@
 #include <stdexcept>
 
 using namespace mikudancestudio;
+
+static void CheckHdrParity(const rhi::BackendOptions& backend) {
+    rt::RtScene scene;
+    scene.useSky = false;
+    scene.camera.eye = {0, 0, -3};
+    scene.camera.target = {0, 0, 0};
+    scene.camera.orthographicHalfHeight = .01f;
+    scene.backgroundColor = {4.f, .25f, 1.5f};
+    scene.sky.sunDirection = {0, 0, -1};
+    scene.sky.sunIntensity = 1.f;
+    scene.sky.sunAngularRadius = .01f;
+    scene.materials.resize(2);
+    scene.materials[0].albedo = {0, 0, 0};
+    scene.materials[0].emission = {.125f, 2.f, .5f};
+    scene.materials[1].metallic = scene.materials[1].smoothness = 1.f;
+    // The left half sees a colored emitter, the right half the background.
+    // An off-camera mirror enables solar particles without lighting either half.
+    rt::RtTriangle emitter, mirror;
+    emitter.position = {rt::Float3{-6, -2, 0}, rt::Float3{0, 2, 0}, rt::Float3{0, -2, 0}};
+    mirror.position = {rt::Float3{3, -1, 0}, rt::Float3{4, 1, 0}, rt::Float3{5, -1, 0}};
+    mirror.material = 1;
+    scene.triangles = {emitter, mirror};
+
+    rt::RtRenderOptions options;
+    options.width = 258; // Cross a GPU tile boundary and a sample batch.
+    options.height = 2;
+    options.samples = 5;
+    const size_t pixels = size_t(options.width) * options.height;
+    for (bool particles : {false, true}) {
+        options.maxTransparentBounces = particles ? UINT32_MAX : 0;
+        const char* layout = particles ? "solar particles" : "tiles";
+        std::vector<rt::Float3> cpuFilm, gpuFilm;
+        std::vector<uint8_t> cpu, gpu;
+        std::string engine, reason;
+        if (!rt::RenderRtScene(scene, options, cpu, reason, {}, nullptr, &cpuFilm) ||
+            !rt::RenderRtSceneGpu(scene, options, backend, gpu, engine, reason, nullptr, &gpuFilm))
+            throw std::runtime_error(reason);
+        if (cpuFilm.size() != pixels || gpuFilm.size() != pixels || cpu.size() != 4 * pixels ||
+            gpu.size() != cpu.size())
+            throw std::runtime_error("unexpected HDR film or display size");
+        for (size_t i = 0; i < pixels; ++i) {
+            const auto& expected = i % options.width < options.width / 2
+                                       ? scene.materials[0].emission
+                                       : scene.backgroundColor;
+            for (unsigned c = 0; c < 3; ++c) {
+                float a = cpuFilm[i][c], b = gpuFilm[i][c];
+                if (!std::isfinite(a) || !std::isfinite(b) || std::abs(a - expected[c]) > 1e-4f ||
+                    std::abs(b - expected[c]) > 1e-4f || std::abs(a - b) > 1e-4f) {
+                    std::fprintf(stderr, "%s pixel %zu channel %u: expected %g, CPU %g, GPU %g\n",
+                                 layout, i, c, expected[c], a, b);
+                    throw std::runtime_error("linear sRGB readback mismatch");
+                }
+            }
+            for (unsigned c = 0; c < 4; ++c)
+                if (std::abs(int(cpu[4 * i + c]) - int(gpu[4 * i + c])) > 1)
+                    throw std::runtime_error("CPU/GPU display mismatch");
+        }
+        std::printf("HDR parity passed (%s, %s)\n", layout, engine.c_str());
+    }
+}
+
 int main(int argc, char** argv) try {
-    if (argc != 2)
+    const bool hdrOnly = argc == 3 && std::string(argv[2]) == "--hdr-only";
+    if (argc != 2 && !hdrOnly)
         return 2;
     rhi::BackendOptions backend;
     const std::string selected = argv[1];
@@ -26,6 +88,18 @@ int main(int argc, char** argv) try {
             backend.vulkanLibrary = dll;
     } else
         return 2;
+    if (hdrOnly) {
+        auto probe = rhi::CreateOffscreenBackendDevice(1, 1, backend);
+        // D3D uses native compute directly; only Vulkan dispatches through the RHI.
+        if (!probe ||
+            (backend.backend == rhi::Backend::Vulkan && !probe.device->Features().compute)) {
+            std::printf("HDR parity skipped, compute unavailable: %s\n", probe.reason.c_str());
+            return 77;
+        }
+    }
+    CheckHdrParity(backend);
+    if (hdrOnly)
+        return 0;
     rt::RtScene scene;
     scene.camera.eye = {0, 0, -3};
     scene.camera.target = {0, 0, 0};

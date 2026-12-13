@@ -49,7 +49,17 @@ if(BUILD_TESTING)
     target_compile_definitions(rt_gpu_reference_test PRIVATE
         $<$<STREQUAL:${MDS_RT_SPECTRAL_MODE},RGB>:MDS_EXPECT_RGB>
         $<$<STREQUAL:${MDS_RT_SPECTRAL_MODE},HERO>:MDS_EXPECT_HERO>)
-    # Explicit hardware acceptance executable. Portable CI also runs without a GPU.
+    # Run the small HDR contract check in CTest, keeping the full hardware
+    # acceptance suite available through rt_gpu_reference_test <backend>.
+    if(WIN32 OR MIKUDANCESTUDIO_RHI_VULKAN)
+        if(WIN32)
+            add_test(NAME rt_hdr_parity COMMAND rt_gpu_reference_test dx12 --hdr-only)
+        else()
+            add_test(NAME rt_hdr_parity COMMAND rt_gpu_reference_test lavapipe --hdr-only)
+        endif()
+        set_tests_properties(rt_hdr_parity PROPERTIES LABELS "graphics;rt;HDR"
+            SKIP_RETURN_CODE 77 RUN_SERIAL TRUE TIMEOUT 180)
+    endif()
     add_executable(rt_path_tracer_test "${MDS_SOURCE}/tests/rt_path_tracer_test.cpp")
     target_link_libraries(rt_path_tracer_test PRIVATE mikudancestudio_rt_scene)
     add_test(NAME rt_path_tracer COMMAND rt_path_tracer_test)
