@@ -522,7 +522,10 @@ def build_scene2(root, objs):
                        ("plate_green.x", (0.28, 0.95, 0.30)),
                        ("plate_blue.x", (0.25, 0.30, 0.95))]:
         mesh = Mesh()
-        mesh.materials.append(mat_glass(tint, 1.3, power=96.0, alpha=0.7, extinction=1.5))
+        # Thin slabs seen at a shallow angle: a grazing ray crosses several
+        # units of glass, so the Beer-Lambert absorption has to stay low or the
+        # slabs read as dark tiles instead of colored glass.
+        mesh.materials.append(mat_glass(tint, 1.3, power=96.0, alpha=0.7, extinction=0.45))
         add_box(mesh, (0.0, 0.0, 0.0), (1.25, 0.02, 1.25), 0)
         emit_x(os.path.join(root, name), mesh.finish())
         plates.append(name)
