@@ -26,6 +26,9 @@ add_subdirectory("${MDS_SOURCE}" production)
 add_subdirectory("${MDS_SOURCE}/cmake/cpu-simulation-tests" cpu)
 include("${MDS_SOURCE}/cmake/EditorCore.cmake")
 mds_add_editor_core()
+# Scene-open benchmark for the editor's PMM/accessory load path.
+add_executable(mds_open_bench "${MDS_SOURCE}/tools/editor_open_bench.cpp")
+target_link_libraries(mds_open_bench PRIVATE mikudancestudio_editor_core)
 if(BUILD_TESTING AND TARGET mikudancestudio_scene_render)
     add_executable(mme_ray_scene_test EXCLUDE_FROM_ALL "${MDS_SOURCE}/tests/mme_ray_scene_test.cpp"
         "${MDS_SOURCE}/tests/ray_material_probe.cpp")

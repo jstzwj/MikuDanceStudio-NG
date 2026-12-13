@@ -2,6 +2,7 @@
 #include "mikudancestudio/text_encoding.hpp"
 #include "x_decompress.hpp"
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -19,7 +20,7 @@ void Require(bool value, const char* reason) {
         throw std::runtime_error(reason);
 }
 struct Token {
-    enum Kind {
+    enum Kind : std::uint8_t {
         Word,
         String,
         Number,
@@ -28,21 +29,104 @@ struct Token {
         Separator,
         End
     } kind = End;
-    std::string text;
+    // Word/String payloads live in the lexer's text pool.  Keeping a token at
+    // 16 bytes matters: each watercolor chunk stores ~5M number tokens, and a
+    // std::string member made that ~48 bytes of memory traffic per value.
+    std::uint32_t text = 0;
     double number = 0;
 };
+static_assert(sizeof(Token) == 16, "x-token-stays-compact");
+// Characters the text scanner accepts inside a number token.  A fused
+// from_chars conversion must end at the first byte outside this set; anything
+// else means the source token was a malformed number such as "1-2".
+bool IsScanChar(unsigned char c) {
+    return (c >= '0' && c <= '9') || c == '.' || c == 'e' || c == 'E' || c == '+' || c == '-';
+}
+// Decimal conversion for text X payloads.  Accessory chunks are mostly
+// numbers (the watercolor studio is ~165 MB of ASCII across eight chunks), so
+// the classic-locale iostreams path that the loader used before made number
+// tokenisation the dominant import cost.  std::from_chars is locale
+// independent and, for every token shape the lexer can produce, returns the
+// same correctly rounded double as `classic >> double` (short decimal forms,
+// a trailing '.', a leading '.', exponents, overflow and trailing junk all
+// agree).  Toolchains without floating-point from_chars keep the original
+// iostreams path so the rounding contract does not change.
+#if defined(__cpp_lib_to_chars) && __cpp_lib_to_chars >= 201611L
+const bool kNativeFromChars = [] {
+    double probe = 0;
+    const auto result = std::from_chars("1.5", "1.5" + 3, probe, std::chars_format::general);
+    return result.ec == std::errc{} && result.ptr == "1.5" + 3 && probe == 1.5;
+}();
+#else
+constexpr bool kNativeFromChars = false;
+#endif
+bool ParseDecimal(const char* first, const char* last, double& value) {
+#if defined(__cpp_lib_to_chars) && __cpp_lib_to_chars >= 201611L
+    if (kNativeFromChars) {
+        const auto result = std::from_chars(first, last, value, std::chars_format::general);
+        return result.ec == std::errc{} && result.ptr == last && std::isfinite(value);
+    }
+#endif
+    std::istringstream number(std::string(first, last));
+    number.imbue(std::locale::classic());
+    number >> value;
+    return number && number.peek() == std::char_traits<char>::eof() && std::isfinite(value);
+}
 struct Lexer {
     const unsigned char* bytes;
     std::size_t size, at = 16;
     bool binary = false, wide = false;
     std::size_t list = 0;
     unsigned listType = 0;
+    std::vector<std::string> texts;
+    const std::string& Text(const Token& token) const { return texts[token.text]; }
+    Token MakeText(Token::Kind kind, std::string text) {
+        texts.push_back(std::move(text));
+        return {kind, unsigned(texts.size() - 1), 0};
+    }
     template <class T> T Get() {
         Require(at <= size && sizeof(T) <= size - at, "x-truncated-token");
         T value;
         std::memcpy(&value, bytes + at, sizeof value);
         at += sizeof value;
         return value;
+    }
+    // Number token whose first byte at `begin` was already consumed by Next().
+    // The from_chars path resolves the value and the token end together, so the
+    // digits are walked once instead of scan-then-convert.
+    bool ScanNumber(std::size_t begin, double& value) {
+#if defined(__cpp_lib_to_chars) && __cpp_lib_to_chars >= 201611L
+        if (kNativeFromChars) {
+            const char* first = reinterpret_cast<const char*>(bytes + begin);
+            // The previous loader removed one leading '+' and handed the rest
+            // to the classic-locale stream, which then accepted one more sign
+            // of its own: "++3" was a valid 3, "+-3" and "++-3" were not.
+            // Reproduce that exactly before the locale-free conversion.
+            if (*first == '+') {
+                ++first;
+                if (*first == '+') {
+                    ++first;
+                    if (*first == '-')
+                        return false;
+                }
+            }
+            const auto result = std::from_chars(first, reinterpret_cast<const char*>(bytes + size),
+                                                value, std::chars_format::general);
+            if (result.ec != std::errc{} || result.ptr == first)
+                return false;
+            at = std::size_t(result.ptr - reinterpret_cast<const char*>(bytes));
+            // The text scanner used to consume every [0-9.eE+-] byte, so a
+            // token that stops next to one of them ("1-2", "1.2.3") was a
+            // malformed number rather than two valid numbers.
+            return (at == size || !IsScanChar(bytes[at])) && std::isfinite(value);
+        }
+#endif
+        while (at < size && IsScanChar(bytes[at]))
+            ++at;
+        const char* first = reinterpret_cast<const char*>(bytes + begin);
+        if (*first == '+')
+            ++first;
+        return ParseDecimal(first, reinterpret_cast<const char*>(bytes + at), value);
     }
     Token Next() {
         while (binary) {
@@ -65,10 +149,10 @@ struct Lexer {
                 if (!text.empty() && !text.back())
                     text.pop_back();
                 Require(text.find('\0') == std::string::npos, "x-embedded-nul");
-                return {token == 1 ? Token::Word : Token::String, std::move(text)};
+                return MakeText(token == 1 ? Token::Word : Token::String, std::move(text));
             }
             if (token == 3)
-                return {Token::Number, {}, double(Get<std::uint32_t>())};
+                return {Token::Number, 0, double(Get<std::uint32_t>())};
             if (token == 6 || token == 7) {
                 list = Get<std::uint32_t>();
                 Require(list <= Limit, "x-token-list-limit");
@@ -82,15 +166,15 @@ struct Lexer {
             if (token == 19 || token == 20)
                 return {Token::Separator};
             if (token == 31)
-                return {Token::Word, "template"};
+                return MakeText(Token::Word, "template");
             if (token == 5) {
                 Require(size - at >= 16, "x-truncated-guid");
                 at += 16;
-                return {Token::Word, "guid"};
+                return MakeText(Token::Word, "guid");
             }
             // Template declarations are skipped by the parser; their primitive tokens have no payload.
             if ((token >= 12 && token <= 18) || (token >= 40 && token <= 52))
-                return {Token::Word, "schema"};
+                return MakeText(Token::Word, "schema");
             throw std::runtime_error("x-unsupported-binary-token:" + std::to_string(token));
         }
         for (;;) {
@@ -99,6 +183,13 @@ struct Lexer {
                 ++at;
             if (at >= size)
                 return {};
+            // Separators carry no meaning to the object grammar, which resumes
+            // on the next value; skipping them here keeps ~7M tokens per
+            // watercolor chunk out of the token stream entirely.
+            if (bytes[at] == ';' || bytes[at] == ',') {
+                ++at;
+                continue;
+            }
             if (bytes[at] == '#' || (at + 1 < size && bytes[at] == '/' && bytes[at + 1] == '/')) {
                 while (at < size && bytes[at] != '\n')
                     ++at;
@@ -119,8 +210,6 @@ struct Lexer {
             return {Token::Open};
         if (c == '}')
             return {Token::Close};
-        if (c == ';' || c == ',')
-            return {Token::Separator};
         if (c == '"') {
             std::string text;
             while (at < size && bytes[at] != '"') {
@@ -132,35 +221,20 @@ struct Lexer {
             }
             Require(at < size, "x-unclosed-string");
             ++at;
-            return {Token::String, std::move(text)};
+            return MakeText(Token::String, std::move(text));
         }
         const auto begin = at - 1;
         if ((c >= '0' && c <= '9') || c == '-' || c == '+' || c == '.') {
-            while (at < size &&
-                   ((bytes[at] >= '0' && bytes[at] <= '9') || bytes[at] == '.' ||
-                    bytes[at] == 'e' || bytes[at] == 'E' || bytes[at] == '+' || bytes[at] == '-'))
-                ++at;
-            const auto* first = reinterpret_cast<const char*>(bytes + begin);
-            if (*first == '+')
-                ++first;
             double value;
-            // C++17 libc++ toolchains do not all provide floating from_chars.
-            // A private classic locale keeps decimal parsing independent of
-            // both the user's locale and the host standard-library version.
-            std::istringstream number(
-                std::string(first, reinterpret_cast<const char*>(bytes + at)));
-            number.imbue(std::locale::classic());
-            number >> value;
-            Require(number && number.peek() == std::char_traits<char>::eof() &&
-                        std::isfinite(value),
-                    "x-invalid-number");
-            return {Token::Number, {}, value};
+            Require(ScanNumber(begin, value), "x-invalid-number");
+            return {Token::Number, 0, value};
         }
         while (at < size && bytes[at] != '{' && bytes[at] != '}' && bytes[at] != ';' &&
                bytes[at] != ',' && bytes[at] != ' ' && bytes[at] != '\t' && bytes[at] != '\r' &&
                bytes[at] != '\n')
             ++at;
-        return {Token::Word, std::string(reinterpret_cast<const char*>(bytes + begin), at - begin)};
+        return MakeText(Token::Word,
+                        std::string(reinterpret_cast<const char*>(bytes + begin), at - begin));
     }
 };
 struct Node {
@@ -177,10 +251,10 @@ struct Parser {
         Require(depth < 32 && ++nodes <= Limit, "x-object-limit");
         Node node;
         Require(current.kind == Token::Word, "x-object-type");
-        node.type = current.text;
+        node.type = lexer.Text(current);
         Next();
         if (current.kind == Token::Word) {
-            node.name = current.text;
+            node.name = lexer.Text(current);
             Next();
         }
         Require(current.kind == Token::Open, "x-object-open");
@@ -200,7 +274,7 @@ struct Parser {
                 Require(current.kind == Token::Word, "x-reference-name");
                 Node ref;
                 ref.type = "reference";
-                ref.name = current.text;
+                ref.name = lexer.Text(current);
                 Next();
                 Require(current.kind == Token::Close, "x-reference-close");
                 Next();
@@ -224,7 +298,7 @@ struct Parser {
                 Next();
                 continue;
             }
-            if (current.kind == Token::Word && current.text == "template") {
+            if (current.kind == Token::Word && lexer.Text(current) == "template") {
                 do {
                     Next();
                     Require(current.kind != Token::End, "x-truncated-template");
@@ -321,12 +395,17 @@ bool AccessoryResource::ParseImpl(const void* input, std::size_t size,
         std::vector<std::array<unsigned, 3>> faces, normalFaces;
         std::vector<unsigned> faceSources, faceCornerCounts;
         std::vector<unsigned> materials;
+        // Reused corner buffer: a per-face std::vector allocated once per
+        // source polygon (~300k allocations per watercolor chunk).
+        std::vector<unsigned> face;
         const auto readFaces = [&](Data& data, std::size_t count,
                                    std::vector<std::array<unsigned, 3>>& out) {
             const auto sourceCount = data.Count();
             const bool geometry = &out == &faces;
             if (!geometry)
                 Require(sourceCount == faceCornerCounts.size(), "x-normal-faces");
+            if (geometry)
+                faceCornerCounts.reserve(sourceCount);
             for (unsigned i = 0; i < sourceCount; ++i) {
                 const auto corners = data.Count();
                 Require(corners >= 3 && corners - 2 <= Limit - out.size(), "x-face-size");
@@ -334,7 +413,7 @@ bool AccessoryResource::ParseImpl(const void* input, std::size_t size,
                     faceCornerCounts.push_back(corners);
                 else
                     Require(corners == faceCornerCounts[i], "x-normal-face-corners");
-                std::vector<unsigned> face(corners);
+                face.resize(corners);
                 for (auto& v : face) {
                     v = data.Count();
                     Require(v < count, "x-vertex-index");
@@ -423,7 +502,7 @@ bool AccessoryResource::ParseImpl(const void* input, std::size_t size,
                                     texture.values.size() == 1 &&
                                     texture.values[0].kind == Token::String,
                                 "x-material-extension-not-supported");
-                        material.originalTextureBytes = texture.values[0].text;
+                        material.originalTextureBytes = parser.lexer.texts[texture.values[0].text];
                         Require(text::DecodeCp932(material.originalTextureBytes, material.texture),
                                 "x-texture-encoding");
                     }
@@ -472,13 +551,48 @@ bool AccessoryResource::ParseImpl(const void* input, std::size_t size,
             for (auto& v : normal)
                 v *= inverse;
         }
-        std::map<std::pair<unsigned, unsigned>, unsigned> vertices;
+        // Split-vertex lookup keyed by (position, normal).  The ordered std::map
+        // this replaces did one red-black node allocation per unique pair
+        // (~800k per watercolor chunk) and O(log n) lookups for a key that is
+        // already a machine word.  The flat table assigns vertex slots in the
+        // same first-encounter order, so the imported vertex list is identical.
+        const auto vertexHash = [](std::uint64_t key) {
+            key ^= key >> 33;
+            key *= 0xff51afd7ed558ccdull;
+            key ^= key >> 33;
+            key *= 0xc4ceb9fe1a85ec53ull;
+            key ^= key >> 33;
+            return key;
+        };
+        std::size_t tableMask = 16;
+        while (tableMask < faces.size() * 6)
+            tableMask <<= 1;
+        std::vector<std::uint64_t> tableKeys(tableMask, 0);
+        std::vector<unsigned> tableSlots(tableMask, 0);
+        const auto lookupVertex = [&](unsigned p, unsigned n, bool& inserted) {
+            const std::uint64_t key = (std::uint64_t(p) << 32) | n;
+            std::size_t slot = std::size_t(vertexHash(key)) & (tableMask - 1);
+            for (;;) {
+                if (!tableKeys[slot]) {
+                    tableKeys[slot] = key + 1;
+                    tableSlots[slot] = unsigned(next->vertices_.size());
+                    inserted = true;
+                    return tableSlots[slot];
+                }
+                if (tableKeys[slot] == key + 1) {
+                    inserted = false;
+                    return tableSlots[slot];
+                }
+                slot = (slot + 1) & (tableMask - 1);
+            }
+        };
         std::vector<std::vector<unsigned>> groups(next->materials_.size());
         for (std::size_t f = 0; f < faces.size(); ++f)
             for (unsigned c = 0; c < 3; ++c) {
                 const auto p = faces[f][c], n = normalFaces[f][c];
-                auto found = vertices.find({p, n});
-                if (found == vertices.end()) {
+                bool inserted = false;
+                const auto index = lookupVertex(p, n, inserted);
+                if (inserted) {
                     Require(next->vertices_.size() < Limit, "x-split-vertex-limit");
                     AccessoryVertex v;
                     v.position = positions[p];
@@ -492,11 +606,9 @@ bool AccessoryResource::ParseImpl(const void* input, std::size_t size,
                     v.normal = normals[n];
                     if (!uvs.empty())
                         v.uv = uvs[p];
-                    found = vertices.emplace(std::make_pair(p, n), unsigned(next->vertices_.size()))
-                                .first;
                     next->vertices_.push_back(v);
                 }
-                groups[materials[faceSources[f]]].push_back(found->second);
+                groups[materials[faceSources[f]]].push_back(index);
             }
         if (generateNormals) {
             // The native accessory loader clones non-XYZ/NORMAL/TEX1 meshes

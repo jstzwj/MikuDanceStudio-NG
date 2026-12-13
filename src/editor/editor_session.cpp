@@ -17,9 +17,12 @@
 #include "mikudancestudio/bone_key_scale.hpp"
 #include "mikudancestudio/physics_key_edit.hpp"
 #include <fstream>
+#include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <thread>
 #include <tuple>
 
 namespace mikudancestudio::editor {
@@ -386,6 +389,16 @@ bool ReadAccessory(const std::filesystem::path& path,
         *meshSource = std::move(mesh);
     return true;
 }
+// One PMM accessory slot's import result.  The slot files are independent
+// inputs, so Open() can import them on several threads and still attach them in
+// document order.
+struct AccessorySlotLoad {
+    std::filesystem::path source;
+    std::shared_ptr<const runtime::AccessoryResource> resource;
+    std::string reason;
+    bool ok = false;
+    bool started = false;
+};
 }
 EditorSession::EditorSession() {
 #ifdef __ANDROID__
@@ -767,18 +780,75 @@ bool EditorSession::Open(const std::filesystem::path& path, std::string& reason)
         k.distance = next.document.physicsInterval;
         next.document.selfShadowKeys.dense = {k};
     }
-    for (const auto& a : next.document.accessories) {
-        std::filesystem::path source;
-        if (!resolver.ResolveAccessory(a.slot, a.path, source)) {
+    // Accessory slots are independent files (the watercolor studio example is
+    // eight MSZIP text chunks, together ~165 MB of ASCII).  Resolve every path
+    // first so a missing resource fails before parsing starts, then import the
+    // chunks concurrently: AccessoryResource::Parse is a pure function of the
+    // file bytes and the CP932 path decoder only reads immutable tables.
+    // Failures are still reported in document order, so the reason text matches
+    // the previous sequential loader.
+    std::vector<AccessorySlotLoad> accessoryLoads(next.document.accessories.size());
+    for (std::size_t i = 0; i < accessoryLoads.size(); ++i) {
+        const auto& a = next.document.accessories[i];
+        if (!resolver.ResolveAccessory(a.slot, a.path, accessoryLoads[i].source)) {
             reason = "accessory-resource-resolution-failed:" + std::to_string(a.slot);
             return false;
         }
-        if (!ReadAccessory(source, next.assets.accessories[a.slot], reason)) {
-            reason = "accessory-load-failed:" + std::to_string(a.slot) + ":" + source.u8string() +
-                     ":" + reason;
+    }
+    const auto importAccessory = [](AccessorySlotLoad& load) {
+        load.started = true;
+        try {
+            load.ok = ReadAccessory(load.source, load.resource, load.reason);
+        } catch (const std::exception& e) {
+            load.ok = false;
+            load.reason = e.what();
+        }
+    };
+    std::size_t workers = 1;
+    if (accessoryLoads.size() > 1) {
+        workers = std::min<std::size_t>(accessoryLoads.size(),
+                                        std::max(std::thread::hardware_concurrency(), 1u));
+        // Each import holds its decompressed text and token stream while it
+        // runs; keep the transient memory bounded on many-core machines.
+        workers = std::min<std::size_t>(workers, 4);
+    }
+    if (workers <= 1) {
+        for (auto& load : accessoryLoads)
+            importAccessory(load);
+    } else {
+        std::atomic<std::size_t> nextLoad{0};
+        std::vector<std::thread> threads;
+        threads.reserve(workers);
+        try {
+            for (std::size_t worker = 0; worker < workers; ++worker)
+                threads.emplace_back([&] {
+                    for (;;) {
+                        const std::size_t index = nextLoad.fetch_add(1);
+                        if (index >= accessoryLoads.size())
+                            return;
+                        importAccessory(accessoryLoads[index]);
+                    }
+                });
+        } catch (const std::exception&) {
+            // Thread creation can fail under resource pressure; the slots no
+            // worker claimed are imported below on the calling thread.
+        }
+        for (auto& thread : threads)
+            thread.join();
+        for (auto& load : accessoryLoads)
+            if (!load.started)
+                importAccessory(load);
+    }
+    for (std::size_t i = 0; i < accessoryLoads.size(); ++i) {
+        auto& load = accessoryLoads[i];
+        const auto slot = next.document.accessories[i].slot;
+        if (!load.ok) {
+            reason = "accessory-load-failed:" + std::to_string(slot) + ":" +
+                     load.source.u8string() + ":" + load.reason;
             return false;
         }
-        next.assets.accessoryPaths[a.slot] = source;
+        next.assets.accessories[slot] = std::move(load.resource);
+        next.assets.accessoryPaths[slot] = std::move(load.source);
     }
     if (next.document.wave.enabled) {
         std::string decoded;
