@@ -153,13 +153,16 @@ struct Viewport::Pipeline {
     }
     CommandThread backend{"MDS RHI"};
     CommandThread render{"MDS Render"};
+    CommandThread trace{"MDS Reference"};
     std::unique_ptr<rhi::ScenePreviewController> controller;
+    std::future<bool> opening;
     // Published to the caller at the completion fence, including failed draws.
     rhi::PreviewState state = rhi::PreviewState::Closed;
     std::string reason;
     std::uint64_t submissions = 0;
     unsigned samples = 1;
     bool raySupported = false;
+    QSize surfaceExtent;
 
     Pipeline() {
         backend.Call([this] { controller = std::make_unique<rhi::ScenePreviewController>(); });
@@ -169,6 +172,7 @@ struct Viewport::Pipeline {
             Retire(true);
         // Drain render commands before releasing the device they submit to.
         render.Call([] {});
+        trace.Call([] {});
         backend.Call([this] { controller.reset(); });
     }
     bool Complete(std::future<bool> result) {
@@ -181,6 +185,8 @@ struct Viewport::Pipeline {
         return ok;
     }
     template <class F> bool Execute(F command) {
+        if (opening.valid())
+            Complete(std::move(opening));
         return Complete(backend.Post([&] { return command(*controller); }));
     }
     bool Close() {
@@ -188,10 +194,14 @@ struct Viewport::Pipeline {
             Retire(true);
         samples = 1;
         raySupported = false;
+        surfaceExtent = {};
         return Execute([](auto& c) { return c.Close(); });
     }
     bool Resize(unsigned width, unsigned height) {
-        return Execute([&](auto& c) {
+        const QSize requested{int(width), int(height)};
+        if (state == rhi::PreviewState::Ready && surfaceExtent == requested)
+            return true;
+        const bool ok = Execute([&](auto& c) {
             if (!c.Resize(width, height))
                 return false;
             const auto* device = c.GetDevice();
@@ -200,6 +210,8 @@ struct Viewport::Pipeline {
                            device->FormatFeatures(rhi::TextureFormat::Rgba16Float).render;
             return true;
         });
+        surfaceExtent = ok && state == rhi::PreviewState::Ready ? requested : QSize{};
+        return ok;
     }
     template <class Build>
     bool Translate(Build build, const rhi::RenderFrame& frame, FrameCpuTimings* timings,
@@ -293,14 +305,20 @@ Viewport::Viewport(editor::EditorSession& session, const std::filesystem::path& 
     });
     referencePoll_.setInterval(8);
     connect(&referencePoll_, &QTimer::timeout, this, [this] {
-        if (!referenceJob_.valid() ||
-            referenceJob_.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+        const auto pending = [](const auto& job) {
+            return job.valid() &&
+                   job.wait_for(std::chrono::seconds(0)) != std::future_status::ready;
+        };
+        if (pending(pipeline_->opening) || pending(assetJob_) || pending(referenceJob_))
             return;
         referencePoll_.stop();
-        if (IsRayTracing(ray::ResolveSceneRenderPath(session_.DisplayOptions()))) {
+        if (pipeline_->opening.valid() || assetJob_.valid() ||
+            (referenceJob_.valid() &&
+             IsRayTracing(ray::ResolveSceneRenderPath(session_.DisplayOptions())))) {
             std::string reason;
-            Render(reason);
-        } else {
+            if (!Render(reason) && changed)
+                changed(false, reason);
+        } else if (referenceJob_.valid()) {
             referenceJob_.get();
         }
     });
@@ -337,12 +355,14 @@ void Viewport::ResetReference() {
     referencePoll_.stop();
     if (referenceCancel_)
         referenceCancel_->store(true);
-    if (referenceJob_.valid())
-        referenceJob_.get();
-    if (referencePreview_) {
-        pipeline_->backend.Call([this] { referencePreview_.reset(); });
-    }
+    // Dropping a packaged-task future detaches the GUI immediately. Retire the
+    // device after the captured job on the same FIFO that created it.
+    referenceJob_ = {};
+    if (referencePreview_)
+        pipeline_->trace.Post([old = std::move(referencePreview_)]() mutable { old.reset(); });
     previewPose_.reset();
+    referenceSamples_ = 0;
+    referenceFrame_ = {};
 }
 #ifdef __ANDROID__
 QAccessibleInterface* Viewport::accessibleRoot() const {
@@ -363,6 +383,7 @@ void Viewport::SetOptions(const rhi::BackendOptions& options) {
     pipeline_->Close();
     producer_.ResetHistory();
     options_ = options;
+    sharedReferenceEnabled_ = true;
     effects_.Reset();
     deviceError_.clear();
     supportedSamples_ = 0;
@@ -374,6 +395,8 @@ bool Viewport::Reset(std::string& reason) {
     FinishToolDrag();
     FinishBoxSelection();
     frameCached_ = false;
+    ResetReference();
+    pipeline_->surfaceExtent = {};
     producer_.ResetHistory();
     if (!pipeline_->Execute([](auto& c) { return c.ReplaceDevice(); })) {
         reason = PresentationReason();
@@ -421,6 +444,7 @@ void Viewport::RetryVideo() {
     frameCached_ = false;
 }
 bool Viewport::ReloadTextures(std::string& reason) {
+    assetJob_ = {};
     if (!FlushFrames(reason))
         return false;
     deviceError_.clear();
@@ -516,6 +540,7 @@ bool Viewport::RenderImpl(std::string& reason, bool hiddenAcceptance, bool allow
     const auto w = unsigned(std::max(1, pixels.width()));
     const auto h = unsigned(std::max(1, pixels.height()));
     const auto& display = session_.DisplayOptions();
+    const bool queueReference = allowQueue || ready;
     allowQueue = allowQueue &&
                  ray::ResolveSceneRenderPath(display) == SceneRenderPath::RayDefault &&
                  !display.physicsBodies && !display.wireframe && !display.transparentModels &&
@@ -537,6 +562,18 @@ bool Viewport::RenderImpl(std::string& reason, bool hiddenAcceptance, bool allow
         producer_.ResetHistory();
     }
 #endif
+    if (pipeline_->opening.valid()) {
+        if (queueReference &&
+            pipeline_->opening.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+            reason.clear();
+            return true;
+        }
+        referencePoll_.stop();
+        if (!pipeline_->Complete(std::move(pipeline_->opening))) {
+            reason = PresentationReason();
+            return false;
+        }
+    }
     if (PresentationState() == rhi::PreviewState::Closed) {
         auto surface = QtSurface(*this, reason);
 #ifdef __ANDROID__
@@ -553,6 +590,15 @@ bool Viewport::RenderImpl(std::string& reason, bool hiddenAcceptance, bool allow
         desc.height = h;
         desc.depth = rhi::SurfaceDepth::Depth24Stencil8;
         options_.surface = std::move(surface);
+        if (queueReference && IsRayTracing(ray::ResolveSceneRenderPath(display))) {
+            pipeline_->opening = pipeline_->backend.Post(
+                [controller = pipeline_->controller.get(), desc, options = options_] {
+                    return controller->Open(desc, options);
+                });
+            referencePoll_.start();
+            reason.clear();
+            return true;
+        }
         if (!pipeline_->Execute([&](auto& c) { return c.Open(desc, options_); })) {
             reason = PresentationReason();
             return false;
@@ -586,7 +632,7 @@ bool Viewport::RenderImpl(std::string& reason, bool hiddenAcceptance, bool allow
         buildTimer.start();
     const auto submissions = Submissions();
     std::future<bool> submitted;
-    if (!PrepareScene(w, h, reason, &submitted, allowQueue)) {
+    if (!PrepareScene(w, h, reason, &submitted, allowQueue, queueReference)) {
         if (reason == "background-video-pending" || reason == "reference-render-pending") {
             reason.clear();
             return true; // Never submit a previous seek's frame as the new time.
@@ -613,6 +659,14 @@ bool Viewport::RenderImpl(std::string& reason, bool hiddenAcceptance, bool allow
     if (!pipeline_->Complete(std::move(submitted))) {
         effects_.Abandon();
         frameCached_ = false;
+        if (sharedReferenceEnabled_ && !referenceFrame_.passes.empty() &&
+            referenceFrame_.passes.front().copy && referenceFrame_.passes.front().copy->shared) {
+            // The window adapter may differ from the compute adapter. Retry
+            // through the portable upload path once for this device.
+            sharedReferenceEnabled_ = false;
+            ResetReference();
+            return RenderImpl(reason, hiddenAcceptance, queueReference);
+        }
 #ifdef __ANDROID__
         if (options_.surface->health() == rhi::SurfaceHealth::Removed) {
             reason.clear();
@@ -675,7 +729,7 @@ bool Viewport::PrepareFrame(unsigned w, unsigned h, std::string& reason) {
     return FlushFrames(reason) && PrepareScene(w, h, reason, nullptr);
 }
 bool Viewport::PrepareScene(unsigned w, unsigned h, std::string& reason,
-                            std::future<bool>* submitted, bool allowQueue) {
+                            std::future<bool>* submitted, bool allowQueue, bool queueReference) {
     if (!deviceError_.empty() && failedRevision_ == session_.Revision() &&
         failedEffects_ == session_.EffectRevision() &&
         failedUpdates_ == session_.Runtime().Counters().frames && failedWidth_ == w &&
@@ -706,11 +760,57 @@ bool Viewport::PrepareScene(unsigned w, unsigned h, std::string& reason,
         return false;
     cpuTimings_.view = elapsed();
     const auto& assets = session_.Assets();
-    if (!loadedAssets_ || assets.models != loaded_.models ||
-        assets.accessories != loaded_.accessories || assets.modelPaths != loaded_.modelPaths ||
-        assets.modelTexturePaths != loaded_.modelTexturePaths ||
-        assets.accessoryPaths != loaded_.accessoryPaths || assets.picture != loaded_.picture ||
-        assets.videoPath != loaded_.videoPath) {
+    const auto currentAssets = [&](const editor::EditorAssets& loaded) {
+        return assets.models == loaded.models && assets.accessories == loaded.accessories &&
+               assets.modelPaths == loaded.modelPaths &&
+               assets.modelTexturePaths == loaded.modelTexturePaths &&
+               assets.accessoryPaths == loaded.accessoryPaths && assets.picture == loaded.picture &&
+               assets.videoPath == loaded.videoPath;
+    };
+    const bool asyncAssets =
+        queueReference && IsRayTracing(ray::ResolveSceneRenderPath(session_.DisplayOptions()));
+    if (!asyncAssets)
+        assetJob_ = {};
+    if (assetJob_.valid()) {
+        if (assetJob_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+            reason = "reference-render-pending";
+            return false;
+        }
+        auto job = assetJob_.get();
+        if (currentAssets(job->assets) && assets.modelToons == job->assets.modelToons) {
+            if (!job->error.empty()) {
+                reason = std::move(job->error);
+                return false;
+            }
+            producer_.Swap(job->producer);
+            loaded_ = std::move(job->assets);
+            loadedAssets_ = true;
+            frameCached_ = false;
+        }
+        pipeline_->trace.Post([old = std::move(job)]() mutable { old.reset(); });
+    }
+    if (!loadedAssets_ || !currentAssets(loaded_)) {
+        if (asyncAssets) {
+            ResetReference();
+            auto job = std::make_unique<AssetLoad>();
+            job->assets = assets;
+            job->assets.video = {};
+            producer_.Swap(job->producer);
+            loadedAssets_ = false;
+            assetJob_ = pipeline_->trace.Post(
+                [job = std::move(job),
+                 resources = render::SceneFrameProducer::Resources(session_.Runtime()),
+                 builtins = builtins_]() mutable {
+                    if (!job->producer.Load(resources, EditorRenderSources(job->assets), builtins,
+                                            job->error) &&
+                        job->error.empty())
+                        job->error = "scene_asset_load_failed";
+                    return std::move(job);
+                });
+            referencePoll_.start();
+            reason = "reference-render-pending";
+            return false;
+        }
         if (!producer_.Load(session_.Runtime(), EditorRenderSources(assets), builtins_, reason))
             return false;
         if (referenceCancel_)
@@ -751,7 +851,7 @@ bool Viewport::PrepareScene(unsigned w, unsigned h, std::string& reason,
     const auto boxStart = DevicePoint(anchor_), boxEnd = DevicePoint(previous_);
     tools.box = {boxStart.x(), boxStart.y(), boxEnd.x(), boxEnd.y()};
     if (IsRayTracing(ray::ResolveSceneRenderPath(settings.display))) {
-        if (!PrepareReference(settings, reason))
+        if (!PrepareReference(settings, reason, queueReference))
             return false;
         // Keep the progressive film free of UI, including when reusing a finished film.
         const auto& runtime = session_.Runtime();
@@ -762,11 +862,8 @@ bool Viewport::PrepareScene(unsigned w, unsigned h, std::string& reason,
                                    render::SceneEditorOverlay::Content::ViewportHud);
         });
     }
-    if (referenceCancel_)
-        referenceCancel_->store(true);
-    if (IsRayTracing(activePath_)) {
+    if (referencePreview_) {
         frameCached_ = false;
-        referenceFrame_ = {};
         ResetReference();
     }
     const auto request = session_.RequestVideo();
@@ -1031,7 +1128,8 @@ static bool SameSceneGeometry(const render::SceneRenderList& a, const render::Sc
     return true;
 }
 
-bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std::string& reason) {
+bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std::string& reason,
+                                bool queueReference) {
     const QSize extent(int(settings.width), int(settings.height));
     const auto frameTime = session_.Runtime().Session()->Pose().frame;
     const auto path = ray::ResolveSceneRenderPath(settings.display);
@@ -1054,8 +1152,13 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
             referenceProject_ == session_.Path() &&
             referenceAppearance_ == session_.AppearanceRevision() &&
             referencePlaying_ == session_.Playing() && cachedModel_ == session_.Selected().model;
-        bool accept = current || (compatible && draggingSameView);
-        if (!accept && !compatible)
+        const bool sameTime = previewPose_ && previewPose_->source.frame == frameTime;
+        bool accept =
+            (current && (sameTime || session_.Playing())) || (compatible && draggingSameView);
+        if (!compatible || referenceAppearance_ != session_.AppearanceRevision() ||
+            cachedModel_ != session_.Selected().model || referencePlaying_ != session_.Playing() ||
+            (!session_.Playing() && !draggingSameView &&
+             (!sameTime || referenceRevision_ != session_.Revision())))
             referenceCancel_->store(true);
         if (referenceJob_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
             reason = "reference-render-pending";
@@ -1071,6 +1174,10 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
             referenceCancel_->store(true);
         auto completed = referenceJob_.get();
         referencePoll_.stop();
+        if (referenceCancel_->load()) {
+            previewPose_.reset();
+            frameCached_ = false;
+        }
         if (accept && !referenceCancel_->load() &&
             (session_.Playing() || !completed.error.empty() ||
              completed.frame.source.frame == frameTime)) {
@@ -1111,7 +1218,7 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
     }
     if (!compatible) {
         if (referencePreview_)
-            pipeline_->backend.Call([this] { referencePreview_.reset(); });
+            ResetReference();
         referencePreview_ = std::make_shared<rt::ReferencePreview>();
     }
     previewPose_ = pose;
@@ -1132,18 +1239,19 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
     referenceRevision_ = session_.Revision();
     referenceAppearance_ = session_.AppearanceRevision();
     referencePlaying_ = session_.Playing();
+    referencePreview_->requestSharedFrame = queueReference && sharedReferenceEnabled_;
     frameCached_ = false;
     auto backend = options_;
     backend.surface.reset();
     auto render = [pose, display = settings.display, project = session_.Path(), backend,
-                   device = &pipeline_->backend, preview = referencePreview_, restart, cameraOnly,
-                   cancel = referenceCancel_] {
+                   preview = referencePreview_, restart, cameraOnly, cancel = referenceCancel_] {
         ReferenceResult result;
+        if (cancel->load())
+            return result;
         try {
-            if (!render::TraceSceneFrame(
-                    *pose, display, project, render::ReferenceQuality::Preview, result.frame,
-                    result.error, backend, false, cancel.get(), preview.get(), restart, cameraOnly,
-                    [device](auto work) { return device->Call(std::move(work)); }) &&
+            if (!render::TraceSceneFrame(*pose, display, project, render::ReferenceQuality::Preview,
+                                         result.frame, result.error, backend, false, cancel.get(),
+                                         preview.get(), restart, cameraOnly) &&
                 result.error.empty())
                 result.error = "reference-render-failed";
             result.samples = preview->samples;
@@ -1152,13 +1260,13 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
         }
         return result;
     };
-    if (isExposed()) {
-        referenceJob_ = pipeline_->render.Post(std::move(render));
+    if (queueReference) {
+        referenceJob_ = pipeline_->trace.Post(std::move(render));
         referencePoll_.start();
         reason = "reference-render-pending";
         return false;
     }
-    auto completed = pipeline_->render.Call(std::move(render));
+    auto completed = pipeline_->trace.Call(std::move(render));
     reason = std::move(completed.error);
     if (!reason.empty())
         return false;

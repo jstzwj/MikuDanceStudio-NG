@@ -44,6 +44,7 @@ struct PreparedPass {
     RenderPassDesc description;
     Handle generateMips;
     Handle copySource, copyDestination;
+    std::shared_ptr<const SharedRgbaBuffer> shared;
     bool copy = false;
     std::size_t firstDraw = 0, draws = 0;
 };
@@ -554,7 +555,9 @@ ModelReplayResult SceneRenderer::PrepareImpl(std::uint64_t id, const ModelReplay
             pass.description.drawCountHint = static_cast<std::uint32_t>(pass.draws);
             if (p.copy) {
                 pass.copy = true;
-                pass.copySource = scene.resources.at(p.copy->source).handle;
+                pass.shared = p.copy->shared;
+                if (!pass.shared)
+                    pass.copySource = scene.resources.at(p.copy->source).handle;
                 pass.copyDestination = scene.targets.at(p.copy->destination).handle;
                 data->passes.push_back(std::move(pass));
                 continue;
@@ -665,7 +668,10 @@ ModelReplayResult SceneRenderer::Submit(const PreparedModelFrame& frame,
     } else
         for (const auto& pass : f->passes) {
             if (pass.copy) {
-                if (!d.CopyTexture(pass.copySource, pass.copyDestination)) {
+                const bool copied = pass.shared
+                                        ? d.CopySharedRgba(*pass.shared, pass.copyDestination)
+                                        : d.CopyTexture(pass.copySource, pass.copyDestination);
+                if (!copied) {
                     result = {false, 0, result.draws, "copy_texture_failed"};
                     break;
                 }

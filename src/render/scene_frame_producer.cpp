@@ -425,7 +425,23 @@ struct SceneFrameProducer::Impl {
 };
 SceneFrameProducer::SceneFrameProducer() = default;
 SceneFrameProducer::~SceneFrameProducer() = default;
+SceneFrameProducer::Resources::Resources(const runtime::SceneRuntime& scene) {
+    for (unsigned slot = 0; slot < 256; ++slot)
+        if (auto resource = scene.Resource(std::uint8_t(slot)))
+            models.emplace(std::uint8_t(slot), std::move(resource));
+    if (const auto* session = scene.Session())
+        for (const auto& item : session->Document().accessories)
+            accessories.emplace_back(item.slot, scene.Accessory(item.slot));
+}
+void SceneFrameProducer::Swap(SceneFrameProducer& other) {
+    impl_.swap(other.impl_);
+    std::swap(nextId_, other.nextId_);
+}
 bool SceneFrameProducer::Load(const runtime::SceneRuntime& scene, const SceneRenderSources& sources,
+                              const AssetSource& builtins, std::string& reason) {
+    return Load(Resources(scene), sources, builtins, reason);
+}
+bool SceneFrameProducer::Load(const Resources& scene, const SceneRenderSources& sources,
                               const AssetSource& builtins, std::string& reason) try {
     auto next = std::make_unique<Impl>();
     if (nextId_ > UINT64_MAX - 0x100000000ull)
@@ -458,191 +474,186 @@ bool SceneFrameProducer::Load(const runtime::SceneRuntime& scene, const SceneRen
     if (!LoadAtlas(builtins, AssetId::AccessoryHelper, next->helper))
         return Fail(reason, "scene_shadow_helper_asset");
     ToonTextureResolver toons(sources.sharedToons, builtins);
-    for (unsigned slot = 0; slot < 256; ++slot)
-        if (auto resource = scene.Resource(std::uint8_t(slot))) {
-            const auto found = sources.models.find(std::uint8_t(slot));
-            if (found == sources.models.end())
-                return Fail(reason, "model_source_path_missing");
-            if (nextId_ > UINT64_MAX - 0x100000000ull)
-                return Fail(reason, "scene_resource_id_exhausted");
-            const auto id = nextId_;
-            nextId_ += 0x100000000ull;
-            auto model = std::make_unique<Impl::Model>(id);
-            model->resource = resource;
-            const auto& doc = resource->Document();
-            const bool pmd = resource->SourceKind() == format::ModelKind::Pmd;
-            if (doc.vertices.empty()) {
-                next->models.emplace(std::uint8_t(slot), std::move(model));
+    for (const auto& [slot, resource] : scene.models) {
+        const auto found = sources.models.find(std::uint8_t(slot));
+        if (found == sources.models.end())
+            return Fail(reason, "model_source_path_missing");
+        if (nextId_ > UINT64_MAX - 0x100000000ull)
+            return Fail(reason, "scene_resource_id_exhausted");
+        const auto id = nextId_;
+        nextId_ += 0x100000000ull;
+        auto model = std::make_unique<Impl::Model>(id);
+        model->resource = resource;
+        const auto& doc = resource->Document();
+        const bool pmd = resource->SourceKind() == format::ModelKind::Pmd;
+        if (doc.vertices.empty()) {
+            next->models.emplace(std::uint8_t(slot), std::move(model));
+            continue;
+        }
+        model->geometry = std::make_unique<ModelGeometry>(id, unsigned(doc.vertices.size()),
+                                                          doc.header.additionalUvCount);
+        // Original PMX load-time ownership: a shared vertex takes the
+        // material with the smallest original edge size (first on ties).
+        model->edgeMaterials.resize(doc.vertices.size());
+        std::vector<float> edgeSizes(doc.vertices.size(), 999.79999f);
+        std::size_t cursor = 0;
+        for (std::size_t m = 0; m < doc.materials.size(); ++m)
+            for (int i = 0; i < doc.materials[m].fields.faceVertexCount; ++i) {
+                const auto vertex = std::size_t(doc.indices.at(cursor++));
+                const auto size = doc.materials[m].fields.edgeSize;
+                if (size < edgeSizes.at(vertex)) {
+                    edgeSizes[vertex] = size;
+                    model->edgeMaterials[vertex] = unsigned(m);
+                }
+            }
+        // MMD tint morphs feed the texture/sphere/toon cascade that the
+        // Ray path does not consume. Record the capability once at load so
+        // a host keeps one renderer for the whole sequence instead of
+        // switching when a morph weight crosses zero.
+        for (const auto& morph : doc.morphs) {
+            if (morph.header.type != 8)
                 continue;
-            }
-            model->geometry = std::make_unique<ModelGeometry>(id, unsigned(doc.vertices.size()),
-                                                              doc.header.additionalUvCount);
-            // Original PMX load-time ownership: a shared vertex takes the
-            // material with the smallest original edge size (first on ties).
-            model->edgeMaterials.resize(doc.vertices.size());
-            std::vector<float> edgeSizes(doc.vertices.size(), 999.79999f);
-            std::size_t cursor = 0;
-            for (std::size_t m = 0; m < doc.materials.size(); ++m)
-                for (int i = 0; i < doc.materials[m].fields.faceVertexCount; ++i) {
-                    const auto vertex = std::size_t(doc.indices.at(cursor++));
-                    const auto size = doc.materials[m].fields.edgeSize;
-                    if (size < edgeSizes.at(vertex)) {
-                        edgeSizes[vertex] = size;
-                        model->edgeMaterials[vertex] = unsigned(m);
-                    }
-                }
-            // MMD tint morphs feed the texture/sphere/toon cascade that the
-            // Ray path does not consume. Record the capability once at load so
-            // a host keeps one renderer for the whole sequence instead of
-            // switching when a morph weight crosses zero.
-            for (const auto& morph : doc.morphs) {
-                if (morph.header.type != 8)
-                    continue;
-                for (const auto& offset : morph.offsets) {
-                    bool touchesTint = false;
-                    for (int c = 16; c < 28; ++c)
-                        touchesTint |= offset.values[c] != 0.0f;
-                    if (touchesTint) {
-                        model->materialTintMorphs = true;
-                        break;
-                    }
-                }
-                if (model->materialTintMorphs)
+            for (const auto& offset : morph.offsets) {
+                bool touchesTint = false;
+                for (int c = 16; c < 28; ++c)
+                    touchesTint |= offset.values[c] != 0.0f;
+                if (touchesTint) {
+                    model->materialTintMorphs = true;
                     break;
-            }
-            if (!model->geometry->SetIndices(IndexFormat::UInt32, doc.indices.data(),
-                                             doc.indices.size() * sizeof(std::int32_t)))
-                return Fail(reason, "model_indices");
-            for (const auto& record : doc.materials) {
-                const auto& m = record.fields;
-                Material saved;
-                if (pmd) {
-                    auto texture = Cp932(m.pmdTexture);
-                    const auto split = texture.find('*');
-                    saved.base = Path(texture.substr(0, split));
-                    if (split != std::string::npos)
-                        saved.sphere = Path(texture.substr(split + 1));
-                } else {
-                    saved.base = TexturePath(doc, m.textureIndex);
-                    saved.sphere = TexturePath(doc, m.sphereIndex);
                 }
-                const auto directory = found->second.parent_path();
-                ToonRequest request;
-                request.modelDirectory = directory;
-                request.missing = pmd ? MissingToonPolicy::Unbound : MissingToonPolicy::Default;
-                if (pmd && m.toonReference != 255) {
-                    if (m.toonReference >= 10)
-                        return Fail(reason, "pmd_toon_slot");
-                    const auto edit = sources.modelToons.find(std::uint8_t(slot));
-                    if (edit != sources.modelToons.end() && !edit->second)
-                        return Fail(reason, "pmd_toon_edit_missing");
-                    const auto& names = edit == sources.modelToons.end() ? resource->PmdToonNames()
-                                                                         : edit->second->names;
-                    const auto& name = names[m.toonReference];
-                    std::string decoded;
-                    if (!text::DecodeCp932(
-                            std::string_view(name.data(),
-                                             std::find(name.begin(), name.end(), 0) - name.begin()),
-                            decoded))
-                        return Fail(reason, "pmd_toon_encoding");
-                    request.kind = ToonKind::ModelFile;
-                    request.path = Path(decoded);
-                    char expected[20];
-                    std::snprintf(expected, sizeof expected, "toon%02u.bmp",
-                                  unsigned(m.toonReference) + 1);
-                    if (decoded == expected) {
-                        request.kind = ToonKind::Shared;
-                        request.sharedSlot = unsigned(m.toonReference) + 1;
-                    }
-                } else if (!pmd && m.sharedToon) {
+            }
+            if (model->materialTintMorphs)
+                break;
+        }
+        if (!model->geometry->SetIndices(IndexFormat::UInt32, doc.indices.data(),
+                                         doc.indices.size() * sizeof(std::int32_t)))
+            return Fail(reason, "model_indices");
+        for (const auto& record : doc.materials) {
+            const auto& m = record.fields;
+            Material saved;
+            if (pmd) {
+                auto texture = Cp932(m.pmdTexture);
+                const auto split = texture.find('*');
+                saved.base = Path(texture.substr(0, split));
+                if (split != std::string::npos)
+                    saved.sphere = Path(texture.substr(split + 1));
+            } else {
+                saved.base = TexturePath(doc, m.textureIndex);
+                saved.sphere = TexturePath(doc, m.sphereIndex);
+            }
+            const auto directory = found->second.parent_path();
+            ToonRequest request;
+            request.modelDirectory = directory;
+            request.missing = pmd ? MissingToonPolicy::Unbound : MissingToonPolicy::Default;
+            if (pmd && m.toonReference != 255) {
+                if (m.toonReference >= 10)
+                    return Fail(reason, "pmd_toon_slot");
+                const auto edit = sources.modelToons.find(std::uint8_t(slot));
+                if (edit != sources.modelToons.end() && !edit->second)
+                    return Fail(reason, "pmd_toon_edit_missing");
+                const auto& names = edit == sources.modelToons.end() ? resource->PmdToonNames()
+                                                                     : edit->second->names;
+                const auto& name = names[m.toonReference];
+                std::string decoded;
+                if (!text::DecodeCp932(
+                        std::string_view(name.data(),
+                                         std::find(name.begin(), name.end(), 0) - name.begin()),
+                        decoded))
+                    return Fail(reason, "pmd_toon_encoding");
+                request.kind = ToonKind::ModelFile;
+                request.path = Path(decoded);
+                char expected[20];
+                std::snprintf(expected, sizeof expected, "toon%02u.bmp",
+                              unsigned(m.toonReference) + 1);
+                if (decoded == expected) {
                     request.kind = ToonKind::Shared;
                     request.sharedSlot = unsigned(m.toonReference) + 1;
-                } else if (!pmd && m.toonIndex >= 0) {
-                    request.kind = ToonKind::ModelFile;
-                    request.path = TexturePath(doc, m.toonIndex);
                 }
-                MaterialTextureAsset toon;
-                bool toonReady = false;
-                const auto edit = sources.modelToons.find(std::uint8_t(slot));
-                if (pmd && m.toonReference < 10 && edit != sources.modelToons.end() &&
-                    request.kind == ToonKind::ModelFile && edit->second->images[m.toonReference]) {
-                    toon.sourcePath = edit->second->paths[m.toonReference];
-                    toon.identity = "file:" + toon.sourcePath.generic_u8string();
-                    toon.origin = TextureOrigin::ModelFile;
-                    toon.content.image = *edit->second->images[m.toonReference];
-                    toon.content.revision = ImageRevision(toon.content.image);
-                    toonReady = true;
-                } else
-                    toonReady = toons.Load(request, toon);
-                if (!toonReady && (request.kind != ToonKind::ModelFile ||
-                                   request.missing != MissingToonPolicy::Unbound))
-                    return Fail(reason, "toon_missing_or_unsupported");
-                if (!toonReady)
-                    saved.toonColor = {0, 0, 0, 1};
-                if (request.kind == ToonKind::Shared && toon.origin == TextureOrigin::Builtin)
-                    for (unsigned c = 0; c < 3; ++c)
-                        saved.toonColor[c] =
-                            DefaultToonShadowColors[3 * (request.sharedSlot - 1) + c];
-                else if (toonReady && request.kind != ToonKind::Default && !toon.fallback) {
-                    const auto& image = toon.content.image;
-                    const auto at = std::size_t(image.height - 1) * image.width * 4;
-                    for (unsigned c = 0; c < 3; ++c)
-                        saved.toonColor[c] = image.pixels[at + c] * (1.f / 256);
-                }
-                if (toonReady)
-                    saved.textures[0] =
-                        std::make_shared<const MaterialTextureAsset>(std::move(toon));
-                if (!Texture(directory, saved.base, saved.textures[1], reason) ||
-                    !Texture(directory, saved.sphere, saved.textures[2], reason))
-                    return false;
-                model->materials.push_back(std::move(saved));
+            } else if (!pmd && m.sharedToon) {
+                request.kind = ToonKind::Shared;
+                request.sharedSlot = unsigned(m.toonReference) + 1;
+            } else if (!pmd && m.toonIndex >= 0) {
+                request.kind = ToonKind::ModelFile;
+                request.path = TexturePath(doc, m.toonIndex);
             }
-            next->models.emplace(std::uint8_t(slot), std::move(model));
+            MaterialTextureAsset toon;
+            bool toonReady = false;
+            const auto edit = sources.modelToons.find(std::uint8_t(slot));
+            if (pmd && m.toonReference < 10 && edit != sources.modelToons.end() &&
+                request.kind == ToonKind::ModelFile && edit->second->images[m.toonReference]) {
+                toon.sourcePath = edit->second->paths[m.toonReference];
+                toon.identity = "file:" + toon.sourcePath.generic_u8string();
+                toon.origin = TextureOrigin::ModelFile;
+                toon.content.image = *edit->second->images[m.toonReference];
+                toon.content.revision = ImageRevision(toon.content.image);
+                toonReady = true;
+            } else
+                toonReady = toons.Load(request, toon);
+            if (!toonReady && (request.kind != ToonKind::ModelFile ||
+                               request.missing != MissingToonPolicy::Unbound))
+                return Fail(reason, "toon_missing_or_unsupported");
+            if (!toonReady)
+                saved.toonColor = {0, 0, 0, 1};
+            if (request.kind == ToonKind::Shared && toon.origin == TextureOrigin::Builtin)
+                for (unsigned c = 0; c < 3; ++c)
+                    saved.toonColor[c] = DefaultToonShadowColors[3 * (request.sharedSlot - 1) + c];
+            else if (toonReady && request.kind != ToonKind::Default && !toon.fallback) {
+                const auto& image = toon.content.image;
+                const auto at = std::size_t(image.height - 1) * image.width * 4;
+                for (unsigned c = 0; c < 3; ++c)
+                    saved.toonColor[c] = image.pixels[at + c] * (1.f / 256);
+            }
+            if (toonReady)
+                saved.textures[0] = std::make_shared<const MaterialTextureAsset>(std::move(toon));
+            if (!Texture(directory, saved.base, saved.textures[1], reason) ||
+                !Texture(directory, saved.sphere, saved.textures[2], reason))
+                return false;
+            model->materials.push_back(std::move(saved));
         }
-    if (const auto* session = scene.Session())
-        for (const auto& item : session->Document().accessories) {
-            auto resource = scene.Accessory(item.slot);
-            const auto source = sources.accessories.find(item.slot);
-            if (!resource || source == sources.accessories.end())
-                return Fail(reason, "accessory_source_missing");
-            const auto id = nextId_;
-            nextId_ += 0x100000000ull;
-            auto accessory = std::make_unique<Impl::Accessory>(id);
-            accessory->resource = resource;
-            accessory->geometry =
-                std::make_unique<ModelGeometry>(id, unsigned(resource->Vertices().size()));
-            if (!accessory->geometry->SetIndices(IndexFormat::UInt32, resource->Indices().data(),
-                                                 resource->Indices().size() * 4))
-                return Fail(reason, "accessory_indices");
-            auto* vertices = static_cast<ModelVertex*>(accessory->geometry->MainData());
-            for (std::size_t n = 0; n < resource->Vertices().size(); ++n) {
-                const auto& v = resource->Vertices()[n];
-                std::copy_n(v.position.data(), 3, vertices[n].position);
-                std::copy_n(v.normal.data(), 3, vertices[n].normal);
-                std::copy_n(v.uv.data(), 2, vertices[n].uv);
-            }
-            if (!accessory->geometry->Publish())
-                return Fail(reason, "accessory_geometry");
-            for (const auto& m : resource->Materials()) {
-                Material saved;
-                const auto split = m.texture.find('*');
-                saved.base = Path(m.texture.substr(0, split));
-                if (split != std::string::npos)
-                    saved.sphere = Path(m.texture.substr(split + 1));
-                auto name = saved.base.filename().u8string();
-                std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) {
-                    return c >= 'A' && c <= 'Z' ? char(c + 'a' - 'A') : char(c);
-                });
-                saved.screen = name == "screen.bmp";
-                if (!saved.screen &&
-                    !Texture(source->second.parent_path(), saved.base, saved.textures[1], reason))
-                    return false;
-                if (!Texture(source->second.parent_path(), saved.sphere, saved.textures[2], reason))
-                    return false;
-                accessory->materials.push_back(std::move(saved));
-            }
-            next->accessories.emplace(item.slot, std::move(accessory));
+        next->models.emplace(std::uint8_t(slot), std::move(model));
+    }
+    for (const auto& [slot, resource] : scene.accessories) {
+        const auto source = sources.accessories.find(slot);
+        if (!resource || source == sources.accessories.end())
+            return Fail(reason, "accessory_source_missing");
+        const auto id = nextId_;
+        nextId_ += 0x100000000ull;
+        auto accessory = std::make_unique<Impl::Accessory>(id);
+        accessory->resource = resource;
+        accessory->geometry =
+            std::make_unique<ModelGeometry>(id, unsigned(resource->Vertices().size()));
+        if (!accessory->geometry->SetIndices(IndexFormat::UInt32, resource->Indices().data(),
+                                             resource->Indices().size() * 4))
+            return Fail(reason, "accessory_indices");
+        auto* vertices = static_cast<ModelVertex*>(accessory->geometry->MainData());
+        for (std::size_t n = 0; n < resource->Vertices().size(); ++n) {
+            const auto& v = resource->Vertices()[n];
+            std::copy_n(v.position.data(), 3, vertices[n].position);
+            std::copy_n(v.normal.data(), 3, vertices[n].normal);
+            std::copy_n(v.uv.data(), 2, vertices[n].uv);
         }
+        if (!accessory->geometry->Publish())
+            return Fail(reason, "accessory_geometry");
+        for (const auto& m : resource->Materials()) {
+            Material saved;
+            const auto split = m.texture.find('*');
+            saved.base = Path(m.texture.substr(0, split));
+            if (split != std::string::npos)
+                saved.sphere = Path(m.texture.substr(split + 1));
+            auto name = saved.base.filename().u8string();
+            std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) {
+                return c >= 'A' && c <= 'Z' ? char(c + 'a' - 'A') : char(c);
+            });
+            saved.screen = name == "screen.bmp";
+            if (!saved.screen &&
+                !Texture(source->second.parent_path(), saved.base, saved.textures[1], reason))
+                return false;
+            if (!Texture(source->second.parent_path(), saved.sphere, saved.textures[2], reason))
+                return false;
+            accessory->materials.push_back(std::move(saved));
+        }
+        next->accessories.emplace(slot, std::move(accessory));
+    }
     for (const auto& model : next->models)
         for (const auto& material : model.second->resource->Document().materials)
             if (material.fields.sphereMode == 3 && material.fields.textureIndex >= 0)

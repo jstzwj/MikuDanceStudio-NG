@@ -1276,6 +1276,38 @@ public:
         return SUCCEEDED(lastError);
     }
     bool SetFixedPipeline(FixedPipelineState) override;
+    bool CopySharedRgba(const SharedRgbaBuffer& source, Handle destination) override {
+        auto* d = Find(destination);
+        const auto* target = passes.Description(destination);
+        if (!Live() || !inFrame || passes.Active() || !d || !d->native || !target ||
+            source.backend != Backend::D3D12 || !source.native ||
+            target->format != TextureFormat::Rgba8 || target->samples != 1 ||
+            target->width != source.width || target->height != source.height)
+            return false;
+        ComPtr<ID3D12Resource> buffer;
+        if (FAILED(native->OpenSharedHandle(source.native.get(), IID_PPV_ARGS(&buffer))))
+            return false;
+        const UINT pitch = (source.width * 4 + 255) & ~255u;
+        const auto desc = buffer->GetDesc();
+        if (desc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER ||
+            desc.Width < UINT64(pitch) * source.height)
+            return false;
+        auto& frame = frames[frameIndex];
+        auto* cmd = frame.commands.Get();
+        D3D12_TEXTURE_COPY_LOCATION src{};
+        src.pResource = buffer.Get();
+        src.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        src.PlacedFootprint.Footprint = {DXGI_FORMAT_R8G8B8A8_UNORM, source.width, source.height, 1,
+                                         pitch};
+        D3D12_TEXTURE_COPY_LOCATION dst{};
+        dst.pResource = d->native.Get();
+        dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        frame.uploads.push_back(std::move(buffer));
+        Barrier(cmd, d->native.Get(), d->state, D3D12_RESOURCE_STATE_COPY_DEST);
+        cmd->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+        Barrier(cmd, d->native.Get(), D3D12_RESOURCE_STATE_COPY_DEST, d->state);
+        return passes.MarkInitialized(destination);
+    }
     bool CopyTexture(Handle source, Handle destination) override {
         auto* s = Find(source);
         auto* d = Find(destination);

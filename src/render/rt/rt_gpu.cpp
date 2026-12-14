@@ -24,6 +24,8 @@
 #endif
 #endif
 #include <algorithm>
+#include <chrono>
+#include <thread>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -422,6 +424,8 @@ struct alignas(16) DispatchParams {
 };
 struct Worker {
     bool hiz = false;
+    bool interactive = false;
+    unsigned stripBudget = std::min(16384u, PreviewPixelBudget);
     bool query = false;
     size_t filmCapacity = 0;
     size_t readbackCapacity = 0;
@@ -433,6 +437,7 @@ struct Worker {
     }
     virtual void Dispatch(const DispatchParams&) = 0;
     virtual void Read(void* output, size_t count) = 0;
+    virtual std::shared_ptr<const rhi::SharedRgbaBuffer> Share(unsigned, unsigned) { return {}; }
 };
 
 #ifdef MIKUDANCESTUDIO_RAY_SPIRV
@@ -526,11 +531,30 @@ public:
     }
     void Dispatch(const DispatchParams& p) override {
         auto& device = *backend.device;
-        if (!device.Upload(buffers[2].buffer, 0, &p, sizeof p) ||
-            !device.DispatchCompute(program, buffers, 3, nullptr, 0, nullptr, 0, nullptr, 0,
+        if (!device.Upload(buffers[2].buffer, 0, &p, sizeof p))
+            throw std::runtime_error("Vulkan reference parameters upload failed");
+        if (interactive && device.Features().asyncCompute) {
+            const auto token = device.DispatchComputeAsync(
+                program, buffers, 3, nullptr, 0, nullptr, 0, nullptr, 0, (p.width + 7) / 8,
+                (p.height + 7) / 8, 1, {}, query ? &acceleration : nullptr, query ? 1 : 0);
+            if (!token)
+                throw std::runtime_error("Vulkan preview submission failed");
+            auto status = device.PollCompute(token);
+            while (status == rhi::CompletionState::Pending) {
+                device.WaitCompute(token, 2);
+                status = device.PollCompute(token);
+            }
+            if (status != rhi::CompletionState::Complete)
+                throw std::runtime_error("Vulkan preview fence failed");
+            return;
+        }
+        if (!device.DispatchCompute(program, buffers, 3, nullptr, 0, nullptr, 0, nullptr, 0,
                                     (p.width + 7) / 8, (p.height + 7) / 8, 1,
                                     query ? &acceleration : nullptr, query ? 1 : 0))
             throw std::runtime_error("Vulkan reference dispatch failed");
+    }
+    std::shared_ptr<const rhi::SharedRgbaBuffer> Share(unsigned w, unsigned h) override {
+        return backend.device->ShareRgba(buffers[1].buffer, w, h);
     }
     void Read(void* output, size_t count) override {
         if (!backend.device->ReadBuffer(buffers[1].buffer, output, count * sizeof(uint32_t)))
@@ -560,6 +584,22 @@ class D3D11Worker final : public Worker {
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
     ComPtr<ID3D11ComputeShader> shader;
+    ComPtr<ID3D11Query> completion;
+    void FinishPreviewWork() {
+        if (!interactive)
+            return;
+        if (!completion) {
+            D3D11_QUERY_DESC desc{D3D11_QUERY_EVENT, 0};
+            Check(device->CreateQuery(&desc, &completion), "D3D11 preview fence");
+        }
+        context->End(completion.Get());
+        context->Flush();
+        HRESULT status;
+        while ((status = context->GetData(completion.Get(), nullptr, 0,
+                                          D3D11_ASYNC_GETDATA_DONOTFLUSH)) == S_FALSE)
+            std::this_thread::sleep_for(std::chrono::microseconds(250));
+        Check(status, "D3D11 preview completion");
+    }
     ComPtr<ID3D11Buffer> input, film, uniform, staging;
     ComPtr<ID3D11ShaderResourceView> srv;
     ComPtr<ID3D11UnorderedAccessView> uav;
@@ -640,6 +680,7 @@ public:
     void Dispatch(const DispatchParams& p) override {
         context->UpdateSubresource(uniform.Get(), 0, nullptr, &p, 0, 0);
         context->Dispatch((p.width + 7) / 8, (p.height + 7) / 8, 1);
+        FinishPreviewWork();
     }
     void Read(void* output, size_t count) override {
         if (count > readbackCapacity) {
@@ -649,8 +690,10 @@ public:
         }
         D3D11_BOX range{0, 0, 0, UINT(count * sizeof(uint32_t)), 1, 1};
         context->CopySubresourceRegion(staging.Get(), 0, 0, 0, 0, film.Get(), 0, &range);
+        FinishPreviewWork();
         D3D11_MAPPED_SUBRESOURCE mapped{};
-        Check(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped),
+        Check(context->Map(staging.Get(), 0, D3D11_MAP_READ,
+                           interactive ? D3D11_MAP_FLAG_DO_NOT_WAIT : 0, &mapped),
               "D3D11 reference readback");
         std::memcpy(output, mapped.pData, count * sizeof(uint32_t));
         context->Unmap(staging.Get(), 0);
@@ -671,9 +714,11 @@ class D3D12Worker final : public Worker {
     ComPtr<ID3D12PipelineState> pipeline;
     Resource scene, film, readback, blas, tlas, cameraUpload;
     UINT64 serial = 0;
+    HANDLE completion = nullptr;
 
     Resource Buffer(UINT64 bytes, D3D12_HEAP_TYPE heap, D3D12_RESOURCE_STATES state,
-                    D3D12_RESOURCE_FLAGS flags = D3D12_RESOURCE_FLAG_NONE) {
+                    D3D12_RESOURCE_FLAGS flags = D3D12_RESOURCE_FLAG_NONE,
+                    D3D12_HEAP_FLAGS heapFlags = D3D12_HEAP_FLAG_NONE) {
         D3D12_HEAP_PROPERTIES props{};
         props.Type = heap;
         props.CreationNodeMask = props.VisibleNodeMask = 1;
@@ -687,9 +732,10 @@ class D3D12Worker final : public Worker {
         d.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
         d.Flags = flags;
         Resource resource;
-        Check(device->CreateCommittedResource(&props, D3D12_HEAP_FLAG_NONE, &d, state, nullptr,
-                                              IID_PPV_ARGS(&resource)),
-              "D3D12 reference buffer");
+        const auto hr = device->CreateCommittedResource(&props, heapFlags, &d, state, nullptr,
+                                                        IID_PPV_ARGS(&resource));
+        if (heapFlags != D3D12_HEAP_FLAG_SHARED)
+            Check(hr, "D3D12 reference buffer");
         return resource;
     }
     Resource Upload(const void* data, size_t bytes) {
@@ -706,7 +752,11 @@ class D3D12Worker final : public Worker {
         ID3D12CommandList* commands[] = {list.Get()};
         queue->ExecuteCommandLists(1, commands);
         Check(queue->Signal(fence.Get(), ++serial), "D3D12 reference signal");
-        Check(fence->SetEventOnCompletion(serial, nullptr), "D3D12 reference fence");
+        if (fence->GetCompletedValue() < serial) {
+            Check(fence->SetEventOnCompletion(serial, completion), "D3D12 reference fence");
+            if (completion && WaitForSingleObject(completion, INFINITE) != WAIT_OBJECT_0)
+                throw std::runtime_error("D3D12 preview completion failed");
+        }
         Check(device->GetDeviceRemovedReason(), "D3D12 reference device");
         Check(allocator->Reset(), "D3D12 reference allocator reset");
         Check(list->Reset(allocator.Get(), nullptr), "D3D12 reference list reset");
@@ -795,6 +845,11 @@ public:
               "D3D12 reference list");
         Check(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)),
               "D3D12 reference fence");
+        completion = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    }
+    ~D3D12Worker() override {
+        if (completion)
+            CloseHandle(completion);
     }
     void Prepare(const PackedScene& p, size_t filmBytes) override {
         if (!pipeline) {
@@ -875,9 +930,36 @@ public:
             list->SetComputeRootShaderResourceView(3, tlas->GetGPUVirtualAddress());
         list->Dispatch((p.width + 7) / 8, (p.height + 7) / 8, 1);
         Barrier(film.Get());
-        // Motion passes share a command list. Read submits it and waits once.
+        // Motion passes share a command list until the frame is published.
         if (p.saveLinear < 4)
             Submit();
+    }
+    std::shared_ptr<const rhi::SharedRgbaBuffer> Share(unsigned w, unsigned h) override {
+        const UINT64 row = UINT64(w) * 4;
+        const UINT64 pitch = (row + 255) & ~UINT64(255);
+        auto buffer = Buffer(pitch * h, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COPY_DEST,
+                             D3D12_RESOURCE_FLAG_NONE, D3D12_HEAP_FLAG_SHARED);
+        HANDLE handle = nullptr;
+        if (!buffer || FAILED(device->CreateSharedHandle(buffer.Get(), nullptr, GENERIC_ALL,
+                                                         nullptr, &handle)))
+            return {};
+        auto result = std::make_shared<rhi::SharedRgbaBuffer>();
+        result->native = std::shared_ptr<void>(handle, CloseHandle);
+        result->backend = rhi::Backend::D3D12;
+        result->width = w;
+        result->height = h;
+        Transition(film.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                   D3D12_RESOURCE_STATE_COPY_SOURCE);
+        if (pitch == row)
+            list->CopyBufferRegion(buffer.Get(), 0, film.Get(), 0, row * h);
+        else
+            for (unsigned y = 0; y < h; ++y)
+                list->CopyBufferRegion(buffer.Get(), y * pitch, film.Get(), y * row, row);
+        Transition(film.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE,
+                   D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        Transition(buffer.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON);
+        Submit();
+        return result;
     }
     void Read(void* output, size_t count) override {
         const size_t bytes = count * sizeof(uint32_t);
@@ -946,13 +1028,28 @@ std::unique_ptr<Worker> OpenWorker(const rhi::BackendOptions& backend, bool geom
 // any splats. Each dispatch has the same cancellation/work bound as the preview.
 void DispatchFilm(Worker& worker, unsigned w, unsigned h, unsigned start, unsigned batch,
                   bool particles, const std::atomic_bool* cancelled) {
-    const unsigned rows = unsigned(PreviewPixelBudget / (uint64_t(w) * batch));
-    const unsigned strip = rows >= 8 ? rows / 8 * 8 : std::max(1u, rows);
     const auto pass = [&](unsigned mode) {
-        for (unsigned y = 0; y < h; y += strip) {
+        for (unsigned y = 0; y < h;) {
             if (cancelled && cancelled->load())
                 throw std::runtime_error("reference-render-cancelled");
-            worker.Dispatch({0, y, w, start, batch, std::min(strip, h - y), w * h, mode});
+            // The clear/resolve passes have no path integration. Adapt only
+            // trace slices, keeping each pixel's sample range unchanged.
+            const bool timed = worker.interactive && mode == (particles ? 3u : 0u);
+            const unsigned budget = timed ? worker.stripBudget : PreviewPixelBudget;
+            const unsigned rows = unsigned(budget / (uint64_t(w) * batch));
+            const unsigned strip = rows >= 8 ? rows / 8 * 8 : std::max(1u, rows);
+            const unsigned height = std::min(strip, h - y);
+            const auto begin =
+                timed ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+            worker.Dispatch({0, y, w, start, batch, height, w * h, mode});
+            y += height;
+            if (timed && height == strip) {
+                const auto elapsed = std::chrono::steady_clock::now() - begin;
+                if (elapsed > std::chrono::milliseconds(16))
+                    worker.stripBudget = std::max(256u, budget / 2);
+                else if (elapsed < std::chrono::milliseconds(6))
+                    worker.stripBudget = std::min(PreviewPixelBudget, budget * 2);
+            }
         }
     };
     if (particles) {
@@ -1052,6 +1149,19 @@ bool AdvanceGpuPreview(GpuPreview& preview, const RtScene* newScene, const RtRen
         if (!preview.gpu)
             preview.gpu = std::make_shared<ReferencePreview::GpuState>();
         auto& state = *preview.gpu;
+        preview.sharedFrame.reset();
+        auto publish = [&] {
+            if (cancelled && cancelled->load())
+                throw std::runtime_error("reference-render-cancelled");
+            if (preview.requestSharedFrame)
+                preview.sharedFrame = state.worker->Share(options.width, options.height);
+            if (preview.sharedFrame) {
+                rgba.clear();
+                return;
+            }
+            rgba.resize(size_t(pixels) * 4);
+            state.worker->Read(rgba.data(), size_t(pixels));
+        };
         if (newScene) {
             preview.samples = 0;
             const bool motion = options.previewHistoryMax && !options.transparentBackground;
@@ -1110,6 +1220,9 @@ bool AdvanceGpuPreview(GpuPreview& preview, const RtScene* newScene, const RtRen
             } else {
                 state.motionWidth = state.motionHeight = 0;
             }
+            state.worker->interactive = cancelled != nullptr;
+            if (cancelled && cancelled->load())
+                throw std::runtime_error("reference-render-cancelled");
             if (cameraOnly && motion)
                 state.worker->PrepareMotionCamera(state.packed, state.filmBytes);
             else
@@ -1126,8 +1239,7 @@ bool AdvanceGpuPreview(GpuPreview& preview, const RtScene* newScene, const RtRen
                 const unsigned h = mode == 6 ? state.height : state.motionHeight;
                 state.worker->Dispatch({0, 0, w, state.motionFrame, 1, h, unsigned(pixels), mode});
             }
-            rgba.resize(size_t(pixels) * 4);
-            state.worker->Read(rgba.data(), size_t(pixels));
+            publish();
             ++state.motionFrame;
             engine = state.worker->name + " (temporal)";
             reason.clear();
@@ -1142,14 +1254,21 @@ bool AdvanceGpuPreview(GpuPreview& preview, const RtScene* newScene, const RtRen
         const auto w = options.width, h = options.height;
         DispatchFilm(*state.worker, w, h, preview.samples, batch, state.packed.particles,
                      cancelled);
-        rgba.resize(size_t(pixels) * 4);
-        state.worker->Read(rgba.data(), size_t(pixels));
+        publish();
         preview.samples += batch;
         engine = state.worker->name;
         reason.clear();
         return true;
     } catch (const std::exception& error) {
-        preview.gpu.reset();
+        // A cancelled strip has finished and its allocator is idle. Keep the
+        // compiled device for the replacement pose, discard partial film data.
+        if (cancelled && cancelled->load() && preview.gpu && !preview.gpu->motionWidth &&
+            std::strcmp(error.what(), "reference-render-cancelled") == 0) {
+            preview.gpu->filmBytes = 0;
+            preview.gpu->motionFrame = 0;
+        } else {
+            preview.gpu.reset();
+        }
         preview.samples = 0;
         reason = error.what();
         return false;

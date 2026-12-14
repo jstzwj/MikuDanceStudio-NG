@@ -51,6 +51,7 @@ inline std::uint64_t Nanoseconds(ProfileClock::time_point start) {
     X(GetPhysicalDeviceProperties) \
     X(GetPhysicalDeviceFeatures2) \
     X(GetPhysicalDeviceProperties2) \
+    X(GetPhysicalDeviceExternalBufferProperties) \
     X(GetPhysicalDeviceQueueFamilyProperties) \
     X(GetPhysicalDeviceMemoryProperties) \
     X(GetPhysicalDeviceFormatProperties) \
@@ -99,6 +100,7 @@ inline std::uint64_t Nanoseconds(ProfileClock::time_point start) {
     X(CreateImageView) \
     X(DestroyImageView) \
     X(CmdCopyBufferToImage) \
+    X(CmdCopyBuffer) \
     X(CmdCopyImageToBuffer) \
     X(CmdCopyImage) \
     X(CmdBlitImage) \
@@ -178,6 +180,7 @@ struct RecordedDraw {
     unsigned first = 0, count = 0;
 };
 struct Frame {
+    std::vector<Buffer> imports;
     std::vector<SecondaryPair> secondary;
     size_t usedPairs = 0;
     unsigned drawCapacity = InitialDraws;
@@ -368,6 +371,12 @@ public:
     std::string reason;
 #ifdef _WIN32
     PFN_vkCreateWin32SurfaceKHR vkCreateWin32SurfaceKHR = nullptr;
+    bool sharedRgbaSupported = false;
+    std::array<std::uint8_t, VK_UUID_SIZE> deviceId{};
+    bool AllocateSharedBuffer(Buffer&, VkDeviceSize, HANDLE);
+    void TransferOwnership(VkCommandBuffer, const Buffer&, bool acquire);
+    std::shared_ptr<const SharedRgbaBuffer> ShareRgba(Handle, unsigned, unsigned) override;
+    bool CopySharedRgba(const SharedRgbaBuffer&, Handle) override;
 #endif
     PFN_vkDestroySurfaceKHR vkDestroySurfaceKHR = nullptr;
     PFN_vkGetPhysicalDeviceSurfaceSupportKHR vkGetPhysicalDeviceSurfaceSupportKHR = nullptr;
@@ -502,7 +511,7 @@ public:
     bool Submit(VkCommandBuffer command, VkSemaphore waitBinary = VK_NULL_HANDLE,
                 VkSemaphore signalBinary = VK_NULL_HANDLE, ComputeToken computeWaitArg = {});
     bool BeginTransfer();
-    bool FinishTransfer();
+    bool FinishTransfer(ComputeToken wait = {});
     unsigned RenderWidth() const;
     unsigned RenderHeight() const;
     Resource* ActiveColor();

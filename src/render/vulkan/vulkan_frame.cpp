@@ -96,8 +96,8 @@ bool VulkanDevice::BeginTransfer() {
     return Check(vkBeginCommandBuffer(transfer, &begin));
 }
 
-bool VulkanDevice::FinishTransfer() {
-    if (Submit(transfer)) {
+bool VulkanDevice::FinishTransfer(ComputeToken wait) {
+    if (Submit(transfer, VK_NULL_HANDLE, VK_NULL_HANDLE, wait)) {
         transferCompletion = issued;
         if (PollCompletion({identity, issued}) == CompletionState::Pending)
             ++stats.transferWaits;
@@ -212,6 +212,9 @@ bool VulkanDevice::BeginFrame(ClearColor clear) {
         ++stats.frameWaits;
     if (f.completion && !WaitCompletion({identity, f.completion}, 5000))
         return false;
+    for (auto& buffer : f.imports)
+        Release(buffer);
+    f.imports.clear();
     f.usedPairs = 0;
     parallelPass = false;
     if (f.drawCapacity < requiredDraws) {
@@ -622,6 +625,142 @@ bool VulkanDevice::ReadModelTarget(RgbaImage& out) {
     out = std::move(next);
     return true;
 }
+
+#ifdef _WIN32
+bool VulkanDevice::AllocateSharedBuffer(Buffer& buffer, VkDeviceSize size, HANDLE handle) {
+    constexpr auto type = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT;
+    VkExternalMemoryBufferCreateInfo external{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO};
+    external.handleTypes = type;
+    VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    info.pNext = &external;
+    info.size = size;
+    info.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    if (vkCreateBuffer(native, &info, nullptr, &buffer.native) != VK_SUCCESS)
+        return false;
+    VkMemoryRequirements requirements{};
+    vkGetBufferMemoryRequirements(native, buffer.native, &requirements);
+    VkExportMemoryAllocateInfo out{VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO};
+    out.handleTypes = type;
+    VkImportMemoryWin32HandleInfoKHR in{VK_STRUCTURE_TYPE_IMPORT_MEMORY_WIN32_HANDLE_INFO_KHR};
+    in.handleType = type;
+    in.handle = handle;
+    VkMemoryDedicatedAllocateInfo dedicated{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO};
+    dedicated.buffer = buffer.native;
+    dedicated.pNext = handle ? static_cast<void*>(&in) : static_cast<void*>(&out);
+    VkMemoryAllocateInfo allocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    allocation.pNext = &dedicated;
+    allocation.allocationSize = requirements.size;
+    allocation.memoryTypeIndex =
+        MemoryType(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    if (allocation.memoryTypeIndex == UINT32_MAX ||
+        vkAllocateMemory(native, &allocation, nullptr, &buffer.memory) != VK_SUCCESS ||
+        vkBindBufferMemory(native, buffer.native, buffer.memory, 0) != VK_SUCCESS) {
+        Release(buffer);
+        return false;
+    }
+    TrackAllocation(requirements.size, buffer.allocationBytes);
+    return true;
+}
+
+void VulkanDevice::TransferOwnership(VkCommandBuffer cmd, const Buffer& buffer, bool acquire) {
+    VkBufferMemoryBarrier2 b{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
+    b.buffer = buffer.native;
+    b.size = VK_WHOLE_SIZE;
+    b.srcQueueFamilyIndex = acquire ? VK_QUEUE_FAMILY_EXTERNAL : family;
+    b.dstQueueFamilyIndex = acquire ? family : VK_QUEUE_FAMILY_EXTERNAL;
+    if (acquire) {
+        b.dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+        b.dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
+    } else {
+        b.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+        b.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_TRANSFER_READ_BIT;
+    }
+    VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    dependency.bufferMemoryBarrierCount = 1;
+    dependency.pBufferMemoryBarriers = &b;
+    vkCmdPipelineBarrier2(cmd, &dependency);
+}
+
+std::shared_ptr<const SharedRgbaBuffer> VulkanDevice::ShareRgba(Handle source, unsigned w,
+                                                                unsigned h) {
+    const auto* src = Find(source);
+    const VkDeviceSize bytes = VkDeviceSize(w) * h * 4;
+    if (!sharedRgbaSupported || !Live() || inFrame || !src || !src->buffer.native ||
+        src->description.usage != BufferUsage::Storage || !bytes || bytes > src->description.size)
+        return {};
+    auto getHandle = reinterpret_cast<PFN_vkGetMemoryWin32HandleKHR>(
+        vkGetDeviceProcAddr(native, "vkGetMemoryWin32HandleKHR"));
+    Buffer buffer;
+    if (!getHandle || !AllocateSharedBuffer(buffer, bytes, nullptr))
+        return {};
+    VkMemoryGetWin32HandleInfoKHR info{VK_STRUCTURE_TYPE_MEMORY_GET_WIN32_HANDLE_INFO_KHR};
+    info.memory = buffer.memory;
+    info.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT;
+    HANDLE handle = nullptr;
+    if (getHandle(native, &info, &handle) != VK_SUCCESS) {
+        Release(buffer);
+        return {};
+    }
+    auto result = std::make_shared<SharedRgbaBuffer>();
+    result->native = std::shared_ptr<void>(handle, CloseHandle);
+    result->deviceId = deviceId;
+    result->backend = Backend::Vulkan;
+    result->width = w;
+    result->height = h;
+    if (!BeginTransfer()) {
+        Release(buffer);
+        return {};
+    }
+    VkMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+    barrier.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+    barrier.srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT;
+    barrier.dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+    barrier.dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
+    VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    dependency.memoryBarrierCount = 1;
+    dependency.pMemoryBarriers = &barrier;
+    vkCmdPipelineBarrier2(transfer, &dependency);
+    VkBufferCopy copy{0, 0, bytes};
+    vkCmdCopyBuffer(transfer, src->buffer.native, buffer.native, 1, &copy);
+    TransferOwnership(transfer, buffer, false);
+    if (!FinishTransfer({identity, asyncIssued})) {
+        failedTransfers.push_back(buffer);
+        return {};
+    }
+    // The NT handle owns a reference to the completed allocation.
+    Release(buffer);
+    return result;
+}
+
+bool VulkanDevice::CopySharedRgba(const SharedRgbaBuffer& source, Handle destination) {
+    auto* d = Find(destination);
+    const auto* target = passes.Description(destination);
+    if (!sharedRgbaSupported || !Live() || !inFrame || rendering || passes.Active() || !d ||
+        !d->image || !target || source.backend != Backend::Vulkan || !source.native ||
+        deviceId != source.deviceId || target->format != TextureFormat::Rgba8 ||
+        target->samples != 1 || target->width != source.width || target->height != source.height)
+        return false;
+    auto& frame = frames[frameIndex];
+    Buffer buffer;
+    if (!AllocateSharedBuffer(buffer, VkDeviceSize(source.width) * source.height * 4,
+                              source.native.get()))
+        return false;
+    frame.imports.push_back(buffer);
+    const auto cmd = frame.commands;
+    TransferOwnership(cmd, buffer, true);
+    Barrier(cmd, *d, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_COPY_BIT,
+            VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    VkBufferImageCopy copy{};
+    copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    copy.imageExtent = {source.width, source.height, 1};
+    vkCmdCopyBufferToImage(cmd, buffer.native, d->image, d->layout, 1, &copy);
+    TransferOwnership(cmd, buffer, false);
+    Barrier(cmd, *d, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+            VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+    return passes.MarkInitialized(destination);
+}
+#endif
 
 bool VulkanDevice::CopyTexture(Handle source, Handle destination) {
     auto* s = Find(source);

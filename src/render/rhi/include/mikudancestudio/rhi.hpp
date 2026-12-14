@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -386,6 +387,14 @@ struct TexturePixels {
     std::size_t rowPitch = 0;
     std::size_t bytes = 0;
 };
+// An immutable, completed RGBA8 snapshot. Native memory is retained until
+// all frames referencing the snapshot have released it.
+struct SharedRgbaBuffer {
+    Backend backend = Backend::Null;
+    unsigned width = 0, height = 0;
+    std::shared_ptr<void> native;
+    std::array<std::uint8_t, 16> deviceId{};
+};
 struct Handle {
     std::uint32_t index = 0, generation = 0;
     std::uint64_t device = 0;
@@ -562,19 +571,21 @@ public:
     virtual Handle CreateTopLevelAS(const AccelerationStructureInstance*, std::size_t) {
         return {};
     }
-    virtual bool DispatchCompute(
-        const ComputeProgramDesc&, const ComputeBinding*, std::size_t,
-        const ComputeTextureBinding*, std::size_t, const ComputeStorageTextureBinding*, std::size_t,
-        const ComputeSamplerBinding*, std::size_t, std::uint32_t, std::uint32_t, std::uint32_t,
-        const ComputeAccelerationStructureBinding* = nullptr, std::size_t = 0) {
+    virtual bool DispatchCompute(const ComputeProgramDesc&, const ComputeBinding*, std::size_t,
+                                 const ComputeTextureBinding*, std::size_t,
+                                 const ComputeStorageTextureBinding*, std::size_t,
+                                 const ComputeSamplerBinding*, std::size_t, std::uint32_t,
+                                 std::uint32_t, std::uint32_t,
+                                 const ComputeAccelerationStructureBinding* = nullptr,
+                                 std::size_t = 0) {
         return false;
     }
     virtual bool ReadTexture(Handle, void*, std::size_t, std::size_t) { return false; }
     virtual ComputeToken DispatchComputeAsync(
-        const ComputeProgramDesc&, const ComputeBinding*, std::size_t,
-        const ComputeTextureBinding*, std::size_t, const ComputeStorageTextureBinding*, std::size_t,
-        const ComputeSamplerBinding*, std::size_t, std::uint32_t, std::uint32_t, std::uint32_t,
-        CompletionToken, const ComputeAccelerationStructureBinding* = nullptr, std::size_t = 0) {
+        const ComputeProgramDesc&, const ComputeBinding*, std::size_t, const ComputeTextureBinding*,
+        std::size_t, const ComputeStorageTextureBinding*, std::size_t, const ComputeSamplerBinding*,
+        std::size_t, std::uint32_t, std::uint32_t, std::uint32_t, CompletionToken,
+        const ComputeAccelerationStructureBinding* = nullptr, std::size_t = 0) {
         return {};
     }
     virtual CompletionState PollCompute(ComputeToken) { return CompletionState::Invalid; }
@@ -600,6 +611,10 @@ public:
     // Exact RGBA8 level-zero copy from an immutable sampled texture to a
     // single-sample RGBA8 render target. Unsupported by default.
     virtual bool CopyTexture(Handle source, Handle destination) { return false; }
+    virtual std::shared_ptr<const SharedRgbaBuffer> ShareRgba(Handle, unsigned, unsigned) {
+        return {};
+    }
+    virtual bool CopySharedRgba(const SharedRgbaBuffer&, Handle) { return false; }
     virtual bool BindTexture(std::uint32_t slot, Handle texture) = 0;
     virtual bool Upload(Handle buffer, std::size_t offset, const void* data, std::size_t size) = 0;
     virtual bool Destroy(Handle resource) = 0;

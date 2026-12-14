@@ -400,6 +400,10 @@ bool TraceSceneFrame(const SceneRenderList& list, const SceneDisplayOptions& dis
     std::vector<std::uint8_t> rgba;
     std::string engine = "RayTracing";
     const bool gpu = ray::ResolveSceneRenderPath(display) == SceneRenderPath::RayTracingGpu;
+    if (cancelled && cancelled->load()) {
+        reason = "reference-render-cancelled";
+        return false;
+    }
     auto advance = [&](rt::RtScene* scene, bool camera = false) {
         if (!gpu)
             return rt::AdvanceCpuPreview(*preview, scene, opts, rgba, reason, cancelled);
@@ -489,16 +493,6 @@ bool TraceSceneFrame(const SceneRenderList& list, const SceneDisplayOptions& dis
         if (!advanced)
             return false;
     }
-    static std::atomic<std::uint64_t> version{1};
-    rhi::ModelReplayResource upload;
-    upload.key = {0x9100000000000001ull, version.fetch_add(1, std::memory_order_relaxed)};
-    upload.kind = rhi::ReplayResourceKind::Texture;
-    rhi::RgbaImage image;
-    image.width = opts.width;
-    image.height = opts.height;
-    image.pixels = std::move(rgba);
-    image.pixels.Seal();
-    upload.texture.levels.push_back(std::move(image));
     rhi::RenderFrame frame;
     frame.source = list.source;
     frame.finalColor = 1;
@@ -510,9 +504,23 @@ bool TraceSceneFrame(const SceneRenderList& list, const SceneDisplayOptions& dis
     frame.targets.push_back(target);
     rhi::FramePass pass;
     pass.name = std::move(engine);
-    pass.copy = rhi::FrameCopy{upload.key, 1};
+    if (gpu && preview && preview->sharedFrame) {
+        pass.copy = rhi::FrameCopy{{}, 1, std::move(preview->sharedFrame)};
+    } else {
+        static std::atomic<std::uint64_t> version{1};
+        rhi::ModelReplayResource upload;
+        upload.key = {0x9100000000000001ull, version.fetch_add(1, std::memory_order_relaxed)};
+        upload.kind = rhi::ReplayResourceKind::Texture;
+        rhi::RgbaImage image;
+        image.width = opts.width;
+        image.height = opts.height;
+        image.pixels = std::move(rgba);
+        image.pixels.Seal();
+        upload.texture.levels.push_back(std::move(image));
+        pass.copy = rhi::FrameCopy{upload.key, 1};
+        frame.resources.push_back(std::move(upload));
+    }
     frame.passes.push_back(std::move(pass));
-    frame.resources.push_back(std::move(upload));
     const auto valid = rhi::ValidateRenderFrame(frame);
     if (!valid) {
         reason = valid.reason;

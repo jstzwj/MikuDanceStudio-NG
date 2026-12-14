@@ -166,33 +166,43 @@ ModelReplayResult ValidateRenderFrame(const RenderFrame& f) {
             if (p.generateMips || p.color || p.depthStencil || !p.colors.empty() ||
                 !p.sampled.empty() || !p.draws.empty())
                 return fail("invalid_frame_copy");
-            const auto source = resources.find(p.copy->source);
-            if (source == resources.end() || source->second->kind != ReplayResourceKind::Texture ||
-                source->second->texture.generateMips || source->second->texture.srgb ||
-                source->second->texture.levels.empty())
-                return fail("invalid_frame_copy_source");
-            unsigned sourceWidth = source->second->texture.levels.front().width;
-            unsigned sourceHeight = source->second->texture.levels.front().height;
-            for (const auto& level : source->second->texture.levels) {
-                if (!level.width || !level.height || level.width != sourceWidth ||
-                    level.height != sourceHeight ||
-                    level.pixels.size() != std::uint64_t(level.width) * level.height * 4 ||
-                    (sourceWidth == 1 && sourceHeight == 1 &&
-                     &level != &source->second->texture.levels.back()))
+            unsigned width, height;
+            if (const auto& shared = p.copy->shared) {
+                if (p.copy->source.id || p.copy->source.version || !shared->native ||
+                    shared->backend == Backend::Null || !shared->width || !shared->height)
                     return fail("invalid_frame_copy_source");
-                sourceWidth = sourceWidth > 1 ? sourceWidth / 2 : 1;
-                sourceHeight = sourceHeight > 1 ? sourceHeight / 2 : 1;
+                width = shared->width;
+                height = shared->height;
+            } else {
+                const auto source = resources.find(p.copy->source);
+                if (source == resources.end() ||
+                    source->second->kind != ReplayResourceKind::Texture ||
+                    source->second->texture.generateMips || source->second->texture.srgb ||
+                    source->second->texture.levels.empty())
+                    return fail("invalid_frame_copy_source");
+                unsigned sourceWidth = source->second->texture.levels.front().width;
+                unsigned sourceHeight = source->second->texture.levels.front().height;
+                for (const auto& level : source->second->texture.levels) {
+                    if (!level.width || !level.height || level.width != sourceWidth ||
+                        level.height != sourceHeight ||
+                        level.pixels.size() != std::uint64_t(level.width) * level.height * 4 ||
+                        (sourceWidth == 1 && sourceHeight == 1 &&
+                         &level != &source->second->texture.levels.back()))
+                        return fail("invalid_frame_copy_source");
+                    sourceWidth = sourceWidth > 1 ? sourceWidth / 2 : 1;
+                    sourceHeight = sourceHeight > 1 ? sourceHeight / 2 : 1;
+                }
+                width = source->second->texture.levels.front().width;
+                height = source->second->texture.levels.front().height;
             }
             const auto destination = handles.find(p.copy->destination);
             if (destination == handles.end())
                 return fail("unknown_frame_copy_destination");
             const auto* target = Target(f, p.copy->destination);
-            const auto& level = source->second->texture.levels.front();
             if (!target || target->description.format != TextureFormat::Rgba8 ||
                 target->description.mips != 1 || target->description.samples != 1 ||
                 !(target->description.access & unsigned(TextureAccess::ColorAttachment)) ||
-                target->description.width != level.width ||
-                target->description.height != level.height)
+                target->description.width != width || target->description.height != height)
                 return fail("invalid_frame_copy_destination");
             if (!state.MarkInitialized(destination->second))
                 return fail("invalid_frame_copy_destination");

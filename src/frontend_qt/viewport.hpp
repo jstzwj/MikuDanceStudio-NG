@@ -103,9 +103,15 @@ private:
     bool RetireFrames(unsigned keep, bool wait, std::string&);
     bool RenderImpl(std::string&, bool hiddenAcceptance, bool allowQueue);
     bool PrepareScene(unsigned width, unsigned height, std::string&, std::future<bool>* submitted,
-                      bool allowQueue = false);
+                      bool allowQueue = false, bool queueReference = false);
     void ResetReference();
     render::SceneFrameProducer producer_;
+    struct AssetLoad {
+        render::SceneFrameProducer producer;
+        editor::EditorAssets assets;
+        std::string error;
+    };
+    std::future<std::unique_ptr<AssetLoad>> assetJob_;
     render::SceneEffects effects_;
     VideoPreview video_;
     std::uint64_t videoIdentity_ = 0;
@@ -142,7 +148,8 @@ private:
     };
     unsigned referenceSamples_ = 0;
     std::string referenceRayConfig_;
-    rhi::RenderFrame referenceFrame_; // CPU trace before viewport composition.
+    rhi::RenderFrame referenceFrame_; // Completed film before viewport composition.
+    bool sharedReferenceEnabled_ = true;
     std::future<ReferenceResult> referenceJob_;
     QTimer referencePoll_;
     std::shared_ptr<std::atomic_bool> referenceCancel_;
@@ -154,7 +161,7 @@ private:
     std::shared_ptr<rt::ReferencePreview> referencePreview_;
     std::shared_ptr<const render::SceneRenderList> previewPose_;
     std::uint64_t previewPoseUpdates_ = 0;
-    bool PrepareReference(const render::SceneRenderSettings&, std::string&);
+    bool PrepareReference(const render::SceneRenderSettings&, std::string&, bool queueReference);
     bool profileFrame_ = false;
     void SampleFrameRate();
     QElapsedTimer fpsClock_;

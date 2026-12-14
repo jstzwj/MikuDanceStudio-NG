@@ -22,12 +22,12 @@ struct FrameAttachment {
     std::uint8_t clearStencil = 0;
     std::uint64_t resolve = 0;
 };
-// Exact level-zero copy from an immutable RGBA8 texture upload to a
-// single-sample RGBA8 render target. The source must be a resource in the
-// same RenderFrame and must not be a render target.
+// Exactly one source: an immutable level-zero RGBA8 upload in this frame,
+// or a completed GPU snapshot from a compatible device.
 struct FrameCopy {
     ReplayResourceKey source;
     std::uint64_t destination = 0;
+    std::shared_ptr<const SharedRgbaBuffer> shared{};
 };
 struct FramePass {
     std::string name;

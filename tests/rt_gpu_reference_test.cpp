@@ -1,5 +1,6 @@
 #include "mikudancestudio/rt_scene.hpp"
 #include "mikudancestudio/rhi_backend.hpp"
+#include "mikudancestudio/rhi_scene_renderer.hpp"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -69,7 +70,8 @@ static void CheckHdrParity(const rhi::BackendOptions& backend) {
 
 int main(int argc, char** argv) try {
     const bool hdrOnly = argc == 3 && std::string(argv[2]) == "--hdr-only";
-    if (argc != 2 && !hdrOnly)
+    const bool sharedOnly = argc == 3 && std::string(argv[2]) == "--shared-only";
+    if (argc != 2 && !hdrOnly && !sharedOnly)
         return 2;
     rhi::BackendOptions backend;
     const std::string selected = argv[1];
@@ -140,6 +142,42 @@ int main(int argc, char** argv) try {
         refined != gpu)
         throw std::runtime_error(
             "first preview differs from native-resolution one-sample render: " + reason);
+    if (sharedOnly) {
+        preview.requestSharedFrame = true;
+        std::atomic_bool cancelled{false};
+        if (!rt::AdvanceGpuPreview(preview, &scene, o, backend, refined, name, reason, &cancelled))
+            throw std::runtime_error(reason);
+        if (!preview.sharedFrame || !refined.empty())
+            throw std::runtime_error("missing GPU snapshot");
+        auto output = rhi::CreateOffscreenBackendDevice(o.width, o.height, backend);
+        if (!output)
+            throw std::runtime_error(output.reason);
+        rhi::RenderFrame frame;
+        frame.finalColor = 1;
+        rhi::FrameTarget target;
+        target.id = 1;
+        target.description = {o.width, o.height, rhi::TextureFormat::Rgba8,
+                              rhi::TextureAccess::ColorAttachment | rhi::TextureAccess::CopySource |
+                                  rhi::TextureAccess::Sampled};
+        frame.targets.push_back(target);
+        frame.passes.emplace_back().copy = rhi::FrameCopy{{}, 1, std::move(preview.sharedFrame)};
+        preview.gpu.reset(); // The snapshot must outlive its originating device.
+        rhi::SceneRenderer renderer(*output.device);
+        for (int n = 0; n < 3; ++n) {
+            rhi::PreparedModelFrame prepared;
+            rhi::CompletionToken token;
+            auto result = renderer.Prepare(1, frame, prepared);
+            if (result)
+                result = renderer.Submit(prepared, token);
+            if (!result)
+                throw std::runtime_error(result.reason);
+            rhi::AttachmentReadback pixels;
+            if (!renderer.ReadTarget(1, frame.finalColor, pixels) || pixels.bytes != gpu)
+                throw std::runtime_error("GPU snapshot differs from readback");
+        }
+        std::printf("Shared RGBA8 readback identical (%u x %u)\n", o.width, o.height);
+        return 0;
+    }
     o.samples = 129; // Continue past the former 64-sample viewport cap.
     while (preview.samples < o.samples) {
         if (!rt::AdvanceGpuPreview(preview, nullptr, o, backend, refined, name, reason, nullptr))

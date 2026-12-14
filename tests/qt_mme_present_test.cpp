@@ -21,6 +21,52 @@ int main(int argc, char** argv) {
 #ifdef _WIN32
     CHECK(QGuiApplication::platformName() == "windows");
 #endif
+    if (argc == 4 && std::string(argv[1]) == "--reference") {
+        editor::EditorSession session;
+        CHECK(session.Open(std::filesystem::absolute(argv[2]), reason));
+        session.SetRenderPath(SceneRenderPath::RayTracingGpu);
+        qt::Viewport viewport(session, std::filesystem::absolute(argv[3]));
+        rhi::BackendOptions options;
+        options.backend = qEnvironmentVariable("MDS_GPU_BACKEND") == "d3d12" ? rhi::Backend::D3D12
+                                                                             : rhi::Backend::Vulkan;
+        viewport.SetOptions(options);
+        viewport.resize(808, 606);
+        for (unsigned frame = 0; frame < 2; ++frame) {
+            if (frame) {
+                // Supersede a refinement while the compute device is busy.
+                CHECK(viewport.QueueFrame(reason, true));
+                QThread::msleep(50);
+                CHECK(session.Seek(frame, reason));
+                viewport.resize(407, 303);
+            }
+            const auto previous = viewport.Submissions();
+            QElapsedTimer timer;
+            timer.start();
+            CHECK(viewport.QueueFrame(reason, true));
+            const auto initial = timer.elapsed();
+            CHECK(viewport.Submissions() == previous);
+            qint64 peak = 0;
+            unsigned ticks = 0;
+            while (viewport.Submissions() == previous && timer.elapsed() < 90000) {
+                QThread::msleep(8);
+                const auto start = timer.elapsed();
+                app.processEvents();
+                CHECK(viewport.QueueFrame(reason, true));
+                peak = std::max(peak, timer.elapsed() - start);
+                ++ticks;
+            }
+            CHECK(viewport.Submissions() > previous);
+            const auto& output = viewport.PreparedFrame();
+            CHECK(output.source.frame == frame && !output.passes.empty());
+            CHECK(output.passes.front().copy);
+            const auto& copy = *output.passes.front().copy;
+            std::cout << "frame=" << frame << " elapsed_ms=" << timer.elapsed()
+                      << " initial_ms=" << initial << " ticks=" << ticks << " peak_ms=" << peak
+                      << " shared=" << bool(copy.shared) << std::endl;
+            CHECK(peak < 500);
+        }
+        return 0;
+    }
     CHECK(argc == 3);
     const auto root = std::filesystem::absolute(argv[1]);
     std::filesystem::copy(MDS_EDITOR_EFFECTS_DIR, root / "effects",

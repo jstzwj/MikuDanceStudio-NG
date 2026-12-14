@@ -155,6 +155,8 @@ VulkanDevice::~VulkanDevice() {
         Release(legacyDepth);
         Release(white);
         for (auto& f : frames) {
+            for (auto& buffer : f.imports)
+                Release(buffer);
             if (f.timing)
                 vkDestroyQueryPool(native, f.timing, nullptr);
             if (f.acquired)
@@ -869,6 +871,28 @@ bool VulkanDevice::Initialize(unsigned w, unsigned h, VulkanDriver driver, Vulka
                    return std::strcmp(e.extensionName, name) == 0;
                }) != deviceExtensions.end();
     };
+#ifdef _WIN32
+    if (hasExtension(VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME)) {
+        VkPhysicalDeviceExternalBufferInfo info{
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_BUFFER_INFO};
+        info.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT;
+        info.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        VkExternalBufferProperties external{VK_STRUCTURE_TYPE_EXTERNAL_BUFFER_PROPERTIES};
+        vkGetPhysicalDeviceExternalBufferProperties(physical, &info, &external);
+        constexpr auto required =
+            VK_EXTERNAL_MEMORY_FEATURE_EXPORTABLE_BIT | VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT;
+        sharedRgbaSupported =
+            (external.externalMemoryProperties.externalMemoryFeatures & required) == required;
+        if (sharedRgbaSupported) {
+            enabledDeviceExtensions.push_back(VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME);
+            VkPhysicalDeviceIDProperties ids{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES};
+            VkPhysicalDeviceProperties2 props{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+            props.pNext = &ids;
+            vkGetPhysicalDeviceProperties2(physical, &props);
+            std::copy_n(ids.deviceUUID, deviceId.size(), deviceId.begin());
+        }
+    }
+#endif
     bresenhamSupported &= hasExtension(VK_EXT_LINE_RASTERIZATION_EXTENSION_NAME);
     wireframeSupported &= bresenhamSupported;
     void** nextFeatureChain = &f13.pNext;

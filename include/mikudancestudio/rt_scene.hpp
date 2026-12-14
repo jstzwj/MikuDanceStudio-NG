@@ -18,6 +18,7 @@
 
 namespace mikudancestudio::rhi {
 struct BackendOptions;
+struct SharedRgbaBuffer;
 }
 namespace mikudancestudio::rt {
 
@@ -165,6 +166,8 @@ struct ReferencePreview {
     struct GpuState;
     std::shared_ptr<CpuState> cpu;
     std::shared_ptr<GpuState> gpu;
+    bool requestSharedFrame = false;
+    std::shared_ptr<const rhi::SharedRgbaBuffer> sharedFrame;
     unsigned samples = 0;
     // FP32 can represent every integer weight through 2^24.
     static constexpr unsigned MaxSamples = 1u << 24;

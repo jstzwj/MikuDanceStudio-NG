@@ -87,6 +87,15 @@ class SceneFrameProducer final {
 public:
     SceneFrameProducer();
     ~SceneFrameProducer();
+    // Immutable resource references survive edits to the live runtime.
+    struct Resources {
+        std::map<std::uint8_t, std::shared_ptr<const runtime::ModelResource>> models;
+        std::vector<std::pair<std::uint8_t, std::shared_ptr<const runtime::AccessoryResource>>>
+            accessories;
+        explicit Resources(const runtime::SceneRuntime&);
+    };
+    bool Load(const Resources&, const SceneRenderSources&, const rhi::AssetSource&, std::string&);
+    void Swap(SceneFrameProducer&);
     bool Load(const runtime::SceneRuntime&, const SceneRenderSources&, const rhi::AssetSource&,
               std::string& reason);
     // Re-read material/toon files while retaining live geometry, GPU identities
