@@ -166,6 +166,11 @@ struct PtLightSample {
     float3 position, radiance;
     float projectedArea;
 };
+struct PtSpot {
+    float3 position, direction, intensity;
+    float innerCos, outerCos, range;
+    bool castShadow;
+};
 struct PtLighting {
     float3 sunDirection, sunEnergy;
     float sunWidth, emitterArea;
@@ -176,6 +181,7 @@ struct PtLighting {
     uint connectionSamples;
     bool traceSolarParticles;
     float3 opticalCenter; float opticalRadius, launchDistance;
+    uint spotCount;
 };
 static const uint ChainCapacity=12u;
 // Match the three packed catalogue rows. FXC cannot dynamically index an

@@ -88,8 +88,8 @@ struct CausticCatalogue {
     }
 };
 
-inline bool UseSolarParticles(const CausticCatalogue& table, const RtRenderOptions& o) {
-    return table.opticalRadius > 0.f && o.maxOpaqueBounces == UINT32_MAX &&
+inline bool AllowLightParticles(const RtRenderOptions& o) {
+    return o.maxOpaqueBounces == UINT32_MAX &&
            o.maxTransparentBounces == UINT32_MAX && !o.legacyGlassShadows &&
            !o.refractedGlassShadows;
 }
@@ -100,6 +100,11 @@ inline bool IdealMaterial(const RtMaterial& m) {
     const float smooth = std::clamp(m.smoothness, 0.f, 1.f),
                 metal = std::clamp(m.metallic, 0.f, 1.f);
     return 1.f - smooth < .01f && metal + (1.f - metal) * smooth == 1.f;
+}
+
+inline bool UseSpotParticles(const RtScene& scene, const RtRenderOptions& o) {
+    return !scene.spotLights.empty() && AllowLightParticles(o) &&
+           std::any_of(scene.materials.begin(), scene.materials.end(), IdealMaterial);
 }
 
 // Imported normals may all have the opposite orientation to triangle winding.

@@ -245,7 +245,15 @@ bool ReadReferenceSettings(const std::filesystem::path& sidecar, bool useStillCa
                 parseVec(value, scene.camera.up);
             else if (key == "rt_emission_scale")
                 emissionScale = float(std::atof(value.c_str()));
-            else if (key == "rt_glass_abbe") {
+            else if (key == "rt_glass_ior") {
+                char* end = nullptr;
+                const float ior = std::strtof(value.c_str(), &end);
+                if (end == value.c_str() || *end || !(ior >= 1.f && ior <= 3.f))
+                    return reason = "invalid_rt_glass_ior", false;
+                for (auto& material : scene.materials)
+                    if (material.transmission > .5f)
+                        material.ior = ior;
+            } else if (key == "rt_glass_abbe") {
                 char* end = nullptr;
                 const float abbe = std::strtof(value.c_str(), &end);
                 if (end == value.c_str() || *end || !std::isfinite(abbe) || abbe < 0.f)
@@ -326,6 +334,21 @@ bool BuildReferenceScene(const SceneRenderList& list, const ray::RayConfig& conf
         scene.sky.sunColor[c] = config.sunColor[c] * list.light.color[c];
     }
     scene.sky.sunDirection = cpu_math::TransformDirection(scene.sky.sunDirection, undoOrbit);
+    for (const auto& light : config.lights) {
+        if (!light.enabled || light.type != ray::RayLightType::Spot || light.intensity <= 0.f)
+            continue;
+        rt::RtScene::SpotLight spot;
+        if (!cpu_math::Normalize(light.worldDirection, spot.direction))
+            continue;
+        spot.position = light.worldPosition;
+        for (int c = 0; c < 3; ++c)
+            spot.intensity[c] = light.color[c] * light.intensity;
+        spot.outerConeCos = std::clamp(light.outerConeCos, -1.f, 1.f);
+        spot.innerConeCos = std::clamp(light.innerConeCos, spot.outerConeCos, 1.f);
+        spot.range = light.range;
+        spot.castShadow = light.castShadow;
+        scene.spotLights.push_back(spot);
+    }
     std::unordered_map<const rhi::ModelReplayResource*, int> textures;
     for (const auto& item : list.draws) {
         if (!item.indexCount || item.material.diffuse[3] <= 0)
@@ -335,6 +358,19 @@ bool BuildReferenceScene(const SceneRenderList& list, const ray::RayConfig& conf
             return false;
         }
         auto material = ReferenceMaterial(item);
+        if (item.sceneObject > 0 && item.sceneObject < 257 && !config.materialOverrides.empty()) {
+            const auto& overrides = config.materialOverrides;
+            auto it = overrides.find(std::to_string(item.sceneSubset));
+            if (it == overrides.end())
+                it = overrides.find("*");
+            if (it != overrides.end() && it->second.shadingModel == ray::RayShadingModel::Glass) {
+                const auto& glass = it->second;
+                material.albedo = glass.albedo.value_or(rt::Float3{1.f, 1.f, 1.f});
+                material.transmission = material.smoothness = 1.f;
+                material.roughness = std::clamp(1.f - glass.smoothness.value_or(1.f), 0.f, 1.f);
+                material.extinction.fill(.8f);
+            }
+        }
         if (const auto& tex = item.material.baseTexture; tex && !tex->texture.levels.empty()) {
             auto [it, inserted] = textures.emplace(tex.get(), int(scene.textures.size()));
             if (inserted) {

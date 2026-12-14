@@ -68,6 +68,95 @@ static void CheckHdrParity(const rhi::BackendOptions& backend) {
     }
 }
 
+static void CheckSpotLighting(const rhi::BackendOptions& backend) {
+    rt::RtScene scene;
+    scene.useSky = false;
+    scene.camera.eye = {0, 0, -4};
+    scene.camera.target = {0, 0, 0};
+    scene.camera.orthographicHalfHeight = 1;
+    scene.materials.resize(2);
+    rt::RtTriangle wall;
+    wall.position = {rt::Float3{-6, -5, 0}, rt::Float3{0, 6, 0}, rt::Float3{6, -5, 0}};
+    scene.triangles.push_back(wall);
+    rt::RtScene::SpotLight spot;
+    spot.position = {0, 0, -2};
+    spot.direction = {0, 0, 1};
+    spot.intensity = {12.56637f, 12.56637f, 12.56637f};
+    spot.innerConeCos = .99f;
+    spot.outerConeCos = .96f;
+    rt::RtRenderOptions options;
+    options.width = options.height = 32;
+    options.samples = 12;
+    auto check = [&](bool caustic) {
+        std::vector<rt::Float3> cpuFilm, gpuFilm;
+        std::vector<uint8_t> pixels;
+        std::string engine, reason;
+        if (!rt::RenderRtScene(scene, options, pixels, reason, {}, nullptr, &cpuFilm) ||
+            !rt::RenderRtSceneGpu(scene, options, backend, pixels, engine, reason, nullptr,
+                                  &gpuFilm))
+            throw std::runtime_error(reason);
+        float a = 0, b = 0;
+        for (size_t i = 0; i < cpuFilm.size(); ++i) {
+            a += cpuFilm[i][0];
+            b += gpuFilm[i][0];
+        }
+        if (!(a > 1.f && std::abs(a - b) < .03f * a))
+            throw std::runtime_error("spotlight CPU/GPU energy mismatch");
+        if (!caustic) {
+            for (const auto* film : {&cpuFilm, &gpuFilm}) {
+                const auto center = (*film)[16 * options.width + 16];
+                if (std::abs(center[0] - 1.f) > .02f || center[1] > 1.02f ||
+                    film->front()[0] > .001f)
+                    throw std::runtime_error("incorrect spotlight cone, distance or range");
+            }
+        }
+        std::printf("Spot %s passed (%s) CPU=%g GPU=%g\n", caustic ? "caustic" : "direct",
+                    engine.c_str(), a, b);
+    };
+    // The first spot stops before the wall. Only the second reaches it.
+    spot.range = 1.f;
+    scene.spotLights.push_back(spot);
+    spot.range = 4.f;
+    scene.spotLights.push_back(spot);
+    check(false);
+    // Motion uses the same lamp table as the stationary preview, even when
+    // only the camera rows are uploaded on the second frame.
+    {
+        rt::GpuPreview preview;
+        auto motion = options;
+        motion.previewHistoryMax = 16;
+        std::vector<uint8_t> pixels;
+        std::string engine, reason;
+        auto view = scene;
+        for (bool cameraOnly : {false, true}) {
+            if (!rt::AdvanceGpuPreview(preview, &view, motion, backend, pixels, engine, reason,
+                                       nullptr, cameraOnly))
+                throw std::runtime_error(reason);
+            const auto center = 4 * (motion.width / 2 + motion.height / 2 * motion.width);
+            if (pixels[center] < 150 || pixels.front() > 10)
+                throw std::runtime_error("spotlight missing or leaking in motion preview");
+            view.camera.eye[0] += .05f;
+            view.camera.target[0] += .05f;
+        }
+    }
+
+    // No sun and no direct path to the image. A mirror outside the view
+    // turns a narrow cone through 90 degrees onto the center of the wall.
+    scene.spotLights.resize(1);
+    auto& reflected = scene.spotLights.front();
+    reflected.position = {-1, 0, -3};
+    reflected.direction = {-1, 0, 1};
+    reflected.range = 8.f;
+    reflected.innerConeCos = .999f;
+    reflected.outerConeCos = .997f;
+    rt::RtTriangle mirror;
+    mirror.position = {rt::Float3{-2, -3, -4}, rt::Float3{-2, 3, -2}, rt::Float3{-2, -3, 0}};
+    mirror.material = 1;
+    scene.materials[1].smoothness = scene.materials[1].metallic = 1.f;
+    scene.triangles.push_back(mirror);
+    check(true);
+}
+
 int main(int argc, char** argv) try {
     const bool hdrOnly = argc == 3 && std::string(argv[2]) == "--hdr-only";
     const bool sharedOnly = argc == 3 && std::string(argv[2]) == "--shared-only";
@@ -100,6 +189,7 @@ int main(int argc, char** argv) try {
         }
     }
     CheckHdrParity(backend);
+    CheckSpotLighting(backend);
     if (hdrOnly)
         return 0;
     rt::RtScene scene;

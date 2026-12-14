@@ -462,6 +462,22 @@ PtOpticalEvent SampleAdjointOptics(float3 dir,float3 geometric,float3 shading,Pt
     smooth.mass=sum;
     return smooth;
 }
+float SpotProfile(PtSpot spot,float cosine) {
+    if (cosine<spot.outerCos) return 0.f;
+    if (cosine>=spot.innerCos) return 1.f;
+    float t=(cosine-spot.outerCos)/(spot.innerCos-spot.outerCos);
+    return t*t*(3.f-2.f*t);
+}
+
+// A punctual source has zero solid angle at a delta interface. Resolve its
+// highlight with a finite angular lobe while retaining the sharp transmitted ray.
+float GlassSpotResponse(float3 dir,float3 normal,float3 wi) {
+    float alignment=dot(reflect(dir,normal),wi);
+    float reflected=saturate(alignment), transmitted=saturate(-alignment);
+    float glint=.12f*pow(reflected,14.f)+.04f*pow(transmitted,10.f);
+    return abs(dot(normal,wi))*(.003f+glint);
+}
+
 bool ParticleReceiver(PtVertex hit,PtBsdf b) {
     return !b.glass && (b.alpha>0.f || b.glossy==0.f);
 }
@@ -475,22 +491,42 @@ struct PtConnection { bool active; PtFrame frame; PtBsdf bsdf; float3 normal,wo;
 bool ConnectableDistance(float squaredDistance,float opticalRadius) {
     return squaredDistance>opticalRadius*opticalRadius*.01f;
 }
-float3 TraceParticleBand(PT_SCENE PtLighting lights,PtCamera camera,float3 center,
-                       float radius,float launchDistance,uint rng,uint first,PtConnection connection) {
+float3 TraceParticleBand(PT_SCENE PtLighting lights,PtCamera camera,uint rng,uint first,
+                         PtConnection connection,bool fromSpot,float bandWeight) {
     float3 result=float3(0,0,0);
-    float h=Random01(rng)*lights.sunWidth;
-    float angle=2.f*PT_PI*Random01(rng), r=sqrt(h*(2.f-h));
-    float3 sun=normalize(ToWorld(MakeFrame(lights.sunDirection),float3(r*cos(angle),r*sin(angle),1.f-h)));
-    PtFrame plane=MakeFrame(sun);
-    r=radius*sqrt(Random01(rng)); angle=2.f*PT_PI*Random01(rng);
-    float3 origin=center+sun*launchDistance+(plane.x*cos(angle)+plane.y*sin(angle))*r;
-    float3 dir=-sun; PtMedia media=ExteriorMedia();
-    float3 flux=ToSpectrum(lights.sunEnergy,first)*(PT_PI*radius*radius);
+    float3 origin,dir,flux;
+    float radius=lights.opticalRadius,remaining=1e30f;
+    if (fromSpot) {
+        // One uniformly chosen lamp, sampled uniformly in solid angle.
+        uint id=min(uint(Random01(rng)*float(lights.spotCount)),lights.spotCount-1u);
+        PtSpot spot=LoadSpot(PT_ARGS id);
+        float width=1.f-spot.outerCos;
+        float h=Random01(rng)*width;
+        float angle=2.f*PT_PI*Random01(rng),r=sqrt(h*(2.f-h));
+        origin=spot.position;
+        dir=normalize(ToWorld(MakeFrame(spot.direction),float3(r*cos(angle),r*sin(angle),1.f-h)));
+        float invPdf=2.f*PT_PI*width*float(lights.spotCount);
+        flux=ToSpectrum(spot.intensity,first)*(SpotProfile(spot,1.f-h)*invPdf);
+        if (spot.range>0.f) remaining=spot.range;
+    } else {
+        float h=Random01(rng)*lights.sunWidth;
+        float angle=2.f*PT_PI*Random01(rng), r=sqrt(h*(2.f-h));
+        float3 sun=normalize(ToWorld(MakeFrame(lights.sunDirection),float3(r*cos(angle),r*sin(angle),1.f-h)));
+        PtFrame plane=MakeFrame(sun);
+        r=radius*sqrt(Random01(rng)); angle=2.f*PT_PI*Random01(rng);
+        origin=lights.opticalCenter+sun*lights.launchDistance+(plane.x*cos(angle)+plane.y*sin(angle))*r;
+        dir=-sun;
+        flux=ToSpectrum(lights.sunEnergy,first)*(PT_PI*radius*radius);
+    }
+    flux=flux*bandWeight;
+    PtMedia media=ExteriorMedia();
     bool choseLane=false;
     uint slot=first;
     PT_LOOP for(uint depth=0;;++depth) {
         PtVertex hit;
         if (!IntersectVertex(PT_ARGS origin,dir,rng,hit)) return result;
+        remaining-=hit.distance;
+        if (remaining<=0.f) return result;
         flux=flux*Attenuate(media.current.sigma,hit.distance);
         bool entering=dot(dir,hit.geometricNormal)<0.f;
         float3 geometric=entering ? hit.geometricNormal : -hit.geometricNormal;
@@ -580,20 +616,22 @@ float3 TraceParticleBand(PT_SCENE PtLighting lights,PtCamera camera,float3 cente
         origin=OffsetOrigin(hit.position,hit.geometricNormal,dir);
     }
 }
-void TraceSolarParticle(PT_SCENE PtLighting lights,PtCamera camera,float3 center,
-                        float radius,float launchDistance,uint rng,uint first) {
+void TraceLightParticle(PT_SCENE PtLighting lights,PtCamera camera,uint rng,uint first) {
 #ifdef __cplusplus
     PtConnection lens{};
 #else
     PtConnection lens=(PtConnection)0;
 #endif
+    PT_LOOP for (uint source=lights.traceSolarParticles ? 0u : 1u;
+                 source<=(lights.spotCount>0u ? 1u : 0u);++source) {
+        uint seed=source==0u ? rng : rng^0x8f3d72b5u;
 #if MDS_RT_SPECTRAL_MODE == MDS_RT_FULL
-    lights.sunEnergy=lights.sunEnergy/float(SpectralBands);
-    PT_LOOP for (uint band=0; band<SpectralBands; ++band)
-        TraceParticleBand(PT_ARGS lights,camera,center,radius,launchDistance,rng,band,lens);
+        PT_LOOP for (uint band=0; band<SpectralBands; ++band)
+            TraceParticleBand(PT_ARGS lights,camera,seed,band,lens,source==1u,1.f/float(SpectralBands));
 #else
-    TraceParticleBand(PT_ARGS lights,camera,center,radius,launchDistance,rng,first,lens);
+        TraceParticleBand(PT_ARGS lights,camera,seed,first,lens,source==1u,1.f);
 #endif
+    }
 }
 struct PtSpecularStep {
     float3 terminal, solar, weight, direction;
@@ -1090,8 +1128,7 @@ PtFilmSample Integrate(PT_SCENE PtLighting lights, float3 origin, float3 dir, ui
                 sensor.halfHeight=sensor.aspect=1.f; sensor.orthographic=true;
                 uint lightSeed=rng^0xc49f673bu;
                 WangHash(lightSeed);
-                float3 solar=weight*TraceParticleBand(PT_ARGS lights,sensor,lights.opticalCenter,
-                    lights.opticalRadius,lights.launchDistance,lightSeed,first,link);
+                float3 solar=weight*TraceParticleBand(PT_ARGS lights,sensor,lightSeed,first,link,false,1.f);
                 sum+=solar;
                 if (lights.trackSolarCaustics) filmSample.solarCaustic+=ToFilm(solar,first);
                 fromConnection=true; connectionPosition=hit.position;
@@ -1100,10 +1137,11 @@ PtFilmSample Integrate(PT_SCENE PtLighting lights, float3 origin, float3 dir, ui
             WangHash(rng);
             // Both proposals use solid-angle density. Delta events have no
             // competing continuous density. An intervening interface is a vertex.
-            PT_LOOP for (uint light = 0; light < 2; ++light) {
+            PT_LOOP for (uint light = 0; light < 2u+lights.spotCount; ++light) {
                 float3 wi, incident;
                 float lightPdf, distance = 1e30f;
                 float3 target = hit.position;
+                bool castShadow=true;
                 if (light == 0) {
                     if (lights.emitterArea <= 0.f) continue;
                     PtLightSample ls = SampleLight(PT_ARGS hit.position,
@@ -1117,7 +1155,7 @@ PtFilmSample Integrate(PT_SCENE PtLighting lights, float3 origin, float3 dir, ui
                     wi = delta/distance;
                     lightPdf = distance*distance/ls.projectedArea;
                     incident = ls.radiance/lightPdf;
-                } else {
+                } else if (light==1u) {
                     if (max(lights.sunEnergy[0],max(lights.sunEnergy[1],lights.sunEnergy[2])) <= 0.f) continue;
                     wi = lights.sunDirection;
                     lightPdf = 0.f;
@@ -1128,20 +1166,37 @@ PtFilmSample Integrate(PT_SCENE PtLighting lights, float3 origin, float3 dir, ui
                         lightPdf = 1.f/(2.f*PT_PI*lights.sunWidth);
                     }
                     incident = lights.sunEnergy;
+                } else {
+                    PtSpot spot=LoadSpot(PT_ARGS light-2u);
+                    target=spot.position;
+                    float3 delta=target-hit.position;
+                    distance=length(delta);
+                    if (distance<=.0001f || (spot.range>0.f && distance>=spot.range)) continue;
+                    wi=delta/distance;
+                    float profile=SpotProfile(spot,-dot(wi,spot.direction));
+                    if (profile<=0.f) continue;
+                    incident=spot.intensity*(profile/(distance*distance));
+                    lightPdf=0.f;
+                    castShadow=spot.castShadow;
                 }
                 if (dot(geometric,wi)*dot(normal,wi)<=0.f) continue;
                 BsdfValue value = EvaluateBsdf(bsdf,wo,ToLocal(frame,wi));
+                if (light>=2u && hit.glass && IsSpecularChainVertex(bsdf)) {
+                    float highlight=GlassSpotResponse(dir,normal,wi);
+                    value.energy=float3(highlight,highlight,highlight);
+                    value.pdf=1.f;
+                }
                 if (value.pdf <= 0.f) continue;
                 float3 shadowOrigin = OffsetOrigin(hit.position,hit.geometricNormal,wi);
-                float3 shadowDir = light == 0 ? normalize(target-shadowOrigin) : wi;
-                float farT = light == 0 ? length(target-shadowOrigin)-0.0001f : distance;
+                float3 shadowDir = light == 1 ? wi : normalize(target-shadowOrigin);
+                float farT = light == 1 ? distance : length(target-shadowOrigin)-0.0001f;
                 float mis = lightPdf == 0.f ? 1.f : lightPdf/(lightPdf+value.pdf);
                 float3 visibility = float3(1,1,1);
-                if (lights.shadowMode!=0u) {
+                if (castShadow && lights.shadowMode!=0u) {
                     GlassVisibility diagnostic = DiagnosticVisibility(PT_ARGS shadowOrigin,shadowDir,farT,rng,first,iorSlot,lights.shadowMode);
                     visibility = diagnostic.transmission;
                     if (diagnostic.crossedGlass) mis = 1.f;
-                } else if (Blocked(PT_ARGS shadowOrigin,shadowDir,farT,rng)) continue;
+                } else if (castShadow && Blocked(PT_ARGS shadowOrigin,shadowDir,farT,rng)) continue;
                 float3 segmentSigma = media.current.sigma;
                 if (hit.glass && dot(normal,wi)<0.f)
                     segmentSigma = transmittedMedium.sigma;

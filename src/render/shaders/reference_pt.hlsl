@@ -302,6 +302,15 @@ PtFace CatalogueFace(uint id) {
 bool InsideGlassBounds(float3 p) {
     return all(p>scene[20].xyz) && all(p<scene[21].xyz);
 }
+PtSpot LoadSpot(uint index) {
+    uint row=asuint(scene[22].x)+4u*index;
+    PtSpot s;
+    s.position=scene[row].xyz; s.range=scene[row].w;
+    s.direction=scene[row+1].xyz; s.innerCos=scene[row+1].w;
+    s.intensity=scene[row+2].rgb; s.outerCos=scene[row+2].w;
+    s.castShadow=scene[row+3].x!=0.f;
+    return s;
+}
 uint ParticleOffset() {
     return (asuint(scene[13].w)!=0u ? 9u : 5u)*filmPixels;
 }
@@ -335,6 +344,7 @@ PtLighting SceneLighting(bool trackSolarCaustics) {
     lights.connectionSamples=asuint(scene[15].y);
     lights.traceSolarParticles=scene[18].w>0.f && filmPixels!=0u;
     lights.opticalCenter=scene[18].xyz; lights.opticalRadius=scene[18].w; lights.launchDistance=scene[19].x;
+    lights.spotCount=asuint(scene[22].y);
     return lights;
 }
 #include "reference_temporal.hlsli"
@@ -366,8 +376,7 @@ void ReferenceCS(uint3 id : SV_DispatchThreadID) {
         uint stream=(pixel.y*image.x+pixel.x)^0x969a349bu; WangHash(stream);
         [loop] for(uint k=0;k<sampleCount;++k) {
             uint idx=sampleStart+k, rng=stream^(image.w+idx)*0x9e3779b9u; WangHash(rng);
-            TraceSolarParticle(SceneLighting(false),camera,scene[18].xyz,scene[18].w,scene[19].x,
-                               rng,FirstBand(stream^image.w,idx));
+            TraceLightParticle(SceneLighting(false),camera,rng,FirstBand(stream^image.w,idx));
         }
     }
     uint index = id.y*tileWidth + id.x;
@@ -378,7 +387,7 @@ void ReferenceCS(uint3 id : SV_DispatchThreadID) {
     bool suppress = !motion && !display && filmPixels != 0 && asuint(scene[13].w) != 0;
     uint peakOffset = 5 * filmPixels + 4 * index;
     PreviewPeaks peaks = (PreviewPeaks)0;
-    bool particles=!motion && !display && scene[18].w>0.f && filmPixels!=0u;
+    bool particles=!motion && !display && (scene[18].w>0.f || asuint(scene[22].z)!=0u) && filmPixels!=0u;
     bool resolve=display || (particles && saveLinear!=3u);
     if (!motion && !display && (sampleStart || resolve)) {
         [unroll] for (uint c=0; c<4; ++c) sum[c] = asfloat(film[radiance+c]);
@@ -409,7 +418,7 @@ void ReferenceCS(uint3 id : SV_DispatchThreadID) {
         uint s = sampleStart + path/SpectralPaths;
         uint band = path%SpectralPaths;
         uint pixelSeed=(pixel.x*1973u+pixel.y*9277u+image.w*26699u)|1u;
-        bool redistribute=particles && !suppress && scene[7].w==0.f;
+        bool redistribute=lights.traceSolarParticles && !suppress && scene[7].w==0.f;
         uint rng=redistribute ? pixelSeed^(s*0x9e3779b9u) : ((pixel.x*1973u+pixel.y*9277u+(s+image.w)*26699u)|1u);
         // Preserve both path streams when replacing their camera draws.
         Random01(rng);

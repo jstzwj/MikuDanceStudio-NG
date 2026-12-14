@@ -116,6 +116,15 @@ struct RtScene {
     // Linear sRGB; used when the ray escapes and sky is disabled.
     Float3 backgroundColor{0.0f, 0.0f, 0.0f};
     bool useSky = true;
+
+    // World-space point emitter with a smooth angular profile. Intensity is
+    // radiant intensity on the axis, in linear sRGB. Zero range is unlimited.
+    struct SpotLight {
+        Float3 position{}, direction{0.f, -1.f, 0.f}, intensity{};
+        float innerConeCos = .9f, outerConeCos = .7f, range = 0.f;
+        bool castShadow = true;
+    };
+    std::vector<SpotLight> spotLights;
 };
 
 struct RtRenderOptions {

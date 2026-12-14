@@ -216,6 +216,7 @@ using std::abs;
 using std::cos;
 using std::max;
 using std::min;
+using std::pow;
 using std::sin;
 using std::sqrt;
 constexpr float PT_PI = kPi;
@@ -393,6 +394,11 @@ PtLightSample SampleLight(const TraceContext& ctx, Float3 pos, float xi, float u
     ls.radiance = m.emission * (m.emissionScale * ctx.bvh.Coverage(it->index, b1, b2));
     return ls;
 }
+PtSpot LoadSpot(const TraceContext& ctx, uint index) {
+    const auto& s = ctx.scene.spotLights[index];
+    return {s.position,     s.direction, s.intensity, s.innerConeCos,
+            s.outerConeCos, s.range,     s.castShadow};
+}
 #define PT_SCENE const TraceContext &ctx,
 #define PT_ARGS ctx,
 #define PT_LOOP
@@ -443,6 +449,10 @@ void ConvertSceneToWorking(RtScene& scene) {
     scene.backgroundColor = WorkingFromSrgb(scene.backgroundColor);
     for (auto& light : scene.areaLights)
         light.emission = WorkingFromSrgb(light.emission);
+    for (auto& spot : scene.spotLights) {
+        spot.direction = Normalize(spot.direction);
+        spot.intensity = WorkingFromSrgb(spot.intensity);
+    }
 }
 bool PrepareTrace(const RtScene& scene, const RtRenderOptions& options, PreparedScene& prepared,
                   std::string& reason) {
@@ -497,10 +507,11 @@ bool RenderBatch(const RtScene& scene, const PreparedScene& prepared,
                                                       : 0u,
                       previewPeaks != nullptr,
                       ctx.catalogue.connectionSamples,
-                      UseSolarParticles(ctx.catalogue, options),
+                      ctx.catalogue.opticalRadius > 0.f && AllowLightParticles(options),
                       ctx.catalogue.opticalCenter,
                       ctx.catalogue.opticalRadius,
-                      ctx.catalogue.launchDistance};
+                      ctx.catalogue.launchDistance,
+                      unsigned(scene.spotLights.size())};
     if (linear)
         linear->resize(std::size_t(width) * height);
     const CameraBasis basis = MakeCamera(scene.camera, width, height);
@@ -529,7 +540,8 @@ bool RenderBatch(const RtScene& scene, const PreparedScene& prepared,
                     ortho ? camera.orthographicHalfHeight : basis.tanHalfFovY,
                     basis.aspect,
                     ortho};
-    if (lights.traceSolarParticles) {
+    const bool traceParticles = lights.traceSolarParticles || UseSpotParticles(scene, options);
+    if (traceParticles) {
         particles.sum.resize(size_t(width) * height);
         for (unsigned t = 0; t < threadCount; ++t)
             workers.emplace_back([&] {
@@ -546,9 +558,7 @@ bool RenderBatch(const RtScene& scene, const PreparedScene& prepared,
                                 uint index = firstSample + k;
                                 uint rng = stream ^ (options.seed + index) * 0x9e3779b9u;
                                 WangHash(rng);
-                                TraceSolarParticle(ctx, lights, sensor, ctx.catalogue.opticalCenter,
-                                                   ctx.catalogue.opticalRadius,
-                                                   ctx.catalogue.launchDistance, rng,
+                                TraceLightParticle(ctx, lights, sensor, rng,
                                                    FirstBand(stream ^ options.seed, index));
                             }
                         }
@@ -560,7 +570,7 @@ bool RenderBatch(const RtScene& scene, const PreparedScene& prepared,
         nextTile.store(0);
     }
     std::vector<FilmPixel> localFilm;
-    if (lights.traceSolarParticles && !film) {
+    if (traceParticles && !film) {
         localFilm.resize(size_t(width) * height);
         film = localFilm.data();
     }
@@ -642,7 +652,7 @@ bool RenderBatch(const RtScene& scene, const PreparedScene& prepared,
                             film[pixel] = sample;
                         if (previewPeaks)
                             previewPeaks[pixel] = peaks;
-                        if (!lights.traceSolarParticles)
+                        if (!traceParticles)
                             resolve(pixel, sample);
                     }
                 }
@@ -671,7 +681,7 @@ bool RenderBatch(const RtScene& scene, const PreparedScene& prepared,
         reason = "reference-render-cancelled";
         return false;
     }
-    if (lights.traceSolarParticles) {
+    if (traceParticles) {
         for (size_t pixel = 0; pixel < particles.sum.size(); ++pixel) {
             film[pixel].sum += particles.sum[pixel];
             resolve(pixel, film[pixel]);

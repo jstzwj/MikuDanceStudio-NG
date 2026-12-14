@@ -93,8 +93,9 @@ uint32_t Offset(size_t n) {
         throw std::length_error("GPU reference scene exceeds buffer size");
     return uint32_t(n);
 }
+constexpr size_t SceneHeaderRows = 23;
 struct PackedScene {
-    std::vector<Row> rows = std::vector<Row>(22);
+    std::vector<Row> rows = std::vector<Row>(SceneHeaderRows);
     std::vector<Float3> vertices;
     bool particles = false;
     unsigned triangleCount = 0;
@@ -363,13 +364,22 @@ PackedScene Pack(const RtScene& s, const RtRenderOptions& o, bool query, bool mo
     const auto catalogue = motion ? CausticCatalogue{} : BuildCatalogue(s);
     rows[20] = Vector(catalogue.glassLow);
     rows[21] = Vector(catalogue.glassHigh);
+    const bool particleBuffer = !motion && uint64_t(o.width) * o.height <= UINT32_MAX / 48u;
+    const bool solar = particleBuffer && catalogue.opticalRadius > 0.f && AllowLightParticles(o);
+    const bool spots = particleBuffer && UseSpotParticles(s, o);
+    rows[22] = Bits({Offset(rows.size()), Offset(s.spotLights.size()), uint32_t(spots), 0});
+    for (const auto& spot : s.spotLights) {
+        rows.push_back(Vector(spot.position, spot.range));
+        rows.push_back(Vector(detail::Normalize(spot.direction), spot.innerConeCos));
+        rows.push_back(Vector(WorkingFromSrgb(spot.intensity), spot.outerConeCos));
+        rows.push_back({float(spot.castShadow), 0, 0, 0});
+    }
     rows[15] = Bits({Offset(rows.size()), catalogue.connectionSamples,
                      Offset(rows.size() + catalogue.cells.size()), Offset(catalogue.cells.size())});
     rows[16] = Vector(catalogue.minimum, float(catalogue.grid));
     rows[17] = Vector(catalogue.scale);
-    data.particles =
-        UseSolarParticles(catalogue, o) && uint64_t(o.width) * o.height <= UINT32_MAX / 48u;
-    rows[18] = Vector(catalogue.opticalCenter, data.particles ? catalogue.opticalRadius : 0.f);
+    data.particles = solar || spots;
+    rows[18] = Vector(catalogue.opticalCenter, solar ? catalogue.opticalRadius : 0.f);
     rows[19][0] = catalogue.launchDistance;
     for (const auto& cell : catalogue.cells)
         rows.push_back(Bits({cell.begin, cell.count, cell.total, 0}));
@@ -902,7 +912,7 @@ public:
             Prepare(p, filmBytes);
             return;
         }
-        constexpr size_t header = 22 * sizeof(Row), camera = 6 * sizeof(Row);
+        constexpr size_t header = SceneHeaderRows * sizeof(Row), camera = 6 * sizeof(Row);
         if (!cameraUpload)
             cameraUpload =
                 Buffer(header + camera, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
@@ -1123,7 +1133,7 @@ struct ReferencePreview::GpuState {
             // A posed mesh retains triangle order. Preserve the preceding
             // positions for barycentric motion vectors only on geometry updates.
             for (unsigned i = 0; i < packed.triangleCount; ++i) {
-                const size_t t = 22 + 7 * size_t(i);
+                const size_t t = SceneHeaderRows + 7 * size_t(i);
                 if (rows[t + 6][0] != oldGeometry->rows[t + 6][0])
                     motionFrame = 0;
                 for (unsigned v = 0; v < 3; ++v)
