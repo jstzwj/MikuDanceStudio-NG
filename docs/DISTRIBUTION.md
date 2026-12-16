@@ -48,6 +48,15 @@ cmake --build out/build --config Release --target dist --parallel 3
 python tests/test_editor_distribution.py --archive out/releases/MikuDanceStudio-NG-v0.0.1-windows-x64-portable.zip
 ```
 
+The D3D11 reference path tracer is compiled by `fxc` at build time, and that
+kernel takes minutes to tens of minutes. Its blob is therefore cached in
+`out/shader-cache/<hash>.hpp`, where the hash covers the expanded shader, the
+`fxc` build and the compile flags. A clean build directory, a fresh checkout or
+a CI job restores the cached blob instead of recompiling it; set
+`MDS_SHADER_CACHE_DIR` to a shared directory to reuse one cache across
+checkouts, and delete that directory to force a recompile (for example after
+changing the compiler flags).
+
 Run `out/dist/MikuDanceStudioNG.exe`, `out/dist/MikuDanceStudioNG.app`, or
 `out/dist/bin/MikuDanceStudioNG`. Copy the **entire folder** when relocating it.
 The `dist` target replaces only its own marked output after a complete install.

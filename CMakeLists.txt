@@ -245,10 +245,29 @@ if(WIN32)
     find_program(reference_fxc fxc HINTS "${windows_kits}/bin/${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}/x64")
     if(reference_fxc)
         set(reference_dxbc "${CMAKE_CURRENT_BINARY_DIR}/generated/reference_dxbc.hpp")
+        # The expanded shader and the fxc build fully determine the blob, and
+        # fxc needs tens of minutes for this kernel. Key a content-addressed
+        # cache on both so a clean build directory or a CI job restores the
+        # blob instead of compiling it again. Override MDS_SHADER_CACHE_DIR to
+        # share the cache between checkouts or to warm it from CI.
+        set(MDS_SHADER_CACHE_DIR "${PROJECT_SOURCE_DIR}/out/shader-cache" CACHE PATH
+            "Content-addressed cache for compiled shader binaries")
+        file(READ "${reference_shader}" reference_expanded)
+        string(SHA256 reference_dxbc_hash
+            "${reference_expanded}\n${reference_fxc}\n/T cs_5_0 /E ReferenceCS /O3")
+        set(reference_dxbc_cache
+            "${MDS_SHADER_CACHE_DIR}/reference_dxbc-${reference_dxbc_hash}.hpp")
+        message(STATUS "reference_dxbc cache: ${reference_dxbc_cache}")
         add_custom_command(OUTPUT "${reference_dxbc}"
-            COMMAND "${reference_fxc}" /nologo /T cs_5_0 /E ReferenceCS /O3 /Vn reference_dxbc
-                /Fh "${reference_dxbc}" "${reference_shader}"
-            DEPENDS "${reference_shader}" VERBATIM)
+            COMMAND "${CMAKE_COMMAND}"
+                "-DFXC=${reference_fxc}"
+                "-DSOURCE=${reference_shader}"
+                "-DOUTPUT=${reference_dxbc}"
+                "-DCACHE=${reference_dxbc_cache}"
+                -P "${PROJECT_SOURCE_DIR}/cmake/ReferenceDxbc.cmake"
+            DEPENDS "${reference_shader}" "${PROJECT_SOURCE_DIR}/cmake/ReferenceDxbc.cmake"
+            COMMENT "Reference DXBC (content-addressed cache, fxc on miss)"
+            VERBATIM)
         target_sources(mikudancestudio_ray_scene_passes PRIVATE "${reference_dxbc}")
         target_compile_definitions(mikudancestudio_ray_scene_passes PRIVATE MDS_REFERENCE_DXBC=1)
     else()
@@ -278,6 +297,8 @@ if(MIKUDANCESTUDIO_RHI_VULKAN OR MIKUDANCESTUDIO_RHI_METAL)
 endif()
 if(WIN32 AND MIKUDANCESTUDIO_RHI_D3D12)
     include(cmake/ReferenceDxil.cmake)
+    # DXIL variants of the user-layer ray-query passes (scheme 3 / scheme 4).
+    include(cmake/RayPassDxil.cmake)
 endif()
 if(MIKUDANCESTUDIO_RHI_VULKAN)
     include(cmake/VulkanShaders.cmake)
