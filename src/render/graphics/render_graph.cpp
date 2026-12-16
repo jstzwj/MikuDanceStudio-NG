@@ -344,7 +344,8 @@ RenderGraphBufferHandle RenderGraph::CreateBuffer(const BufferDesc& description,
         for (auto& buffer : impl_->bufferPool) {
             if (!buffer.available || buffer.description.usage != description.usage ||
                 buffer.description.size != description.size ||
-                buffer.description.dynamic != description.dynamic || !sameInitial(buffer))
+                buffer.description.dynamic != description.dynamic ||
+                buffer.description.stride != description.stride || !sameInitial(buffer))
                 continue;
             reused = &buffer;
             break;

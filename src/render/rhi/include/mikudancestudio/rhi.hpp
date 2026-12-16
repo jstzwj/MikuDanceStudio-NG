@@ -366,6 +366,10 @@ struct BufferDesc {
     std::size_t size = 0;
     bool dynamic = false;
     IndexFormat indexFormat = IndexFormat::UInt16;
+    // Element stride for BufferUsage::Storage. Nonzero declares a structured
+    // buffer; zero keeps a raw byte view. Structured compute bindings require
+    // the stride the shader declares, so a backend must not guess it.
+    std::uint32_t stride = 0;
 };
 struct TextureDesc {
     enum class Mips {
@@ -562,19 +566,21 @@ public:
     virtual Handle CreateTopLevelAS(const AccelerationStructureInstance*, std::size_t) {
         return {};
     }
-    virtual bool DispatchCompute(
-        const ComputeProgramDesc&, const ComputeBinding*, std::size_t,
-        const ComputeTextureBinding*, std::size_t, const ComputeStorageTextureBinding*, std::size_t,
-        const ComputeSamplerBinding*, std::size_t, std::uint32_t, std::uint32_t, std::uint32_t,
-        const ComputeAccelerationStructureBinding* = nullptr, std::size_t = 0) {
+    virtual bool DispatchCompute(const ComputeProgramDesc&, const ComputeBinding*, std::size_t,
+                                 const ComputeTextureBinding*, std::size_t,
+                                 const ComputeStorageTextureBinding*, std::size_t,
+                                 const ComputeSamplerBinding*, std::size_t, std::uint32_t,
+                                 std::uint32_t, std::uint32_t,
+                                 const ComputeAccelerationStructureBinding* = nullptr,
+                                 std::size_t = 0) {
         return false;
     }
     virtual bool ReadTexture(Handle, void*, std::size_t, std::size_t) { return false; }
     virtual ComputeToken DispatchComputeAsync(
-        const ComputeProgramDesc&, const ComputeBinding*, std::size_t,
-        const ComputeTextureBinding*, std::size_t, const ComputeStorageTextureBinding*, std::size_t,
-        const ComputeSamplerBinding*, std::size_t, std::uint32_t, std::uint32_t, std::uint32_t,
-        CompletionToken, const ComputeAccelerationStructureBinding* = nullptr, std::size_t = 0) {
+        const ComputeProgramDesc&, const ComputeBinding*, std::size_t, const ComputeTextureBinding*,
+        std::size_t, const ComputeStorageTextureBinding*, std::size_t, const ComputeSamplerBinding*,
+        std::size_t, std::uint32_t, std::uint32_t, std::uint32_t, CompletionToken,
+        const ComputeAccelerationStructureBinding* = nullptr, std::size_t = 0) {
         return {};
     }
     virtual CompletionState PollCompute(ComputeToken) { return CompletionState::Invalid; }

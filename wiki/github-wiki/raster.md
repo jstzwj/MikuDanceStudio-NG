@@ -173,7 +173,7 @@ enum class FixedColorStage
 struct FixedPipelineState
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:429`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L429)
+来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:433`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L433)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -209,7 +209,7 @@ struct FixedPipelineState
 struct IndexedDraw
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:422`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L422)
+来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:426`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L426)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -233,7 +233,7 @@ struct IndexedDraw
 struct ModelCapabilities
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:481`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L481)
+来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:485`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L485)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -262,7 +262,7 @@ struct ModelCapabilities
 struct NonIndexedDraw
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:473`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L473)
+来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:477`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L477)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -394,7 +394,7 @@ constexpr FixedPipelineState HudSpritePipeline()
 auto result = HudSpritePipeline();
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:467`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L467)
+来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:471`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L471)
 
 ---
 
@@ -434,6 +434,6 @@ constexpr FixedPipelineState SelectionBoxPipeline()
 auto result = SelectionBoxPipeline();
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:450`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L450)
+来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:454`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L454)
 
 ---

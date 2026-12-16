@@ -2,6 +2,12 @@
 #if defined(MIKUDANCESTUDIO_RAY_SPIRV)
 #include "ray_builtin_spirv.hpp"
 #endif
+#if defined(MIKUDANCESTUDIO_RAY_DXIL)
+// dxc emits each blob as `const BYTE[]`.
+typedef unsigned char BYTE;
+#include "ray_rt_path_cs.hpp"
+#include "ray_rt_shadow_mask_cs.hpp"
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -48,13 +54,16 @@ std::array<float, 3> TransformNormal(const std::array<float, 12>& m,
 }
 
 graphics::ComputeProgramHandle CreateRayRTComputeProgram(const char* name, const char* entry,
-                                                         const unsigned char* spirvData,
-                                                         std::size_t spirvBytes,
+                                                         const unsigned char* moduleData,
+                                                         std::size_t moduleBytes, bool dxil,
                                                          std::string& reason) {
     graphics::ComputeProgramDesc desc;
     desc.name = name;
     desc.entry = entry;
-    desc.spirv.assign(spirvData, spirvData + spirvBytes);
+    if (dxil)
+        desc.dxil.assign(moduleData, moduleData + moduleBytes);
+    else
+        desc.spirv.assign(moduleData, moduleData + moduleBytes);
 
     graphics::ShaderBinding tlasBinding;
     tlasBinding.kind = graphics::ShaderBindingKind::AccelerationStructure;
@@ -79,12 +88,14 @@ graphics::ComputeProgramHandle CreateRayRTComputeProgram(const char* name, const
     triBinding.kind = graphics::ShaderBindingKind::StorageBuffer;
     triBinding.slot = 3;
     triBinding.stages = 4;
+    triBinding.readOnly = true;
     desc.bindings.push_back(triBinding);
 
     graphics::ShaderBinding instBinding;
     instBinding.kind = graphics::ShaderBindingKind::StorageBuffer;
     instBinding.slot = 4;
     instBinding.stages = 4;
+    instBinding.readOnly = true;
     desc.bindings.push_back(instBinding);
 
     return graphics::Graphics::CreateComputeProgram(desc, reason);
@@ -274,31 +285,52 @@ bool RayRTSceneResources::Build(const std::vector<RayRTMeshInput>& meshes, std::
         return false;
     }
 
-#if defined(MIKUDANCESTUDIO_RAY_SPIRV)
-    pathProgram_ = CreateRayRTComputeProgram(
-        "ray_rt_path_cs", "RayTracedPathCS",
-        reinterpret_cast<const unsigned char*>(rhi::spirv::ray_rt_path_cs),
-        sizeof(rhi::spirv::ray_rt_path_cs), reason);
-    if (!pathProgram_) {
-        Release();
-        return false;
+    const bool d3d12 =
+        graphics::SystemInfo::Current().deviceType == graphics::GraphicsDeviceType::Direct3D12;
+#if defined(MIKUDANCESTUDIO_RAY_DXIL)
+    if (d3d12) {
+        pathProgram_ =
+            CreateRayRTComputeProgram("ray_rt_path_cs", "RayTracedPathCS", ray_rt_path_cs,
+                                      sizeof(ray_rt_path_cs), true, reason);
+        if (!pathProgram_) {
+            Release();
+            return false;
+        }
+        shadowMaskProgram_ = CreateRayRTComputeProgram(
+            "ray_rt_shadow_mask_cs", "RayTracedShadowMaskCS", ray_rt_shadow_mask_cs,
+            sizeof(ray_rt_shadow_mask_cs), true, reason);
+        if (!shadowMaskProgram_) {
+            Release();
+            return false;
+        }
     }
-
-    shadowMaskProgram_ = CreateRayRTComputeProgram(
-        "ray_rt_shadow_mask_cs", "RayTracedShadowMaskCS",
-        reinterpret_cast<const unsigned char*>(rhi::spirv::ray_rt_shadow_mask_cs),
-        sizeof(rhi::spirv::ray_rt_shadow_mask_cs), reason);
-    if (!shadowMaskProgram_) {
-        Release();
-        return false;
-    }
-#else
-    // Software ray tracing runs on a Vulkan ray-query host; without a SPIR-V
-    // backend there is no module to build.
-    reason = "ray_rt_requires_spirv_backend";
-    Release();
-    return false;
 #endif
+#if defined(MIKUDANCESTUDIO_RAY_SPIRV)
+    if (!d3d12) {
+        pathProgram_ = CreateRayRTComputeProgram(
+            "ray_rt_path_cs", "RayTracedPathCS",
+            reinterpret_cast<const unsigned char*>(rhi::spirv::ray_rt_path_cs),
+            sizeof(rhi::spirv::ray_rt_path_cs), false, reason);
+        if (!pathProgram_) {
+            Release();
+            return false;
+        }
+        shadowMaskProgram_ = CreateRayRTComputeProgram(
+            "ray_rt_shadow_mask_cs", "RayTracedShadowMaskCS",
+            reinterpret_cast<const unsigned char*>(rhi::spirv::ray_rt_shadow_mask_cs),
+            sizeof(rhi::spirv::ray_rt_shadow_mask_cs), false, reason);
+        if (!shadowMaskProgram_) {
+            Release();
+            return false;
+        }
+    }
+#endif
+    if (!pathProgram_ || !shadowMaskProgram_) {
+        // A ray-query pass needs either DXIL (D3D12) or SPIR-V (Vulkan).
+        reason = "ray_rt_requires_ray_query_backend";
+        Release();
+        return false;
+    }
 
     width_ = width;
     height_ = height;

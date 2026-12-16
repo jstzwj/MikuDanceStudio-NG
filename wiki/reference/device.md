@@ -172,7 +172,7 @@ struct Capabilities
 enum class CompletionState
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:517`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L517)
+来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:521`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L521)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -195,7 +195,7 @@ enum class CompletionState
 struct CompletionToken
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:490`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L490)
+来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:494`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L494)
 
 **等待 GPU 完成**
 
@@ -233,7 +233,7 @@ return device.PollCompletion(token) == CompletionState::Complete;
 class Device
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:536`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L536)
+来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:540`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L540)
 
 **方法**
 
@@ -1192,7 +1192,7 @@ std::unique_ptr<Device> CreateNullDevice()
 auto result = CreateNullDevice();
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:663`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L663)
+来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:669`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L669)
 
 ---
 

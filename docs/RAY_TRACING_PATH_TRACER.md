@@ -97,16 +97,19 @@ paths for automated rendering. The original `raytracing` value selects CPU.
 
 | Presentation backend | GPU intersection implementation |
 | --- | --- |
-| DX12 | DXR 1.1 inline ray queries with BLAS/TLAS on supported devices, otherwise a compute shader traverses a triangle BVH. Older shader models use the D3D11 compute device. |
-| Vulkan | Inline ray queries when the device exposes acceleration structures and ray queries, otherwise Vulkan compute traverses the same scene. |
-| DX11 on Windows | A hardware D3D11 feature-level 11.0 compute device traces the scene. |
+| DX12 | Inline ray queries (`cs_6_5` DXIL) through `rhi::Device` when the device exposes DXR tier 1.1 and shader model 6.5; otherwise D3D12 compute traverses a triangle BVH. |
+| Vulkan | Inline ray queries when the device exposes acceleration structures and ray queries, otherwise Vulkan compute traverses the same scene; both through `rhi::Device`. |
+| DX11 on Windows | A D3D11 feature-level 11.0 compute device traces the scene through `rhi::Device`. |
 
 The portable Qt editor exposes DX11, DX12 and Vulkan on Windows when built with
 those backends. Its build disables the DX9 adapter, and its device factory has
-no DX9 window presenter. The `dx9` case in `rt_gpu_reference_test` exercises the
-D3D11 compute fallback and checks the pixels read back from that device.
+no DX9 window presenter. The `dx9` case in `rt_gpu_reference_test` requests the
+D3D9 backend, which has no compute contract, so the worker falls back to the
+D3D11 RHI device and checks the pixels read back from it.
 
-The GPU worker owns its device independently of the window. It traces small tiles,
+The GPU worker owns an offscreen `rhi::Device` independently of the window; it
+includes no native graphics API and reaches D3D/Vulkan only through that
+boundary. It traces small tiles,
 accumulates ACEScg radiance over bounded sample batches and converts the result
 to display RGBA for the viewport or export. The compute fallback builds its
 triangle BVH using a binned surface-area heuristic on all three axes. At an exact
@@ -114,8 +117,11 @@ distance tie it uses the original primitive order. If every surface has full
 coverage, shadow rays can stop at the first intersection. Materials and textures
 with partial coverage use the stochastic visibility test. An empty scene uses
 compute for its background. The
-`reference_executor` column in `MDS_FRAME_TIMINGS` records the selected executor. The DX12 build uses DXC to
-embed both DXIL variants. Vulkan builds embed the corresponding SPIR-V. Shader
+`reference_executor` column in `MDS_FRAME_TIMINGS` records the selected executor. D3D builds use the
+embedded `cs_5_0` DXBC blob (or the same HLSL compiled at runtime when no blob
+is available) for compute traversal, and the embedded `cs_6_5` DXIL query
+program when the D3D12 device reports inline ray query.
+Vulkan builds embed the corresponding SPIR-V. Shader
 execution and floating-point rounding can produce differences from the CPU
 reference. Native Metal tracing is outside the current implementation.
 

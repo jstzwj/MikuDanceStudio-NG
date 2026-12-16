@@ -47,6 +47,13 @@ function(mds_add_editor_core)
             add_test(NAME graphics_lavapipe_rt COMMAND graphics_lavapipe_rt_test)
             set_tests_properties(graphics_lavapipe_rt PROPERTIES LABELS "graphics;ray;rt;lavapipe"
                 SKIP_RETURN_CODE 77 TIMEOUT 180)
+            if(WIN32 AND MIKUDANCESTUDIO_RHI_D3D12)
+                # Same pass layout on D3D12; skips (77) when the device has no
+                # DXR tier 1.1 / shader model 6.5.
+                add_test(NAME graphics_d3d12_rt COMMAND graphics_lavapipe_rt_test dx12)
+                set_tests_properties(graphics_d3d12_rt PROPERTIES LABELS "graphics;ray;rt;d3d12"
+                    SKIP_RETURN_CODE 77 TIMEOUT 300)
+            endif()
         endif()
         add_executable(editor_effects_test "${root}/tests/editor_effects_test.cpp")
         target_link_libraries(editor_effects_test PRIVATE mikudancestudio_editor_core)

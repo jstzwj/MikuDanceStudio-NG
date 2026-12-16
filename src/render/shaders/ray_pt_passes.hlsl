@@ -25,7 +25,7 @@
 //   m2: metallic, ior, transmission, roughness
 //   m3: extinction.rgb, checker (0/1)
 [[vk::binding(0, 0)]] RaytracingAccelerationStructure gTlas : register(t0);
-[[vk::binding(1, 0)]] RWTexture2D<float4> gOut : register(u0);
+[[vk::binding(1, 0)]] RWTexture2D<float4> gOut : register(u1);
 
 [[vk::binding(2, 0)]] cbuffer RayPTParams : register(b2) {
     float4 gCamEyeTan;      // xyz eye, w = tan(fovY * 0.5)

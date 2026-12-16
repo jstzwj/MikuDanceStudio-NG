@@ -297,3 +297,56 @@ inputs, alternating hit/miss across processes on Mesa 26.3.1 lavapipe
 
 Lavapipe software Vulkan; unknown on hardware RT GPUs. Revisit when wiring the
 GPU pass into the editor viewport.
+
+## 8. Windows 增量构建：改头文件不重编，链接偶发 LNK1168
+
+**现象**
+
+在中文区域设置的 MSVC 上，修改 `rhi.hpp` / `rhi_shader.hpp` 这类被大量
+翻译单元包含的头文件后，`cmake --build` 只重编了其中一两个 `.obj`，其余
+目标仍链接旧对象；表现为“改过的公开结构布局和库不一致”，例如 RHI 契约测试
+在 `NullDevice::PrepareComputeProgram` 里以访问违反崩溃。日志里的
+`注意: 包含文件:` 是中文 `/showIncludes` 输出。
+
+另一个独立现象：全量构建时随机某个 `.exe` 链接失败：
+
+```text
+LINK : fatal error LNK1168: 无法打开 xxx_test.exe 进行写入
+```
+
+每次失败的目标不同，重试即可继续，最终能构建完成。
+
+**根因**
+
+- Ninja 的 MSVC 依赖信息来自 `/showIncludes` 的固定英文前缀；工具链输出被
+  本地化成 `注意: 包含文件:` 后，CMake 生成的 `.ninja_deps` 不含头文件依赖，
+  头文件时间戳变化不会触发重编。
+- LNK1168 来自杀毒软件（Windows Defender 实时防护）在链接器写完 PE 后抢占
+  文件句柄；多个目标并行链接时更容易撞上。
+
+**判断**
+
+```powershell
+# 头文件比对象新却没有重编，即为依赖信息失效
+Get-Item src/render/rhi/include/mikudancestudio/rhi.hpp | Select-Object LastWriteTime
+Get-Item out/build-s1/CMakeFiles/mikudancestudio_rhi.dir/src/render/rhi_null.cpp.obj |
+    Select-Object LastWriteTime
+```
+
+**处理**
+
+- 构建前设置 `VSLANG=1033` 强制英文工具链输出，或改动公开头文件后删除对应
+  目标的 `.obj` 目录再构建；发布/提交前的全量验证建议直接 clean 构建。
+- 给构建目录加 Defender 排除：`Add-MpPreference -ExclusionPath <out 目录>`
+  （需要管理员权限）；无权限时对失败目标重试或 `-j 1` 串行链接。
+
+**证据**
+
+2026-12-14 的 S1 实现：`rhi_shader.hpp` 修改时间为 6:02:22，
+`rhi_null.cpp.obj` 仍是 6:00:39，ninja 判定为最新，测试在
+`PrepareComputeProgram` 崩溃；删除对象目录重建后通过。同一次构建里
+`graphics_api_multiscene_command_ab_test` 等三个目标的 LNK1168 在重试后消失。
+
+**适用范围**
+
+Windows + Ninja + 本地化 MSVC 工具链；不影响 Linux/macOS 构建。

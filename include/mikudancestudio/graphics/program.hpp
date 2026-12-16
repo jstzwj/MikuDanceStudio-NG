@@ -67,6 +67,9 @@ struct ShaderBinding {
     SamplerFilterMode filter = SamplerFilterMode::Linear;
     SamplerAddressMode address = SamplerAddressMode::Clamp;
     std::uint32_t maxAnisotropy = 1;
+    // DXIL namespace hint: read-only StorageBuffer binds as an SRV (t#),
+    // writable as a UAV (u#). Reflection-based DXBC/HLSL paths ignore it.
+    bool readOnly = false;
 };
 
 struct ShaderVertexInput {
@@ -99,6 +102,10 @@ struct ComputeProgramDesc {
     std::string entry = "main";
     std::string hlsl;
     std::vector<std::uint8_t> spirv;
+    // Precompiled DXBC container for the D3D backends; ignored by Vulkan.
+    std::vector<std::uint8_t> dxbc;
+    // Precompiled DXIL container (D3D12 cs_6_x, needed for inline ray query).
+    std::vector<std::uint8_t> dxil;
     // Constants, StorageBuffer, Texture, StorageTexture and Sampler bindings.
     // Sampled textures use ComputeTextureBinding; storage textures use
     // ComputeStorageTextureBinding; sampler state uses ComputeSamplerBinding.

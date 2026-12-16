@@ -111,7 +111,7 @@
       "summary": "通用着色器能力：HLSL/SPIR-V、常量/纹理/采样器槽位、常量对齐、每帧常量上限和颜色附件数。"
     },
     "rhi::BufferDesc": {
-      "summary": "创建缓冲区的描述：用途、字节数、动态标记和索引格式。"
+      "summary": "创建缓冲区的描述：用途、字节数、动态标记、索引格式，以及 storage 缓冲区的结构化元素步长（0 表示原始字节视图）。"
     },
     "rhi::BufferUsage": {
       "summary": "缓冲区用途：顶点、索引、常量或 storage（结构化）缓冲区。"
@@ -444,7 +444,7 @@
       "summary": "通用着色器 alpha 混合：源/目标因子和混合运算。"
     },
     "rhi::ShaderBinding": {
-      "summary": "着色器资源绑定声明：种类、槽位、阶段掩码、字节数、常量成员和 sRGB。"
+      "summary": "着色器资源绑定声明：种类、槽位、阶段掩码、字节数、常量成员、sRGB，以及供预编译 DXIL 使用的只读 storage buffer 提示。"
     },
     "rhi::ShaderBindingKind": {
       "summary": "着色器资源绑定种类：常量、纹理、采样器、storage buffer 或 storage texture。"
@@ -456,7 +456,7 @@
       "summary": "常量成员反射：名称、类型、偏移、数组数量和显式 16 字节步长。"
     },
     "rhi::ShaderModule": {
-      "summary": "单个着色器阶段模块：阶段、入口点、HLSL 源码、SPIR-V 字节和旧版 HLSL 标记。"
+      "summary": "单个着色器阶段模块：阶段、入口点、HLSL 源码、SPIR-V 字节、旧版 HLSL 标记、预编译 DXBC 容器与预编译 DXIL 容器（D3D 后端优先使用二进制，D3D12 的 inline ray query 必须用 DXIL）。"
     },
     "rhi::ShaderPipeline": {
       "summary": "通用着色器管线状态：程序、顶点布局、拓扑、光栅、视口、颜色写掩码、附件格式、模板和混合。",
@@ -859,7 +859,7 @@
       "summary": "材质描述：内置模型材质或程序化材质，加显式光栅状态。"
     },
     "graphics::BufferDesc": {
-      "summary": "通用缓冲描述：用途、字节数与是否动态更新。"
+      "summary": "通用缓冲描述：用途、字节数、是否动态更新，以及结构化缓冲区的元素步长。"
     },
     "graphics::RenderTargetBinding": {
       "summary": "单个颜色或深度附件：纹理句柄、load/store、清屏值。"
@@ -1017,7 +1017,7 @@
       "summary": "计算 dispatch 的 sampler 绑定：槽位与采样状态。"
     },
     "rhi::ComputeProgramDesc": {
-      "summary": "计算程序描述：名称、入口、HLSL/SPIR-V 模块以及常量、storage buffer、采样纹理、storage texture 和 sampler 绑定。"
+      "summary": "计算程序描述：名称、入口、HLSL/SPIR-V/DXBC/DXIL 模块以及常量、storage buffer、采样纹理、storage texture、sampler 与加速结构绑定。"
     },
     "graphics::ProgramHandle": {
       "summary": "公共图形程序句柄；由 `Graphics::CreateProgram` 创建，销毁后不可再用。"
@@ -1047,7 +1047,7 @@
       "summary": "公共常量成员反射：名称、类型、偏移、数组数量和步长。"
     },
     "graphics::ShaderBinding": {
-      "summary": "公共着色器绑定声明：种类、槽位、阶段掩码、字节数、成员、sRGB 与采样器过滤/寻址状态。"
+      "summary": "公共着色器绑定声明：种类、槽位、阶段掩码、字节数、成员、sRGB、采样器过滤/寻址状态与只读 storage buffer 提示。"
     },
     "graphics::ShaderVertexInput": {
       "summary": "公共顶点输入声明：语义、格式、槽位和偏移。"
@@ -1059,7 +1059,7 @@
       "summary": "公共图形程序描述：名称、VS/PS 模块、绑定、顶点输入和颜色输出数量。"
     },
     "graphics::ComputeProgramDesc": {
-      "summary": "公共计算程序描述：名称、入口、HLSL/SPIR-V 以及常量、storage buffer、采样纹理、storage texture 和 sampler 绑定。"
+      "summary": "公共计算程序描述：名称、入口、HLSL/SPIR-V/DXBC/DXIL 以及常量、storage buffer、采样纹理、storage texture、sampler 与加速结构绑定。"
     },
     "graphics::ComputeBufferBinding": {
       "summary": "公共计算 buffer 绑定：槽位与 `GraphicsBufferHandle`。"
