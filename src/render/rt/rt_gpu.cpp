@@ -8,20 +8,21 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
-#include <d3d11.h>
-#include <d3dcompiler.h>
-#include <wrl/client.h>
-#include "ray_hiz.hpp"
+// D3D compile targets: a precompiled fxc blob when the build produced one,
+// otherwise the same self-contained source compiled at runtime.
 #ifdef MDS_REFERENCE_DXBC
+// fxc emits the blob as `const BYTE[]`.
+typedef unsigned char BYTE;
 #include "reference_dxbc.hpp"
 #else
 #include "reference_hlsl.hpp"
 #endif
-#ifdef MDS_REFERENCE_DXR
-#include <d3d12.h>
+#if defined(MDS_REFERENCE_DXR)
 #include "reference_compute_dxil.hpp"
 #include "reference_query_dxil.hpp"
 #endif
+// Hi-Z narrow-phase shader source for the D3D backends.
+#include "ray_hiz.hpp"
 #endif
 #include <algorithm>
 #include <chrono>
@@ -450,33 +451,117 @@ struct Worker {
     virtual std::shared_ptr<const rhi::SharedRgbaBuffer> Share(unsigned, unsigned) { return {}; }
 };
 
-#ifdef MIKUDANCESTUDIO_RAY_SPIRV
-class VulkanWorker final : public Worker {
+// One RHI worker serves every backend: Vulkan SPIR-V, D3D11/D3D12 DXBC and
+// D3D12 DXIL ray query. No native graphics API is included here.
+class RhiWorker final : public Worker {
     rhi::OffscreenBackendDevice backend;
     rhi::ComputeProgramDesc program;
     rhi::ComputeBinding buffers[3]{};
     rhi::ComputeAccelerationStructureBinding acceleration{};
     rhi::Handle blas{};
 
+    static const char* ApiName(rhi::Backend backend) {
+        switch (backend) {
+        case rhi::Backend::Vulkan:
+            return "Vulkan";
+        case rhi::Backend::D3D12:
+            return "D3D12";
+        case rhi::Backend::D3D11:
+            return "D3D11";
+        case rhi::Backend::D3D9:
+            return "D3D9";
+        case rhi::Backend::Metal:
+            return "Metal";
+        default:
+            return "null";
+        }
+    }
+    void BuildProgram() {
+        using K = rhi::ShaderBindingKind;
+        const auto type = backend.device->BackendType();
+        const bool vulkan = type == rhi::Backend::Vulkan;
+        program.name = hiz ? "Ray Hi-Z" : name;
+        program.module.entry = hiz ? "HiZCS" : "ReferenceCS";
+        if (hiz) {
+#if defined(MIKUDANCESTUDIO_RAY_SPIRV)
+            if (vulkan) {
+                const auto* data = reinterpret_cast<const uint8_t*>(rhi::spirv::ray_hiz_cs);
+                program.module.spirv.assign(data, data + sizeof(rhi::spirv::ray_hiz_cs));
+            }
+#endif
+#if defined(_WIN32)
+            if (!vulkan)
+                program.module.hlsl.assign(rhi::hlsl::ray_hiz_cs,
+                                           sizeof(rhi::hlsl::ray_hiz_cs) - 1);
+#endif
+            if (program.module.spirv.empty() && program.module.hlsl.empty())
+                throw std::runtime_error("Ray Hi-Z shader not built");
+        } else if (vulkan) {
+#if defined(MIKUDANCESTUDIO_RAY_SPIRV)
+            const auto* shader =
+                query ? rhi::spirv::reference_query_cs : rhi::spirv::reference_compute_cs;
+            const size_t bytes = query ? sizeof(rhi::spirv::reference_query_cs)
+                                       : sizeof(rhi::spirv::reference_compute_cs);
+            const auto* first = reinterpret_cast<const uint8_t*>(shader);
+            program.module.spirv.assign(first, first + bytes);
+#else
+            throw std::runtime_error("GPU reference renderer: Vulkan SPIR-V not built");
+#endif
+        } else if (type == rhi::Backend::D3D12 && query) {
+#if defined(MDS_REFERENCE_DXR)
+            program.module.dxil =
+                rhi::SnapshotBytes::CopySealed(reference_query_dxil, sizeof(reference_query_dxil));
+#else
+            throw std::runtime_error("GPU reference renderer: D3D12 query DXIL not built");
+#endif
+        } else {
+#if defined(_WIN32) && defined(MDS_REFERENCE_DXBC)
+            program.module.dxbc =
+                rhi::SnapshotBytes::CopySealed(reference_dxbc, sizeof(reference_dxbc));
+#elif defined(_WIN32)
+            program.module.hlsl.assign(rhi::hlsl::reference_cs,
+                                       sizeof(rhi::hlsl::reference_cs) - 1);
+#else
+            throw std::runtime_error("GPU reference renderer: D3D shader not built");
+#endif
+        }
+        // Slot == register index: scene rows t0, film u1, params b2, TLAS t3.
+        program.bindings = {{K::StorageBuffer, 0, 4},
+                            {K::StorageBuffer, 1, 4},
+                            {K::Constants, 2, 4, sizeof(DispatchParams)}};
+        if (query)
+            program.bindings.push_back({K::AccelerationStructure, 3, 4});
+        if (!backend.device->PrepareComputeProgram(program))
+            throw std::runtime_error(std::string(ApiName(type)) +
+                                     " reference pipeline creation failed: " +
+                                     backend.device->ShaderDiagnostic());
+    }
+
 public:
-    VulkanWorker(rhi::BackendOptions options, bool allowQuery) {
+    RhiWorker(rhi::BackendOptions options, bool allowQuery) {
         options.surface.reset();
-        options.backend = rhi::Backend::Vulkan;
+        // D3D9 has no compute contract; the editor's D3D11 device is the compat
+        // path the native worker used to own.
+        if (options.backend == rhi::Backend::D3D9)
+            options.backend = rhi::Backend::D3D11;
         backend = rhi::CreateOffscreenBackendDevice(1, 1, options);
         if (!backend)
-            throw std::runtime_error("Vulkan compute device: " + backend.reason);
+            throw std::runtime_error(std::string(ApiName(options.backend)) +
+                                     " compute device: " + backend.reason);
         const auto caps = backend.device->Features();
         if (!caps.compute)
-            throw std::runtime_error("Vulkan device lacks compute");
-        query = allowQuery && caps.rayQuery;
-        if (caps.softwareDevice && options.driver != rhi::BackendDriver::Software)
+            throw std::runtime_error(std::string(ApiName(options.backend)) +
+                                     " device lacks compute");
+        if (options.backend == rhi::Backend::Vulkan && caps.softwareDevice &&
+            options.driver != rhi::BackendDriver::Software)
             throw std::runtime_error("Vulkan hardware compute adapter unavailable");
-        if (caps.softwareDevice)
-            name = query ? "RayTracing (software Vulkan Ray Query)"
-                         : "RayTracing (software Vulkan compute)";
-        else
-            name =
-                query ? "RayTracing (GPU, Vulkan Ray Query)" : "RayTracing (GPU, Vulkan compute)";
+        query = allowQuery && caps.rayQuery;
+        const char* api = ApiName(options.backend);
+        if (caps.softwareDevice) {
+            name = std::string("RayTracing (software ") + api + (query ? " Ray Query)" : " compute)");
+        } else {
+            name = std::string("RayTracing (GPU, ") + api + (query ? " Ray Query)" : " compute)");
+        }
     }
     void Prepare(const PackedScene& p, size_t filmBytes) override {
         auto& device = *backend.device;
@@ -490,550 +575,127 @@ public:
         blas = {};
         acceleration = {};
         if (query) {
+            if (p.vertices.empty())
+                throw std::runtime_error("GPU reference query scene has no geometry");
             rhi::AccelerationStructureGeometry mesh{};
             mesh.positions = p.vertices.front().data();
             mesh.vertexCount = uint32_t(p.vertices.size());
             blas = device.CreateBottomLevelAS(&mesh, 1);
             if (!blas)
-                throw std::runtime_error("Vulkan BLAS build failed");
+                throw std::runtime_error("GPU reference BLAS build failed: " +
+                                         std::string(device.ShaderDiagnostic()));
             rhi::AccelerationStructureInstance instance{};
             instance.blas = blas;
             acceleration = {3, device.CreateTopLevelAS(&instance, 1)};
             if (!acceleration.accelerationStructure)
-                throw std::runtime_error("Vulkan TLAS build failed");
+                throw std::runtime_error("GPU reference TLAS build failed: " +
+                                         std::string(device.ShaderDiagnostic()));
         }
-        if (program.name.empty()) {
-            auto shader = query ? rhi::spirv::reference_query_cs : rhi::spirv::reference_compute_cs;
-            const size_t bytes = query ? sizeof(rhi::spirv::reference_query_cs)
-                                       : sizeof(rhi::spirv::reference_compute_cs);
-            const auto* first = reinterpret_cast<const uint8_t*>(shader);
-            program.name = name;
-            program.module.entry = "ReferenceCS";
-            program.module.spirv.assign(first, first + bytes);
-            if (hiz) {
-                program.name = "Ray Hi-Z";
-                program.module.entry = "HiZCS";
-                const auto* data = reinterpret_cast<const uint8_t*>(rhi::spirv::ray_hiz_cs);
-                program.module.spirv.assign(data, data + sizeof(rhi::spirv::ray_hiz_cs));
-            }
-            using K = rhi::ShaderBindingKind;
-            program.bindings = {{K::StorageBuffer, 0, 4},
-                                {K::StorageBuffer, 1, 4},
-                                {K::Constants, 2, 4, sizeof(DispatchParams)}};
-            if (query)
-                program.bindings.push_back({K::AccelerationStructure, 3, 4});
-            if (!device.PrepareComputeProgram(program))
-                throw std::runtime_error("Vulkan reference pipeline creation failed");
-        }
+        if (program.name.empty())
+            BuildProgram();
         using U = rhi::BufferUsage;
-        buffers[0] = {
-            0, device.CreateBuffer({U::Storage, p.rows.size() * sizeof(Row)}, p.rows.data())};
+        rhi::BufferDesc rows;
+        rows.usage = U::Storage;
+        rows.size = p.rows.size() * sizeof(Row);
+        rows.stride = sizeof(Row);
+        buffers[0] = {0, device.CreateBuffer(rows, p.rows.data())};
         if (filmBytes > filmCapacity) {
             if (buffers[1].buffer)
                 device.Destroy(buffers[1].buffer);
-            buffers[1] = {1, device.CreateBuffer({U::Storage, filmBytes})};
+            rhi::BufferDesc film;
+            film.usage = U::Storage;
+            film.size = filmBytes;
+            film.stride = sizeof(uint32_t);
+            buffers[1] = {1, device.CreateBuffer(film)};
             filmCapacity = filmBytes;
         }
-        if (!buffers[2].buffer)
-            buffers[2] = {2, device.CreateBuffer({U::Uniform, sizeof(DispatchParams), true})};
+        if (!buffers[2].buffer) {
+            rhi::BufferDesc parameters;
+            parameters.usage = U::Uniform;
+            parameters.size = sizeof(DispatchParams);
+            parameters.dynamic = true;
+            buffers[2] = {2, device.CreateBuffer(parameters)};
+        }
         if (!buffers[0].buffer || !buffers[1].buffer || !buffers[2].buffer)
-            throw std::runtime_error("Vulkan reference buffer allocation failed");
+            throw std::runtime_error(std::string("GPU reference buffer allocation failed: ") +
+                                     device.ShaderDiagnostic());
     }
     void Dispatch(const DispatchParams& p) override {
         auto& device = *backend.device;
         if (!device.Upload(buffers[2].buffer, 0, &p, sizeof p))
-            throw std::runtime_error("Vulkan reference parameters upload failed");
+            throw std::runtime_error("GPU reference parameters upload failed: " +
+                                     std::string(device.ShaderDiagnostic()));
         if (interactive && device.Features().asyncCompute) {
             const auto token = device.DispatchComputeAsync(
                 program, buffers, 3, nullptr, 0, nullptr, 0, nullptr, 0, (p.width + 7) / 8,
                 (p.height + 7) / 8, 1, {}, query ? &acceleration : nullptr, query ? 1 : 0);
             if (!token)
-                throw std::runtime_error("Vulkan preview submission failed");
+                throw std::runtime_error("GPU reference preview submission failed");
             auto status = device.PollCompute(token);
             while (status == rhi::CompletionState::Pending) {
                 device.WaitCompute(token, 2);
                 status = device.PollCompute(token);
             }
             if (status != rhi::CompletionState::Complete)
-                throw std::runtime_error("Vulkan preview fence failed");
+                throw std::runtime_error("GPU reference preview fence failed");
             return;
         }
         if (!device.DispatchCompute(program, buffers, 3, nullptr, 0, nullptr, 0, nullptr, 0,
                                     (p.width + 7) / 8, (p.height + 7) / 8, 1,
                                     query ? &acceleration : nullptr, query ? 1 : 0))
-            throw std::runtime_error("Vulkan reference dispatch failed");
+            throw std::runtime_error("GPU reference dispatch failed: " +
+                                     std::string(device.ShaderDiagnostic()));
     }
     std::shared_ptr<const rhi::SharedRgbaBuffer> Share(unsigned w, unsigned h) override {
         return backend.device->ShareRgba(buffers[1].buffer, w, h);
     }
     void Read(void* output, size_t count) override {
         if (!backend.device->ReadBuffer(buffers[1].buffer, output, count * sizeof(uint32_t)))
-            throw std::runtime_error("Vulkan reference readback failed");
+            throw std::runtime_error("GPU reference readback failed: " +
+                                     std::string(backend.device->ShaderDiagnostic()));
     }
 };
-#endif
-
-#ifdef _WIN32
-using Microsoft::WRL::ComPtr;
-void Check(HRESULT hr, const char* message) {
-    if (FAILED(hr))
-        throw std::runtime_error(std::string(message) + " (HRESULT " + std::to_string(hr) + ")");
-}
-const ComPtr<ID3DBlob>& HiZBytecode() {
-    static const auto shader = [] {
-        ComPtr<ID3DBlob> code;
-        Check(D3DCompile(rhi::hlsl::ray_hiz_cs, sizeof(rhi::hlsl::ray_hiz_cs), "ray_hiz.hlsl",
-                         nullptr, nullptr, "HiZCS", "cs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0,
-                         &code, nullptr),
-              "Hi-Z compilation");
-        return code;
-    }();
-    return shader;
-}
-class D3D11Worker final : public Worker {
-    ComPtr<ID3D11Device> device;
-    ComPtr<ID3D11DeviceContext> context;
-    ComPtr<ID3D11ComputeShader> shader;
-    ComPtr<ID3D11Query> completion;
-    void FinishPreviewWork() {
-        if (!interactive)
-            return;
-        if (!completion) {
-            D3D11_QUERY_DESC desc{D3D11_QUERY_EVENT, 0};
-            Check(device->CreateQuery(&desc, &completion), "D3D11 preview fence");
-        }
-        context->End(completion.Get());
-        context->Flush();
-        HRESULT status;
-        while ((status = context->GetData(completion.Get(), nullptr, 0,
-                                          D3D11_ASYNC_GETDATA_DONOTFLUSH)) == S_FALSE)
-            std::this_thread::sleep_for(std::chrono::microseconds(250));
-        Check(status, "D3D11 preview completion");
-    }
-    ComPtr<ID3D11Buffer> input, film, uniform, staging;
-    ComPtr<ID3D11ShaderResourceView> srv;
-    ComPtr<ID3D11UnorderedAccessView> uav;
-    void Buffer(ComPtr<ID3D11Buffer>& result, UINT bytes, UINT bind,
-                const void* initial = nullptr) {
-        D3D11_BUFFER_DESC desc{};
-        desc.ByteWidth = bytes;
-        desc.BindFlags = bind;
-        if (!bind) {
-            desc.Usage = D3D11_USAGE_STAGING;
-            desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-        } else if (bind != D3D11_BIND_CONSTANT_BUFFER) {
-            desc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
-            desc.StructureByteStride =
-                bind == D3D11_BIND_UNORDERED_ACCESS ? sizeof(uint32_t) : sizeof(Row);
-        }
-        D3D11_SUBRESOURCE_DATA data{initial};
-        Check(device->CreateBuffer(&desc, initial ? &data : nullptr, &result),
-              "D3D11 reference buffer");
-    }
-
-public:
-    D3D11Worker() {
-        const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
-        Check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, &level, 1,
-                                D3D11_SDK_VERSION, &device, nullptr, &context),
-              "D3D11 compute device (feature level 11.0)");
-        name = "RayTracing (GPU, D3D11 compute)";
-    }
-    void Prepare(const PackedScene& p, size_t filmBytes) override {
-        if (!shader && hiz) {
-            const auto& code = HiZBytecode();
-            Check(device->CreateComputeShader(code->GetBufferPointer(), code->GetBufferSize(),
-                                              nullptr, &shader),
-                  "D3D11 Hi-Z shader");
-        }
-        if (!shader) {
-#ifdef MDS_REFERENCE_DXBC
-            Check(device->CreateComputeShader(reference_dxbc, sizeof(reference_dxbc), nullptr,
-                                              &shader),
-                  "D3D11 reference shader");
-#else
-            static const auto bytecode = [] {
-                ComPtr<ID3DBlob> code, error;
-                HRESULT hr = D3DCompile(rhi::hlsl::reference_cs, sizeof(rhi::hlsl::reference_cs),
-                                        "reference_pt.hlsl", nullptr, nullptr, "ReferenceCS",
-                                        "cs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &error);
-                if (FAILED(hr) && error)
-                    throw std::runtime_error(static_cast<const char*>(error->GetBufferPointer()));
-                Check(hr, "D3D11 reference shader compilation");
-                return code;
-            }();
-            Check(device->CreateComputeShader(bytecode->GetBufferPointer(),
-                                              bytecode->GetBufferSize(), nullptr, &shader),
-                  "D3D11 reference shader");
-#endif
-        }
-        context->ClearState();
-        srv.Reset();
-        input.Reset();
-        Buffer(input, UINT(p.rows.size() * sizeof(Row)), D3D11_BIND_SHADER_RESOURCE, p.rows.data());
-        Check(device->CreateShaderResourceView(input.Get(), nullptr, &srv), "D3D11 reference SRV");
-        if (!uniform)
-            Buffer(uniform, sizeof(DispatchParams), D3D11_BIND_CONSTANT_BUFFER);
-        if (filmBytes > filmCapacity) {
-            uav.Reset();
-            film.Reset();
-            Buffer(film, UINT(filmBytes), D3D11_BIND_UNORDERED_ACCESS);
-            Check(device->CreateUnorderedAccessView(film.Get(), nullptr, &uav),
-                  "D3D11 reference UAV");
-            filmCapacity = filmBytes;
-        }
-        context->CSSetShader(shader.Get(), nullptr, 0);
-        context->CSSetShaderResources(0, 1, srv.GetAddressOf());
-        context->CSSetUnorderedAccessViews(0, 1, uav.GetAddressOf(), nullptr);
-        context->CSSetConstantBuffers(0, 1, uniform.GetAddressOf());
-    }
-    void Dispatch(const DispatchParams& p) override {
-        context->UpdateSubresource(uniform.Get(), 0, nullptr, &p, 0, 0);
-        context->Dispatch((p.width + 7) / 8, (p.height + 7) / 8, 1);
-        FinishPreviewWork();
-    }
-    void Read(void* output, size_t count) override {
-        if (count > readbackCapacity) {
-            staging.Reset();
-            Buffer(staging, UINT(count * sizeof(uint32_t)), 0);
-            readbackCapacity = count;
-        }
-        D3D11_BOX range{0, 0, 0, UINT(count * sizeof(uint32_t)), 1, 1};
-        context->CopySubresourceRegion(staging.Get(), 0, 0, 0, 0, film.Get(), 0, &range);
-        FinishPreviewWork();
-        D3D11_MAPPED_SUBRESOURCE mapped{};
-        Check(context->Map(staging.Get(), 0, D3D11_MAP_READ,
-                           interactive ? D3D11_MAP_FLAG_DO_NOT_WAIT : 0, &mapped),
-              "D3D11 reference readback");
-        std::memcpy(output, mapped.pData, count * sizeof(uint32_t));
-        context->Unmap(staging.Get(), 0);
-    }
-};
-#endif
-
-#ifdef MDS_REFERENCE_DXR
-class D3D12Worker final : public Worker {
-    using Resource = ComPtr<ID3D12Resource>;
-    ComPtr<ID3D12Device> device;
-    ComPtr<ID3D12Device5> rayDevice;
-    ComPtr<ID3D12CommandQueue> queue;
-    ComPtr<ID3D12CommandAllocator> allocator;
-    ComPtr<ID3D12GraphicsCommandList> list;
-    ComPtr<ID3D12Fence> fence;
-    ComPtr<ID3D12RootSignature> root;
-    ComPtr<ID3D12PipelineState> pipeline;
-    Resource scene, film, readback, blas, tlas, cameraUpload;
-    UINT64 serial = 0;
-    HANDLE completion = nullptr;
-
-    Resource Buffer(UINT64 bytes, D3D12_HEAP_TYPE heap, D3D12_RESOURCE_STATES state,
-                    D3D12_RESOURCE_FLAGS flags = D3D12_RESOURCE_FLAG_NONE,
-                    D3D12_HEAP_FLAGS heapFlags = D3D12_HEAP_FLAG_NONE) {
-        D3D12_HEAP_PROPERTIES props{};
-        props.Type = heap;
-        props.CreationNodeMask = props.VisibleNodeMask = 1;
-        D3D12_RESOURCE_DESC d{};
-        d.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-        d.Width = bytes;
-        d.Height = 1;
-        d.DepthOrArraySize = 1;
-        d.MipLevels = 1;
-        d.SampleDesc.Count = 1;
-        d.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-        d.Flags = flags;
-        Resource resource;
-        const auto hr = device->CreateCommittedResource(&props, heapFlags, &d, state, nullptr,
-                                                        IID_PPV_ARGS(&resource));
-        if (heapFlags != D3D12_HEAP_FLAG_SHARED)
-            Check(hr, "D3D12 reference buffer");
-        return resource;
-    }
-    Resource Upload(const void* data, size_t bytes) {
-        auto resource = Buffer(bytes, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
-        void* mapped = nullptr;
-        D3D12_RANGE empty{};
-        Check(resource->Map(0, &empty, &mapped), "D3D12 upload mapping");
-        std::memcpy(mapped, data, bytes);
-        resource->Unmap(0, nullptr);
-        return resource;
-    }
-    void Submit() {
-        Check(list->Close(), "D3D12 reference command list");
-        ID3D12CommandList* commands[] = {list.Get()};
-        queue->ExecuteCommandLists(1, commands);
-        Check(queue->Signal(fence.Get(), ++serial), "D3D12 reference signal");
-        if (fence->GetCompletedValue() < serial) {
-            Check(fence->SetEventOnCompletion(serial, completion), "D3D12 reference fence");
-            if (completion && WaitForSingleObject(completion, INFINITE) != WAIT_OBJECT_0)
-                throw std::runtime_error("D3D12 preview completion failed");
-        }
-        Check(device->GetDeviceRemovedReason(), "D3D12 reference device");
-        Check(allocator->Reset(), "D3D12 reference allocator reset");
-        Check(list->Reset(allocator.Get(), nullptr), "D3D12 reference list reset");
-    }
-    void Barrier(ID3D12Resource* resource) {
-        D3D12_RESOURCE_BARRIER barrier{};
-        barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
-        barrier.UAV.pResource = resource;
-        list->ResourceBarrier(1, &barrier);
-    }
-    void Transition(ID3D12Resource* resource, D3D12_RESOURCE_STATES from,
-                    D3D12_RESOURCE_STATES to) {
-        D3D12_RESOURCE_BARRIER barrier{};
-        barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-        barrier.Transition = {resource, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, from, to};
-        list->ResourceBarrier(1, &barrier);
-    }
-    Resource BuildAS(const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS& inputs) {
-        D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO info{};
-        rayDevice->GetRaytracingAccelerationStructurePrebuildInfo(&inputs, &info);
-        if (!info.ResultDataMaxSizeInBytes)
-            throw std::runtime_error("D3D12 invalid acceleration geometry");
-        auto output = Buffer(info.ResultDataMaxSizeInBytes, D3D12_HEAP_TYPE_DEFAULT,
-                             D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE,
-                             D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-        auto scratch = Buffer(info.ScratchDataSizeInBytes, D3D12_HEAP_TYPE_DEFAULT,
-                              D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-                              D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-        D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC desc{};
-        desc.Inputs = inputs;
-        desc.DestAccelerationStructureData = output->GetGPUVirtualAddress();
-        desc.ScratchAccelerationStructureData = scratch->GetGPUVirtualAddress();
-        ComPtr<ID3D12GraphicsCommandList4> rayList;
-        Check(list.As(&rayList), "D3D12 ray tracing command list");
-        rayList->BuildRaytracingAccelerationStructure(&desc, 0, nullptr);
-        Barrier(output.Get());
-        Submit();
-        return output;
-    }
-    void BuildWorld(const std::vector<Float3>& vertices) {
-        auto positions = Upload(vertices.data(), vertices.size() * sizeof(Float3));
-        D3D12_RAYTRACING_GEOMETRY_DESC mesh{};
-        mesh.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
-        mesh.Flags = D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
-        mesh.Triangles.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT;
-        mesh.Triangles.VertexCount = UINT(vertices.size());
-        mesh.Triangles.VertexBuffer = {positions->GetGPUVirtualAddress(), sizeof(Float3)};
-        D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS inputs{};
-        inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
-        inputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
-        inputs.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
-        inputs.NumDescs = 1;
-        inputs.pGeometryDescs = &mesh;
-        blas = BuildAS(inputs);
-        D3D12_RAYTRACING_INSTANCE_DESC instance{};
-        instance.Transform[0][0] = instance.Transform[1][1] = instance.Transform[2][2] = 1;
-        instance.InstanceMask = 255;
-        instance.AccelerationStructure = blas->GetGPUVirtualAddress();
-        auto instances = Upload(&instance, sizeof instance);
-        inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL;
-        inputs.InstanceDescs = instances->GetGPUVirtualAddress();
-        tlas = BuildAS(inputs);
-    }
-
-public:
-    explicit D3D12Worker(bool geometry) {
-        Check(D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)),
-              "D3D12 compute device");
-        D3D12_FEATURE_DATA_SHADER_MODEL sm{D3D_SHADER_MODEL_6_5};
-        Check(device->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &sm, sizeof sm),
-              "D3D12 shader model");
-        if (sm.HighestShaderModel < D3D_SHADER_MODEL_6_5)
-            throw std::runtime_error("D3D12 worker needs SM 6.5");
-        D3D12_FEATURE_DATA_D3D12_OPTIONS5 rt{};
-        query =
-            geometry &&
-            SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &rt, sizeof rt)) &&
-            rt.RaytracingTier >= D3D12_RAYTRACING_TIER_1_1 && SUCCEEDED(device.As(&rayDevice));
-        name = query ? "RayTracing (GPU, D3D12 DXR 1.1)" : "RayTracing (GPU, D3D12 compute)";
-        D3D12_COMMAND_QUEUE_DESC q{};
-        q.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
-        Check(device->CreateCommandQueue(&q, IID_PPV_ARGS(&queue)), "D3D12 reference queue");
-        Check(device->CreateCommandAllocator(q.Type, IID_PPV_ARGS(&allocator)),
-              "D3D12 reference allocator");
-        Check(device->CreateCommandList(0, q.Type, allocator.Get(), nullptr, IID_PPV_ARGS(&list)),
-              "D3D12 reference list");
-        Check(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)),
-              "D3D12 reference fence");
-        completion = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    }
-    ~D3D12Worker() override {
-        if (completion)
-            CloseHandle(completion);
-    }
-    void Prepare(const PackedScene& p, size_t filmBytes) override {
-        if (!pipeline) {
-            D3D12_ROOT_PARAMETER params[4]{};
-            params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
-            params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
-            params[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-            params[2].Constants.Num32BitValues = sizeof(DispatchParams) / 4;
-            params[3].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
-            params[3].Descriptor.ShaderRegister = 1;
-            D3D12_ROOT_SIGNATURE_DESC desc{};
-            desc.NumParameters = query ? 4 : 3;
-            desc.pParameters = params;
-            ComPtr<ID3DBlob> serialized;
-            Check(D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &serialized,
-                                              nullptr),
-                  "D3D12 root layout");
-            Check(device->CreateRootSignature(0, serialized->GetBufferPointer(),
-                                              serialized->GetBufferSize(), IID_PPV_ARGS(&root)),
-                  "D3D12 reference root signature");
-            D3D12_COMPUTE_PIPELINE_STATE_DESC cs{};
-            cs.pRootSignature = root.Get();
-            cs.CS = {query ? reference_query_dxil : reference_compute_dxil,
-                     query ? sizeof(reference_query_dxil) : sizeof(reference_compute_dxil)};
-            if (hiz) {
-                const auto& code = HiZBytecode();
-                cs.CS = {code->GetBufferPointer(), code->GetBufferSize()};
-            }
-            Check(device->CreateComputePipelineState(&cs, IID_PPV_ARGS(&pipeline)),
-                  "D3D12 reference compute pipeline");
-        }
-        const size_t bytes = p.rows.size() * sizeof(Row);
-        auto upload = Upload(p.rows.data(), bytes);
-        scene = Buffer(bytes, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COPY_DEST);
-        list->CopyBufferRegion(scene.Get(), 0, upload.Get(), 0, bytes);
-        Transition(scene.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
-                   D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-        Submit();
-        if (filmBytes > filmCapacity) {
-            film = Buffer(filmBytes, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-                          D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-            filmCapacity = filmBytes;
-        }
-        if (query)
-            BuildWorld(p.vertices);
-    }
-    void PrepareMotionCamera(const PackedScene& p, size_t filmBytes) override {
-        if (!scene || scene->GetDesc().Width < p.rows.size() * sizeof(Row) ||
-            filmBytes > filmCapacity) {
-            Prepare(p, filmBytes);
-            return;
-        }
-        constexpr size_t header = SceneHeaderRows * sizeof(Row), camera = 6 * sizeof(Row);
-        if (!cameraUpload)
-            cameraUpload =
-                Buffer(header + camera, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
-        void* mapped = nullptr;
-        D3D12_RANGE empty{};
-        Check(cameraUpload->Map(0, &empty, &mapped), "D3D12 camera upload");
-        std::memcpy(mapped, p.rows.data(), header);
-        std::memcpy(static_cast<uint8_t*>(mapped) + header, p.rows.data() + p.sceneEnd, camera);
-        cameraUpload->Unmap(0, nullptr);
-        Transition(scene.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-                   D3D12_RESOURCE_STATE_COPY_DEST);
-        list->CopyBufferRegion(scene.Get(), 0, cameraUpload.Get(), 0, header);
-        list->CopyBufferRegion(scene.Get(), p.sceneEnd * sizeof(Row), cameraUpload.Get(), header,
-                               camera);
-        Transition(scene.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
-                   D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-    }
-    void Dispatch(const DispatchParams& p) override {
-        list->SetPipelineState(pipeline.Get());
-        list->SetComputeRootSignature(root.Get());
-        list->SetComputeRootShaderResourceView(0, scene->GetGPUVirtualAddress());
-        list->SetComputeRootUnorderedAccessView(1, film->GetGPUVirtualAddress());
-        list->SetComputeRoot32BitConstants(2, sizeof(p) / 4, &p, 0);
-        if (query)
-            list->SetComputeRootShaderResourceView(3, tlas->GetGPUVirtualAddress());
-        list->Dispatch((p.width + 7) / 8, (p.height + 7) / 8, 1);
-        Barrier(film.Get());
-        // Motion passes share a command list until the frame is published.
-        if (p.saveLinear < 4)
-            Submit();
-    }
-    std::shared_ptr<const rhi::SharedRgbaBuffer> Share(unsigned w, unsigned h) override {
-        const UINT64 row = UINT64(w) * 4;
-        const UINT64 pitch = (row + 255) & ~UINT64(255);
-        auto buffer = Buffer(pitch * h, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COPY_DEST,
-                             D3D12_RESOURCE_FLAG_NONE, D3D12_HEAP_FLAG_SHARED);
-        HANDLE handle = nullptr;
-        if (!buffer || FAILED(device->CreateSharedHandle(buffer.Get(), nullptr, GENERIC_ALL,
-                                                         nullptr, &handle)))
-            return {};
-        auto result = std::make_shared<rhi::SharedRgbaBuffer>();
-        result->native = std::shared_ptr<void>(handle, CloseHandle);
-        result->backend = rhi::Backend::D3D12;
-        result->width = w;
-        result->height = h;
-        Transition(film.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-                   D3D12_RESOURCE_STATE_COPY_SOURCE);
-        if (pitch == row)
-            list->CopyBufferRegion(buffer.Get(), 0, film.Get(), 0, row * h);
-        else
-            for (unsigned y = 0; y < h; ++y)
-                list->CopyBufferRegion(buffer.Get(), y * pitch, film.Get(), y * row, row);
-        Transition(film.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE,
-                   D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        Transition(buffer.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON);
-        Submit();
-        return result;
-    }
-    void Read(void* output, size_t count) override {
-        const size_t bytes = count * sizeof(uint32_t);
-        if (count > readbackCapacity) {
-            readback = Buffer(bytes, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST);
-            readbackCapacity = count;
-        }
-        Transition(film.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-                   D3D12_RESOURCE_STATE_COPY_SOURCE);
-        list->CopyBufferRegion(readback.Get(), 0, film.Get(), 0, bytes);
-        Transition(film.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE,
-                   D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        Submit();
-        void* mapped = nullptr;
-        D3D12_RANGE range{0, bytes};
-        Check(readback->Map(0, &range, &mapped), "D3D12 reference readback");
-        std::memcpy(output, mapped, bytes);
-        D3D12_RANGE written{};
-        readback->Unmap(0, &written);
-    }
-};
-#endif
 
 std::unique_ptr<Worker> OpenWorker(const rhi::BackendOptions& backend, bool geometry) {
     if (backend.driver == rhi::BackendDriver::Software) {
-#ifdef MIKUDANCESTUDIO_RAY_SPIRV
+#if defined(MIKUDANCESTUDIO_RAY_SPIRV)
         // Explicit software Vulkan driver for validating the same SPIR-V in CI.
         if (backend.backend == rhi::Backend::Vulkan)
-            return std::make_unique<VulkanWorker>(backend, geometry);
+            return std::make_unique<RhiWorker>(backend, geometry);
 #endif
         throw std::runtime_error("GPU ray tracing requires a hardware graphics adapter");
     }
-#ifdef MDS_REFERENCE_DXR
     if (backend.backend == rhi::Backend::D3D12) {
         try {
-            return std::make_unique<D3D12Worker>(geometry);
+            return std::make_unique<RhiWorker>(backend, geometry);
         } catch (const std::runtime_error&) {
             // Older D3D12 runtimes can still execute the SM5 BVH shader.
-            return std::make_unique<D3D11Worker>();
+            auto fallback = backend;
+            fallback.backend = rhi::Backend::D3D11;
+            return std::make_unique<RhiWorker>(fallback, geometry);
         }
     }
-#endif
-#ifdef _WIN32
     if (backend.backend == rhi::Backend::D3D9 || backend.backend == rhi::Backend::D3D11)
-        return std::make_unique<D3D11Worker>();
-#endif
-#ifdef MIKUDANCESTUDIO_RAY_SPIRV
+        return std::make_unique<RhiWorker>(backend, geometry);
+#if defined(MIKUDANCESTUDIO_RAY_SPIRV)
     try {
-        return std::make_unique<VulkanWorker>(
-            backend, geometry && (backend.backend == rhi::Backend::D3D12 ||
-                                  backend.backend == rhi::Backend::Vulkan));
+        return std::make_unique<RhiWorker>(backend, geometry);
     } catch (const std::runtime_error&) {
-#ifdef _WIN32
-        return std::make_unique<D3D11Worker>();
+#if defined(_WIN32)
+        auto fallback = backend;
+        fallback.backend = rhi::Backend::D3D11;
+        return std::make_unique<RhiWorker>(fallback, geometry);
 #else
         throw;
 #endif
     }
 #elif defined(_WIN32)
-    return std::make_unique<D3D11Worker>();
+    return std::make_unique<RhiWorker>(backend, geometry);
 #else
     throw std::runtime_error("GPU reference renderer requires a compute backend in this build");
 #endif
 }
+
 // Complete the light pass over the whole sensor before camera tiles consume
 // any splats. Each dispatch has the same cancellation/work bound as the preview.
 void DispatchFilm(Worker& worker, unsigned w, unsigned h, unsigned start, unsigned batch,

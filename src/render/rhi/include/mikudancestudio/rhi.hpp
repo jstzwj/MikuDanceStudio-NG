@@ -367,6 +367,10 @@ struct BufferDesc {
     std::size_t size = 0;
     bool dynamic = false;
     IndexFormat indexFormat = IndexFormat::UInt16;
+    // Element stride for BufferUsage::Storage. Nonzero declares a structured
+    // buffer; zero keeps a raw byte view. Structured compute bindings require
+    // the stride the shader declares, so a backend must not guess it.
+    std::uint32_t stride = 0;
 };
 struct TextureDesc {
     enum class Mips {

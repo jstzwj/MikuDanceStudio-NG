@@ -17,6 +17,7 @@
 #include "mikudancestudio/graphics/render_graph.hpp"
 #include "mikudancestudio/graphics_host.hpp"
 #include "mikudancestudio/ray_config.hpp"
+#include "mikudancestudio/ray_pt_passes.hpp"
 #include "mikudancestudio/ray_rt_passes.hpp"
 #include "mikudancestudio/ray_scene_frame.hpp"
 #include "mikudancestudio/rhi_assets.hpp"
@@ -64,10 +65,8 @@ RayRTMeshInput MakeQuadPlane(float halfExtent, float y, std::array<float, 3> alb
                              float roughness, float metallic) {
     RayRTMeshInput m;
     m.positions = {
-        -halfExtent, y, -halfExtent,
-         halfExtent, y, -halfExtent,
-         halfExtent, y,  halfExtent,
-        -halfExtent, y,  halfExtent,
+        -halfExtent, y, -halfExtent, halfExtent,  y, -halfExtent,
+        halfExtent,  y, halfExtent,  -halfExtent, y, halfExtent,
     };
     m.indices = {0, 2, 1, 0, 3, 2};
     m.albedo = albedo;
@@ -121,9 +120,9 @@ double MeanLumaInBox(const std::vector<std::uint8_t>& rgba, std::uint32_t w, std
            0.0722 * MeanChannelInBox(rgba, w, h, x0, y0, x1, y1, 2);
 }
 
-int RunGraphWithRTPass(GraphicsHost& host, const RayRTSceneResources& resources, bool shadowMaskOnly,
-                       std::vector<std::uint8_t>& outRgba, RenderGraphStats& outStats,
-                       std::string& reason) {
+int RunGraphWithRTPass(GraphicsHost& host, const RayRTSceneResources& resources,
+                       bool shadowMaskOnly, std::vector<std::uint8_t>& outRgba,
+                       RenderGraphStats& outStats, std::string& reason) {
     // Pure ray-tracing RenderGraph: no dummy graphics target and no SetFinalOutput.
     RenderGraph graph(host);
     CHECK(graph.Begin(reason));
@@ -173,10 +172,9 @@ int TestInterleavedGraphicsAndRTPass(GraphicsHost& host, const RayRTSceneResourc
 
     RenderGraph graph(host);
     CHECK(graph.Begin(reason));
-    const auto transientMid = graph.CreateTexture(
-        RenderTextureDesc{16, 16, GraphicsFormat::Rgba8Unorm,
-                          TextureAccess::ColorAttachment | TextureAccess::Sampled |
-                              TextureAccess::CopySource});
+    const auto transientMid = graph.CreateTexture(RenderTextureDesc{
+        16, 16, GraphicsFormat::Rgba8Unorm,
+        TextureAccess::ColorAttachment | TextureAccess::Sampled | TextureAccess::CopySource});
     const auto finalHandle = graph.ImportTexture(finalOut);
     const auto rtHandles = ImportRayRTResources(graph, resources);
     CHECK(transientMid);
@@ -345,8 +343,8 @@ int TestRealSourMikuLavapipeRT(GraphicsHost& host) {
         std::printf("SceneRenderList -> BuildRaySceneFrame(rt_enabled=true) PASSED\n");
     }
 
-    auto sampleTextureAvg = [](const std::shared_ptr<const rhi::ModelReplayResource>& tex)
-        -> std::array<float, 3> {
+    auto sampleTextureAvg =
+        [](const std::shared_ptr<const rhi::ModelReplayResource>& tex) -> std::array<float, 3> {
         if (!tex || tex->texture.levels.empty())
             return {1.0f, 1.0f, 1.0f};
         const auto& lvl = tex->texture.levels.front();
@@ -495,28 +493,29 @@ int TestRealSourMikuLavapipeRT(GraphicsHost& host) {
 
     // Verify Miku center differs from sky margin
     const double skyLuma = MeanLumaInBox(rgba, W, H, 16, 16, 64, 64);
-    const double centerLuma = MeanLumaInBox(rgba, W, H, W * 42 / 100, H * 25 / 100,
-                                            W * 58 / 100, H * 65 / 100);
+    const double centerLuma =
+        MeanLumaInBox(rgba, W, H, W * 42 / 100, H * 25 / 100, W * 58 / 100, H * 65 / 100);
     CHECK(std::abs(skyLuma - centerLuma) > 0.02);
 
     const std::filesystem::path srcRoot(MDS_TEST_SOURCE_DIR);
-    WriteRawRgba(srcRoot / "out" / "evidence" / "ui-launch" / "miku-lavapipe-rt-384x384.rgba", rgba);
-    std::printf("Sour Miku Lavapipe RT PASSED (%u triangles, %ux%u, skyLuma=%.3f centerLuma=%.3f)\n",
-                resources.TriangleCount(), W, H, skyLuma, centerLuma);
+    WriteRawRgba(srcRoot / "out" / "evidence" / "ui-launch" / "miku-lavapipe-rt-384x384.rgba",
+                 rgba);
+    std::printf(
+        "Sour Miku Lavapipe RT PASSED (%u triangles, %ux%u, skyLuma=%.3f centerLuma=%.3f)\n",
+        resources.TriangleCount(), W, H, skyLuma, centerLuma);
     return 0;
 }
 
-int Run() {
+int Run(bool dx12) {
     // Verify .ray.txt software RT keys parse cleanly
     {
         RayConfig parsed;
         std::string parseErr;
-        const std::string txt =
-            "rt_enabled = true\n"
-            "rt_shadows = true\n"
-            "rt_reflections = false\n"
-            "rt_ao_samples = 8\n"
-            "rt_floor_reflectivity = 0.65\n";
+        const std::string txt = "rt_enabled = true\n"
+                                "rt_shadows = true\n"
+                                "rt_reflections = false\n"
+                                "rt_ao_samples = 8\n"
+                                "rt_floor_reflectivity = 0.65\n";
         CHECK(ParseRayConfigText(txt, parsed, &parseErr));
         CHECK(parsed.enableSoftwareRT == true);
         CHECK(parsed.rtShadows == true);
@@ -525,21 +524,48 @@ int Run() {
         CHECK(std::abs(parsed.rtFloorReflectivity - 0.65f) < 1e-4f);
     }
 
-    // 1. Create software Vulkan host (Mesa Lavapipe)
+    // 1. Create the ray-query host: D3D12 on capable hardware, otherwise the
+    // Mesa Lavapipe software Vulkan device.
     std::string reason;
-    auto host = GraphicsHost::CreateOffscreenSoftware(256, 256, GraphicsDeviceType::Vulkan, reason);
+    auto host =
+        dx12 ? GraphicsHost::CreateOffscreen(256, 256, GraphicsDeviceType::Direct3D12, reason)
+             : GraphicsHost::CreateOffscreenSoftware(256, 256, GraphicsDeviceType::Vulkan, reason);
     if (!host) {
-        std::printf("graphics_lavapipe_rt_test skipped: software Vulkan unavailable (%s)\n",
-                    reason.c_str());
+        std::printf("graphics_lavapipe_rt_test skipped: %s unavailable (%s)\n",
+                    dx12 ? "hardware D3D12" : "software Vulkan", reason.c_str());
         return 77;
     }
     const auto info = SystemInfo::Current();
-    std::printf("Lavapipe RT Device: %s (software=%d rayQuery=%d compute=%d)\n",
-                info.adapterName.c_str(), int(info.features.softwareDevice),
-                int(info.features.rayQuery), int(info.features.compute));
-    CHECK(info.features.softwareDevice);
+    std::printf("%s RT Device: %s (software=%d rayQuery=%d compute=%d)\n",
+                dx12 ? "D3D12" : "Lavapipe", info.adapterName.c_str(),
+                int(info.features.softwareDevice), int(info.features.rayQuery),
+                int(info.features.compute));
+    if (!dx12)
+        CHECK(info.features.softwareDevice);
     if (!info.features.rayQuery) {
-        std::printf("graphics_lavapipe_rt_test skipped: driver lacks VK_KHR_ray_query\n");
+        // Capability gate: both ray-query pass resources must refuse to build
+        // with an explicit reason rather than silently degrading to raster.
+        RayPTMesh mesh;
+        mesh.positions = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+        mesh.normals = {0, 0, 1, 0, 0, 1, 0, 0, 1};
+        mesh.uvs = {0, 0, 1, 0, 0, 1};
+        mesh.indices = {0, 1, 2};
+        mesh.triangleMaterial = {0};
+        RayPTMaterial material;
+        RayPTSceneResources rejectedPathTrace;
+        std::string pathTraceReason;
+        CHECK(!rejectedPathTrace.Build(mesh, {material}, 4, 4, pathTraceReason));
+        CHECK(pathTraceReason == "ray_query_not_supported");
+        RayRTMeshInput meshInput;
+        meshInput.positions = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+        meshInput.indices = {0, 1, 2};
+        RayRTSceneResources rejectedScene;
+        std::string sceneReason;
+        CHECK(!rejectedScene.Build({meshInput}, 4, 4, sceneReason));
+        CHECK(sceneReason == "ray_query_not_supported");
+        std::printf("graphics_lavapipe_rt_test skipped: device lacks inline ray query "
+                    "(gates verified: ray_pt=%s, ray_rt=%s)\n",
+                    pathTraceReason.c_str(), sceneReason.c_str());
         return 77;
     }
 
@@ -550,8 +576,10 @@ int Run() {
     //    - Side teal pillar at (3.2, 1.2, 1.2)
     std::vector<RayRTMeshInput> meshes;
     meshes.push_back(MakeQuadPlane(25.0f, 0.0f, {0.72f, 0.76f, 0.82f}, 0.05f, 0.35f));
-    meshes.push_back(MakeBox(-0.2f, 1.3f, 0.0f, 1.3f, 1.3f, 1.3f, {0.95f, 0.10f, 0.08f}, 0.35f, 0.05f));
-    meshes.push_back(MakeBox(3.4f, 1.2f, 1.2f, 0.9f, 1.2f, 0.9f, {0.10f, 0.80f, 0.74f}, 0.30f, 0.10f));
+    meshes.push_back(
+        MakeBox(-0.2f, 1.3f, 0.0f, 1.3f, 1.3f, 1.3f, {0.95f, 0.10f, 0.08f}, 0.35f, 0.05f));
+    meshes.push_back(
+        MakeBox(3.4f, 1.2f, 1.2f, 0.9f, 1.2f, 0.9f, {0.10f, 0.80f, 0.74f}, 0.30f, 0.10f));
 
     constexpr std::uint32_t W = 256, H = 256;
     RayRTSceneResources resources;
@@ -680,6 +708,7 @@ int Run() {
 
 } // namespace
 
-int main() {
-    return Run();
+int main(int argc, char** argv) {
+    const bool dx12 = argc > 1 && std::string(argv[1]) == "dx12";
+    return Run(dx12);
 }

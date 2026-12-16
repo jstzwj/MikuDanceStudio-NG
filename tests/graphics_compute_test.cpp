@@ -5,7 +5,18 @@
 #include <cstdio>
 #include <fstream>
 #include <string>
+#include <utility>
 #include <vector>
+
+#if defined(_WIN32)
+#include <d3dcompiler.h>
+#include <wrl/client.h>
+#endif
+#if defined(MDS_DXIL_CONTRACT)
+// dxc emits the blob as `const BYTE[]`.
+typedef unsigned char BYTE;
+#include "dxil_contract.hpp"
+#endif
 
 using namespace mikudancestudio::graphics;
 
@@ -343,9 +354,417 @@ int TestComputeStorageTexture(GraphicsHost& host, std::string& reason) {
 }
 #endif
 
+#if defined(_WIN32)
+// D3D compute path: the default Windows backends must run the same portable
+// compute contract without SPIR-V fixtures. The program uses HLSL source, so it
+// exercises runtime cs_5_0 compilation plus storage buffer, constant buffer and
+// storage texture bindings, and the RenderGraph lowering of a compute pass.
+int TestD3DCompute(GraphicsDeviceType deviceType, const char* label) {
+    std::string reason;
+    std::printf("graphics_compute %s: start\n", label);
+    auto host = GraphicsHost::CreateOffscreen(32, 32, deviceType, reason);
+    if (!host) {
+        std::printf("graphics_compute skipped: %s\n", reason.c_str());
+        return 77;
+    }
+    if (!Graphics::Info().features.compute) {
+        std::printf("graphics_compute skipped: backend reports no compute\n");
+        return 77;
+    }
+    constexpr std::uint32_t Count = 64;
+    std::vector<std::uint32_t> initial(Count), output(Count, 0);
+    for (std::uint32_t i = 0; i < Count; ++i)
+        initial[i] = i;
+    BufferDesc structured;
+    structured.usage = BufferUsage::Structured;
+    structured.size = Count * sizeof(std::uint32_t);
+    structured.stride = sizeof(std::uint32_t);
+    const auto values = Graphics::CreateBuffer(
+        structured, ByteView{initial.data(), initial.size() * sizeof(std::uint32_t)}, reason);
+    if (!values) {
+        std::printf("graphics_compute buffer failed: %s\n", reason.c_str());
+        return 1;
+    }
+    struct alignas(16) Params {
+        std::uint32_t addend = 0;
+        std::uint32_t count = 0;
+        std::uint32_t reserved[2]{};
+    } params;
+    params.addend = 17;
+    params.count = Count;
+    const auto constants = Graphics::CreateBuffer(BufferDesc{BufferUsage::Constant, sizeof(Params)},
+                                                  ByteView{&params, sizeof params}, reason);
+    if (!constants) {
+        std::printf("graphics_compute constants failed: %s\n", reason.c_str());
+        return 1;
+    }
+    const auto texture = Graphics::CreateComputeTexture(
+        ComputeTextureDesc{Count, 1, GraphicsFormat::Rgba8Unorm}, reason);
+    if (!texture) {
+        std::printf("graphics_compute storage texture failed: %s\n", reason.c_str());
+        return 1;
+    }
+
+    ComputeProgramDesc description;
+    description.name = "compute_d3d11";
+    description.hlsl = R"(
+cbuffer Params : register(b2) {
+    uint addend;
+    uint count;
+};
+RWStructuredBuffer<uint> values : register(u0);
+RWTexture2D<float4> target : register(u1);
+[numthreads(8, 1, 1)]
+void main(uint3 id : SV_DispatchThreadID) {
+    const uint i = id.x;
+    values[i] = values[i] * 2 + addend;
+    target[uint2(i, 0)] = float4(float(i) / 63.0, 0.25, 0.5, 1.0);
+}
+)";
+    ShaderBinding storage;
+    storage.kind = ShaderBindingKind::StorageBuffer;
+    storage.slot = 0;
+    storage.stages = 4;
+    description.bindings.push_back(storage);
+    ShaderBinding target;
+    target.kind = ShaderBindingKind::StorageTexture;
+    target.slot = 1;
+    target.stages = 4;
+    description.bindings.push_back(target);
+    ShaderBinding parameters;
+    parameters.kind = ShaderBindingKind::Constants;
+    parameters.slot = 2;
+    parameters.stages = 4;
+    parameters.bytes = sizeof(Params);
+    description.bindings.push_back(parameters);
+    const auto program = Graphics::CreateComputeProgram(description, reason);
+    if (!program) {
+        std::printf("graphics_compute program failed: %s\n", reason.c_str());
+        return 1;
+    }
+
+    ComputeBindings bindings;
+    bindings.buffers.push_back({0, values});
+    bindings.storageTextures.push_back({1, texture});
+    bindings.buffers.push_back({2, constants});
+    const auto dispatched = Graphics::DispatchCompute(program, bindings, Count / 8, 1, 1);
+    if (!dispatched) {
+        std::printf("graphics_compute dispatch failed: %s\n", dispatched.reason.c_str());
+        return 1;
+    }
+    if (!Graphics::ReadBuffer(values, output.data(), output.size() * sizeof(std::uint32_t),
+                              reason)) {
+        std::printf("graphics_compute readback failed: %s\n", reason.c_str());
+        return 1;
+    }
+    for (std::uint32_t i = 0; i < Count; ++i)
+        if (output[i] != initial[i] * 2 + params.addend) {
+            std::printf("graphics_compute mismatch at %u: %u\n", i, output[i]);
+            return 1;
+        }
+    std::vector<std::uint8_t> pixels(Count * 4, 0);
+    if (!Graphics::ReadComputeTexture(texture, pixels.data(), Count * 4, pixels.size(), reason)) {
+        std::printf("graphics_compute texture readback failed: %s\n", reason.c_str());
+        return 1;
+    }
+    for (std::uint32_t i = 0; i < Count; ++i) {
+        const int expected = static_cast<int>((i / 63.0f) * 255.0f + 0.5f);
+        if (std::abs(static_cast<int>(pixels[i * 4]) - expected) > 1 ||
+            std::abs(static_cast<int>(pixels[i * 4 + 1]) - 64) > 1 ||
+            std::abs(static_cast<int>(pixels[i * 4 + 2]) - 128) > 1 || pixels[i * 4 + 3] != 255) {
+            std::printf("graphics_compute pixel mismatch at %u: %u,%u,%u,%u\n", i, pixels[i * 4],
+                        pixels[i * 4 + 1], pixels[i * 4 + 2], pixels[i * 4 + 3]);
+            return 1;
+        }
+    }
+    // The same program from a precompiled DXBC container: the graphics layer
+    // forwards ComputeProgramDesc::dxbc, so a shipped blob never recompiles.
+    std::vector<std::uint8_t> dxbc;
+    {
+        Microsoft::WRL::ComPtr<ID3DBlob> code, errors;
+        if (SUCCEEDED(D3DCompile(description.hlsl.data(), description.hlsl.size(),
+                                 "compute_d3d11.hlsl", nullptr, nullptr, "main", "cs_5_0", 0, 0,
+                                 &code, &errors))) {
+            dxbc.resize(code->GetBufferSize());
+            std::memcpy(dxbc.data(), code->GetBufferPointer(), dxbc.size());
+        }
+    }
+    if (dxbc.empty()) {
+        std::printf("graphics_compute dxbc fixture unavailable\n");
+        return 1;
+    }
+    ComputeProgramDesc precompiled = description;
+    precompiled.name = "compute_d3d11_dxbc";
+    precompiled.hlsl.clear();
+    precompiled.dxbc = dxbc;
+    const auto dxbcProgram = Graphics::CreateComputeProgram(precompiled, reason);
+    if (!dxbcProgram) {
+        std::printf("graphics_compute dxbc program failed: %s\n", reason.c_str());
+        return 1;
+    }
+    if (!Graphics::WriteBuffer(
+            values, ByteView{initial.data(), initial.size() * sizeof(std::uint32_t)}, reason)) {
+        std::printf("graphics_compute dxbc reset failed: %s\n", reason.c_str());
+        return 1;
+    }
+    const auto dxbcDispatched = Graphics::DispatchCompute(dxbcProgram, bindings, Count / 8, 1, 1);
+    if (!dxbcDispatched) {
+        std::printf("graphics_compute dxbc dispatch failed: %s\n", dxbcDispatched.reason.c_str());
+        return 1;
+    }
+    if (!Graphics::ReadBuffer(values, output.data(), output.size() * sizeof(std::uint32_t),
+                              reason)) {
+        std::printf("graphics_compute dxbc readback failed: %s\n", reason.c_str());
+        return 1;
+    }
+    for (std::uint32_t i = 0; i < Count; ++i)
+        if (output[i] != initial[i] * 2 + params.addend) {
+            std::printf("graphics_compute dxbc mismatch at %u: %u\n", i, output[i]);
+            return 1;
+        }
+
+#if defined(MDS_DXIL_CONTRACT)
+    // Precompiled DXIL through the public ComputeProgramDesc::dxil field. DXIL
+    // has no reflection, so the readOnly hint must place t0/u1/b2; the RHI-level
+    // contract test covers D3D11's explicit rejection.
+    if (deviceType == GraphicsDeviceType::Direct3D12) {
+        const std::uint32_t sourceValues[4] = {11, 22, 33, 44};
+        BufferDesc dxilStructured;
+        dxilStructured.usage = BufferUsage::Structured;
+        dxilStructured.size = sizeof sourceValues;
+        dxilStructured.stride = sizeof(std::uint32_t);
+        const auto dxilSource = Graphics::CreateBuffer(
+            dxilStructured, ByteView{sourceValues, sizeof sourceValues}, reason);
+        if (!dxilSource) {
+            std::printf("graphics_compute dxil source failed: %s\n", reason.c_str());
+            return 1;
+        }
+        const auto dxilTarget =
+            Graphics::CreateBuffer(dxilStructured, ByteView{nullptr, 0}, reason);
+        if (!dxilTarget) {
+            std::printf("graphics_compute dxil target failed: %s\n", reason.c_str());
+            return 1;
+        }
+        ComputeProgramDesc dxilDescription;
+        dxilDescription.name = "compute_d3d12_dxil";
+        dxilDescription.entry = "DxilCS";
+        dxilDescription.dxil.assign(dxil_contract_cs, dxil_contract_cs + sizeof dxil_contract_cs);
+        ShaderBinding dxilSourceBinding;
+        dxilSourceBinding.kind = ShaderBindingKind::StorageBuffer;
+        dxilSourceBinding.slot = 0;
+        dxilSourceBinding.stages = 4;
+        dxilSourceBinding.readOnly = true;
+        dxilDescription.bindings.push_back(dxilSourceBinding);
+        ShaderBinding dxilTargetBinding;
+        dxilTargetBinding.kind = ShaderBindingKind::StorageBuffer;
+        dxilTargetBinding.slot = 1;
+        dxilTargetBinding.stages = 4;
+        dxilDescription.bindings.push_back(dxilTargetBinding);
+        ShaderBinding dxilParamsBinding;
+        dxilParamsBinding.kind = ShaderBindingKind::Constants;
+        dxilParamsBinding.slot = 2;
+        dxilParamsBinding.stages = 4;
+        dxilParamsBinding.bytes = sizeof(Params);
+        dxilDescription.bindings.push_back(dxilParamsBinding);
+        const auto dxilProgram = Graphics::CreateComputeProgram(dxilDescription, reason);
+        if (!dxilProgram) {
+            std::printf("graphics_compute dxil program failed: %s\n", reason.c_str());
+            return 1;
+        }
+        ComputeBindings dxilBindings;
+        dxilBindings.buffers.push_back({0, dxilSource});
+        dxilBindings.buffers.push_back({1, dxilTarget});
+        dxilBindings.buffers.push_back({2, constants});
+        const auto dxilDispatched = Graphics::DispatchCompute(dxilProgram, dxilBindings, 1, 1, 1);
+        if (!dxilDispatched) {
+            std::printf("graphics_compute dxil dispatch failed: %s\n",
+                        dxilDispatched.reason.c_str());
+            return 1;
+        }
+        std::uint32_t dxilOutput[4] = {};
+        if (!Graphics::ReadBuffer(dxilTarget, dxilOutput, sizeof dxilOutput, reason)) {
+            std::printf("graphics_compute dxil readback failed: %s\n", reason.c_str());
+            return 1;
+        }
+        for (std::uint32_t i = 0; i < 4; ++i) {
+            if (dxilOutput[i] != sourceValues[i] + params.addend) {
+                std::printf("graphics_compute dxil mismatch at %u: %u\n", i, dxilOutput[i]);
+                return 1;
+            }
+        }
+        Graphics::Destroy(dxilProgram);
+        Graphics::Destroy(dxilTarget);
+        Graphics::Destroy(dxilSource);
+        std::printf("graphics_compute %s: dxil program ok\n", label);
+    }
+#endif
+
+    // Asynchrony is a capability: a real second queue must complete real work,
+    // and an immediate-context backend must reject it instead of faking a token.
+    if (Graphics::Info().features.asyncCompute) {
+        ComputeFence asyncFence;
+        const auto asyncResult =
+            Graphics::DispatchComputeAsync(program, bindings, Count / 8, 1, 1, asyncFence);
+        if (!asyncResult || !asyncFence.IsValid()) {
+            std::printf("graphics_compute async dispatch failed: %s\n", asyncResult.reason.c_str());
+            return 1;
+        }
+        if (!asyncFence.Wait(60000)) {
+            std::printf("graphics_compute async wait failed\n");
+            return 1;
+        }
+        std::vector<std::uint32_t> asyncOutput(Count, 0);
+        if (!Graphics::ReadBuffer(values, asyncOutput.data(),
+                                  asyncOutput.size() * sizeof(std::uint32_t), reason)) {
+            std::printf("graphics_compute async readback failed: %s\n", reason.c_str());
+            return 1;
+        }
+        for (std::uint32_t i = 0; i < Count; ++i) {
+            const auto once = initial[i] * 2 + params.addend;
+            if (asyncOutput[i] != once * 2 + params.addend) {
+                std::printf("graphics_compute async mismatch at %u: %u\n", i, asyncOutput[i]);
+                return 1;
+            }
+        }
+    } else {
+        ComputeFence fence;
+        const auto asyncResult =
+            Graphics::DispatchComputeAsync(program, bindings, Count / 8, 1, 1, fence);
+        if (asyncResult ||
+            (!asyncResult.reason.empty() && asyncResult.reason != "async_compute_not_supported")) {
+            std::printf("graphics_compute async contract failed: %s\n", asyncResult.reason.c_str());
+            return 1;
+        }
+        if (fence.IsValid()) {
+            std::printf("graphics_compute faked an async completion token\n");
+            return 1;
+        }
+    }
+
+    // The RenderGraph compute lowering is backend-agnostic; run the same
+    // program as a graph pass so the default Windows backend covers the graph
+    // path as well as the direct DispatchCompute path.
+    const auto graphTarget = Graphics::CreateRenderTexture(
+        RenderTextureDesc{8, 8, GraphicsFormat::Rgba8Unorm,
+                          TextureAccess::ColorAttachment | TextureAccess::Sampled |
+                              TextureAccess::CopySource},
+        reason);
+    if (!graphTarget) {
+        std::printf("graphics_compute graph target failed: %s\n", reason.c_str());
+        return 1;
+    }
+    if (!Graphics::WriteBuffer(
+            values, ByteView{initial.data(), initial.size() * sizeof(std::uint32_t)}, reason)) {
+        std::printf("graphics_compute graph reset failed: %s\n", reason.c_str());
+        return 1;
+    }
+    RenderGraph graph;
+    if (!graph.Begin(reason)) {
+        std::printf("graphics_compute graph begin failed: %s\n", reason.c_str());
+        return 1;
+    }
+    const auto targetHandle = graph.ImportTexture(graphTarget);
+    RenderGraphComputeBindings graphBindings;
+    graphBindings.buffers.push_back({0, graph.ImportBuffer(values)});
+    graphBindings.graphStorageTextures.push_back({1, graph.ImportComputeTexture(texture)});
+    graphBindings.buffers.push_back({2, graph.ImportBuffer(constants)});
+    graph.AddPass("d3d11_compute").DispatchCompute(program, graphBindings, Count / 8, 1, 1);
+    auto clear = graph.AddPass("d3d11_clear");
+    clear.UseColorBuffer(targetHandle, 0, LoadOp::Clear, StoreOp::Store, Color{0, 0, 0, 1});
+    graph.SetFinalOutput(targetHandle);
+    if (!graph.End(reason)) {
+        std::printf("graphics_compute graph end failed: %s\n", reason.c_str());
+        return 1;
+    }
+    CommandBuffer commands;
+    RenderTextureHandle finalTarget;
+    if (!graph.Compile(commands, finalTarget, reason)) {
+        std::printf("graphics_compute graph compile failed: %s\n", reason.c_str());
+        return 1;
+    }
+    if (!host->SubmitCommandBuffer(commands, nullptr, reason)) {
+        std::printf("graphics_compute graph submit failed: %s\n", reason.c_str());
+        return 1;
+    }
+    if (!Graphics::ReadBuffer(values, output.data(), output.size() * sizeof(std::uint32_t),
+                              reason)) {
+        std::printf("graphics_compute graph readback failed: %s\n", reason.c_str());
+        return 1;
+    }
+    for (std::uint32_t i = 0; i < Count; ++i)
+        if (output[i] != initial[i] * 2 + params.addend) {
+            std::printf("graphics_compute graph mismatch at %u: %u\n", i, output[i]);
+            return 1;
+        }
+    // Alternate raster submission with asynchronous compute so descriptor
+    // tables, command allocators and fences are recycled every frame. A leak or
+    // a removed device surfaces here instead of in the editor.
+    if (Graphics::Info().features.asyncCompute) {
+        for (unsigned frame = 0; frame < 100; ++frame) {
+            ComputeFence loopFence;
+            const auto submitted =
+                Graphics::DispatchComputeAsync(program, bindings, Count / 8, 1, 1, loopFence);
+            if (!submitted || !loopFence.Wait(60000)) {
+                std::printf("graphics_compute async frame %u failed: %s\n", frame,
+                            submitted.reason.c_str());
+                return 1;
+            }
+            RenderGraph loopGraph;
+            if (!loopGraph.Begin(reason)) {
+                std::printf("graphics_compute loop graph begin failed: %s\n", reason.c_str());
+                return 1;
+            }
+            const auto loopTarget = loopGraph.ImportTexture(graphTarget);
+            auto loopClear = loopGraph.AddPass("loop_clear");
+            loopClear.UseColorBuffer(loopTarget, 0, LoadOp::Clear, StoreOp::Store,
+                                     Color{0, 0, 0, 1});
+            loopGraph.SetFinalOutput(loopTarget);
+            if (!loopGraph.End(reason)) {
+                std::printf("graphics_compute loop graph end failed: %s\n", reason.c_str());
+                return 1;
+            }
+            CommandBuffer loopCommands;
+            RenderTextureHandle loopFinal;
+            if (!loopGraph.Compile(loopCommands, loopFinal, reason)) {
+                std::printf("graphics_compute loop graph compile failed: %s\n", reason.c_str());
+                return 1;
+            }
+            if (!host->SubmitCommandBuffer(loopCommands, nullptr, reason)) {
+                std::printf("graphics_compute loop submit failed: %s\n", reason.c_str());
+                return 1;
+            }
+        }
+        std::printf("graphics_compute %s: 100 async/raster frames ok\n", label);
+    }
+    Graphics::Destroy(graphTarget);
+
+    Graphics::Destroy(program);
+    Graphics::Destroy(dxbcProgram);
+    Graphics::Destroy(values);
+    Graphics::Destroy(constants);
+    Graphics::Destroy(texture);
+    std::printf("graphics_compute passed (%s)\n", label);
+    return 0;
+}
+#endif
+
 } // namespace
 
 int main() {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+#if defined(_WIN32)
+    bool d3dPassed = false;
+    const std::pair<GraphicsDeviceType, const char*> backends[] = {
+        {GraphicsDeviceType::Direct3D11, "D3D11"}, {GraphicsDeviceType::Direct3D12, "D3D12"}};
+    for (const auto& backend : backends) {
+        const auto result = TestD3DCompute(backend.first, backend.second);
+        if (result != 0 && result != 77)
+            return result;
+        d3dPassed = d3dPassed || result == 0;
+    }
+#else
+    const bool d3dPassed = false;
+#endif
 #ifdef MDS_COMPUTE_FILL_SPV
     std::vector<std::uint8_t> spirv;
     if (!LoadFile(MDS_COMPUTE_FILL_SPV, spirv)) {
@@ -685,6 +1104,6 @@ int main() {
     return 0;
 #else
     std::printf("graphics_compute skipped: Vulkan SPIR-V fixture not built\n");
-    return 77;
+    return d3dPassed ? 0 : 77;
 #endif
 }

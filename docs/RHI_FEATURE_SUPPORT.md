@@ -21,7 +21,58 @@ test; an API's theoretical capabilities do not imply adapter support.
 | Shared fullscreen copy / RGBA transform / chaining | Pipeline validation | Native | Exact copy gate | Exact copy gate | Exact copy gate |
 | Explicit history / dynamic accessory `screen.bmp` | Initialization and dependency validation | Native | Generated + CPU PMM gate | Generated + CPU PMM gate | Generated + CPU PMM + synchronization gate |
 
-## Explicit pass rules
+## Compute support
+
+`rhi::Device` compute is implemented per backend; the capability flags report the
+implementation, never the API's hypothetical ability:
+
+| Backend | `compute` | `asyncCompute` | Storage buffer stride | Storage texture |
+| --- | --- | --- | --- | --- |
+| Null | true | true (validation only) | any | any |
+| D3D11 | true (feature level 11.0) | **false** (immediate context) | required when bound | Rgba8 / Rgba16Float / R32Float |
+| D3D12 | true | true (dedicated compute queue + fence) | required when bound | Rgba8 / Rgba16Float / R32Float |
+| Vulkan | true | true (second queue) | descriptor-level | yes |
+| Metal | false (see plan S5) | false | — | — |
+
+D3D11 compute runs on the immediate context: `DispatchCompute` is synchronous,
+`DispatchComputeAsync` returns an empty token and `PollCompute` reports
+`Invalid`. That is intentional — a synchronous dispatch must not masquerade as
+asynchronous work. D3D12 runs synchronous dispatch on a dedicated direct-queue
+allocator/list and waits for its fence; `DispatchComputeAsync` records on a real
+`D3D12_COMMAND_LIST_TYPE_COMPUTE` queue, returns a pollable/waitable token and
+`SetComputeWait` makes the next graphics submission wait for it. If the compute
+queue cannot be created the capability reports `false` and async dispatch is
+rejected with `async_compute_not_supported`; synchronous compute stays
+available. `BufferDesc::stride` declares the structured element size; a storage
+buffer created with `stride == 0` is a raw byte view and a structured binding of
+it is rejected with `compute_buffer_stride_required`. Declared bindings are
+checked against shader reflection (`compute_binding_mismatch`,
+`compute_binding_ambiguous`, `duplicate_compute_binding`,
+`compute_binding_conflict`), so a slot that is not the shader's register index
+fails at preparation instead of reading a stale register.
+`ShaderModule::dxbc` accepts a precompiled `cs_5_0` container; both D3D backends
+prefer it over `hlsl`. `ShaderModule::dxil` accepts a precompiled `cs_6_x`
+container and is required for D3D12 inline ray query; D3D11 rejects it with
+`compute_dxil_not_supported`. DXIL has no `D3DReflect`, so its binding namespaces
+come from the declared kinds plus `ShaderBinding::readOnly` (read-only storage
+buffer → SRV `t#`, writable → UAV `u#`).
+
+D3D12 ray query is reported only when `ID3D12Device5`, DXR tier 1.1 and shader
+model 6.5 are all present. BLAS/TLAS build and the acceleration-structure
+binding then use the same compute contract with a `cs_6_5` DXIL program. Devices
+without those tiers report `rayQuery=false` and reject AS creation with a
+specific reason (`ray_query_tier_below_1_1`, `ray_query_shader_model_below_6_5`,
+`ray_query_device5_unavailable`). D3D11 and Metal report `rayQuery=false` and
+reject AS creation with `ray_query_not_supported`.
+
+Coverage: `rhi_compute_contract` runs the Null backend plus D3D11 and D3D12
+(hardware + WARP), and `graphics_compute` runs one program per backend with
+storage buffer, constant buffer and storage texture, the precompiled DXBC path,
+the RenderGraph compute lowering, and 100 alternating async-compute/raster
+frames on backends with a second queue. `rhi_boundary` fails when
+`d3d11.h`/`d3d12.h`/DXGI headers appear outside the RHI implementation files.
+Remaining stages are tracked in
+[RHI compute backfill plan](RHI_COMPUTE_BACKFILL_PLAN.md).
 
 `rhi_render_pass.hpp` describes render textures separately from immutable uploaded
 material textures. Access is declared at creation: color attachment, depth/stencil

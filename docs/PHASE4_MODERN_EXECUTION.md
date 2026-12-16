@@ -30,20 +30,26 @@
 当前 RHI `Device` 已具备：
 
 - `ShaderStage::Compute` / `ComputeProgramDesc` / `PrepareComputeProgram`；
-- storage/uniform buffer、sampled texture 与 sampler 绑定；
-- `DispatchCompute` 与 storage buffer `ReadBuffer`。
+- storage/uniform buffer、sampled texture、storage texture 与 sampler 绑定；
+- `DispatchCompute`、storage buffer `ReadBuffer` 与 storage texture `ReadTexture`；
+- Vulkan 与 D3D11 后端实现（D3D11 为立即上下文同步执行，无第二队列）。
+
+- Vulkan、D3D11 与 D3D12 后端实现（D3D11 为立即上下文同步执行，无第二队列；
+  D3D12 同步 dispatch 走独立直接队列 allocator，异步走真实 compute 队列 + fence）。
 
 仍缺少：
 
 - 显式 barrier / native pass 描述（当前 Vulkan compute 内部插入必要的 host barrier）；
 - native subpass；
 - storage texture 作为 RenderGraph 最终附件/跨 Pass 资源的完整图集成；
-- DX11/DX12/Metal compute。
+- Metal compute（DX11/DX12 已在 [RHI 计算后端补齐计划](RHI_COMPUTE_BACKFILL_PLAN.md) 的 S1/S2 完成）。
 
-公共 `Graphics::CreateBuffer` 支持 Vertex/Index/Constant/Structured；`ExecuteCommandBufferAsync`
+公共 `Graphics::CreateBuffer` 支持 Vertex/Index/Constant/Structured；`Structured` 通过
+`BufferDesc::stride` 声明元素步长。`ExecuteCommandBufferAsync`
 在默认图形队列上做非阻塞提交，`Background/Urgent` 队列仍明确返回
 `async_compute_queue_not_supported`。不会静默同步执行或返回伪造句柄。能力查询仍由
-`SystemInfoSnapshot.features` 如实报告（Vulkan 的 `compute=true`，`asyncCompute` 仍为 false）。
+`SystemInfoSnapshot.features` 如实报告（Vulkan 的 `compute=true`；D3D11 的 `compute=true` 且
+`asyncCompute=false`）。
 
 当前 compute API 是同步 dispatch：`DispatchCompute` 在图形队列上提交并等待，随后
 `ReadBuffer` 从 host-visible storage buffer 回读。Vulkan 已有第二 compute queue + fence：

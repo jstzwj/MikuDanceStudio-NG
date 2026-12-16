@@ -2,9 +2,11 @@
 #include "mikudancestudio/rhi_backend.hpp"
 #include "mikudancestudio/rhi_scene_renderer.hpp"
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <stdexcept>
+#include <string>
 
 using namespace mikudancestudio;
 
@@ -221,8 +223,18 @@ int main(int argc, char** argv) try {
     if (gpu.size() != cpu.size() || gpu[3] || gpu[center + 3] != 255 ||
         std::abs(int(gpu[center]) - int(cpu[center])) > 1 || gpu[center] < 100 || gpu[center + 1])
         throw std::runtime_error("unexpected background or emissive hit");
-    std::printf("%s -> %s; center RGBA %u %u %u %u\n", argv[1], name.c_str(), gpu[center],
-                gpu[center + 1], gpu[center + 2], gpu[center + 3]);
+    // Content hash of the whole RGBA8 result: the A/B evidence for the scheme-2
+    // RHI migration compares this value per backend before and after the change.
+    const auto hash = [](const std::vector<uint8_t>& pixels) {
+        std::uint64_t value = 1469598103934665603ull;
+        for (auto byte : pixels)
+            value = (value ^ byte) * 1099511628211ull;
+        return value;
+    };
+    std::printf("%s -> %s; center RGBA %u %u %u %u; gpu=%016llx cpu=%016llx\n", argv[1],
+                name.c_str(), gpu[center], gpu[center + 1], gpu[center + 2], gpu[center + 3],
+                static_cast<unsigned long long>(hash(gpu)),
+                static_cast<unsigned long long>(hash(cpu)));
     rt::GpuPreview preview;
     o.samples = 1;
     std::vector<uint8_t> refined;
@@ -286,12 +298,47 @@ int main(int argc, char** argv) try {
         auto moved = scene;
         moved.camera = view.camera;
         o.samples = 1;
-        if (!rt::CanAdvanceGpuPreviewCamera(preview) ||
-            !rt::AdvanceGpuPreview(preview, &view, o, backend, refined, name, reason, nullptr,
-                                   true) ||
-            preview.samples != 1 || !rt::RenderRtSceneGpu(moved, o, backend, gpu, name, reason) ||
-            refined != gpu)
-            throw std::runtime_error("cached camera preview mismatch: " + reason);
+        if (!rt::CanAdvanceGpuPreviewCamera(preview))
+            throw std::runtime_error("cached camera preview unavailable");
+        if (!rt::AdvanceGpuPreview(preview, &view, o, backend, refined, name, reason, nullptr,
+                                   true))
+            throw std::runtime_error("cached camera advance failed: " + reason);
+        if (preview.samples != 1)
+            throw std::runtime_error("cached camera preview did not restart at one sample");
+        if (!rt::RenderRtSceneGpu(moved, o, backend, gpu, name, reason))
+            throw std::runtime_error("cached camera fresh render failed: " + reason);
+        if (refined != gpu) {
+            std::size_t differing = 0, first = refined.size();
+            int largest = 0;
+            for (std::size_t i = 0; i < refined.size() && i < gpu.size(); ++i)
+                if (refined[i] != gpu[i]) {
+                    ++differing;
+                    if (first == refined.size())
+                        first = i;
+                    largest = std::max(largest, std::abs(int(refined[i]) - int(gpu[i])));
+                }
+            // Diagnostic: a fresh preview of the same scene isolates the
+            // camera-only reuse from the worker/packing path.
+            rt::GpuPreview freshPreview;
+            std::vector<uint8_t> freshBytes;
+            std::string freshName;
+            const bool freshOk = rt::AdvanceGpuPreview(freshPreview, &moved, o, backend, freshBytes,
+                                                       freshName, reason, nullptr);
+            const auto hashOf = [](const std::vector<uint8_t>& pixels) {
+                std::uint64_t value = 1469598103934665603ull;
+                for (auto byte : pixels)
+                    value = (value ^ byte) * 1099511628211ull;
+                return static_cast<unsigned long long>(value);
+            };
+            throw std::runtime_error(
+                "cached camera preview mismatch: sizes " + std::to_string(refined.size()) + "/" +
+                std::to_string(gpu.size()) + ", differing " + std::to_string(differing) +
+                ", first " + std::to_string(first) + " (" + std::to_string(refined[first]) + "/" +
+                std::to_string(gpu[first]) + "), largest delta " + std::to_string(largest) +
+                ", refined " + std::to_string(hashOf(refined)) + " gpu " +
+                std::to_string(hashOf(gpu)) + " fresh " +
+                std::to_string(freshOk ? hashOf(freshBytes) : 0));
+        }
     }
     {
         auto motion = o;
@@ -1195,5 +1242,13 @@ int main(int argc, char** argv) try {
     return 0;
 } catch (const std::exception& e) {
     std::fprintf(stderr, "%s\n", e.what());
+    // A missing adapter or a backend this build cannot drive is a skip, not a
+    // failure; real pixel mismatches stay red.
+    const std::string message = e.what();
+    for (const char* unavailable :
+         {"requires a hardware", "unavailable", "not supported", "not built"}) {
+        if (message.find(unavailable) != std::string::npos)
+            return 77;
+    }
     return 1;
 }

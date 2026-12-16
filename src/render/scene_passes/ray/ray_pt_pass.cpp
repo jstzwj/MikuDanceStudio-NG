@@ -2,6 +2,11 @@
 #if defined(MIKUDANCESTUDIO_RAY_SPIRV)
 #include "ray_builtin_spirv.hpp"
 #endif
+#if defined(MIKUDANCESTUDIO_RAY_DXIL)
+// dxc emits the blob as `const BYTE[]`.
+typedef unsigned char BYTE;
+#include "ray_pt_path_cs.hpp"
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -46,31 +51,35 @@ std::array<float, 3> Normalize3(const std::array<float, 3>& v,
     return {v[0] * inv, v[1] * inv, v[2] * inv};
 }
 
-graphics::ComputeProgramHandle CreateRayPTComputeProgram(const unsigned char* spirvData,
-                                                         std::size_t spirvBytes,
+graphics::ComputeProgramHandle CreateRayPTComputeProgram(const unsigned char* moduleData,
+                                                         std::size_t moduleBytes, bool dxil,
                                                          std::string& reason) {
     graphics::ComputeProgramDesc desc;
     desc.name = "ray_pt_path_cs";
     desc.entry = "RayTracedPathTraceCS";
-    desc.spirv.assign(spirvData, spirvData + spirvBytes);
+    if (dxil)
+        desc.dxil.assign(moduleData, moduleData + moduleBytes);
+    else
+        desc.spirv.assign(moduleData, moduleData + moduleBytes);
     const auto addBinding = [&](graphics::ShaderBindingKind kind, unsigned slot,
-                                std::size_t bytes = 0) {
+                                std::size_t bytes = 0, bool readOnly = false) {
         graphics::ShaderBinding binding;
         binding.kind = kind;
         binding.slot = slot;
         binding.stages = 4;
         binding.bytes = bytes;
+        binding.readOnly = readOnly;
         desc.bindings.push_back(binding);
     };
     addBinding(graphics::ShaderBindingKind::AccelerationStructure, 0);
     addBinding(graphics::ShaderBindingKind::StorageTexture, 1);
     addBinding(graphics::ShaderBindingKind::Constants, 2, sizeof(RayPTParamsGpu));
-    addBinding(graphics::ShaderBindingKind::StorageBuffer, 3);
-    addBinding(graphics::ShaderBindingKind::StorageBuffer, 4);
-    addBinding(graphics::ShaderBindingKind::StorageBuffer, 5);
-    addBinding(graphics::ShaderBindingKind::StorageBuffer, 6);
-    addBinding(graphics::ShaderBindingKind::StorageBuffer, 7);
-    addBinding(graphics::ShaderBindingKind::StorageBuffer, 8);
+    addBinding(graphics::ShaderBindingKind::StorageBuffer, 3, 0, true);
+    addBinding(graphics::ShaderBindingKind::StorageBuffer, 4, 0, true);
+    addBinding(graphics::ShaderBindingKind::StorageBuffer, 5, 0, true);
+    addBinding(graphics::ShaderBindingKind::StorageBuffer, 6, 0, true);
+    addBinding(graphics::ShaderBindingKind::StorageBuffer, 7, 0, true);
+    addBinding(graphics::ShaderBindingKind::StorageBuffer, 8, 0, true);
     return graphics::Graphics::CreateComputeProgram(desc, reason);
 }
 
@@ -235,21 +244,35 @@ bool RayPTSceneResources::Build(const RayPTMesh& mesh, const std::vector<RayPTMa
         return false;
     }
 
+    const bool d3d12 =
+        graphics::SystemInfo::Current().deviceType == graphics::GraphicsDeviceType::Direct3D12;
+#if defined(MIKUDANCESTUDIO_RAY_DXIL)
+    if (d3d12) {
+        program_ = CreateRayPTComputeProgram(ray_pt_path_cs, sizeof(ray_pt_path_cs), true, reason);
+        if (!program_) {
+            Release();
+            return false;
+        }
+    }
+#endif
 #if defined(MIKUDANCESTUDIO_RAY_SPIRV)
-    program_ = CreateRayPTComputeProgram(
-        reinterpret_cast<const unsigned char*>(rhi::spirv::ray_pt_path_cs),
-        sizeof(rhi::spirv::ray_pt_path_cs), reason);
+    if (!d3d12) {
+        program_ = CreateRayPTComputeProgram(
+            reinterpret_cast<const unsigned char*>(rhi::spirv::ray_pt_path_cs),
+            sizeof(rhi::spirv::ray_pt_path_cs), false, reason);
+        if (!program_) {
+            Release();
+            return false;
+        }
+    }
+#endif
     if (!program_) {
+        // The multi-bounce path tracer needs a ray-query backend: DXIL on D3D12,
+        // SPIR-V on Vulkan.
+        reason = "ray_pt_requires_ray_query_backend";
         Release();
         return false;
     }
-#else
-    // The multi-bounce path tracer is a Vulkan ray-query feature; without a
-    // SPIR-V backend there is no module to build.
-    reason = "ray_pt_requires_spirv_backend";
-    Release();
-    return false;
-#endif
 
     width_ = width;
     height_ = height;
