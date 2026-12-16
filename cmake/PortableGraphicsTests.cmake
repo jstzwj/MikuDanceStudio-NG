@@ -82,6 +82,11 @@ set_tests_properties(ray_stage3_passes PROPERTIES LABELS "graphics;gpu;ray;ab"
     SKIP_RETURN_CODE 77)
 add_executable(graphics_compute_test tests/graphics_compute_test.cpp)
 target_link_libraries(graphics_compute_test PRIVATE mikudancestudio_graphics)
+if(WIN32)
+    # The D3D11 branch compiles one program to DXBC in-process to cover the
+    # precompiled-blob path without a build-time shader fixture.
+    target_link_libraries(graphics_compute_test PRIVATE d3dcompiler)
+endif()
 add_test(NAME graphics_compute COMMAND graphics_compute_test)
 set_tests_properties(graphics_compute PROPERTIES LABELS "graphics;phase4;gpu"
     SKIP_RETURN_CODE 77)
@@ -785,8 +790,46 @@ add_test(NAME graphics_null_smoke COMMAND graphics_null_smoke_test)
 set_tests_properties(graphics_null_smoke PROPERTIES LABELS "graphics;headless;null")
 add_executable(rhi_compute_contract_test tests/rhi_compute_contract_test.cpp)
 target_link_libraries(rhi_compute_contract_test PRIVATE mikudancestudio_rhi)
+if(WIN32)
+    # The contract test compiles one program to DXBC in-process to cover the
+    # precompiled-blob path without a build-time shader fixture.
+    target_link_libraries(rhi_compute_contract_test PRIVATE d3dcompiler)
+endif()
 add_test(NAME rhi_compute_contract COMMAND rhi_compute_contract_test)
 set_tests_properties(rhi_compute_contract PROPERTIES LABELS "rhi;headless;phase4")
+if(WIN32)
+    # DXIL contract fixture: cs_6_0 has no D3DReflect path, so the test proves
+    # the read-only hint maps t0/u1/b2 correctly on D3D12 and that D3D11 rejects
+    # DXIL instead of misbinding it.
+    if(MDS_DXC)
+        set(contract_dxc "${MDS_DXC}")
+    else()
+        find_program(contract_dxc dxc HINTS "$ENV{VULKAN_SDK}/Bin")
+    endif()
+    if(contract_dxc)
+        set(dxil_contract_header "${CMAKE_CURRENT_BINARY_DIR}/generated/dxil_contract.hpp")
+        add_custom_command(OUTPUT "${dxil_contract_header}"
+            COMMAND "${contract_dxc}" -T cs_6_0 -E DxilCS -Fh "${dxil_contract_header}"
+                -Vn "dxil_contract_cs"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/shaders/dxil_contract.hlsl"
+            DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/shaders/dxil_contract.hlsl" VERBATIM)
+        foreach(dxil_target rhi_compute_contract_test graphics_compute_test)
+            target_sources(${dxil_target} PRIVATE "${dxil_contract_header}")
+            target_include_directories(${dxil_target} PRIVATE
+                "${CMAKE_CURRENT_BINARY_DIR}/generated")
+            target_compile_definitions(${dxil_target} PRIVATE MDS_DXIL_CONTRACT=1)
+        endforeach()
+    endif()
+endif()
+# RHI is the only backend boundary: fail when native D3D11/D3D12/DXGI headers
+# leak back into application, editor or pass code. The baseline is empty since
+# S3 moved the scheme-2 worker onto rhi::Device.
+if(Python3_Interpreter_FOUND)
+    add_test(NAME rhi_boundary
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_rhi_boundary.py" --strict)
+    set_tests_properties(rhi_boundary PROPERTIES LABELS "rhi;headless;lint")
+endif()
 add_executable(rhi_render_graph_test tests/rhi_render_graph_test.cpp)
 target_link_libraries(rhi_render_graph_test PRIVATE mikudancestudio_rhi)
 add_test(NAME rhi_render_graph COMMAND rhi_render_graph_test)

@@ -13,6 +13,7 @@
 #include "rhi_model_constants.hpp"
 #include "rhi_shader_d3d.hpp"
 #include "rhi_format_d3d.hpp"
+#include "rhi_compute_d3d.hpp"
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -31,8 +32,13 @@ struct Resource {
     BufferDesc description{};
     TextureDesc textureDescription{};
     ComPtr<ID3D11Buffer> buffer;
+    // Lazily grown CPU-readable mirror for ReadBuffer. Staging buffers are
+    // never bound to a pipeline stage.
+    ComPtr<ID3D11Buffer> staging;
+    std::size_t stagingBytes = 0;
     ComPtr<ID3D11Texture2D> texture;
     ComPtr<ID3D11ShaderResourceView> view;
+    ComPtr<ID3D11UnorderedAccessView> unorderedView;
     ComPtr<ID3D11RenderTargetView> renderView;
     ComPtr<ID3D11DepthStencilView> depthView;
 };
@@ -63,6 +69,79 @@ public:
     ShaderResourceBindings genericBindings;
     bool genericReady = false, genericBound = false;
     std::string genericError;
+    // Compute stage state. Registers are the native D3D binding coordinates the
+    // shader reflection reported for each declared binding; slots stay the
+    // portable contract and are resolved once in PrepareComputeProgram.
+    struct ComputeProgram {
+        ComPtr<ID3D11ComputeShader> shader;
+        std::vector<ShaderBinding> bindings;
+        std::vector<detail::D3DComputeRegister> registers; // parallel to bindings
+    };
+    std::map<std::uint64_t, ComputeProgram> computePrograms;
+    std::map<std::string, ComPtr<ID3D11SamplerState>> computeSamplers;
+    // Highest slot count ever bound per stage namespace, so a later dispatch
+    // clears the tail a previous program left behind.
+    unsigned computeBound[4]{};
+    bool Computes() const { return native && native->GetFeatureLevel() >= D3D_FEATURE_LEVEL_11_0; }
+    static std::uint64_t ComputeKey(const ComputeProgramDesc& description) {
+        std::uint64_t hash = 1469598103934665603ull;
+        const auto mix = [&](const void* data, std::size_t size) {
+            const auto* bytes = static_cast<const std::uint8_t*>(data);
+            for (std::size_t i = 0; i < size; ++i) {
+                hash ^= bytes[i];
+                hash *= 1099511628211ull;
+            }
+        };
+        mix(description.name.data(), description.name.size());
+        mix(description.module.entry.data(), description.module.entry.size());
+        for (const auto& binding : description.bindings) {
+            const unsigned slot = binding.slot;
+            mix(&slot, sizeof slot);
+            const auto kind = static_cast<unsigned>(binding.kind);
+            mix(&kind, sizeof kind);
+        }
+        mix(description.module.hlsl.data(), description.module.hlsl.size());
+        mix(description.module.spirv.data(), description.module.spirv.size());
+        mix(description.module.dxbc.data(), description.module.dxbc.size());
+        return hash;
+    }
+    ID3D11SamplerState* ComputeSampler(const SamplerDesc& sampler) {
+        std::string key;
+        key.resize(sizeof sampler);
+        std::memcpy(key.data(), &sampler, sizeof sampler);
+        const auto found = computeSamplers.find(key);
+        if (found != computeSamplers.end())
+            return found->second.Get();
+        D3D11_SAMPLER_DESC s{};
+        const auto filter = [](SamplerFilter f) {
+            return f == SamplerFilter::Point ? 0u : f == SamplerFilter::Linear ? 1u : 2u;
+        };
+        const unsigned min = filter(sampler.min), mag = filter(sampler.mag),
+                       mip = filter(sampler.mip);
+        const unsigned anisotropy = std::max(1u, sampler.maxAnisotropy);
+        if (min == 2 || mag == 2 || mip == 2) {
+            s.Filter = anisotropy > 1 ? D3D11_FILTER_ANISOTROPIC : D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+            s.MaxAnisotropy = anisotropy;
+        } else {
+            s.Filter = D3D11_FILTER(0x10 * min + 0x4 * mag + mip);
+            s.MaxAnisotropy = 1;
+        }
+        const auto address = [](SamplerAddress a) {
+            return a == SamplerAddress::Clamp  ? D3D11_TEXTURE_ADDRESS_CLAMP
+                   : a == SamplerAddress::Wrap ? D3D11_TEXTURE_ADDRESS_WRAP
+                                               : D3D11_TEXTURE_ADDRESS_BORDER;
+        };
+        s.AddressU = address(sampler.u);
+        s.AddressV = address(sampler.v);
+        s.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+        s.ComparisonFunc = D3D11_COMPARISON_NEVER;
+        s.MaxLOD = sampler.mipmaps ? D3D11_FLOAT32_MAX : 0;
+        ComPtr<ID3D11SamplerState> state;
+        if (FAILED(lastError = native->CreateSamplerState(&s, &state)))
+            return nullptr;
+        const auto inserted = computeSamplers.emplace(key, state);
+        return inserted.first->second.Get();
+    }
     RasterCapabilities RasterFeatures() const override { return {true}; }
     ShaderCapabilities ShaderFeatures() const override {
         auto c = GraphicsShaderProfile(true, false);
@@ -547,6 +626,351 @@ public:
         out = std::move(data);
         return true;
     }
+    // ---------------------------------------------------------------------
+    // Compute contract. The D3D11 immediate context executes compute
+    // synchronously: dispatch and readback are ordered by the context itself,
+    // and no second queue exists (Features().asyncCompute stays false).
+    // ---------------------------------------------------------------------
+    bool PrepareComputeProgram(const ComputeProgramDesc& description) override {
+        if (!Live() || !Computes()) {
+            genericError = "compute_not_supported";
+            return false;
+        }
+        if (description.module.stage != ShaderStage::Compute || description.module.entry.empty()) {
+            genericError = "invalid_compute_program";
+            return false;
+        }
+        const auto key = ComputeKey(description);
+        if (computePrograms.count(key))
+            return true;
+        ComPtr<ID3DBlob> code;
+        std::string error;
+        if (!detail::CompileD3DCompute(description, false, code, error)) {
+            genericError = error;
+            return false;
+        }
+        ComPtr<ID3D11ComputeShader> shader;
+        if (FAILED(lastError = native->CreateComputeShader(
+                       code->GetBufferPointer(), code->GetBufferSize(), nullptr, &shader))) {
+            genericError = "compute_shader_create_failed";
+            return false;
+        }
+        // Reflection keeps the declared slots and the native registers in sync.
+        // A binding the shader does not declare is rejected instead of silently
+        // reading an unbound register.
+        detail::D3DComputeLayout layout;
+        if (!detail::ResolveD3DComputeBindings(description, code.Get(), layout, error)) {
+            genericError = error;
+            return false;
+        }
+        ComputeProgram program;
+        program.shader = shader;
+        program.bindings = std::move(layout.bindings);
+        program.registers = std::move(layout.registers);
+        computePrograms.emplace(key, std::move(program));
+        genericError.clear();
+        return true;
+    }
+    bool DispatchCompute(const ComputeProgramDesc& description, const ComputeBinding* bindings,
+                         std::size_t bindingCount, const ComputeTextureBinding* textureBindings,
+                         std::size_t textureCount,
+                         const ComputeStorageTextureBinding* storageTextures,
+                         std::size_t storageTextureCount,
+                         const ComputeSamplerBinding* samplerBindings, std::size_t samplerCount,
+                         std::uint32_t groupsX, std::uint32_t groupsY, std::uint32_t groupsZ,
+                         const ComputeAccelerationStructureBinding* accelerationStructures,
+                         std::size_t accelerationStructureCount) override {
+        const auto found = computePrograms.find(ComputeKey(description));
+        if (found == computePrograms.end() || inFrame || !Live() || !groupsX || !groupsY ||
+            !groupsZ) {
+            genericError = "compute_dispatch_not_supported";
+            return false;
+        }
+        if (accelerationStructureCount) {
+            genericError = "ray_query_not_supported";
+            return false;
+        }
+        const auto& program = found->second;
+        std::size_t expectedBuffers = 0, expectedTextures = 0, expectedStorageTextures = 0,
+                    expectedSamplers = 0;
+        for (const auto& binding : program.bindings) {
+            if (binding.kind == ShaderBindingKind::Constants ||
+                binding.kind == ShaderBindingKind::StorageBuffer)
+                ++expectedBuffers;
+            else if (binding.kind == ShaderBindingKind::Texture)
+                ++expectedTextures;
+            else if (binding.kind == ShaderBindingKind::StorageTexture)
+                ++expectedStorageTextures;
+            else if (binding.kind == ShaderBindingKind::Sampler)
+                ++expectedSamplers;
+        }
+        if (bindingCount != expectedBuffers || textureCount != expectedTextures ||
+            storageTextureCount != expectedStorageTextures || samplerCount != expectedSamplers ||
+            (expectedBuffers && !bindings) || (expectedTextures && !textureBindings) ||
+            (expectedStorageTextures && !storageTextures) ||
+            (expectedSamplers && !samplerBindings)) {
+            genericError = "compute_binding_count_mismatch";
+            return false;
+        }
+        const auto findBuffer = [&](unsigned slot) -> const ComputeBinding* {
+            for (std::size_t i = 0; i < bindingCount; ++i)
+                if (bindings[i].slot == slot)
+                    return &bindings[i];
+            return nullptr;
+        };
+        const auto findTexture = [&](unsigned slot) -> const ComputeTextureBinding* {
+            for (std::size_t i = 0; i < textureCount; ++i)
+                if (textureBindings[i].slot == slot)
+                    return &textureBindings[i];
+            return nullptr;
+        };
+        const auto findStorageTexture = [&](unsigned slot) -> const ComputeStorageTextureBinding* {
+            for (std::size_t i = 0; i < storageTextureCount; ++i)
+                if (storageTextures[i].slot == slot)
+                    return &storageTextures[i];
+            return nullptr;
+        };
+        const auto findSampler = [&](unsigned slot) -> const ComputeSamplerBinding* {
+            for (std::size_t i = 0; i < samplerCount; ++i)
+                if (samplerBindings[i].slot == slot)
+                    return &samplerBindings[i];
+            return nullptr;
+        };
+
+        ID3D11Buffer* constantBuffers[detail::D3DComputeSlotLimit('b')]{};
+        ID3D11ShaderResourceView* resourceViews[detail::D3DComputeSlotLimit('t')]{};
+        ID3D11UnorderedAccessView* unorderedViews[detail::D3DComputeSlotLimit('u')]{};
+        ID3D11SamplerState* samplerStates[detail::D3DComputeSlotLimit('s')]{};
+        unsigned high[4]{};
+        for (std::size_t i = 0; i < program.bindings.size(); ++i) {
+            const auto& binding = program.bindings[i];
+            const auto& reg = program.registers[i];
+            ID3D11Buffer* constant = nullptr;
+            ID3D11ShaderResourceView* view = nullptr;
+            ID3D11UnorderedAccessView* unordered = nullptr;
+            ID3D11SamplerState* sampler = nullptr;
+            switch (binding.kind) {
+            case ShaderBindingKind::Constants: {
+                const auto* value = findBuffer(binding.slot);
+                auto* resource = value ? Find(value->buffer) : nullptr;
+                if (!resource || !resource->buffer ||
+                    resource->description.usage != BufferUsage::Uniform) {
+                    genericError = "compute_constant_buffer_required";
+                    return false;
+                }
+                constant = resource->buffer.Get();
+                break;
+            }
+            case ShaderBindingKind::StorageBuffer: {
+                const auto* value = findBuffer(binding.slot);
+                auto* resource = value ? Find(value->buffer) : nullptr;
+                if (!resource || !resource->buffer ||
+                    resource->description.usage != BufferUsage::Storage) {
+                    genericError = "compute_storage_buffer_required";
+                    return false;
+                }
+                if (!resource->description.stride) {
+                    genericError = "compute_buffer_stride_required";
+                    return false;
+                }
+                if (reg.space == 'u')
+                    unordered = resource->unorderedView.Get();
+                else
+                    view = resource->view.Get();
+                break;
+            }
+            case ShaderBindingKind::Texture: {
+                const auto* value = findTexture(binding.slot);
+                auto* resource = value ? Find(value->texture) : nullptr;
+                if (!resource || !resource->view || !resource->uploaded) {
+                    genericError = "compute_sampled_texture_required";
+                    return false;
+                }
+                view = resource->view.Get();
+                break;
+            }
+            case ShaderBindingKind::StorageTexture: {
+                const auto* value = findStorageTexture(binding.slot);
+                auto* resource = value ? Find(value->texture) : nullptr;
+                if (!resource || !resource->unorderedView ||
+                    !resource->textureDescription.storage) {
+                    genericError = "compute_storage_texture_required";
+                    return false;
+                }
+                unordered = resource->unorderedView.Get();
+                break;
+            }
+            case ShaderBindingKind::Sampler: {
+                const auto* value = findSampler(binding.slot);
+                if (!value) {
+                    genericError = "compute_sampler_required";
+                    return false;
+                }
+                sampler = ComputeSampler(value->sampler);
+                if (!sampler) {
+                    genericError = "compute_sampler_state_failed";
+                    return false;
+                }
+                break;
+            }
+            default:
+                genericError = "invalid_compute_binding";
+                return false;
+            }
+            const auto index = reg.index;
+            const auto space = detail::D3DComputeSpaceIndex(reg.space);
+            high[space] = std::max(high[space], index + 1);
+            if (reg.space == 'b')
+                constantBuffers[index] = constant;
+            else if (reg.space == 's')
+                samplerStates[index] = sampler;
+            else if (reg.space == 'u')
+                unorderedViews[index] = unordered;
+            else
+                resourceViews[index] = view;
+            const void* bound = reg.space == 'b'   ? static_cast<const void*>(constant)
+                                : reg.space == 's' ? static_cast<const void*>(sampler)
+                                : reg.space == 'u' ? static_cast<const void*>(unordered)
+                                                   : static_cast<const void*>(view);
+            if (!bound) {
+                genericError = "compute_binding_view_missing";
+                return false;
+            }
+        }
+
+        // Clear the tail a previous program may have left bound; the immediate
+        // context is shared with the raster stages of this device.
+        for (unsigned space = 0; space < 4; ++space)
+            high[space] = std::max(high[space], computeBound[space]);
+        context->CSSetShader(program.shader.Get(), nullptr, 0);
+        if (high[0])
+            context->CSSetConstantBuffers(0, high[0], constantBuffers);
+        if (high[1])
+            context->CSSetShaderResources(0, high[1], resourceViews);
+        if (high[2])
+            context->CSSetUnorderedAccessViews(0, high[2], unorderedViews, nullptr);
+        if (high[3])
+            context->CSSetSamplers(0, high[3], samplerStates);
+        context->Dispatch(groupsX, groupsY, groupsZ);
+        // D3D11 refuses to copy a resource while it is bound as an output, and
+        // the next dispatch may bind the same buffer through another view.
+        if (high[2]) {
+            ID3D11UnorderedAccessView* empty[detail::D3DComputeSlotLimit('u')]{};
+            context->CSSetUnorderedAccessViews(0, high[2], empty, nullptr);
+        }
+        for (unsigned space = 0; space < 4; ++space)
+            computeBound[space] = std::max(computeBound[space], high[space]);
+        return native->GetDeviceRemovedReason() == S_OK;
+    }
+    bool ReadBuffer(Handle h, void* output, std::size_t bytes) override {
+        auto* r = Find(h);
+        if (!Live() || inFrame || !r || !r->buffer || !output || !bytes ||
+            bytes > r->description.size || bytes % 4 ||
+            r->description.usage != BufferUsage::Storage) {
+            genericError = "compute_readback_not_supported";
+            return false;
+        }
+        // A partial copy must stay element aligned; otherwise stage the whole
+        // buffer and slice it on the CPU.
+        const bool aligned = !r->description.stride || bytes % r->description.stride == 0;
+        const auto stagingBytes = aligned ? bytes : r->description.size;
+        if (!r->staging || r->stagingBytes < stagingBytes) {
+            D3D11_BUFFER_DESC b{};
+            b.ByteWidth = static_cast<UINT>(stagingBytes);
+            b.Usage = D3D11_USAGE_STAGING;
+            b.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            ComPtr<ID3D11Buffer> staging;
+            if (FAILED(lastError = native->CreateBuffer(&b, nullptr, &staging))) {
+                genericError = "compute_readback_staging_failed";
+                return false;
+            }
+            r->staging = staging;
+            r->stagingBytes = stagingBytes;
+        }
+        if (aligned) {
+            const D3D11_BOX box{0, 0, 0, static_cast<UINT>(bytes), 1, 1};
+            context->CopySubresourceRegion(r->staging.Get(), 0, 0, 0, 0, r->buffer.Get(), 0, &box);
+        } else {
+            context->CopyResource(r->staging.Get(), r->buffer.Get());
+        }
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        if (FAILED(lastError = context->Map(r->staging.Get(), 0, D3D11_MAP_READ, 0, &mapped))) {
+            genericError = "compute_readback_map_failed";
+            return false;
+        }
+        std::memcpy(output, mapped.pData, bytes);
+        context->Unmap(r->staging.Get(), 0);
+        return true;
+    }
+    bool ReadTexture(Handle h, void* output, std::size_t rowPitch, std::size_t bytes) override {
+        auto* r = Find(h);
+        if (!Live() || inFrame || !r || !r->texture || !output || !rowPitch ||
+            !r->textureDescription.storage) {
+            genericError =
+                inFrame ? "compute_readback_pending" : "compute_texture_readback_not_supported";
+            return false;
+        }
+        const auto pixelBytes = TexturePixelBytes(r->textureDescription.format);
+        const auto width = std::size_t(r->textureDescription.width) * pixelBytes;
+        const auto height = r->textureDescription.height;
+        if (!pixelBytes || !height || rowPitch < width ||
+            rowPitch > std::numeric_limits<std::size_t>::max() / height ||
+            bytes < rowPitch * (height - 1) + width) {
+            genericError = "compute_texture_readback_not_supported";
+            return false;
+        }
+        D3D11_TEXTURE2D_DESC t{};
+        r->texture->GetDesc(&t);
+        t.BindFlags = t.MiscFlags = 0;
+        t.Usage = D3D11_USAGE_STAGING;
+        t.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        ComPtr<ID3D11Texture2D> cpu;
+        if (FAILED(lastError = native->CreateTexture2D(&t, nullptr, &cpu))) {
+            genericError = "compute_texture_readback_staging_failed";
+            return false;
+        }
+        context->CopyResource(cpu.Get(), r->texture.Get());
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        if (FAILED(lastError = context->Map(cpu.Get(), 0, D3D11_MAP_READ, 0, &mapped))) {
+            genericError = "compute_texture_readback_map_failed";
+            return false;
+        }
+        for (unsigned y = 0; y < height; ++y)
+            std::memcpy(static_cast<std::uint8_t*>(output) + std::size_t(y) * rowPitch,
+                        static_cast<const std::uint8_t*>(mapped.pData) +
+                            std::size_t(y) * mapped.RowPitch,
+                        width);
+        context->Unmap(cpu.Get(), 0);
+        return true;
+    }
+    ComputeToken DispatchComputeAsync(
+        const ComputeProgramDesc& description, const ComputeBinding* bindings,
+        std::size_t bindingCount, const ComputeTextureBinding* textureBindings,
+        std::size_t textureCount, const ComputeStorageTextureBinding* storageTextures,
+        std::size_t storageTextureCount, const ComputeSamplerBinding* samplerBindings,
+        std::size_t samplerCount, std::uint32_t groupsX, std::uint32_t groupsY,
+        std::uint32_t groupsZ, CompletionToken,
+        const ComputeAccelerationStructureBinding* accelerationStructures,
+        std::size_t accelerationStructureCount) override {
+        // No second queue: running synchronously and returning a token would
+        // claim an asynchronous contract this backend cannot honour.
+        (void)description;
+        (void)bindings;
+        (void)bindingCount;
+        (void)textureBindings;
+        (void)textureCount;
+        (void)storageTextures;
+        (void)storageTextureCount;
+        (void)samplerBindings;
+        (void)samplerCount;
+        (void)groupsX;
+        (void)groupsY;
+        (void)groupsZ;
+        (void)accelerationStructures;
+        (void)accelerationStructureCount;
+        genericError = "async_compute_not_supported";
+        return {};
+    }
     std::map<std::uint64_t, ComPtr<ID3D11Query>> completions;
     std::uint64_t nextCompletion = 0, completed = 0;
     Handle boundTexture{};
@@ -644,7 +1068,22 @@ public:
         return false;
     }
     Backend BackendType() const override { return Backend::D3D11; }
-    Capabilities Features() const override { return {true, false, true, true, true}; }
+    Capabilities Features() const override {
+        // D3D11 has one immediate context: compute is supported but never
+        // asynchronous. asynCompute stays false so no caller can mistake a
+        // synchronous dispatch for a second queue.
+        return {true, Computes(), true, true, true, false, false, false};
+    }
+    // D3D11 has no ray tracing tier: reject explicitly instead of returning an
+    // empty handle with a stale diagnostic.
+    Handle CreateBottomLevelAS(const AccelerationStructureGeometry*, std::size_t) override {
+        genericError = "ray_query_not_supported";
+        return {};
+    }
+    Handle CreateTopLevelAS(const AccelerationStructureInstance*, std::size_t) override {
+        genericError = "ray_query_not_supported";
+        return {};
+    }
     RenderTargetLimits TargetLimits() const override {
         return {D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION, D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION};
     }
@@ -678,8 +1117,7 @@ public:
         return {static_cast<std::uint32_t>(resources.size() - 1), 1, identity};
     }
     Handle CreateBuffer(BufferDesc d, const void* data) override {
-        if (!Live() || (d.usage != BufferUsage::Vertex && d.usage != BufferUsage::Index) ||
-            !d.size || d.size > std::numeric_limits<UINT>::max())
+        if (!Live() || !d.size || d.size > std::numeric_limits<UINT>::max())
             return {};
         if (d.usage == BufferUsage::Index &&
             (d.indexFormat != IndexFormat::UInt16 && d.indexFormat != IndexFormat::UInt32))
@@ -689,10 +1127,59 @@ public:
             return {};
         D3D11_BUFFER_DESC b{};
         b.ByteWidth = static_cast<UINT>(d.size);
-        b.BindFlags =
-            d.usage == BufferUsage::Index ? D3D11_BIND_INDEX_BUFFER : D3D11_BIND_VERTEX_BUFFER;
+        D3D11_UNORDERED_ACCESS_VIEW_DESC uav{};
+        D3D11_SHADER_RESOURCE_VIEW_DESC srv{};
+        const bool storage = d.usage == BufferUsage::Storage;
+        switch (d.usage) {
+        case BufferUsage::Index:
+            b.BindFlags = D3D11_BIND_INDEX_BUFFER;
+            break;
+        case BufferUsage::Uniform:
+            // D3D11 constant buffers are 16-byte aligned and at most 64 KiB.
+            if (d.size % 16 || d.size > 64u * 1024u)
+                return {};
+            b.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+            break;
+        case BufferUsage::Storage: {
+            if (d.stride && (d.stride % 4 || d.size % d.stride))
+                return {};
+            if (!d.stride && d.size % 4)
+                return {};
+            b.BindFlags = D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_SHADER_RESOURCE;
+            if (d.stride) {
+                b.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+                b.StructureByteStride = d.stride;
+                const auto count = static_cast<UINT>(d.size / d.stride);
+                srv.Format = DXGI_FORMAT_UNKNOWN;
+                srv.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
+                srv.Buffer = {0, count};
+                uav.Format = DXGI_FORMAT_UNKNOWN;
+                uav.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
+                uav.Buffer = {0, count, 0};
+            } else {
+                // Raw byte view (ByteAddressBuffer); structured bindings must
+                // declare a stride so an element size is never guessed.
+                b.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS;
+                const auto count = static_cast<UINT>(d.size / 4);
+                srv.Format = DXGI_FORMAT_R32_UINT;
+                srv.ViewDimension = D3D11_SRV_DIMENSION_BUFFEREX;
+                srv.BufferEx = {0, count, D3D11_BUFFEREX_SRV_FLAG_RAW};
+                uav.Format = DXGI_FORMAT_R32_UINT;
+                uav.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
+                uav.Buffer = {0, count, D3D11_BUFFER_UAV_FLAG_RAW};
+            }
+            break;
+        }
+        case BufferUsage::Vertex:
+        default:
+            b.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+            break;
+        }
         b.Usage = d.dynamic ? D3D11_USAGE_DYNAMIC : D3D11_USAGE_DEFAULT;
         b.CPUAccessFlags = d.dynamic ? D3D11_CPU_ACCESS_WRITE : 0;
+        if (d.dynamic && b.BindFlags != D3D11_BIND_VERTEX_BUFFER &&
+            b.BindFlags != D3D11_BIND_INDEX_BUFFER && b.BindFlags != D3D11_BIND_CONSTANT_BUFFER)
+            return {};
         D3D11_SUBRESOURCE_DATA initial{};
         initial.pSysMem = data;
         Resource r;
@@ -707,33 +1194,57 @@ public:
             r.indices.Seal();
         }
         lastError = native->CreateBuffer(&b, data ? &initial : nullptr, &r.buffer);
-        return SUCCEEDED(lastError) ? Insert(std::move(r)) : Handle{};
+        if (FAILED(lastError))
+            return {};
+        if (storage) {
+            lastError = native->CreateShaderResourceView(r.buffer.Get(), &srv, &r.view);
+            if (SUCCEEDED(lastError))
+                lastError =
+                    native->CreateUnorderedAccessView(r.buffer.Get(), &uav, &r.unorderedView);
+            if (FAILED(lastError))
+                return {};
+        }
+        return Insert(std::move(r));
     }
     Handle CreateTexture(TextureDesc d) override {
+        // Storage textures are compute outputs: no mips, no MSAA, and only the
+        // formats the D3D11 UAV contract can expose without typeless aliasing.
+        const bool storageFormat = d.format == TextureFormat::Rgba8 ||
+                                   d.format == TextureFormat::Rgba16Float ||
+                                   d.format == TextureFormat::R32Float;
         if (!Live() || !d.width || !d.height || d.width > 16384 || d.height > 16384 ||
-            d.format != TextureFormat::Rgba8 || d.mips != TextureDesc::Mips::SingleLevel)
+            !storageFormat || d.mips != TextureDesc::Mips::SingleLevel ||
+            (!d.storage && d.format != TextureFormat::Rgba8))
             return {};
         D3D11_TEXTURE2D_DESC t{};
         t.Width = d.width;
         t.Height = d.height;
         t.ArraySize = t.MipLevels = 1;
-        t.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        t.Format = detail::DxgiFormat(d.format);
         t.SampleDesc.Count = 1;
         t.Usage = D3D11_USAGE_DEFAULT;
         t.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        if (d.storage)
+            t.BindFlags |= D3D11_BIND_UNORDERED_ACCESS;
         Resource r;
         r.alive = true;
         r.textureDescription = d;
         lastError = native->CreateTexture2D(&t, nullptr, &r.texture);
         if (SUCCEEDED(lastError))
             lastError = native->CreateShaderResourceView(r.texture.Get(), nullptr, &r.view);
+        if (SUCCEEDED(lastError) && d.storage)
+            lastError =
+                native->CreateUnorderedAccessView(r.texture.Get(), nullptr, &r.unorderedView);
         return SUCCEEDED(lastError) ? Insert(std::move(r)) : Handle{};
     }
     bool UploadTexture(Handle h, TexturePixels pixels) override {
         auto* r = Find(h);
         if (!Live() || inFrame || !r || !r->texture || passes.Description(h) || !pixels.data)
             return false;
-        const auto width = static_cast<std::size_t>(r->textureDescription.width) * 4;
+        const auto pixelBytes = TexturePixelBytes(r->textureDescription.format);
+        if (!pixelBytes)
+            return false;
+        const auto width = static_cast<std::size_t>(r->textureDescription.width) * pixelBytes;
         const auto height = r->textureDescription.height;
         if (pixels.rowPitch < width || pixels.rowPitch > std::numeric_limits<UINT>::max() ||
             pixels.rowPitch > std::numeric_limits<std::size_t>::max() / height ||
@@ -815,8 +1326,11 @@ public:
         r->renderView.Reset();
         r->depthView.Reset();
         r->buffer.Reset();
+        r->staging.Reset();
+        r->stagingBytes = 0;
         r->texture.Reset();
         r->view.Reset();
+        r->unorderedView.Reset();
         r->alive = false;
         if (++r->generation == 0)
             ++r->generation;

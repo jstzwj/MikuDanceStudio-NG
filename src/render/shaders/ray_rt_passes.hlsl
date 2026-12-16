@@ -10,7 +10,7 @@
 //   binding 4: StructuredBuffer<uint> (base triangle offset per TLAS instanceCustomIndex)
 
 [[vk::binding(0, 0)]] RaytracingAccelerationStructure gTlas : register(t0);
-[[vk::binding(1, 0)]] RWTexture2D<float4> gOutColor : register(u0);
+[[vk::binding(1, 0)]] RWTexture2D<float4> gOutColor : register(u1);
 
 [[vk::binding(2, 0)]] cbuffer RayRTParams : register(b2) {
     float4 gCamEye;         // xyz = world eye, w = tan(fovY * 0.5)

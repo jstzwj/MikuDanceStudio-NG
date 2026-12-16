@@ -46,6 +46,10 @@ struct ShaderBinding {
     unsigned slot = 0, stages = unsigned(ShaderStage::Pixel), bytes = 0;
     std::vector<ShaderConstantMember> members;
     bool srgb = false;
+    // DXIL has no D3DReflect path, so a precompiled shader carries its own
+    // namespace hint: a read-only StorageBuffer binds as an SRV (t#), a
+    // writable one as a UAV (u#). Reflection-based DXBC/HLSL paths ignore it.
+    bool readOnly = false;
 };
 struct ShaderVertexInput {
     std::string semantic;
@@ -58,6 +62,14 @@ struct ShaderModule {
     SnapshotBytes spirv;
     // FX9 expressions use the legacy component-wise conditional operators.
     bool legacyHlsl = false;
+    // Precompiled DXBC container (D3D11 cs_5_0 and D3D12 DXBC). Preferred over
+    // `hlsl` by the D3D backends; Vulkan ignores it. Empty means "compile the
+    // HLSL source". A nonempty blob that is not a DXBC container is rejected.
+    SnapshotBytes dxbc;
+    // Precompiled DXIL container (D3D12 cs_6_x, required for inline ray query).
+    // Takes precedence over `dxbc` and `hlsl`; D3D11 has no DXIL path and rejects
+    // it, and Vulkan ignores it.
+    SnapshotBytes dxil;
 };
 struct ShaderProgramDesc {
     std::string name;

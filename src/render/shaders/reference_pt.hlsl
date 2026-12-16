@@ -9,15 +9,17 @@
 #define BIND(n)
 #endif
 // Immutable scene rows are shared by inline ray query and compute BVH traversal.
+// D3D registers match the RHI compute slots (slot == register index); SPIR-V
+// uses the explicit [[vk::binding]] indices above instead.
 BIND(0) StructuredBuffer<float4> scene : register(t0);
-BIND(1) RWStructuredBuffer<uint> film : register(u0);
-BIND(2) cbuffer DispatchParams : register(b0) {
+BIND(1) RWStructuredBuffer<uint> film : register(u1);
+BIND(2) cbuffer DispatchParams : register(b2) {
     uint2 tileOrigin;
     uint tileWidth, sampleStart;
     uint sampleCount, tileHeight, filmPixels, saveLinear;
 };
 #ifdef MDS_RAY_QUERY
-BIND(3) RaytracingAccelerationStructure world : register(t1);
+BIND(3) RaytracingAccelerationStructure world : register(t3);
 #endif
 
 struct Hit {

@@ -7,11 +7,9 @@
 
 namespace mikudancestudio::graphics::detail {
 
-std::unique_ptr<GraphicsContext> GraphicsContext::CreateOffscreen(rhi::Backend backend,
-                                                                  std::uint32_t width,
-                                                                  std::uint32_t height,
-                                                                  std::string& reason,
-                                                                  bool softwareDriver) {
+std::unique_ptr<GraphicsContext>
+GraphicsContext::CreateOffscreen(rhi::Backend backend, std::uint32_t width, std::uint32_t height,
+                                 std::string& reason, bool softwareDriver) {
     reason.clear();
     rhi::BackendOptions options;
     options.backend = backend;
@@ -128,8 +126,9 @@ TextureHandle GraphicsContext::CreateTexture(const TextureDesc& description, Byt
     return handle;
 }
 
-TextureHandle GraphicsContext::ImportExternalTexture(
-    std::shared_ptr<const rhi::ModelReplayResource> texture, std::string& reason) {
+TextureHandle
+GraphicsContext::ImportExternalTexture(std::shared_ptr<const rhi::ModelReplayResource> texture,
+                                       std::string& reason) {
     const TextureHandle handle{nextHandle_};
     if (!registry_.AddExternalTexture(handle, std::move(texture), reason))
         return {};
@@ -167,7 +166,8 @@ rhi::BufferUsage MapBufferUsage(BufferUsage usage) {
 ComputeProgramHandle GraphicsContext::CreateComputeProgram(const ComputeProgramDesc& description,
                                                            std::string& reason) {
     reason.clear();
-    if (description.name.empty() || (description.spirv.empty() && description.hlsl.empty())) {
+    if (description.name.empty() || (description.spirv.empty() && description.hlsl.empty() &&
+                                     description.dxbc.empty() && description.dxil.empty())) {
         reason = "invalid_compute_program_description";
         return {};
     }
@@ -179,6 +179,12 @@ ComputeProgramHandle GraphicsContext::CreateComputeProgram(const ComputeProgramD
     if (!description.spirv.empty())
         native.module.spirv =
             rhi::SnapshotBytes::CopySealed(description.spirv.data(), description.spirv.size());
+    if (!description.dxbc.empty())
+        native.module.dxbc =
+            rhi::SnapshotBytes::CopySealed(description.dxbc.data(), description.dxbc.size());
+    if (!description.dxil.empty())
+        native.module.dxil =
+            rhi::SnapshotBytes::CopySealed(description.dxil.data(), description.dxil.size());
     for (const auto& binding : description.bindings) {
         if (binding.stages != 4) {
             reason = "compute_binding_stage_mismatch";
@@ -211,6 +217,7 @@ ComputeProgramHandle GraphicsContext::CreateComputeProgram(const ComputeProgramD
         mapped.slot = binding.slot;
         mapped.stages = 4;
         mapped.bytes = binding.bytes;
+        mapped.readOnly = binding.readOnly;
         native.bindings.push_back(mapped);
     }
     if (!Device().PrepareComputeProgram(native)) {
@@ -234,9 +241,11 @@ GraphicsBufferHandle GraphicsContext::CreateBuffer(const BufferDesc& description
     native.usage = MapBufferUsage(description.usage);
     native.size = description.size;
     native.dynamic = description.dynamic;
+    native.stride = description.stride;
     const auto handle = Device().CreateBuffer(native, bytes.data);
     if (!handle) {
-        reason = "buffer_creation_not_supported";
+        const char* diag = Device().ShaderDiagnostic();
+        reason = (diag && *diag) ? diag : "buffer_creation_not_supported";
         return {};
     }
     const GraphicsBufferHandle result{nextHandle_};

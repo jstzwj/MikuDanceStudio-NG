@@ -273,6 +273,9 @@ struct BufferDesc {
     BufferUsage usage = BufferUsage::Constant;
     std::size_t size = 0;
     bool dynamic = false;
+    // Element stride for BufferUsage::Structured. Nonzero declares a structured
+    // buffer to the backend; zero keeps a raw byte view.
+    std::uint32_t stride = 0;
 };
 
 struct RenderTargetBinding {

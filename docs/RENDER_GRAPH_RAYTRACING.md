@@ -1,8 +1,10 @@
 # RenderGraph 光线追踪（Ray Query）能力盘点
 
-> 状态：**仅 Vulkan 后端**（RT 硬件 GPU 或 Mesa Lavapipe 软件设备）。系统层已具备加速结构（AS）导入与
+> 状态：**Vulkan 与 D3D12（DXR tier 1.1 + SM 6.5）**。系统层已具备加速结构（AS）导入与
 > 图内 RT dispatch；用户层有两个可直接用的 RT pass；但 RT **尚未接入编辑器 / MMD 默认渲染管线**，
-> 目前唯一消费者是 `tests/graphics_lavapipe_rt_test.cpp`。
+> 目前唯一消费者是 `tests/graphics_lavapipe_rt_test.cpp`（`graphics_lavapipe_rt` 与
+> `graphics_d3d12_rt` 两个 CTest，能力不足时 77 跳过）。D3D12 路径已由 RHI 实现并通过能力探测，
+> 但本机 GTX 1070 与 D3D12 WARP 都低于 tier 1.1，功能验证留待支持 DXR 1.1 的设备。
 >
 > 相关文档：[公共 RenderGraph](RENDER_GRAPH.md)、[RHI 设计总览](RHI_DESIGN_OVERVIEW.md)、
 > [RHI/MME Ray 材质](RHI_MME_RAY_MATERIAL.md)。
@@ -43,8 +45,9 @@
 公共 Graphics / CommandBuffer
   Graphics::CreateBottomLevelAS / CreateTopLevelAS / CreateComputeProgram / DispatchCompute
         ▼
-rhi::Device（仅 VulkanDevice 实现 AS 路径）
-  VK_KHR_acceleration_structure + VK_KHR_ray_query + bufferDeviceAddress
+rhi::Device（VulkanDevice 与 D3D12Device 实现 AS 路径）
+  Vulkan: VK_KHR_acceleration_structure + VK_KHR_ray_query + bufferDeviceAddress
+  D3D12:  DXR tier 1.1 + SM 6.5（BLAS/TLAS + inline ray query，cs_6_5 DXIL）
 ```
 
 分层约束（`AGENTS.md`）保持成立：`render_graph.cpp` 不 include 任何 RT pass；RT pass 只依赖
@@ -64,8 +67,14 @@ rhi::Device（仅 VulkanDevice 实现 AS 路径）
   `SystemInfoSnapshot::features` 暴露给应用。
 - `GraphicsHost::CreateOffscreenSoftware()` 强制选择 CPU Vulkan 设备（驱动侧要求 Vulkan 1.3，
   `driver == Software` 时只接受 `deviceType == CPU`），是当前本机验证 RT 的入口。
-- 其他后端（D3D9 / D3D11 / D3D12 / Metal / Null）没有任何 AS 实现，`features.rayQuery` 恒为
+- 其他后端（D3D9 / D3D11 / Metal / Null）没有任何 AS 实现，`features.rayQuery` 恒为
   `false`；RT pass 会以 `ray_query_not_supported` 失败。
+- D3D12 的探测要求 `ID3D12Device5`、`D3D12_FEATURE_D3D12_OPTIONS5.RaytracingTier >= TIER_1_1`
+  与 `D3D12_FEATURE_SHADER_MODEL >= 6.5` 同时成立；任一不满足时 `features.rayQuery` 为
+  `false`，`CreateBottomLevelAS` 以 `ray_query_tier_below_1_1` /
+  `ray_query_shader_model_below_6_5` 等具体原因失败，而不是只给笼统的“不支持”。
+  inline ray query 由预编译 DXIL（`ShaderModule::dxil`，cs_6_5）驱动：DXIL 没有
+  `D3DReflect`，绑定命名空间由声明种类加 `ShaderBinding::readOnly` 决定。
 
 ### 3.2 加速结构创建（公共 Graphics 层）
 
@@ -125,6 +134,7 @@ void RenderGraphPassBuilder::DispatchRayQuery(
 | `invalid_render_graph_acceleration_structure` | 导入空 AS 句柄 |
 | `unknown_render_graph_acceleration_structure` | 绑定未导入 / 不属于本图的 AS 句柄 |
 | `ray_query_not_supported` | `Compile` 时存在 RT pass 但设备 `features.rayQuery == false`；或 `Build` 时设备不支持 |
+| `ray_query_tier_below_1_1` / `ray_query_shader_model_below_6_5` / `ray_query_device5_unavailable` | D3D12 探测失败的具体原因（AS 创建时返回，便于区分驱动能力差异） |
 | `invalid_render_graph_compute_pass` | 空 program、零 group、或 bindings 全空 |
 | `invalid_blas_input` / `invalid_blas_geometry` / `empty_blas_geometry` | BLAS 入参非法 |
 | `invalid_tlas_input` / `unknown_blas_handle` / `invalid_tlas_blas_handle` | TLAS 入参或 BLAS 句柄非法 |
@@ -247,7 +257,7 @@ RT 输出是独立的 **compute storage texture**（`Rgba8Unorm`），可以：
 
 | 键 | 字段 | 默认 | 是否被 RT 着色器消费 |
 |---|---|---|---|
-| `rt_enabled` / `enable_software_rt` | `enableSoftwareRT` | `false` | **否**（没有消费者，仅解析） |
+| `rt_enabled` / `enable_software_rt` | `enableSoftwareRT` | `false` | 是（`ray_scene_bridge.cpp` 在 rayQuery 可用时选择 Lavapipe 软件 RT 帧） |
 | `rt_shadows` | `rtShadows` | `true` | 是（`flags.x`） |
 | `rt_reflections` | `rtReflections` | `true` | 是（`flags.y`） |
 | `rt_ao_samples` | `rtAoSamples` | `4` | 是（`flags.z`，着色器上限 16） |

@@ -6,8 +6,8 @@
 #define BIND(n)
 #endif
 BIND(0) StructuredBuffer<float4> geometry : register(t0);
-BIND(1) RWStructuredBuffer<uint> hidden : register(u0);
-BIND(2) cbuffer DispatchParams : register(b0) {
+BIND(1) RWStructuredBuffer<uint> hidden : register(u1);
+BIND(2) cbuffer DispatchParams : register(b2) {
     uint triangles, boxes, dispatchWidth, unused0;
     uint unused1, dispatchHeight, unused2, unused3;
 };
