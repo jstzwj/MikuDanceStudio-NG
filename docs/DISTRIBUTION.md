@@ -142,3 +142,22 @@ device and never touches the developer's desktop.
 changing the default hardware path. The emulator gate records Android's guest
 Vulkan capabilities and selects software only when its devices are CPU devices;
 it does not infer device type from the host or waive required Vulkan features.
+
+### Windows host (local development)
+
+`android.yml` remains the release-qualified profile on Linux. The same Qt 6.8.3
+Android kits also build on a Windows host for local packages. Install the
+Windows-host Qt Android SDKs, SDK 35, build-tools 35.0.0, NDK 26.1.10909125 and
+JDK 17, then run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/build_android_windows.ps1
+```
+
+The script reuses `out/qt`, `out/dxc-dist` and `out/tools` when present,
+configures a two-ABI Ninja build, builds the `apk` target and signs the result
+with a local development keystore (`-Keystore` selects a persistent one). Its
+APK is a development package: it is not emulator/device qualified and cannot be
+published. Release signs with the repository secrets through `android.yml`.
+The `apk` step uses Qt's Gradle wrapper (Gradle 8.10); allow it to download once
+or pre-seed `~/.gradle/wrapper/dists` when the network is slow.

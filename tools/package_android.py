@@ -16,11 +16,19 @@ def main():
     parser.add_argument('--output', type=Path, default=Path('out/releases'))
     parser.add_argument('--tag', default='')
     args = parser.parse_args()
+    # Android build-tools ship aapt/zipalign as .exe and apksigner as a .bat on
+    # Windows. Resolve the host-specific name while keeping the Linux layout.
+    def build_tool(name):
+        for suffix in ('', '.exe', '.bat', '.cmd'):
+            candidate = args.build_tools / (name + suffix)
+            if candidate.is_file():
+                return str(candidate)
+        return str(args.build_tools / name)
     import json
     import zipfile
     with zipfile.ZipFile(args.apk) as archive:
         info = json.loads(archive.read('assets/build-info.json'))
-    badging = subprocess.check_output([str(args.build_tools / 'aapt'), 'dump', 'badging', str(args.apk)], text=True)
+    badging = subprocess.check_output([build_tool('aapt'), 'dump', 'badging', str(args.apk)], text=True)
     expected = f"package: name='io.github.jstzwj.mikudancestudiong' versionCode='1' versionName='{info['version']}'"
     # Version code is monotonic; version name and package ID must match build-info.
     if not re.search(r"package: name='io.github.jstzwj.mikudancestudiong' versionCode='[0-9]+' versionName='" +
@@ -38,15 +46,15 @@ def main():
                 raise ValueError(f'Missing signing secret: {key}')
         with tempfile.TemporaryDirectory(prefix='mds-apk-sign-') as temporary:
             aligned = Path(temporary) / 'aligned.apk'
-            subprocess.run([str(args.build_tools / 'zipalign'), '-P', '16', '-f', '4', str(args.apk), str(aligned)], check=True)
-            subprocess.run([str(args.build_tools / 'apksigner'), 'sign', '--ks', keystore,
+            subprocess.run([build_tool('zipalign'), '-P', '16', '-f', '4', str(args.apk), str(aligned)], check=True)
+            subprocess.run([build_tool('apksigner'), 'sign', '--ks', keystore,
                             '--v4-signing-enabled', 'false',
                             '--ks-key-alias', os.environ['ANDROID_KEY_ALIAS'],
                             '--ks-pass', 'env:ANDROID_KEYSTORE_PASSWORD', '--key-pass', 'env:ANDROID_KEY_PASSWORD',
                             '--out', str(target), str(aligned)], check=True)
     else:
         shutil.copy2(args.apk, target)
-    subprocess.run([str(args.build_tools / 'apksigner'), 'verify', '--verbose', '--print-certs', str(target)], check=True)
+    subprocess.run([build_tool('apksigner'), 'verify', '--verbose', '--print-certs', str(target)], check=True)
     checksum = digest(target)
     target.with_name(target.name + '.sha256').write_text(f'{checksum}  {target.name}\n', encoding='ascii')
     inspect_archive(target, args.tag or None)
