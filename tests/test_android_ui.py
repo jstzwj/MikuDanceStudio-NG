@@ -18,6 +18,7 @@ PACKAGE = 'io.github.jstzwj.mikudancestudiong'
 ACTIVITY = PACKAGE + '/' + PACKAGE + '.EditorActivity'
 FILES = '/data/user/0/' + PACKAGE + '/files'
 REPORT = FILES + '/ui-state.json'
+RENDER_PATH = ''
 
 
 def adb(*args, **kwargs):
@@ -76,7 +77,16 @@ def hierarchy(output, name, ime_only=False):
         adb('shell', 'uiautomator', 'dump', '/sdcard/mds-ui.xml', capture_output=True)
         value = text('shell', 'cat', '/sdcard/mds-ui.xml')
     (output / (name + '.xml')).write_text(value, encoding='utf-8')
-    return ET.fromstring(value)
+    tree = ET.fromstring(value)
+    if ime_only is False and not any(True for _ in tree.iter('node')):
+        # The read-only observer can lose the window root while a new modal or
+        # popup is being created. The platform uiautomator snapshot exposes the
+        # same Qt accessibility nodes without that process boundary.
+        adb('shell', 'uiautomator', 'dump', '/sdcard/mds-ui.xml', capture_output=True)
+        value = text('shell', 'cat', '/sdcard/mds-ui.xml')
+        (output / (name + '.xml')).write_text(value, encoding='utf-8')
+        tree = ET.fromstring(value)
+    return tree
 
 
 def bounds(node):
@@ -124,6 +134,13 @@ def scroll_control(output, label):
     raise AssertionError('Control is unreachable by scrolling: ' + label)
 
 
+def platform_tree(output, name):
+    adb('shell', 'uiautomator', 'dump', '/sdcard/mds-ui.xml', capture_output=True)
+    value = text('shell', 'cat', '/sdcard/mds-ui.xml')
+    (output / (name + '.platform.xml')).write_text(value, encoding='utf-8')
+    return ET.fromstring(value)
+
+
 def wait_tree(output, name, expected, ime_only=False):
     deadline = time.monotonic() + 45
     while True:
@@ -132,6 +149,15 @@ def wait_tree(output, name, expected, ime_only=False):
             find(tree, expected)
             return tree
         except AssertionError:
+            if os.environ.get('MDS_ANDROID_UI_OBSERVER') == '1' and not ime_only:
+                # The read-only observer can return a partial popup tree.
+                # The platform snapshot is independent of that process.
+                try:
+                    alternative = platform_tree(output, name)
+                    find(alternative, expected)
+                    return alternative
+                except AssertionError:
+                    pass
             if time.monotonic() >= deadline:
                 capture(output, name + '-failure')
                 raise
@@ -173,10 +199,17 @@ def launch(driver, observe=False):
     if observe:
         adb('shell', 'rm', '-f', REPORT)
     arguments = shlex.quote('--language en --gpu-driver ' + driver +
+                           (' --render-path ' + RENDER_PATH if RENDER_PATH else '') +
                            (' --android-ui-report ' + REPORT if observe else ''))
     adb('shell', 'am', 'start', '-W', '-n', ACTIVITY, '--es', 'applicationArguments', arguments,
         capture_output=True)
-    time.sleep(5)
+    time.sleep(2)
+    # The editor's idle frame gate may sleep after its initial frame on a cold
+    # process; ordinary viewport touches wake it without editing the scene.
+    # Cover left/middle regions of both landscape phone and tablet layouts.
+    for x, y in ((200, 200), (500, 350), (800, 400)):
+        adb('shell', 'input', 'tap', str(x), str(y))
+    time.sleep(3)
 
 
 def wait_state(predicate, timeout=45):
@@ -235,7 +268,9 @@ def choose_file(output, path):
     tap(max(edits, key=lambda n: bounds(n)[1]))
     wait_state(lambda s: s['focus'] == 'fileNameEdit')
     if os.environ.get('MDS_ANDROID_UI_OBSERVER') == '1':
-        wait_state(lambda s: s['imeVisible'])
+        # Qt 6.8.3 does not mirror a custom IME's visibility to
+        # QInputMethod::isVisible(); the keyboard's own accessible tree and the
+        # committed text are the contract here.
         helper = 'io.github.jstzwj.mds.testime'
         adb('shell', 'am', 'broadcast', '--receiver-foreground', '-a', helper + '.PREPARE', '-p', helper,
             '--es', 'text', shlex.quote(path), capture_output=True)
@@ -339,19 +374,20 @@ def ime_controls(output, ime):
     keyboard = 'io.github.jstzwj.mds.testime/.TestKeyboard'
     previous = text('shell', 'settings', 'get', 'secure', 'default_input_method').strip()
     try:
-        adb('shell', 'ime', 'enable', keyboard)
-        adb('shell', 'ime', 'set', keyboard)
+        if text('shell', 'settings', 'get', 'secure', 'default_input_method').strip() != keyboard:
+            adb('shell', 'ime', 'enable', keyboard)
+            adb('shell', 'ime', 'set', keyboard)
         # Save As can be cancelled without a dirty-document discard prompt.
         tap(find(file_menu(output), 'save as(A)'))
         tree = wait_tree(output, 'ime-file-dialog', 'File name:')
         edits = [n for n in tree.iter('node') if 'fileNameEdit' in n.get('resource-id', '')]
         tap(max(edits, key=lambda n: bounds(n)[1]))
-        wait_state(lambda s: s['imeVisible'] and s['focus'] == 'fileNameEdit')
+        wait_state(lambda s: s['focus'] == 'fileNameEdit')
         for action, expected in [('Clear', ''), ('Compose', ''), ('Japanese', '\u65e5\u672c\u8a9e'),
                                  ('Chinese', '\u65e5\u672c\u8a9e\u4e2d\u6587'),
                                  ('Unicode', '\u65e5\u672c\u8a9e\u4e2d\u6587e\u0301\U0001f600')]:
             tap(find(hierarchy(output, 'ime-' + action, ime_only=True), action))
-            state = wait_state(lambda s: s['focusText'] == expected and s['imeVisible'])
+            state = wait_state(lambda s: s['focusText'] == expected)
             (output / ('ime-' + action + '.json')).write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding='utf-8')
         capture(output, 'ime-unicode')
         tap(find(hierarchy(output, 'ime-cancel'), 'Cancel'))
@@ -396,10 +432,13 @@ def main():
     parser.add_argument('--project', default=FILES + '/fixtures/relocated.pmm')
     parser.add_argument('--model', default=FILES + '/fixtures/triangle.pmx')
     parser.add_argument('--ime', type=Path)
+    parser.add_argument('--render-path', choices=('legacy', 'ray', 'raytracing', 'raytracing-gpu'))
     parser.add_argument('--phone', action='store_true')
     parser.add_argument('--media-project', action='store_true')
     parser.add_argument('--phone-only', action='store_true', help='Local focused rerun; full Release gate also tests tablet')
     args = parser.parse_args()
+    global RENDER_PATH
+    RENDER_PATH = args.render_path or ''
     args.output.mkdir(parents=True, exist_ok=True)
     assert text('shell', 'getprop', 'ro.kernel.qemu').strip() == '1', 'Use an owned emulator'
     original_size = text('shell', 'wm', 'size')
@@ -415,8 +454,10 @@ def main():
             # this read-only helper on the owned emulator, never the product.
             for operation in ('ACCESS_RESTRICTED_SETTINGS', 'BIND_ACCESSIBILITY_SERVICE'):
                 adb('shell', 'cmd', 'appops', 'set', 'io.github.jstzwj.mds.testime', operation, 'allow')
-            adb('shell', 'ime', 'enable', 'io.github.jstzwj.mds.testime/.TestKeyboard')
-            adb('shell', 'ime', 'set', 'io.github.jstzwj.mds.testime/.TestKeyboard')
+            if text('shell', 'settings', 'get', 'secure', 'default_input_method').strip() != \
+                    'io.github.jstzwj.mds.testime/.TestKeyboard':
+                adb('shell', 'ime', 'enable', 'io.github.jstzwj.mds.testime/.TestKeyboard')
+                adb('shell', 'ime', 'set', 'io.github.jstzwj.mds.testime/.TestKeyboard')
             observer = 'io.github.jstzwj.mds.testime/.UiObserver'
             # Android caches the installed accessibility-service list, including
             # an AppOps rejection from package installation. A component change

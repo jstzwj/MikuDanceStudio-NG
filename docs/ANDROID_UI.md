@@ -3,6 +3,12 @@
 The Android frontend uses Qt 6.8.3. `EditorActivity` and its small Java/QPA
 adapter form the Android input boundary; widgets and commands remain the shared Qt editor's widgets.
 
+The Android editor defaults to the Ray-MMD RenderGraph and keeps the MMD
+fixed-function, CPU RayTracing and GPU RayTracing paths selectable. The isolated
+emulator gate exercises all four paths and the ordinary touch/accessibility flow
+while the default Ray path is active; see [distribution](../docs/DISTRIBUTION.md)
+for the `--render-path` qualification option.
+
 ## Coordinates and system bars
 
 * Android dispatches view-local native pixels. Qt 6.8.3's Java handler adds

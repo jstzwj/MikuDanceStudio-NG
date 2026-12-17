@@ -9,6 +9,7 @@
 #include <QElapsedTimer>
 #include <QWindow>
 #include <QImage>
+#include <atomic>
 #include <chrono>
 #include <functional>
 #include <future>
@@ -57,6 +58,10 @@ public:
     // allocates no MSAA resolve attachments.
     bool RayPathActive() const { return activePath_ == SceneRenderPath::RayDefault; }
     SceneRenderPath ActivePath() const { return activePath_; }
+    // Last device selected by the presentation pipeline. The Ray/RT engine
+    // names depend on these capabilities, so Android qualification reports them.
+    int BackendType() const { return backendType_.load(std::memory_order_relaxed); }
+    bool RayQuerySupported() const { return rayQuery_.load(std::memory_order_relaxed); }
     std::function<void(QPoint, Qt::MouseButtons, Qt::KeyboardModifiers)> drag;
     std::function<void(int)> zoom;
     std::function<bool()> presentationBlocked;
@@ -99,6 +104,9 @@ private:
     rhi::BackendOptions options_;
     struct Pipeline;
     std::unique_ptr<Pipeline> pipeline_;
+    void RecordDevice(rhi::ScenePreviewController&);
+    std::atomic<int> backendType_{0};
+    std::atomic<bool> rayQuery_{false};
     QTimer completionPoll_;
     bool RetireFrames(unsigned keep, bool wait, std::string&);
     bool RenderImpl(std::string&, bool hiddenAcceptance, bool allowQueue);

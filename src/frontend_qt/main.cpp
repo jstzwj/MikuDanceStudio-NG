@@ -20,8 +20,10 @@
 #include <QAudioDevice>
 #include <QSettings>
 #include "mikudancestudio/shader_compiler.hpp"
+#include "mikudancestudio/scene_display_options.hpp"
 #include <cstdio>
 #include <iostream>
+#include <optional>
 #include <string_view>
 #ifdef __ANDROID__
 #include "android_files.hpp"
@@ -311,6 +313,8 @@ int main(int argc, char** argv) {
         languageCodes.append(language.code);
     parser.addOption({"language", "UI language: " + languageCodes.join(", "), "language"});
     parser.addOption({"gpu-driver", "GPU driver: hardware or software", "driver"});
+    parser.addOption({"render-path",
+                      "Scene render path: legacy, ray, raytracing or raytracing-gpu", "path"});
     parser.addOption({"assets", "Builtin asset directory", "directory",
                       QDir(QCoreApplication::applicationDirPath() + "/../Resources/assets").exists()
                           ? QCoreApplication::applicationDirPath() + "/../Resources/assets"
@@ -346,6 +350,23 @@ int main(int argc, char** argv) {
             parser.showHelp(2);
         qputenv("MDS_GPU_DRIVER", driver.toLatin1());
     }
+    std::optional<mikudancestudio::SceneRenderPath> requestedRenderPath;
+    if (parser.isSet("render-path")) {
+        using mikudancestudio::SceneRenderPath;
+        const auto name = parser.value("render-path").toLower();
+        if (name == "legacy" || name == "toon" || name == "mmd")
+            requestedRenderPath = SceneRenderPath::Legacy;
+        else if (name == "ray" || name == "raydefault" || name == "default")
+            requestedRenderPath = SceneRenderPath::RayDefault;
+        else if (name == "raytracing" || name == "raytracing-cpu")
+            requestedRenderPath = SceneRenderPath::RayTracing;
+        else if (name == "raytracing-gpu")
+            requestedRenderPath = SceneRenderPath::RayTracingGpu;
+        else {
+            std::cerr << "Unknown render path: " << name.toStdString() << '\n';
+            return 2;
+        }
+    }
     QString assetsPath = parser.value("assets");
 #ifdef __ANDROID__
     QString reason;
@@ -369,6 +390,8 @@ int main(int argc, char** argv) {
         acceptanceAudio = mikudancestudio::qt::CreateAudioOutput();
 #endif
     mikudancestudio::qt::EditorWindow window(assets, testing, std::move(acceptanceAudio));
+    if (requestedRenderPath)
+        window.Session().SetRenderPath(*requestedRenderPath);
     if (parser.isSet("deployment-check"))
         return DeploymentCheck(window, parser.value("deployment-check"), assets,
                                parser.positionalArguments().value(0));

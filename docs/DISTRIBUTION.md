@@ -161,3 +161,19 @@ APK is a development package: it is not emulator/device qualified and cannot be
 published. Release signs with the repository secrets through `android.yml`.
 The `apk` step uses Qt's Gradle wrapper (Gradle 8.10); allow it to download once
 or pre-seed `~/.gradle/wrapper/dists` when the network is slow.
+
+### Android render paths
+
+The Android editor exposes the same scene paths as the desktop build: the
+Ray-MMD RenderGraph (default), the MMD fixed-function pipeline, the CPU
+RayTracing reference and GPU RayTracing. Choose them in **Preferences**, or
+pass `--render-path legacy|ray|raytracing|raytracing-gpu` through the
+QtActivity `applicationArguments` extra for isolated qualification.
+
+Ray-MMD and RayTracing keep their Vulkan 1.3 shaders embedded in the APK.
+GPU RayTracing uses `VK_KHR_ray_query` when the device advertises it and falls
+back to the scheme-3 compute-BVH traversal otherwise; the emulator gate covers
+each path's presentation and the ordinary touch/accessibility flow while Ray-MMD
+is active. Ray-MMD is the built-in pass set; arbitrary MME `.fx` effects still
+require the desktop runtime HLSL compiler and are outside the Android profile.
+Physical ARM GPU performance is not claimed by emulator results.

@@ -398,7 +398,12 @@ bool Viewport::Reset(std::string& reason) {
     ResetReference();
     pipeline_->surfaceExtent = {};
     producer_.ResetHistory();
-    if (!pipeline_->Execute([](auto& c) { return c.ReplaceDevice(); })) {
+    if (!pipeline_->Execute([this](auto& c) {
+            const bool ok = c.ReplaceDevice();
+            if (ok)
+                RecordDevice(c);
+            return ok;
+        })) {
         reason = PresentationReason();
         return false;
     }
@@ -510,6 +515,12 @@ bool Viewport::RetireFrames(unsigned keep, bool wait, std::string& reason) {
 bool Viewport::QueueFrame(std::string& reason, bool hiddenAcceptance) {
     return RenderImpl(reason, hiddenAcceptance, !profileFrame_);
 }
+void Viewport::RecordDevice(rhi::ScenePreviewController& controller) {
+    if (auto* device = controller.GetDevice()) {
+        backendType_.store(int(device->BackendType()), std::memory_order_relaxed);
+        rayQuery_.store(device->Features().rayQuery, std::memory_order_relaxed);
+    }
+}
 bool Viewport::RenderImpl(std::string& reason, bool hiddenAcceptance, bool allowQueue) {
     if (presentationBlocked && presentationBlocked()) {
         reason.clear();
@@ -592,14 +603,22 @@ bool Viewport::RenderImpl(std::string& reason, bool hiddenAcceptance, bool allow
         options_.surface = std::move(surface);
         if (queueReference && IsRayTracing(ray::ResolveSceneRenderPath(display))) {
             pipeline_->opening = pipeline_->backend.Post(
-                [controller = pipeline_->controller.get(), desc, options = options_] {
-                    return controller->Open(desc, options);
+                [this, controller = pipeline_->controller.get(), desc, options = options_] {
+                    const bool ok = controller->Open(desc, options);
+                    if (ok)
+                        RecordDevice(*controller);
+                    return ok;
                 });
             referencePoll_.start();
             reason.clear();
             return true;
         }
-        if (!pipeline_->Execute([&](auto& c) { return c.Open(desc, options_); })) {
+        if (!pipeline_->Execute([&](auto& c) {
+                const bool ok = c.Open(desc, options_);
+                if (ok)
+                    RecordDevice(c);
+                return ok;
+            })) {
             reason = PresentationReason();
             return false;
         }
@@ -700,7 +719,12 @@ bool Viewport::RenderImpl(std::string& reason, bool hiddenAcceptance, bool allow
 }
 void Viewport::PresentError(unsigned w, unsigned h) {
     if (PresentationState() == rhi::PreviewState::Failed &&
-        !pipeline_->Execute([](auto& c) { return c.ReplaceDevice(); }))
+        !pipeline_->Execute([this](auto& c) {
+            const bool ok = c.ReplaceDevice();
+            if (ok)
+                RecordDevice(c);
+            return ok;
+        }))
         return;
     // The clear-only frame drops scene resources. Start a new scene lifetime,
     // so recovery can upload the same immutable CPU versions again rather than

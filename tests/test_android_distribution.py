@@ -65,6 +65,53 @@ def start(arguments, driver):
     adb('shell', 'am', 'start', '-W', '-n', ACTIVITY, '--es', 'applicationArguments', shlex.quote(arguments))
 
 
+RAY_SCENE_FILES = (
+    '03_cornell_box.pmm', '03_cornell_box.ray.txt', '03_cornell_box.rtscene',
+    'cornell_shell.x', 'cornell.x', 'light_panel.x', 'pedestal_a.x', 'pedestal_b.x',
+    'glass_cyan.x', 'glass_green.x', 'glass_rod.x', 'teapot.x', 'teapot_lid.x',
+    'checker.png', 'checker_light.png',
+)
+
+
+def check_render_paths(driver, output, uid, root):
+    """Ray-MMD, CPU reference and GPU ray tracing must each present frames."""
+    output.mkdir(parents=True, exist_ok=True)
+    scene = FILES + '/scene'
+    adb('shell', 'mkdir', '-p', scene)
+    for name in RAY_SCENE_FILES:
+        adb('push', str(root / 'Example/RayTracing' / name), scene + '/')
+    adb('push', str(root / 'Example/RayTracing/env'), scene + '/')
+    adb('shell', 'chown', '-R', uid + ':' + uid, scene)
+    adb('shell', 'restorecon', '-RF', scene)
+    for name, expected in (('ray', 0), ('raytracing', 2), ('raytracing-gpu', 3)):
+        report_name = 'render-' + name + '.json'
+        adb('shell', 'am', 'force-stop', PACKAGE)
+        adb('shell', 'rm', '-f', FILES + '/' + report_name)
+        start('--render-path ' + name + ' --android-ui-report ' + FILES + '/' + report_name +
+              ' ' + scene + '/03_cornell_box.pmm', driver)
+        # Android's idle frame gate publishes the first frame after an input
+        # event on a cold process; wake the ordinary editor without editing it.
+        adb('shell', 'input', 'tap', '640', '400')
+        deadline = time.monotonic() + 120
+        data = None
+        while time.monotonic() < deadline:
+            data = read_report(report_name)
+            if data and data.get('submissions', 0) >= 3 and data.get('presentationState') == 1:
+                break
+            time.sleep(1)
+        if not data or data.get('submissions', 0) < 3:
+            raise RuntimeError(f'Android {name} path never presented a frame: {data}')
+        if (data.get('error') or data.get('activePath') != expected or
+                data.get('rayPathActive') != (name == 'ray')):
+            raise RuntimeError(f'Android {name} path reported an inconsistent state: {data}')
+        (output / report_name).write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8')
+        with (output / (name + '.png')).open('wb') as image:
+            adb('exec-out', 'screencap', '-p', stdout=image)
+        adb('shell', 'am', 'force-stop', PACKAGE)
+        print('Android render path passed:', name, 'submissions', data['submissions'])
+
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--apk', type=Path, required=True)
@@ -152,6 +199,7 @@ def main():
         (args.output / 'deployment.json').write_text(json.dumps(deployment, indent=2) + '\n')
         adb('pull', FILES + '/deployment.json.png', str(args.output / 'offscreen.png'))
         adb('shell', 'am', 'force-stop', PACKAGE)
+        check_render_paths(driver, args.output, uid, Path(__file__).resolve().parents[1])
         arguments = ('--android-acceptance ' + FILES + '/native.json --android-media-fixtures ' +
                      FILES + '/fixtures ' + FILES + '/fixtures/relocated.pmm')
         start(arguments, driver)
