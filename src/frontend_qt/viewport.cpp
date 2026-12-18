@@ -1263,7 +1263,13 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
     referenceRevision_ = session_.Revision();
     referenceAppearance_ = session_.AppearanceRevision();
     referencePlaying_ = session_.Playing();
+#ifdef __ANDROID__
+    // The Android preview traces at a reduced resolution and scales the
+    // finished film, so the GPU cannot hand over an unscaled shared buffer.
+    referencePreview_->requestSharedFrame = false;
+#else
     referencePreview_->requestSharedFrame = queueReference && sharedReferenceEnabled_;
+#endif
     frameCached_ = false;
     auto backend = options_;
     backend.surface.reset();

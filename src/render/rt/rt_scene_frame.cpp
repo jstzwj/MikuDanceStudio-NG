@@ -431,8 +431,26 @@ bool TraceSceneFrame(const SceneRenderList& list, const SceneDisplayOptions& dis
                      const std::atomic_bool* cancelled, rt::ReferencePreview* preview, bool restart,
                      bool cameraOnly, const std::function<bool(std::function<bool()>)>& submitGpu) {
     rt::RtRenderOptions opts;
-    opts.width = list.camera.width;
-    opts.height = list.camera.height;
+    const unsigned fullWidth = list.camera.width;
+    const unsigned fullHeight = list.camera.height;
+    unsigned traceWidth = fullWidth;
+    unsigned traceHeight = fullHeight;
+#ifdef __ANDROID__
+    // Phone-class CPUs/GPUs cannot trace a full tablet/phone viewport at the
+    // desktop preview sample count before the viewport appears frozen. Trace a
+    // bounded-resolution preview and scale the finished film for display; the
+    // export path keeps the requested resolution.
+    constexpr unsigned kAndroidPreviewEdge = 640;
+    if (quality == ReferenceQuality::Preview &&
+        (std::max(fullWidth, fullHeight) > kAndroidPreviewEdge)) {
+        const double scale = double(kAndroidPreviewEdge) /
+                             double((std::max)(fullWidth, fullHeight));
+        traceWidth = (std::max)(1u, unsigned(double(fullWidth) * scale));
+        traceHeight = (std::max)(1u, unsigned(double(fullHeight) * scale));
+    }
+#endif
+    opts.width = traceWidth;
+    opts.height = traceHeight;
     std::vector<std::uint8_t> rgba;
     std::string engine = "RayTracing";
     const bool gpu = ray::ResolveSceneRenderPath(display) == SceneRenderPath::RayTracingGpu;
@@ -517,6 +535,10 @@ bool TraceSceneFrame(const SceneRenderList& list, const SceneDisplayOptions& dis
                 ray::LoadRayConfigForScene(project, config, &sidecar);
         }
         unsigned samples = quality == ReferenceQuality::Preview ? 4 : 64;
+#ifdef __ANDROID__
+        if (quality == ReferenceQuality::Preview)
+            samples = 1;
+#endif
         opts.previewDenoise = quality == ReferenceQuality::Preview;
         if (preview && restart && gpu && !transparent && quality == ReferenceQuality::Preview &&
             config.svgfEnabled) {
@@ -566,6 +588,30 @@ bool TraceSceneFrame(const SceneRenderList& list, const SceneDisplayOptions& dis
         }
         if (!advanced)
             return false;
+    }
+    if (traceWidth != fullWidth || traceHeight != fullHeight) {
+        if (rgba.size() != std::size_t(traceWidth) * traceHeight * 4) {
+            reason = "reference-preview-resolution-mismatch";
+            return false;
+        }
+        // Nearest-neighbour is intentional for the interactive film: the
+        // denoiser and progressive accumulation still operate at trace size.
+        std::vector<std::uint8_t> scaled(std::size_t(fullWidth) * fullHeight * 4);
+        for (unsigned y = 0; y < fullHeight; ++y) {
+            const unsigned sy = (std::min)(traceHeight - 1, unsigned(y * traceHeight / fullHeight));
+            for (unsigned x = 0; x < fullWidth; ++x) {
+                const unsigned sx = (std::min)(traceWidth - 1, unsigned(x * traceWidth / fullWidth));
+                const auto* src = &rgba[(std::size_t(sy) * traceWidth + sx) * 4];
+                auto* dst = &scaled[(std::size_t(y) * fullWidth + x) * 4];
+                dst[0] = src[0];
+                dst[1] = src[1];
+                dst[2] = src[2];
+                dst[3] = src[3];
+            }
+        }
+        rgba.swap(scaled);
+        opts.width = fullWidth;
+        opts.height = fullHeight;
     }
     rhi::RenderFrame frame;
     frame.source = list.source;
