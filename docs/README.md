@@ -28,6 +28,9 @@
 | [RenderGraph 光线追踪能力盘点](RENDER_GRAPH_RAYTRACING.md) | AS 导入/RT dispatch 的系统层 API、用户层 RT pass、后端契约、配置、验证与集成缺口 |
 | [Phase 4 现代执行设计](PHASE4_MODERN_EXECUTION.md) | compute/storage buffer/异步队列/barrier/native pass 的 RHI 契约与实施顺序 |
 | [RHI 计算后端补齐计划](RHI_COMPUTE_BACKFILL_PLAN.md) | D3D11/D3D12/Metal compute 与 D3D12 光追的补齐阶段、验收、设计与风险 |
+| [方案 3 与 CPU 参考光追对齐计划](SCHEME3_CPU_PARITY_PLAN.md) | CPU/方案 3 差异清单、分阶段对齐路线、验收矩阵与风险 |
+| [方案 3 对齐验收报告](SCHEME3_CPU_PARITY_REPORT.md) | 30 项门禁结果、13 项已修缺陷、2 个已知缺口、负结果与剩余工作 |
+| [方案 3 对齐后续任务](SCHEME3_CPU_PARITY_NEXT_STEPS.md) | 接手清单：提交基线、两个缺口的验证步骤、采样/光谱的前置实验与排期 |
 | [渲染封装层测试与 A/B](RENDERING_API_TEST_PLAN.md) | 契约测试、GPU 集成、A/B 矩阵、CI 与验收标准 |
 | [RHI 功能支持](RHI_FEATURE_SUPPORT.md) | 多通道附件与资源依赖契约、后端支持及离屏验收 |
 | [Linux Vulkan 黑屏排查](LINUX_VULKAN_BLACK_VIEWPORT.md) | Xvfb／沙箱下的设备可见性、DRI3 呈现、硬件与软件截图模式 |

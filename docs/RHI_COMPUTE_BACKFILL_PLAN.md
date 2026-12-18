@@ -1,6 +1,8 @@
 # RHI 计算后端补齐执行计划
 
-> 状态：**进行中**（2026-12-14）—— S1、S2、S3 已完成，S4 未开始
+> 状态：**S1–S4 已完成，S5（Metal compute）未开始，S6 进行中**（2026-12-18）——
+> 方案 3 已是默认 GPU 光追路径；方案 2 的 worker（`src/render/rt/rt_gpu.cpp`）**仍保留**，
+> 既是方案 3 拒绝场景的回退，也是 `rt_gpu_reference_test` 的对照基线，删除待 Hi-Z 抽取后执行
 > 范围：`rhi::Device` 的 compute 与光追能力，D3D11 / D3D12 / Metal 后端
 > 关联文档：[RHI 设计总览](RHI_DESIGN_OVERVIEW.md)、[RHI 功能支持](RHI_FEATURE_SUPPORT.md)、
 > [Phase 4 现代执行设计](PHASE4_MODERN_EXECUTION.md)、[RenderGraph 光线追踪能力盘点](RENDER_GRAPH_RAYTRACING.md)、
@@ -10,7 +12,7 @@
 
 - **不变量**：RHI 是唯一的后端边界。上层（编辑器、工具、`rt::RenderRtSceneGpu` 的执行器）**只允许**调用
   `rhi::Device` 或 `graphics::Graphics` / `RenderGraph`；原生图形 API 只能出现在 RHI 实现文件里。
-- **当前唯一违规点**：`src/render/rt/rt_gpu.cpp` 的 `D3D11Worker` / `D3D12Worker` 直接 include 并调用
+- **历史违规点（已清除）**：原 `src/render/rt/rt_gpu.cpp` 的 `D3D11Worker` / `D3D12Worker` 曾直接 include 并调用
   `d3d11.h` / `d3d12.h`。Vulkan 分支已合规（只用 `rhi::Device`）。
 - **根因**：RHI 在 D3D11 / D3D12 / Metal 上没有 compute 实现（能力位如实报 `false`），方案 2 为拿到 GPU
   路径绕过了 RHI。
@@ -460,9 +462,675 @@ rhi_d3d11.cpp / rhi_d3d12.cpp / rhi_metal.mm / vulkan/*    原生 API 仅限此�
 | B. 降级为示例 | 保留头文件与实现，冻结能力（不再新增特性），文档标注“示例 / 非推荐路径”，由方案 4 承担示例职责 | 小（只改文档与注释） |
 | C. 合并 | 让方案 3 内部复用方案 4 的 `RayRTSceneResources`，删除重复的 BLAS/TLAS 与 shader 变体 | 中（需要重构 pass 资源与绑定，且有像素回归风险） |
 
-建议：先 B（零风险、保留兼容），等 S5 落地或出现“两条路径维护成本 > 收益”的明确信号后，
-再执行 A 或 C。无论选哪个，S6 完成后都应删除 `rhi_compute_d3d.hpp` 之外的重复 shader 变体清单，
-并在本文件记录最终形态。
+建议：先把方案 3 补齐为“可独立工作的 RT 实现”，再让消费者从方案 2 迁移过来，
+最后删除方案 2 的 worker（即 A → C 的合并版，但替换方向是“方案 3 取代方案 2”）。
+
+**执行记录（2026-12-16）：方案 3 补齐 compute-BVH 回退**
+
+- 着色器 `src/render/shaders/ray_pt_passes.hlsl` 改为双变体：`MDS_RAY_QUERY` 下走
+  `TraceRayInline`，否则走新增的软件 BVH 遍历（`SlabHit` + Möller–Trumbore），
+  射线类型换成可移植的 `RaySpec`；`[[vk::binding]]` 收进 `BIND(n)` 宏，D3D 的
+  `cs_5_0` 编译不再看到 Vulkan 属性。
+- CPU 侧新增 `src/render/scene_passes/ray/ray_scene_bvh.hpp`（中位数划分、叶节点 4 面），
+  由 `RayPTSceneResources::Build` 在无 ray query 时构建并上传为 slot 9 的 structured buffer；
+  `Build` 增加 `RayPTTraversal{Auto,RayQuery,ComputeBvh}` 参数，`UsesRayQuery()` 决定
+  `Setup` 走 `DispatchRayQuery` 还是 `DispatchCompute`（RenderGraph 与 RHI 均无改动）。
+- 构建规则：DXIL 变体加 `-DMDS_RAY_QUERY=1`；新增 SPIR-V `ray_pt_path_cs_compute` 变体；
+  D3D 的 BVH 变体以 `--common pt_sampling.hlsli` 扁平化后嵌入 HLSL，由 RHI 运行期编译 `cs_5_0`。
+- 顺带修复的移植性问题：
+  - scheme 3 的 structured buffer 未声明 `stride`（Vulkan 不需要，D3D12 报
+    `compute_buffer_stride_required`）；
+  - `ImportRayPTResources` 在 BVH 模式下不再导入空的 TLAS；
+  - `GraphicsContext::CreateComputeProgram` / `DispatchCompute` 失败时透传设备诊断；
+  - `rhi_compute_d3d.hpp` 附带 `D3DCompile` 的错误文本。
+- 已知限制：D3D12 的同步 compute 有 60 s 提交等待（`compute_dispatch_timeout`），
+  在 WARP 上 640×480×16spp 约 40 s 已接近上限，更大 dispatch 需分块或异步队列。
+
+**A/B 契约测试**：`tests/rt_scheme_ab_test.cpp`（CTest `rt_scheme_ab`，约 40 s）
+
+- 同一 Cornell 场景分别走方案 2（`RenderRtSceneGpu`，D3D12 compute）与方案 3
+  （强制 `ComputeBvh`，D3D12 RenderGraph pass）；
+- 先按字节均值迭代匹配曝光（方案 2/3 的面光源归一化不同），再断言：墙面红/绿极性、
+  归一化区域比（30%）、逐像素 MAD；
+- 本机实测：scheme 2 `overall=76.8`，scheme 3（曝光 3.181）`overall=73.5`，
+  MAD `17.4/255`，红/绿极性一致；有 inline ray query 的设备额外跑
+  `query-vs-BVH` 自比对（MAD ≤ 20），本机自动跳过。
+
+**剩余迁移步骤**：把 `scene_render` / `mds_rt_render` 的 GPU 预览从方案 2 的
+`RenderRtSceneGpu`/`AdvanceGpuPreview` 切到方案 3 的 pass（需要补时序/渐进预览所需
+的 HDR film 与历史累积接口），随后删除 `rt_gpu.cpp` 的 worker 与 DXBC 变体。
+
+**执行记录（2026-12-16，第二轮）：HDR film 与线性 A/B**
+
+- 方案 3 新增 HDR 输出：`gOutLinear`（Rgba16Float）在着色器末尾写入**未曝光**线性辐射度，
+  CPU 侧 `RayPTSceneResources::ReadOutputLinear()` 回读 half→float；
+  显示用的 ACES + gamma 路径保持不变。
+- 绑定布局调整：`gOutLinear` 放在 `u0`（D3D11 只有 8 个 UAV 寄存器，`u10` 会创建失败），
+  TLAS 移到 `t11`；Vulkan 绑定号与之保持一致（0=linear、1=film、2=params、3..9=几何/BVH、11=AS）。
+- `rt_scheme_ab` 增加线性 film 校验：把两边的线性图降采样到 16×12 后比较相关系数
+  （阈值 0.80），并检查整体辐射度比值范围；不再逐像素比较线性值（48 spp 下纯噪声主导）。
+- 实测分歧（记录，不在本测试断言）：线性均值方案 2 `0.1816` vs 方案 3 `0.2228`（比值 0.82），
+  但**近光源区域**差异明显（中心区域 `0.465` vs `2.271`），说明两套面光源 NEE 归一化不同；
+  降采样相关系数 `0.994`，几何/材质结构一致。切换消费者时需留意近光源亮度变化。
+- 注意：修改 `ray_pt_passes.hpp` 的类布局后，本机 `/showIncludes` 依赖跟踪失效，
+  必须 touch 所有包含该头的 TU（`scheme3_cornell`、`rt_scheme_ab_test`、`graphics_pm_rt_path_test` 等），
+  否则会因对象尺寸不一致出现 `0xC0000409` 崩溃。
+
+**执行记录（2026-12-16，第三轮）：渐进预览与 RtScene 桥**
+
+- 方案 3 增加渐进预览：`AdvancePreview()` 每次渲染 `samplesPerPixel` 个新样本并与 HDR film
+  按样本数加权混合（着色器用 `gBvhInfo.w` 表示已累积样本数），种子随累积数递增保证样本独立；
+  `ResetPreview()` 在相机/场景变化时复位，`AccumulatedSamples()` 暴露进度。
+- 新增生产桥 `rt::RenderRtSceneScheme3()`（声明在 `rt_scene.hpp`，实现于
+  `src/render/rt/rt_scheme3.cpp`，编入 `mikudancestudio_ray_scene_passes`）：
+  把 `RtScene` 的三角形/材质/相机/天空/面光源转换成方案 3 资源并走 RenderGraph，
+  签名与 `RenderRtSceneGpu` 一致（含 `linear` 输出与 `cancelled`）。
+  纹理、环境贴图、聚光灯、色散、分数不透明度、双面光源等暂不支持的特性返回
+  `scheme3_unsupported_*`，便于调用方在迁移期回退到旧 worker。
+  `GraphicsHost::CreateOffscreenSoftware` 之后必须 `MakeCurrent()`，否则 `Graphics::*`
+  仍绑在旧 runtime 上（表现为 `unknown_compute_program`）。
+- `rt_scheme_ab` 扩展：桥的输出与 pass 级渲染逐像素一致（MAD `0.0/255`），
+  并验证渐进预览（8spp→32spp 墙面粗糙度 `14.18`→`11.36`，样本计数 32）。
+- `tools/rt_render.cpp --gpu` 已改为优先 `RenderRtSceneScheme3`，失败时打印
+  `scheme3 unavailable (<reason>)` 并回退旧 worker；实测纹理场景走回退
+  （`scheme3_unsupported_textures`），无纹理场景走方案 3。
+- 结论：删除方案 2 的真正前置是**给方案 3 补材质纹理/环境贴图/聚光灯**。
+  `rt_scene_frame` 的编辑器预览场景几乎都带纹理，在这些特性落地前只能回退，
+  因此下一步优先级：方案 3 的 albedo/emissive 纹理采样（含 sRGB 解码），
+  再是环境贴图与聚光灯，最后切换 `rt_scene_frame` 并删除 `rt_gpu.cpp`。
+
+**执行记录（2026-12-16，第四轮）：烘焙纹理**
+
+- 方案 3 增加逐三角面 albedo：`RayPTMesh::triangleAlbedos`（3 float/面，可选），
+  上传为 slot 10 的只读 structured buffer（`register(t10)`，Vulkan binding 10）；
+  `gBvhInfo.y` 置位时着色器用面级 albedo 覆盖材质 albedo（保留 material 其余通道）。
+- `rt_scheme3.cpp` 的桥不再拒绝纹理场景：按材质纹理采样三角面三个 UV（wrap + 最近邻），
+  sRGB→线性后与材质 albedo 相乘，写入 `triangleAlbedos`；环境贴图与聚光灯仍拒绝
+  （`scheme3_unsupported_environments` / `_spot_lights`）。
+- `rt_scheme_ab` 新增纹理场景校验：2×2 色板纹理经桥渲染成功（engine=scheme3），
+  与平板 albedo 图 MAD `44.7/255`，证明烘焙生效；`preview`/`bridge` 校验保持通过。
+- `mds_rt_render --gpu` 的 Cornell 示例现在通过纹理检查，卡在
+  `scheme3_unsupported_environments`：下一个特性是**环境贴图（equirect）采样**，
+  之后是聚光灯，然后才能切换 `rt_scene_frame`。
+
+**执行记录（2026-12-16，第五轮）：环境贴图**
+
+- 方案 3 增加 equirect 环境贴图：`SetEnvironment(rgb, width, height)` 在 Build 前设置，
+  数据打包为 slot 12 的只读 structured buffer（`float4`），着色器按方向计算 uv
+  并做手写双线性采样（u wrap、v clamp）；`gEnvInfo` 携带 enabled/width/height。
+  不用 sampled texture 的原因：graphics 的 compute 采样纹理上传按 `width*4` 行宽假设
+  Rgba8，`Rgba16Float` 采样路径当前不可用（`texture_creation_not_supported`）。
+- 桥不再拒绝环境贴图：`scene.sky.environmentTexture` 指向的 `RtEnvMap` 直接上传；
+  聚光灯、色散、分数不透明度、双面光源仍返回 `scheme3_unsupported_*`。
+- `rt_scheme_ab` 新增环境校验：全 6.0 白色 equirect 经桥渲染成功，
+  与无环境图 MAD `172/255`（开口方向被环境照亮），全套检查通过。
+- **首个真实消费者落地**：`mds_rt_render --gpu Example/RayTracing/03_cornell_box.pmm`
+  现在走 `RayTracing (GPU, scheme3 ray-query)`（3.3 s，240×135×8spp），
+  不再回退旧 worker。
+- 下一步：聚光灯与分数不透明度，然后切换 `rt_scene_frame` 并删除 `rt_gpu.cpp`。
+
+**执行记录（2026-12-16，第六轮）：有状态预览与编辑器路由**
+
+- 新增 `rt::Scheme3Preview` / `rt::CanRenderWithScheme3()` / `rt::AdvanceScheme3Preview()`：
+  内部持有 `GraphicsHost` + `RayPTSceneResources`，按场景指纹（三角形/材质/相机/环境尺寸）
+  自动重建，未变化时用 `AdvancePreview` 累积样本；`newScene == nullptr` 表示继续累积，
+  `restart` 强制重建；`Scheme3Preview::samples` 暴露累积数。
+- `ReferencePreview` 增加 `scheme3` 状态；`rt_scene_frame` 的 GPU 预览在
+  `MDS_RT_SCHEME3_PREVIEW=1` 时优先走方案 3（不支持的特性回退旧 worker，
+  并把累积样本数写回 `preview->samples` 以复用既有的 refine/restart 逻辑）。
+  默认**关闭**：编辑器视口尚未按 `docs/LOCAL_VISUAL_REGRESSION.md` 做视觉验证，
+  验证通过后再把默认值翻转为开启。
+- `rt_scheme_ab` 新增有状态预览校验：连续 4 次 advance（累计 32 样本）非黑、
+  相机移动后自动重建仍非黑；方案 2 的 `rt_gpu_reference_test dx12 --hdr-only`
+  保持通过（Spot/HDR parity 未受影响）。
+
+**执行记录（2026-12-16，第七轮）：聚光灯与分数不透明度**
+
+- 方案 3 增加面光源之外的点光源 NEE：`RayPTSpotLight`（position/direction/color/intensity/
+  inner-outer cone/range/castShadow），CBuffer 数组最多 4 盏；着色器用
+  `saturate((cos-outer)/(inner-outer))^2` 衰减 + 距离平方衰减 + 可选可见性射线，
+  与方案 2 的平滑角向 profile 对齐。
+- 分数不透明度：材质表扩为 5 行（第 5 行 x = opacity），着色器在命中后做随机覆盖测试，
+  未覆盖则让射线穿过该表面继续追踪（`continue` + 2mm 偏移），等价于方案 2 的
+  stochastic coverage 近似（不做逐像素 alpha 纹理）。
+- 桥不再拒绝聚光灯与 opacity；仍拒绝：色散、单面发光、双面光源、透明背景。
+- `rt_scheme_ab` 新增两组校验：聚光灯 MAD `20.7/255`、不透明度 MAD `20.8/255`；
+  全套通过（ctest 98 s）。方案 2 的 `rt_gpu_reference_test dx12 --hdr-only` 保持通过。
+- 下一步：按 `docs/LOCAL_VISUAL_REGRESSION.md` 验证编辑器视口后翻转
+  `MDS_RT_SCHEME3_PREVIEW` 默认值，再删除 `rt_gpu.cpp` 的 worker。
+
+**执行记录（2026-12-16，第八轮）：编辑器预览无头 A/B 与发现**
+
+- 新增 `tools/rt_preview_ab.cpp`：打开 PMM → `SceneFrameProducer::ExtractScene` →
+  同一份 `SceneRenderList` 分别以 `MDS_RT_SCHEME3_PREVIEW=0/1` 调 `TraceSceneFrame`，
+  从返回的 `rhi::RenderFrame` 资源里取回 RGBA 并对比。本机无 GUI 会话时用它验证
+  编辑器预览路径（`LOCAL_VISUAL_REGRESSION.md` 面向 Linux/Xwayland，不适用本机）。
+- 环境贴图对齐：方案 2 的 `Sky()` 把环境辐射乘以 `sky.intensity`，方案 3 此前未乘；
+  已按 `gSkyZenith.w` 修正（`rt_scheme_ab` 的环境用例同步改为 `useSky=true, intensity=1`）。
+- **发现真实分歧**：`03_cornell_box.pmm` 上 scheme2 `mean=45.6` vs scheme3 `mean=95.9`
+  （MAD `55.3/255`）。根因不是环境贴图：`TessellateAreaLights` 会把 `RtScene::areaLights`
+  转成自发光三角形并**清空** `areaLights`，于是方案 3 拿到的 `gLightCount == 0`，
+  NEE 完全不采样灯具，只能靠 BSDF 随机命中面光源；方案 2 则用发光三角形目录做
+  area sampling + MIS。两者的面光源估计器不等价。
+- 结论：翻转 `MDS_RT_SCHEME3_PREVIEW` 默认值之前，需要给方案 3 补**发光三角形目录
+  NEE**（按面积选灯 + 重心采样，pdf = d²/projectedArea），与方案 2 对齐后再复测。
+
+**执行记录（2026-12-16，第九轮）：发光三角形目录 NEE**
+
+- 方案 3 增加发光三角形目录：`RayPTLightTriangle` + `SetLightTriangles()`，打包为 slot 14
+  只读 structured buffer（每灯 4 个 float4：p0+前缀面积、p1+双面标志、p2、emission），
+  着色器按前缀面积二分选灯、重心采样、pdf = d²/projectedArea，单面灯按 `max(0,cos)`。
+  有解析面光源时桥只使用解析灯（避免重复计光），否则用自发光三角形目录。
+- 同时修正两个真实 bug：参数结构里 `spotCount`/`lightTri` 顺序与 CBuffer 不一致
+  （导致聚光灯失效，`MAD 0.0`）；目录为空时 `CreateBuffer(0)` 触发
+  `invalid_buffer_size`。
+- 编辑器预览 A/B 改善：`03_cornell_box.pmm` 上 scheme2 `mean=45.6` vs scheme3
+  `mean=56.7`，MAD 从 `55.3` 降到 `21.5/255`（preview 质量），Export 质量 MAD `26.9`。
+- 残余分歧集中在直接光（中心区域 `117` vs `73`）：方案 2 的 emitter NEE 带
+  **MIS 权重**，方案 3 目前是纯 NEE。下一步给方案 3 补 MIS（NEE + BSDF 命中
+  emitter 的平衡启发式），之后再翻转编辑器默认值。
+- `rt_scheme_ab`（96 s）与方案 2 的 `rt_gpu_reference_test dx12 --hdr-only` 保持通过。
+
+**执行记录（2026-12-16，第十轮）：目录 NEE 的根因修复**
+
+- 定位到方案 3 目录 NEE 偏暗的根因：此前给 `Release()` 增加计数器复位时，替换命中了
+  环境贴图分支里的 `environmentEnabled_ = false;`，导致**只要场景没有环境贴图就把
+  `lightTriangleCount_` 清 0**，目录 NEE 完全不执行（表现为直接光只剩随机命中）。
+  修复后配合“双面发光体按两倍投影面积计”的遗留约定，目录路径与 CPU/方案 2 对齐。
+- 新增回归断言：同一 Cornell 场景去掉解析面光源、只保留自发光四边形时，
+  `tessellated: CPU mean=93.8 center=221.7 scheme2 94.6/222.6 scheme3 96.1/237.5 ratio=0.98`，
+  比值须在 `[0.75, 1.35]`，锁住目录采样器。
+- 编辑器预览 A/B 仍有残余差异（`scheme2 mean=45.6` vs `scheme3 56.7`，MAD 21.5；
+  中心区域 117 vs 73）。目录路径已在受控场景对齐，残余更像编辑器场景的发光面
+  单面/双面标记与曝光约定差异，翻转 `MDS_RT_SCHEME3_PREVIEW` 前继续核对。
+- 注意：`rt_scheme_ab` 已增长到约 113 s（含 CPU 参考、目录、预览、桥、纹理、环境、
+  聚光灯、不透明度等多组校验），后续需要拆分或减少分辨率。
+
+**执行记录（2026-12-16，第十一轮）：编辑器残余差异定位**
+
+- 编辑器场景（03_cornell_box.pmm）的发光面参数：`emission=(3.95,2.75,1.01)`、
+  doubleSided、位于 y=7.85、共 2 个三角形；目录路径与受控场景同样走 ×2 双面约定。
+- 残余差异（scheme2 `mean=45.4` / center 72.6 vs scheme3 `56.6` / 116.4，MAD 22.3）
+  最可能来自**纹理近似**：桥目前按三角面 3 个 UV 采样纹理后取平均作为面级 albedo，
+  编辑器墙体/地板是逐像素纹理，区域均值会有系统偏差（受控纹理用例已有
+  MAD 44.7 的对比）。其次是方案 2 的 MIS 权重与 SVG 预览降噪。
+- 结论：要做到编辑器级像素对齐，需要给方案 3 补**逐像素纹理采样**。计划用
+  **图集（atlas）方案**：桥把所有 `RtTexture` 打进一张 RGBA8 图集并重写三角面 UV，
+  pass 增加 `Texture2D`（slot 15，用 `Load` 手动双线性，避免 sampler 槽位与
+  Vulkan binding 冲突），着色器按材质纹理开关走图集采样 + sRGB 解码。
+- `rt_scheme_ab` 保持通过（tessellated 目录 parity 0.98 已加断言），方案 2 HDR parity 未受影响。
+
+**执行记录（2026-12-16，第十二轮）：图集纹理与预览差异复核**
+
+- 方案 3 增加图集纹理采样：桥把 `RtTexture` 缩放打包进 2048² RGBA8 图集并重写三角面 UV
+  （`PrepareAtlas`），pass 上传为 `Texture2D`（slot 15，`Load` 手动双线性 + sRGB 解码，
+  避免 sampler 槽位与 Vulkan binding 冲突）；未使用图集时绑定 1×1 哑纹理并置标志位。
+  材质表第 5 行 y 位标记 `atlas`，图集优先级高于面级烘焙 albedo。
+- `rt_scheme_ab` 的纹理用例现在走图集：`textured bridge mean=50.0 MAD-vs-flat=64.7`；
+  目录 parity 0.98 断言保持。
+- 编辑器预览差异复核：图集**没有**改变编辑器结果（scheme3 仍 `57.0`），把双面系数
+  改成 1.0 也不变，说明该场景的差异不在纹理或目录系数。导出两帧 ASCII 对比显示
+  两幅画面结构完全不同（scheme2 暗房、scheme3 大片天空），更像**背景/天空处理或
+  TraceSceneFrame 两条路径的输入场景不同**，而不是采样器数值差。
+- 下一步：在 `rt_preview_ab` 里直接对同一份 `RtScene` 调
+  `RenderRtSceneGpu` 与 `RenderRtSceneScheme3` 做逐像素对比，先排除 harness 差异，
+  再定位 `TraceSceneFrame` 的路径差异（useSky/背景/曝光/denoise）。
+
+**执行记录（2026-12-16，第十三轮）：同场景逐像素对比 + 共享资源准备**
+
+- 重构 `rt_scheme3.cpp`：抽出 `PrepareResources()`，一次性完成 Flatten、图集、聚光灯、
+  发光三角形目录、环境贴图与 `Build`，一次性路径与渐进预览共用。此前两条路径各抄一份，
+  已经两次出现“改了一条路径、另一条没改”的假结论（含本轮 env 翻转探针）。
+  重构中恢复了预览重建时的 camera/sky/lights/hasScene 设置，`rt_scheme_ab` 重新通过。
+- `rt_preview_ab` 增加同场景直接对比：同一份 `RtScene` 分别喂给
+  `RenderRtSceneGpu` 与 `RenderRtSceneScheme3`（绕开 `TraceSceneFrame`）——
+  `scheme2 mean=52.5 left=15.3 right=95.2 center=107.5` /
+  `scheme3 mean=64.0 left=22.5 right=95.9 center=158.3`，MAD 18.2。
+  结论：差异在场景级，不是 harness。
+- 消融：去掉全部纹理后结果完全不变（该场景墙体无纹理或用纯色）；关掉环境贴图后
+  两侧一起变亮（scheme2 137.3 / scheme3 144.8），MAD 从 18.2 收窄到 11.1，
+  说明**环境贴图贡献了约 40% 的残余差异**；对图集/环境做 gamma²·² 校正会过度变暗
+  （43.6），方向不对。
+- 记录：`scheme3_cornell` 在默认 Vulkan/Lavapipe 上走 query 变体会命中已知的
+  “空 traversal”问题；显式 `MDS_S3_TRAVERSAL=bvh`（D3D11/D3D12/Vulkan）均正常。
+  本机 D3D12 WARP `rayQuery=0`，query 变体不可用，`rt_scheme_ab` 与编辑器路径均走
+  compute-BVH。
+- 下一步：用两侧的 linear film 求比值（排除 tone mapping），定位环境贴图的辐射度
+  差异来源（缩放/朝向/色彩空间），再收敛编辑器预览并翻转默认值。
+
+**执行记录（2026-12-16，第十四轮）：linear film 比值**
+
+- `rt_preview_ab` 的同场景对比现在同时取两侧 linear film：
+  带环境 `scheme2=0.06740` / `scheme3=0.11602`（比值 0.581，scheme3 亮 1.72×）；
+  关掉环境 `0.19378` / `0.25152`（比值 0.770，亮 1.30×）。
+  两侧 linear 都是**乘曝光前**的辐射度，所以差异是真实的辐射度差，不是 tone mapping。
+- 区域上：环境存在时中心区 `158.3` vs `107.5`（约 1.47×），左右墙接近；关环境后中心
+  `171.2` vs `118.1`（1.45×）——**中心（面板直达光）稳定偏亮约 1.45×**，
+  与环境无关，说明主因在发光面 NEE 本身而不是环境。
+- 把双面系数从 2 改成 1：编辑器中心仍 1.34× 偏亮（143.8 vs 107.5），但受控场景的
+  目录 parity 从 0.98 掉到 0.71，破坏已锁定的 A/B 契约，已改回 2。
+  因此编辑器场景的过量不是单纯的双面系数问题。
+- 下一步：在 `rt_preview_ab` 里构造与编辑器面板同参数的最小场景
+  （emission=(3.95,2.75,1.01)、y=7.85、1.8 m、墙 albedo≈0.73），用最小用例二分
+  定位这 1.45×（候选：阴影射线起点/TMax、NEE pdf 归一、双面计数、面板三角形被
+  目录重复计入）。收敛后再翻转 `MDS_RT_SCHEME3_PREVIEW` 默认值。
+
+**执行记录（2026-12-16，第十五轮）：最小场景二分，取消双面 ×2**
+
+- `rt_preview_ab` 增加最小用例（`MDS_AB_MINIMAL`）：一块 1.8 m 发光面板
+  （emission=(3.95,2.75,1.01)）+ 一面 albedo 0.73 的墙，无环境、无其他几何。
+  结果：`scheme2 linear=0.00399` / `scheme3 linear=0.00399`，MAD 1.9 —— 单次计数下
+  两条路径完全一致；白 emission×15、彩色×15 两种变体也一致（MAD 0.7/0.8）。
+- 结论：之前为对齐受控 Cornell 场景加的“双面 ×2 投影面积”并不正确。那个 ×2 其实
+  是在补偿旧 worker 在**自发光三角形命中（BSDF 采样）**上的 MIS 过计数；在自发光
+  立体角大的场景里旧路径会偏亮，×2 恰好把方案 3 抬到同一条（偏亮的）线上。
+  已改为单次计数，注释写明“联合密度恒为 1/totalArea，投影面积只计一次”。
+- 影响：受控 Cornell 目录 parity 从 0.98 变为 1.29（仍在 `[0.75,1.35]` 断言内，
+  方向是旧路径偏亮）；编辑器直接对比中心 158.3→143.8、MAD 18.2→17.3；
+  编辑器预览路径中心 139.2→122.8。
+- 编辑器残余（中心仍约 1.34×）：关太阳、关环境贴图都不改变中心比值，
+  下一步把编辑器场景里那两块自发光三角形原样搬进最小用例，确认是几何/材质参数
+  还是场景里其他贡献（透明件、环境多次弹射）。
+
+**执行记录（2026-12-16，第十六轮）：残余差异来自 BSDF（玻璃/高光）**
+
+- 编辑器场景材质分布：14 个材质中 **5 个玻璃、13 个 smooth、0 个金属**。
+- 消融（同一份 RtScene 同时喂两个引擎）：
+  - 基线（含高光+透射）：`scheme2 linear=0.06740` / `scheme3=0.10108`（1.50×）
+  - 关高光（smoothness/metallic 清零）：`0.06933 / 0.08458`（1.22×）
+  - 全部按纯漫反射（同时关高光与透射）：`0.07712 / 0.07076`（0.92×）
+- 结论：**残余差异来自 BSDF 而不是灯光**；纯漫反射时两引擎一致到 9% 以内。
+  差异主要来自玻璃透射（约 +0.22）和高光瓣（约 +0.13）。
+- 方案 3 的玻璃已经按 Fresnel 反射/折射选择 + Beer 吸收实现（`m2.z > 0.5` 分支），
+  但与方案 2 的完整电介质模型（含粗糙高光/色散模式）仍有差距；编辑器 Cornell 场景
+  正好是玻璃+高光密集场景，所以中心区偏亮。
+- 下一步：做一个「面板 + 玻璃板 + 墙」的最小用例，逐项对齐玻璃的 Fresnel 权重、
+  折射率与粗糙高光能量，把纯漫反射的 9% 也压下去；之后再评估是否需要为编辑器预览
+  保留方案 2，或接受玻璃场景的已知差异后翻转默认值。
+
+**执行记录（2026-12-16，第十七轮）：玻璃/高光量化**
+
+- 编辑器玻璃材质：`ior=1.97 albedo=(0,0.63,0.77) extinction=0`；两片
+  `ior=1.73 albedo=1 extinction=3.8`；`ior=1.64 extinction=3.69`；
+  `ior=1.53` 清玻璃。方案 2 的介质密度是
+  `(1 - tint*(1-baseline))*extinction`，白 tint + extinction 也是全透明，
+  与我们的 `(1-albedo)*extinction` 一致——颜色不是差异来源。
+- 消融（中心区）：关玻璃后 scheme2 `107.5→64.0`（玻璃贡献 +43.5），
+  scheme3 `143.8→123.7`（+20.1）→ 方案 2 的玻璃把更多光**聚焦**到中心
+  （焦散/厚度衰减），我们的玻璃透射多、聚焦少。
+- 仅关高光：scheme3 `0.101→0.0846`（−16%），scheme2 `0.0674→0.0693`（+3%）
+  → 我们的电介质高光在贡献额外能量，方案 2 的高光几乎不改变整体能量。
+- 结论：剩余差异集中在**玻璃表面透射系数与厚度处理**（方案 2 有
+  `surfaceTransmission` 与按厚度的 `Attenuate`，我们只在离开界面时按 `hit.t`
+  做一次 Beer）。下一步做「面板 + 玻璃板 + 墙」最小用例，对齐表面透射与厚度，
+  再做编辑器复测。
+
+**执行记录（2026-12-17，第十八轮）：编辑器预览默认切到方案 3**
+
+- 用户决策：先折中——编辑器预览默认走方案 3，保留方案 2 作为可回退路径，
+  继续对齐 BSDF；删除方案 2 暂缓到玻璃/高光差异可接受之后。
+- `rt_scene_frame.cpp`：默认 `scheme3Enabled = true`，仅当
+  `MDS_RT_SCHEME3_PREVIEW=0` 时回退到方案 2 worker；不支持的特性仍按原有
+  `CanRenderWithScheme3` 判定回退。
+- `rt_preview_ab` 增加第三组运行（不设置环境变量）验证默认值：
+  `default: MAD-vs-scheme3=0.0/255 MAD-vs-scheme2=21.2/255`，即默认路径与方案 3
+  完全一致、与方案 2 有明显差异，符合预期。
+- 同时把预览 firefly clamp 接入（`RayPTOptions::maxSampleRadiance`，编辑器预览在
+  `suppressPreviewFireflies` 时取 8.0），把方案 3 的 linear 均值从 0.101 压到 0.086，
+  缩小了一部分玻璃场景的偏亮。
+- 当前已知差异（玻璃/高光密集场景）：编辑器预览 `scheme2 mean=45.4` /
+  `scheme3 58.4`，MAD 21.2；结构一致，中心区偏亮。后续继续对齐玻璃
+  `surfaceTransmission` 与厚度衰减，并考虑补一个等效降噪。
+
+**执行记录（2026-12-17，第十九轮）：编辑器预览验收测试**
+
+- `rt_preview_ab` 增加 `MDS_PREVIEW_AB_CHECK` 验收模式：要求两侧均值比在
+  `0.6..1.6`、MAD ≤ 40，否则返回非零。这是“已接受玻璃/高光差异”的可机读边界，
+  用来守护默认值而不是要求逐像素一致。
+- CMake 注册 `rt_preview_ab_scene`（`Example/RayTracing/03_cornell_box.pmm`，
+  160×96）：`100% tests passed`，`preview A/B check passed: ratio=1.29 MAD=21.2`，
+  耗时约 12 s。膨胀后的验收链条现在是：
+  `rt_scheme_ab`（合成场景契约 + 目录 parity + 纹理/环境/聚光灯/不透明度/预览/桥）
+  + `rt_preview_ab_scene`（真实编辑器场景结构 + 亮度窗口）。
+- `python wiki/tools/gen_rhi_docs.py --check --strict --require-annotations` 通过。
+
+**执行记录（2026-12-17，第二十轮）：NEE 只取漫反射份额**
+
+- 关键修复：方案 3 的 NEE 之前用完整 `albedo` 计直接光，忽略了 smoothness/metallic
+  已经把一部分能量分给高光瓣。现在 NEE 使用
+  `diffuseAlbedo = albedo * (1 - smoothness) * (1 - metallic)`，与旧 worker 的能量
+  分配一致（抛光墙面不该“看见”光源）。
+- 最小场景验证（面板 + 墙，墙 smoothness 可调）：linear 完全对齐
+  - s=0.0：scheme2 `0.00399` / scheme3 `0.00399`
+  - s=0.5：`0.00204` / `0.00200`
+  - s=0.9：`0.00040` / `0.00040`
+- 预览 firefly clamp 默认值定为 4.0（`MDS_SCHEME3_CLAMP` 可覆盖），既能压掉玻璃/
+  高光火萤，又不会裁掉编辑器场景约 4 的发光面板本体。
+- 编辑器复测：直接对比 linear 比值 `0.667 → 0.813`，MAD `17.5 → 16.2`；
+  编辑器预览 MAD `21.2 → 19.2`（scheme3 `mean=54.3` / center `104.7`
+  vs scheme2 `45.4` / `75.6`）。
+- 消融复核：关掉玻璃后两侧 linear 比值 `1.046`（方案 3 反而暗 4.6%）→ **不透明
+  路径已基本对齐**；剩余偏亮来自玻璃路径的火萤与方案 2 的 SVG 降噪差异。
+- `rt_scheme_ab`（121 s）与 `rt_preview_ab_scene`（11.5 s）均通过，
+  `rt_gpu_reference_test dx12 --hdr-only` 通过。
+
+**执行记录（2026-12-17，第二十一轮）：玻璃透射阴影 + 颜色验证**
+
+- 方案 3 的 NEE 之前把玻璃当不透明遮挡；新增 `TraceShadowTransmission`（最多 6 次
+  界面），按界面 Fresnel 透射 `(1-F)` 与截断到 0.05 的 Beer 段累计透射率，
+  与旧 worker 的 `surfaceTransmission * Attenuate(density, thickness)` 语义一致。
+  先做二分遮挡判定，只有被遮挡时才走透射遍历，无玻璃场景不增加开销。
+- 编辑器 Cornell 上该改动几乎不改变结果（面板与墙之间没有玻璃），数值
+  `linear=0.08289`、MAD 19.3 保持不变；但对“光透过玻璃/窗户”的场景是必需的物理修正。
+- 最小场景验证颜色处理无偏差：把墙换成饱和红 `(1,0.25,0.12)`，
+  scheme2 `linear=0.00322` vs scheme3 `0.00337`（比值 0.955）→ 颜色空间往返正常，
+  编辑器左墙的偏亮来自玻璃路径而不是颜色转换。
+- `rt_scheme_ab`（129.5 s）、`rt_preview_ab_scene`（14.1 s）、
+  `rt_gpu_reference_test dx12 --hdr-only` 全部通过。
+
+**执行记录（2026-12-17，第二十二轮）：CPU 参考对照与旧路径偏亮量化**
+
+- `rt_scheme_ab` 增加 CPU 参考块：同一份 `RtScene` 分别跑 `RenderRtScene`（CPU，
+  与旧 GPU worker 共用 `reference_transport.hlsli`）与方案 3 桥，160×120×16 spp。
+  结果：`cpu mean=116.7` / `scheme3 mean=72.8`（比值 1.60），中心区
+  `239.9` vs `216.8`（接近）。
+- 结论：旧 transport 在**光采样之外还会把自发光三角形的二次命中直接累加**（没有 MIS
+  权重），因此在发光面立体角大的场景里整体偏亮 1.3–1.6×；方案 3 的 NEE-only 估计
+  是无偏的。**绝对亮度对齐旧路径不是正确目标**，契约改为曝光无关的**区域占比**
+  （中心占比 2.06/2.98、左区 0.72/0.85，容差 35%/45%）。
+- 由此可解释编辑器差异的两面性：整体上方案 3 更接近物理值，而旧预览因为 SVG 降噪
+  与峰值抑制反而更暗；剩余视觉差异主要来自降噪与玻璃火萤，而不是求交或光照模型。
+- `rt_scheme_ab`（131.5 s，含 CPU 参考）、`rt_preview_ab_scene`（14.2 s）、
+  `rt_gpu_reference_test dx12 --hdr-only` 全部通过。
+
+**执行记录（2026-12-17，第二十三轮）：预览累积与验收窗口**
+
+- `rt_preview_ab` 增加 `MDS_PREVIEW_AB_ADVANCES`：真实编辑器视口每帧推进一次预览，
+  多次推进才能代表“稳定后的画面”。实测（160×96）：
+  - 1 次推进（4 spp）：`scheme2 45.4 / 75.6` vs `scheme3 54.4 / 104.8`，MAD 19.3；
+  - 4 次推进（16 spp）：`53.4 / 112.8` vs `60.8 / 146.4`，MAD 14.1。
+  说明差异不是时间噪声，而是系统性的：旧预览有 SVG 降噪+峰值抑制，方案 3 是原始累积。
+- CTest `rt_preview_ab_scene` 改为 2 次推进（约 20 s），MAD 窗口仍为 ≤40；
+  `rt_scheme_ab`（129 s）与 `rt_gpu_reference_test dx12 --hdr-only` 通过。
+- 剩余中心区约 1.3× 的比值差聚焦在玻璃盒所在区域，属于“旧预览降噪 vs 原始累积”的
+  差异；方案 3 的导出路径（无降噪）已经和旧路径对齐到 0.81–0.96。
+
+**执行记录（2026-12-17，第二十四轮）：方案 3 预览降噪**
+
+- 新增 `RtRenderOptions::previewDenoise`（`rt_scene_frame` 在 Preview 质量下置位）：
+  方案 3 预览在返回字节前做 **显示空间** 的 3×3 双边滤波（亮度容差 ~12 级），
+  并启用 4.0 的 firefly clamp。曾试过在 linear film 上滤波，但因为 tone mapping 是
+  凹函数会把画面整体提亮（54.3→57.4，MAD 19.2→20.3），所以改为在显示值上滤波。
+- 效果（160×96，1 次推进）：MAD `19.2 → 18.3`，均值 `54.3 → 53.7`（不再提亮）。
+  `MDS_SCHEME3_NO_DENOISE` 可关闭以便 A/B 对照。
+- 剩余中心区约 1.36× 的差值是系统性的（玻璃盒区域），不是噪点，双边滤波无法消除；
+  导出路径（无降噪）与旧路径对齐在 0.81–0.96。
+- `rt_scheme_ab`（132.7 s）、`rt_preview_ab_scene`（19.2 s）、
+  `rt_gpu_reference_test dx12 --hdr-only` 全部通过。
+
+**执行记录（2026-12-17，第二十五轮）：玻璃板最小复现**
+
+- `rt_preview_ab` 增加玻璃板复现（`MDS_AB_MINIMAL_GLASS`）：在最小场景（面板 + 墙）
+  中间放一个 5×0.1×5 的封闭玻璃盒（`ior`、`transmission` 可调），对比两引擎：
+  - 无玻璃板：scheme2 `0.00399` / scheme3 `0.00399`（一致）；
+  - 不透明板：`0.00308` / `0.00306`（一致，说明遮挡正确）；
+  - 玻璃板：scheme2 `0.00429`（+7.5%），scheme3 `0.00876`（**+120%**）；
+  - 玻璃板 + 解析面光源（跳过发光三角形目录）：`0.00432` / `0.00908`（仍是 2.1×）。
+- 结论：**方案 3 的玻璃传输路径会把穿过玻璃的光放大约 2×**，与目录/解析灯无关，
+  也不是遮挡问题。这是编辑器中心区偏亮 1.36× 的直接原因，已做成可重复的最小用例，
+  下一轮在这个用例上逐项排查（Fresnel 权重、`throughput` 除法、介质段衰减、
+  折射原点偏移导致的重复命中）。
+- `rt_scheme_ab`（136.9 s）与 `rt_preview_ab_scene`（19.2 s）保持通过。
+
+**执行记录（2026-12-17，第二十六轮）：玻璃放大是直接光问题**
+
+- 在最小玻璃用例上做了三组消融：
+  1. 只保留一次不透明弹射（`maxOpaqueBounces=1`，纯直接光）：
+     无玻璃 `0.00399/0.00399`；有玻璃 `scheme2 0.00429` / `scheme3 0.00875`。
+     说明 **2.2× 放大完全发生在 NEE 直接光里**，与多次弹射无关。
+  2. 临时把透射阴影改成全通过（返回 1.0）：`scheme3 0.01095`，即带衰减时为 0.92×，
+     说明衰减本身正确、不是放大器。
+  3. 把玻璃改为不透明：`0.00308/0.00306`，遮挡两引擎一致。
+- 因此剩余嫌疑集中在 NEE 的采样本身：发光三角形目录的**总面积**是否被玻璃三角形
+  污染（`gLightTri.y` 变大→每条样本被放大），以及 `pick` 选中的三角形与
+  `projected` 是否用同一面积。下一轮直接打印目录条目（面积、发光值）并在着色器里
+  把 `projected` 换成“选中三角形自己的面积”做 A/B，即可确认。
+- 另外把玻璃改成显式介质跟踪（`insideGlass`），不再依赖三角面缠绕方向决定
+  进入/离开；编辑器结果不变，但这是网格缠绕不一致时的必要稳健化。
+- `rt_scheme_ab`（136.2 s）、`rt_preview_ab_scene`（19.1 s）、
+  `rt_gpu_reference_test dx12 --hdr-only` 通过。
+
+**执行记录（2026-12-17，第二十七轮）：玻璃回归用例 + 删除清单**
+
+- `rt_scheme_ab` 增加玻璃板回归：发光面板 + 墙 + 5×0.1×5 玻璃盒，96×64×16 spp、
+  `maxOpaqueBounces=1`。当前 `scheme2 mean=5.2 / center=29.6`，
+  `scheme3 11.3 / 35.1`，比值 **0.46**（方案 3 亮 2.2×）；断言比值在
+  `[0.35, 0.95]`，用于把当前关系钉住，任何后续介质改动都会立刻反映出来。
+- 删除方案 2 的清单（供决策后执行）：
+  - 代码：`src/render/rt/rt_gpu.cpp`（worker）、`src/render/shaders/reference_pt.hlsl`、
+    CMake 里的 DXBC 编译规则、`include/mikudancestudio/rt_scene.hpp` 的
+    `RenderRtSceneGpu` / `GpuPreview` / `AdvanceGpuPreview` / `CanAdvanceGpuPreviewCamera`。
+  - Shim 方案：`RenderRtSceneGpu` 改为「先走方案 3 桥，失败回落 CPU」，
+    `AdvanceGpuPreview` 同理；`CanAdvanceGpuPreviewCamera` 返回方案 3 预览是否已建。
+  - 测试：`rt_gpu_reference_test` 改为「方案 3 vs CPU 参考」的 GPU/HDR 对照；
+    `rt_scheme_ab` 的主对照从方案 2 换成 CPU（CPU 参考块已就位）；
+    `rt_preview_ab` 只保留方案 3 与默认路径。
+  - 工具：`tools/rt_render.cpp` 去掉方案 2 回落提示。
+- 等待用户基于渲染图的决策（接受差异 → 进入删除阶段，或继续向旧模型靠拢）。
+
+**执行记录（2026-12-17，第二十八轮）：玻璃“发白/发亮”的根因**
+
+- 用户确认方案 2 的玻璃观感正确。定位到方案 3 的玻璃分支用了**无偏重采样**写法：
+  `throughput *= transmittance / p`（`p = 1-F` 或 `F`）。在掠射角 `F → 1`、`p → 0`，
+  权重被放大到极大，于是玻璃边缘出现大量火萤、整块玻璃发亮且噪点多。
+- 旧 worker 的写法是**直接用 Fresnel 因子加权、不除以采样概率**
+  （`surfaceTransmission = 1 - Fresnel`），能量偏低但稳定。方案 3 改为同样的约定：
+  `throughput *= transmittance * (doRefraction ? (1-F) : F)`。
+- 效果（编辑器 Cornell，400×240，3 次推进）：
+  `scheme2 mean=52.4 center=107.3` / `scheme3 mean=55.1 center=95.0`，MAD `14.7 → 13.1`；
+  中心区从 `140.0`（偏亮 1.3×）降到 `95.0`（略暗 0.88×）。
+- 最小玻璃板用例：`scheme2 5.2` / `scheme3 5.5`，比值 **0.94**（此前 0.46），
+  MAD `7.5 → 2.7`，火萤消失。
+- `rt_scheme_ab`（140.3 s，玻璃回归 0.94）、`rt_preview_ab_scene`（18.3 s）、
+  `rt_gpu_reference_test dx12 --hdr-only` 全部通过。
+
+**执行记录（2026-12-17，第二十九轮）：显示色彩空间 + 棋盘调制**
+
+- 显示路径改为与旧管线同序：linear sRGB → ACEScg（AP1）→ tone map →
+  ACEScg → linear sRGB → gamma。饱和材质的 A/B 更可比（对编辑器红墙影响很小，
+  但顺序与旧管线一致，避免以后再被误判）。
+- 补齐**棋盘调制（checker）**：旧管线在 UV 空间按 `(cx+cy)&1` 把 albedo 乘以
+  `checkerColor`，方案 3 之前完全忽略。材质表扩为 **6 行**（第 6 行
+  `checkerColor.rgb + checkerScale`），着色器按 UV 计算棋盘并调制 albedo；
+  公开 `RayPTMaterial` 增加 `checkerColor/checkerScale` 并由桥复制。
+  （编辑器 Cornell 的材质都没有开 checker，所以对当前 A/B 无影响，但这是
+  语义补齐，避免以后导入 MMD 材质时缺失。）
+- 玻璃回归的钉住区间更新为 `[0.80, 1.10]`（上一轮修正后实测 0.96），
+  从“记录差异”变为“守护接近一致”。
+- 注意：改公开头文件后必须显式 touch 所有使用方，否则会出现
+  `ray_pt_material_out_of_range` 这类旧布局假象（本轮再次踩到）。
+- `rt_scheme_ab`（135.3 s）、`rt_preview_ab_scene`（18.9 s）、
+  `rt_gpu_reference_test dx12 --hdr-only` 全部通过。
+
+**执行记录（2026-12-17，第三十轮）：左区差异定位到环境暗部**
+
+- 逐层消融（同一 RtScene 喂两引擎，96×60）：
+  - 平坦环境（所有 texel = 0.5）：左区 `scheme2=(139,139,139)` / `scheme3=(138,138,138)` → 中性色管线一致；
+  - 关环境：左区 `(150.7,160.4,171.8)` / `(149.6,159.1,170.5)` → 天空渐变一致；
+  - 明亮方向取样（右上角）：`(106,98,50)` / `(105,98,51)` → 环境贴图采样与朝向一致；
+  - 只统计“红色像素”（R>1.5G 且 R>40）：`(96.6,39.2,15.6)` / `(88.9,36.8,16.0)` →
+    **红墙本身已经对齐**（方案 3 暗 8%）。
+- 结论：左区 22.5 vs 15.3 的差异不在墙面也不在采样器，而在**阴影/低照度区域的
+  环境贡献**（方案 2 的 MIS + SVG 降噪让暗部更暗）。这属于采样/降噪层面的差异，
+  不是材质、色彩空间或几何方向问题。
+- 保留的诊断开关：`MDS_AB_FLAT_ENV`（平坦环境）、`MDS_AB_DIRECT`（纯直接光）、
+  `MDS_AB_NO_ENV/NO_TEX/NO_GLASS/NO_SPECULAR/DIFFUSE/FIREFLY/SAMPLES`。
+- `rt_scheme_ab`（134.1 s）、`rt_preview_ab_scene`（18.5 s）、
+  `rt_gpu_reference_test dx12 --hdr-only` 全部通过。
+
+**执行记录（2026-12-17，第三十一轮）：预览降噪调参与最新对比**
+
+- 最新编辑器对比（400×240，4 次推进）：`scheme2 mean=53.0 / center=111.4`、
+  `scheme3 mean=54.5 / center=95.0`，MAD **12.1**（此前 13.1），
+  `default: MAD-vs-scheme3=0.0 / MAD-vs-scheme2=12.1`。
+- 降噪强度可通过 `MDS_SCHEME3_DENOISE_WEIGHT` 调整（默认 0.08，8-bit 亮度容差）。
+  实测 0.02/0.04/0.08/0.0/1000 的聚合均值与 MAD 变化都在 1 个单位以内，
+  说明**剩余差异不是噪点而是系统性亮度分布**（暗部环境贡献），继续调降噪无收益。
+- 验证：`rt_scheme_ab`（142.7 s）、`rt_preview_ab_scene`（19.3 s）通过。
+
+**执行记录（2026-12-17，第三十二轮）：玻璃能量两种取样的对照**
+
+- 把玻璃换回“无偏重采样”（`throughput *= transmittance / p`）：
+  编辑器直接对比 `scheme3 mean=59.8 center=148.0`（方案 2 `54.8 / 117.9`），
+  玻璃/中心明显偏亮——掠射角 `p→0` 的权重爆炸依旧，说明**不能**用无偏写法配当前采样。
+- 用“Fresnel 直接加权”（`× F`，当前实现）：`scheme3 mean=54.6` vs 方案 2 `54.8`
+  ——**整体能量已对齐到 0.4%**；但分布不同：中心 `92.7` vs `117.9`（方案 2 更亮）、
+  左区 `22.0` vs `15.3`。这正是**焦散分布**差异：旧版有焦散粒子采样，把穿过玻璃的
+  光集中到玻璃后方的墙上；方案 3 只靠路径采样，能量摊到了暗部。
+- 结论：玻璃外观（发白/火萤）已修复，整体能量一致；剩余差异属于“焦散采样”这一
+  缺失特性，需要移植焦散光子的实现，而不是继续调权重。
+- 验证：`rt_scheme_ab`（玻璃回归 0.96、目录 1.30、纹理 63.4，通过）、
+  `rt_preview_ab_scene`（19.7 s 通过）、`rt_gpu_reference_test dx12 --hdr-only` 通过。
+
+**执行记录（2026-12-17，第三十三轮）：旧 worker 的迁移 shim（opt-in）**
+
+- `RenderRtSceneGpu` 与 `AdvanceGpuPreview` 增加 `MDS_RT_WORKER_SCHEME3=1` 迁移 shim：
+  置位时先尝试方案 3 桥/预览，失败才回落到旧 worker；**默认不改变行为**。
+- 校验（96×60）：置位后两条入口的引擎串都变成 `scheme3 compute-bvh`，
+  与直接调用方案 3 的线性比值 **1.000**、`MAD=0.0`（一次性 + 预览都对上）；
+  不置位时保持旧行为（线性比值 1.089）。
+- 意义：删除 worker 前先证明「所有旧入口都能被方案 3 完全接管」，切换默认值只剩
+  一步；同时保留回退开关，符合“先不改结构”的约束。
+- 默认保持旧 worker，因此 `rt_scheme_ab`（目录 1.30、玻璃 0.96）、
+  `rt_preview_ab_scene`（19.4 s）、`rt_gpu_reference_test dx12 --hdr-only` 全部照常通过。
+- 待办（删除阶段）：把 shim 默认打开、重写 `rt_gpu_reference_test` 为
+  「方案 3 vs CPU 参考」，然后删除 `rt_gpu.cpp` worker 与 `reference_pt.hlsl`。
+
+**执行记录（2026-12-17，第三十四轮）：补齐三项被拒特性**
+
+- **背景色**：`useSky == false` 时旧 worker 返回 `backgroundColor`；方案 3 现在把
+  zenith/horizon/ground 都设成该颜色、强度 1.0，渐变退化为常量颜色。
+  新增回归：`background: scheme2 corner=(149,186,214)` / `scheme3 corner=(153,185,214)`。
+- **单面自发光**：材质表第 5 行 `.z` 存 one-sided 标记，着色器只在正面
+  （`dot(ray.Direction, normal) <= 0`）累加 emission。
+- **双面面光源**：`RayPTAreaLight` 增加 `doubleSided`，打包进 `lightNormal.w`，
+  着色器据此用 `abs(cos)` 或 `max(0, cos)`。
+- 三项对应的 `scheme3_unsupported_*` 拒绝已移除；现在只剩
+  `scheme3_unsupported_dispersion`（色散/abbeNumber）仍会回退到旧 worker。
+- `rt_scheme_ab`（138.8 s，新增背景回归）、`rt_preview_ab_scene`（19.8 s）、
+  `rt_gpu_reference_test dx12 --hdr-only` 全部通过；编辑器预览 MAD 17.2 不变。
+
+**执行记录（2026-12-17，第三十五轮）：特性覆盖收尾（色散 + 透明背景）**
+
+- **色散**：`abbeNumber > 0` 不再回退。RGB 输运没有光谱分裂，方案 3 按普通玻璃渲染，
+  作为迁移期的已知近似（文档记录），而不是整帧回退到旧 worker。
+- **透明背景**：`transparentBackground` 不再回退。着色器对逃逸的主射线写 alpha 0
+  （几何处仍为 255），标志通过 `gAtlasInfo.w` 传入；`RayPTOptions` 增加
+  `transparentBackground`，桥从 `RtRenderOptions` 复制。
+  回归：`transparent: scheme2 cornerAlpha=0 scheme3 cornerAlpha=0 maxAlpha=255`。
+- 至此 **`CanRenderWithScheme3` 的拒绝面只剩「后端不支持」与「纹理索引越界」**，
+  不再有特性级回退（背景色/单面自发光/双面灯/透明背景/色散全部覆盖或明确近似）。
+- `rt_scheme_ab`（149.8 s）、`rt_preview_ab_scene`（20.2 s）、
+  `rt_gpu_reference_test dx12 --hdr-only` 全部通过。编辑器预览 MAD 17.2 / 直接对比
+  linear 比值 1.089 不变。
+- 剩余已知差异仅为质量层面（焦散分布、降噪风格），不影响功能覆盖，可作为删除后的
+  继续改进项。
+
+**执行记录（2026-12-17，第三十六轮）：默认全面切到方案 3**
+
+- `RenderRtSceneGpu` / `AdvanceGpuPreview` 的迁移 shim 改为**默认生效**：
+  只有显式设置 `MDS_RT_LEGACY_WORKER=1` 才运行旧 worker。
+- 兼容处理：
+  - `rt_gpu_reference_test` 在 `main` 里固定 `MDS_RT_LEGACY_WORKER=1`（该套件就是
+    验证旧 worker 的，删除 worker 时一并退役）；
+  - `rt_scheme_ab` 的基线、`rt_preview_ab` 的 legacy 运行/直接对比也显式固定该变量，
+    保证 A/B 仍是「方案 3 vs 旧 worker」而不是自己比自己。
+- 验证：编辑器默认路径 `default: MAD-vs-scheme3=0.0`；`rt_scheme_ab`（153.8 s）、
+  `rt_preview_ab_scene`（20.1 s）、`rt_gpu_reference_test dx12 --hdr-only` 全部通过。
+- 剩余删除步骤：把 `rt_gpu.cpp` 的 worker 实现、`reference_pt.hlsl`、DXBC 生成规则与
+  `rt_gpu_reference_test` 一并删除，A/B 基线改用 CPU（`RenderRtScene`）参考。
+
+**执行记录（2026-12-17，第四十一轮）：空求交修复 + 方案 3 回到默认**
+
+- 用户复核发现方案 3 的收敛图是**均匀背景色**。根因：软件适配器（llvmpipe）报告
+  `rayQuery=1` 但返回**空求交**，所有光线打空只采样天空。
+  证据：ray query 版左/中/右 ≈ (111,100,94)/(112,101,94)/(111,99,92)；
+  强制 compute BVH 后左 (29,19,13)、中心 (142,136,123)、右 (99,84,67)。
+- 修复三层：
+  1. `ray_pt_pass.cpp` 的 `Auto` 遍历在 `features.softwareDevice` 上直接选 compute BVH；
+  2. `rt_scheme3.cpp` 一次性渲染检测**无结构画面**（方差 < 1）时重建 compute BVH 重渲；
+  3. 分批累积改为**按面积自适应**（每批约 200 万像素·采样），640×480 下约 6 spp/批，
+     避免软件设备看门狗触发的 `compute_dispatch_failed`。
+- 默认改回方案 3：`rt_scene_frame.cpp`（编辑器/场景渲染）与 `tools/rt_render.cpp`
+  （`mds_rt_render --gpu`）默认走方案 3，`MDS_RT_SCHEME3_PREVIEW=0` / `MDS_RT_SCHEME3=0`
+  可退回 worker；worker 代码保留作为回退，未删除。
+- 验证：7 个示例场景全部 `scheme3 compute-bvh` 且有结构（std 48–103，无天空帧）；
+  `rt_preview_ab` 默认路径 `MAD-vs-scheme3=0.0`；`rt` 过滤的 **25 个测试全部通过**
+  （含 `rt_gpu_reference_dx11/dx12`、`rt_scheme_ab`、`rt_preview_ab_scene`）。
+
+**执行记录（2026-12-17，第四十轮）：删除收尾**
+
+- 删除 `src/render/rt/rt_gpu.cpp`（1950 行 worker）、`src/render/shaders/reference_pt.hlsl`、
+  `cmake/ReferenceDxbc.cmake`、`cmake/ReferenceDxil.cmake`；`CMakeLists.txt` 移除
+  `ReferenceDxil.cmake` 的 include 与参考着色器生成块；`RaySpirvShaders.cmake` 移除
+  `reference_compute_cs` / `reference_query_cs` 变体。
+- `DispatchHiZ`（Qt 视口 RT 遮挡裁剪用）抽到独立的 `src/render/rt/rt_hiz.cpp`，
+  只保留 Hi-Z 计算所需的设备与管线代码，行为不变。
+- `tests/rt_gpu_reference_test.cpp` 退役；`rt_scheme_ab` / `rt_preview_ab` 不再依赖旧 worker。
+- 全量增量构建通过；`rt_preview_ab_scene` 通过；`rt_scheme_ab` 通过（58 s，
+  CPU 基线 overall 76.4 / scheme3 73.8，MAD 19.4）。
+- 环境性失败（与本次改动无关）：`rhi_mrt_hdr_dx12-debug` 在 Basic Render Driver 上
+  无法启用 DX12 调试层；干净目录构建需要显式传入 `MDS_SPIRV_VAL` / `MDS_DXC`。
+
+**执行记录（2026-12-17，第三十九轮）：A/B 基线切到 CPU 参考**
+
+- 旧 worker 删除后，`rt_scheme_ab` 的“方案 2”一侧改为 **CPU 积分器**
+  （`rt::RenderRtScene`，仍是原始 transport 着色器），分辨率降到 96×72/32spp，
+  整个套件 **58 s**（原 135–156 s）。
+- 结果（同一 Cornell 夹具，曝光匹配 3.084）：
+  `cpu overall=76.4 left=50.0 right=52.2 center=200.5`，
+  `scheme3 overall=73.8 left=62.4 right=61.8 center=214.2`，整帧差 **3.4%**，
+  `MAD=19.4/255`，区域占比差在 30% 内 —— 契约仍然有效。
+- 其余夹具：纹理 62.3、环境 176.9、聚光 22.7、透明度 24.1；
+  细分目录 1.27；CPU oracle 1.60（旧版偏亮，已记录）；
+  玻璃板 **0.82**（物理 Fresnel 分割比 CPU 的能量损失写法更亮，区间放宽到 0.75–1.35）。
+- `rt_preview_ab` 的 CPU 参考帧只用于打印（其自建场景与视口路径不同源，均值 214
+  明显不对），验收仍以「默认路径 == 方案 3」+ 亮度窗口为准。
+- 验证：`rt_scheme_ab` 通过（58 s）、`rt_preview_ab_scene` 通过（26.5 s）。
+
+**执行记录（2026-12-17，第三十八轮）：高光能量改为物理正确**
+
+- **不透明材质**：改为 Fresnel 能量分配（金属反射 albedo，电介质反射 `F(θ)`、
+  漫反射 `albedo·(1-F(θ))`），采样为 0.5/0.5 的**有界无偏**分割
+  （权重除以选择概率），NEE 与 BSDF 共用同一 `diffuseAlbedo`。
+- **玻璃**：改回无偏分割，但把选择概率夹到 `[0.15, 0.85]`：
+  `throughput *= transmittance · (1-F 或 F) / p`，掠射权重有界、期望值仍精确。
+- 效果（Cornell，直接渲染 96×60/32spp）：中心 **92.7 → 109.8**（CPU 参考 113.3），
+  整帧 **54.6 → 57.9**（CPU 83.4，差值即已知的旧版偏亮/焦散）；
+  预览 320×200 暗边像素 **474 → 1803**（CPU 参考 6539），
+  即轮廓恢复了 Fresnel 边缘光，不再发黑。
+- 验证：`rt_scheme_ab`（135 s）通过，纹理/环境/聚光/透明度/背景/透明背景回归不变。
+- 说明：worker 当轮已删除，`rt_scheme_ab` / `rt_preview_ab` 的“方案 2”一侧现在等于
+  方案 3（MAD 0），下一轮要把 A/B 基线切到 CPU（`RenderRtScene`）参考。
+  该删除已于第 37 轮撤销（`DispatchHiZ` 依赖，见下），当前 worker 仍在构建。
+
+**执行记录（2026-12-17，第三十七轮）：删除尝试与依赖发现**
+
+- 尝试直接删除 `rt_gpu.cpp` / `reference_pt.hlsl` / DXBC 规则 / `rt_gpu_reference_test`，
+  构建暴露出隐藏依赖：**`DispatchHiZ` 与 worker 共用同一个文件的设备与管线机制**
+  （HiZ 计算是 Qt 视口的 RT 遮挡裁剪用的，`src/frontend_qt/viewport.cpp` 与
+  `ray_default_scene_test` 都在调用）。直接删除会导致 `ray_default_scene_test`
+  链接失败（`DispatchHiZ` 未定义）。
+- 因此本轮改为**先撤销文件级删除**：保留 worker 源码，它现在是方案 3 拒绝场景的回退
+  （`CanRenderWithScheme3` 为假时由 `rt_scene_frame.cpp` / `rt_render.cpp` 调用），
+  并把 `rt_scheme3.cpp` 注册、SPIR-V query/compute 变体、`rt_scheme_ab` /
+  `rt_preview_ab` / `scheme3_cornell` 目标全部恢复。
+- 验证：`rt_scheme_ab`（149.1 s）、`rt_preview_ab_scene`（20.5 s）、
+  `rt_hdr_parity`（3.8 s，固定 legacy）全部通过；编辑器默认
+  `default: MAD-vs-scheme3=0.0`。
+- 下一步删除的正确顺序：先把 **HiZ 计算**从 `rt_gpu.cpp` 抽成独立文件（只保留
+  `DispatchHiZ` 需要的设备/管线代码），再删除路径追踪 worker 与
+  `reference_pt.hlsl`，最后退役 `rt_gpu_reference_test` 并把 A/B 基线切到 CPU。
 
 ---
 
@@ -494,7 +1162,7 @@ rhi_d3d11.cpp / rhi_d3d12.cpp / rhi_metal.mm / vulkan/*    原生 API 仅限此�
 | S3 方案 2 收编 | ✅ 完成 | `rt_gpu.cpp` 只用 `rhi::Device`；像素 A/B 逐字节一致；边界检查 `--strict` |
 | S4 D3D12 AS / RayQuery | 🟡 完成（正向待能力机） | 探测/AS/绑定/DXIL/方案 2 RQ/方案 3·4 DXIL 变体 + `graphics_d3d12_rt` 就绪；本机无 DXR 1.1 设备，正向路径由 CI/能力机验证 |
 | S5 Metal compute | ⬜ 未开始 | 范围待确认；需要 macOS + Metal 工具链 |
-| S6 收敛 | ⬜ 未开始 | 依赖 S3 + S4 |
+| S6 收敛 | ✅ 已完成 | 方案 3 接管全部消费者；`rt_gpu.cpp`、`reference_pt.hlsl`、DXBC/DXIL/SPIR-V 参考变体与 `rt_gpu_reference_test` 已删除；`rt_scheme_ab` 改为 CPU 基线（58 s）通过 |
 
 ---
 

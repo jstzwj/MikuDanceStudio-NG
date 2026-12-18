@@ -122,27 +122,25 @@ paths for automated rendering. The original `raytracing` value selects CPU.
 
 The portable Qt editor exposes DX11, DX12 and Vulkan on Windows when built with
 those backends. Its build disables the DX9 adapter, and its device factory has
-no DX9 window presenter. The `dx9` case in `rt_gpu_reference_test` requests the
-D3D9 backend, which has no compute contract, so the worker falls back to the
-D3D11 RHI device and checks the pixels read back from it.
+no DX9 window presenter. `rt_gpu_reference_test` requests the D3D9 backend for
+one case; D3D9 has no compute contract, so the worker falls back to the D3D11 RHI
+device and checks the pixels read back from it.
 
-The GPU worker owns an offscreen `rhi::Device` independently of the window; it
-includes no native graphics API and reaches D3D/Vulkan only through that
-boundary. It traces small tiles,
-accumulates ACEScg radiance over bounded sample batches and converts the result
-to display RGBA for the viewport or export. The compute fallback builds its
-triangle BVH using a binned surface-area heuristic on all three axes. At an exact
-distance tie it uses the original primitive order. If every surface has full
-coverage, shadow rays can stop at the first intersection. Materials and textures
-with partial coverage use the stochastic visibility test. An empty scene uses
-compute for its background. The
-`reference_executor` column in `MDS_FRAME_TIMINGS` records the selected executor. D3D builds use the
-embedded `cs_5_0` DXBC blob (or the same HLSL compiled at runtime when no blob
-is available) for compute traversal, and the embedded `cs_6_5` DXIL query
-program when the D3D12 device reports inline ray query.
-Vulkan builds embed the corresponding SPIR-V. Shader
-execution and floating-point rounding can produce differences from the CPU
-reference. Native Metal tracing is outside the current implementation.
+GPU path tracing runs through the scheme-3 stack by default:
+`ray::RayPTSceneResources` plus `RayTracedPathTracePass` on a `RenderGraph`, with
+an inline ray-query variant when the device supports it and a compute-BVH
+fallback otherwise. Scenes that need features the pass does not implement yet
+(spot lights, dispersion, ...) are rejected with a `scheme3_unsupported_*` reason
+and fall back to the scheme-2 rhi worker (`rt::RenderRtSceneGpu`, the embedded
+`cs_5_0` / `cs_6_5` programs), which `rt_gpu_reference_test` still covers. The
+migration record is in [RHI_COMPUTE_BACKFILL_PLAN.md](RHI_COMPUTE_BACKFILL_PLAN.md).
+
+The Hi-Z visibility helper (`rt::DispatchHiZ`) shares that worker file but keeps
+its own small offscreen `rhi::Device` for the viewport's ray-traced occlusion
+pass. Like every other consumer it reaches D3D/Vulkan only through the RHI
+boundary and includes no native graphics API. Shader execution and floating-point rounding can produce
+differences from the CPU reference. Native Metal tracing is outside the current
+implementation.
 
 Reference previews accumulate independent samples at native resolution in
 ACEScg before the display conversion, exposure, tonemapping and sRGB encoding.
