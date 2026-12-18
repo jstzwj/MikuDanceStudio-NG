@@ -45,6 +45,73 @@ if(TARGET mikudancestudio_editor_core AND TARGET mikudancestudio_scene_render)
     add_executable(mds_rt_examples "${MDS_SOURCE}/tools/rt_examples.cpp")
     target_link_libraries(mds_rt_examples PRIVATE mikudancestudio_editor_core
         mikudancestudio_scene_render mikudancestudio_ray_scene_passes)
+    add_executable(scheme3_cornell "${MDS_SOURCE}/tools/scheme3_cornell.cpp")
+    target_link_libraries(scheme3_cornell PRIVATE mikudancestudio_graphics
+        mikudancestudio_ray_scene_passes mikudancestudio_rhi)
+    add_executable(rt_preview_ab "${MDS_SOURCE}/tools/rt_preview_ab.cpp")
+    target_link_libraries(rt_preview_ab PRIVATE mikudancestudio_editor_core
+        mikudancestudio_scene_render mikudancestudio_ray_scene_passes
+        mikudancestudio_rt_scene)
+    # P0 of docs/SCHEME3_CPU_PARITY_PLAN.md: fixed-exposure CPU-vs-scheme-3
+    # comparison with no preview clamp or denoise.
+    add_executable(rt_parity_ab "${MDS_SOURCE}/tools/rt_parity_ab.cpp")
+    target_link_libraries(rt_parity_ab PRIVATE mikudancestudio_ray_scene_passes
+        mikudancestudio_rt_scene mikudancestudio_rhi)
+    target_compile_definitions(rt_parity_ab PRIVATE
+        MDS_PARITY_SPECTRAL_MODE=${MDS_RT_SPECTRAL_MODE})
+    # P0/P5 instrument of docs/SCHEME3_CPU_PARITY_PLAN.md: the same probe suite
+    # with the reference renderer compiled for MDS_RT_SPECTRAL_MODE=RGB, so the
+    # spectral budget and the transport budget can be separated. The RGB archive
+    # is listed first; both archives define the same rt:: symbols and a static
+    # archive member is only pulled when a symbol is still unresolved.
+    add_library(mikudancestudio_rt_scene_rgb STATIC
+        "${MDS_SOURCE}/src/render/rt/rt_scene.cpp")
+    target_include_directories(mikudancestudio_rt_scene_rgb PUBLIC
+        "${MDS_SOURCE}/include")
+    target_compile_definitions(mikudancestudio_rt_scene_rgb PRIVATE
+        MDS_RT_SPECTRAL_MODE=MDS_RT_RGB)
+    target_compile_features(mikudancestudio_rt_scene_rgb PUBLIC cxx_std_17)
+    add_executable(rt_parity_ab_rgb "${MDS_SOURCE}/tools/rt_parity_ab.cpp")
+    target_link_libraries(rt_parity_ab_rgb PRIVATE mikudancestudio_rt_scene_rgb
+        mikudancestudio_ray_scene_passes mikudancestudio_rt_scene
+        mikudancestudio_rhi)
+    target_compile_definitions(rt_parity_ab_rgb PRIVATE
+        MDS_PARITY_SPECTRAL_MODE=MDS_RT_RGB)
+    if(BUILD_TESTING)
+        add_executable(rt_scheme_ab_test "${MDS_SOURCE}/tests/rt_scheme_ab_test.cpp")
+        target_link_libraries(rt_scheme_ab_test PRIVATE mikudancestudio_editor_core
+            mikudancestudio_scene_render mikudancestudio_ray_scene_passes
+            mikudancestudio_rt_scene)
+        add_test(NAME rt_scheme_ab COMMAND rt_scheme_ab_test)
+        set_tests_properties(rt_scheme_ab PROPERTIES LABELS "gpu;rt;slow" TIMEOUT 600)
+        add_test(NAME rt_preview_ab_scene
+                 COMMAND rt_preview_ab "${MDS_SOURCE}/Example/RayTracing/03_cornell_box.pmm" 160 96)
+        set_tests_properties(rt_preview_ab_scene PROPERTIES
+            ENVIRONMENT "MDS_PREVIEW_AB_CHECK=1;MDS_PREVIEW_AB_ADVANCES=2"
+            WORKING_DIRECTORY "${MDS_SOURCE}"
+            LABELS "gpu;slow")
+        # P0 parity baseline: records the CPU-vs-scheme-3 gap, never fails on a
+        # transport difference (exit 2 = a probe could not be rendered).
+        add_test(NAME rt_parity_ab_baseline COMMAND rt_parity_ab)
+        set_tests_properties(rt_parity_ab_baseline PROPERTIES
+            WORKING_DIRECTORY "${MDS_SOURCE}"
+            LABELS "gpu;rt;parity" TIMEOUT 900)
+        # P1 parity gate: exit 1 means a probe left its window. Exit 2 passes
+        # through SKIP_RETURN_CODE so a host without a scheme-3 backend skips
+        # instead of failing.
+        add_test(NAME rt_parity_ab_gate COMMAND rt_parity_ab --gate --samples 32)
+        set_tests_properties(rt_parity_ab_gate PROPERTIES
+            WORKING_DIRECTORY "${MDS_SOURCE}"
+            LABELS "gpu;rt;parity;slow" TIMEOUT 1800 SKIP_RETURN_CODE 2)
+        # Fast subset covering every transport family (docs P0 acceptance item).
+        # ~90 s here; the cost is dominated by one offscreen device per probe, not
+        # by the renderers themselves.
+        add_test(NAME rt_parity_ab_quick COMMAND rt_parity_ab --quick --gate --samples 8
+                 --width 32 --height 24)
+        set_tests_properties(rt_parity_ab_quick PROPERTIES
+            WORKING_DIRECTORY "${MDS_SOURCE}"
+            LABELS "gpu;rt;parity" TIMEOUT 300 SKIP_RETURN_CODE 2)
+    endif()
 endif()
 if(BUILD_TESTING)
     add_executable(rt_gpu_reference_test "${MDS_SOURCE}/tests/rt_gpu_reference_test.cpp")
