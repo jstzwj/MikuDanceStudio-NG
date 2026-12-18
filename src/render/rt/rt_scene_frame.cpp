@@ -550,7 +550,8 @@ bool TraceSceneFrame(const SceneRenderList& list, const SceneDisplayOptions& dis
                 ray::LoadRayConfigForScene(project, config, &sidecar);
         }
         unsigned samples = quality == ReferenceQuality::Preview ? previewSamples : 64;
-        opts.previewDenoise = quality == ReferenceQuality::Preview;
+        opts.previewDenoise = quality == ReferenceQuality::Preview &&
+                              !std::getenv("MDS_SCHEME3_NO_DENOISE");
         if (preview && restart && gpu && !transparent && quality == ReferenceQuality::Preview &&
             config.svgfEnabled) {
             opts.previewHistoryMax = config.svgfHistoryMax;
