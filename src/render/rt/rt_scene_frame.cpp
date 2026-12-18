@@ -457,10 +457,8 @@ bool TraceSceneFrame(const SceneRenderList& list, const SceneDisplayOptions& dis
     };
     previewEdge = envUnsigned("MDS_RT_PREVIEW_EDGE", previewEdge, 160, 4096);
     previewSamples = envUnsigned("MDS_RT_PREVIEW_SAMPLES", previewSamples, 1, 64);
-    if (quality == ReferenceQuality::Preview &&
-        (std::max(fullWidth, fullHeight) > previewEdge)) {
-        const double scale = double(previewEdge) /
-                             double((std::max)(fullWidth, fullHeight));
+    if (quality == ReferenceQuality::Preview && (std::max(fullWidth, fullHeight) > previewEdge)) {
+        const double scale = double(previewEdge) / double((std::max)(fullWidth, fullHeight));
         traceWidth = (std::max)(1u, unsigned(double(fullWidth) * scale));
         traceHeight = (std::max)(1u, unsigned(double(fullHeight) * scale));
     }
@@ -487,7 +485,8 @@ bool TraceSceneFrame(const SceneRenderList& list, const SceneDisplayOptions& dis
             // legacy worker stays as the fallback for scenes it rejects. Opt out
             // with MDS_RT_SCHEME3_PREVIEW=0.
             const bool scheme3Enabled = !scheme3Env || std::string(scheme3Env) != "0";
-            if (scheme3Enabled) {
+            // A camera-only update carries no triangles and belongs to the legacy worker.
+            if (scheme3Enabled && !camera) {
                 if (!preview) {
                     if (scene && rt::CanRenderWithScheme3(*scene)) {
                         std::string engine3;
@@ -516,6 +515,8 @@ bool TraceSceneFrame(const SceneRenderList& list, const SceneDisplayOptions& dis
             }
             if (!preview)
                 return rt::RenderRtSceneGpu(*scene, opts, backend, rgba, engine, reason, cancelled);
+            // A legacy film must not resume a previous scene's scheme-3 history.
+            preview->scheme3.samples = 0;
             return rt::AdvanceGpuPreview(*preview, scene, opts, backend, rgba, engine, reason,
                                          cancelled, camera);
         };
@@ -523,9 +524,13 @@ bool TraceSceneFrame(const SceneRenderList& list, const SceneDisplayOptions& dis
     };
     // A motion frame does not count toward the stationary integral. Rebuild
     // the full transport catalogue on the first refinement after movement.
-    if (preview && !restart && preview->samples != 0) {
-        const bool advanced = advance(nullptr);
-        if (!advanced)
+    if (preview && !restart && preview->samples != 0 && preview->frameOptions.width == traceWidth &&
+        preview->frameOptions.height == traceHeight &&
+        preview->frameOptions.transparentBackground == transparent) {
+        // No scene or sidecar is loaded on a refinement. Keep the batch size,
+        // exposure and preview filters that started this film.
+        opts = preview->frameOptions;
+        if (!advance(nullptr))
             return false;
     } else {
         ray::RayConfig config;
@@ -550,8 +555,8 @@ bool TraceSceneFrame(const SceneRenderList& list, const SceneDisplayOptions& dis
                 ray::LoadRayConfigForScene(project, config, &sidecar);
         }
         unsigned samples = quality == ReferenceQuality::Preview ? previewSamples : 64;
-        opts.previewDenoise = quality == ReferenceQuality::Preview &&
-                              !std::getenv("MDS_SCHEME3_NO_DENOISE");
+        opts.previewDenoise =
+            quality == ReferenceQuality::Preview && !std::getenv("MDS_SCHEME3_NO_DENOISE");
         if (preview && restart && gpu && !transparent && quality == ReferenceQuality::Preview &&
             config.svgfEnabled) {
             opts.previewHistoryMax = config.svgfHistoryMax;
@@ -600,6 +605,8 @@ bool TraceSceneFrame(const SceneRenderList& list, const SceneDisplayOptions& dis
         }
         if (!advanced)
             return false;
+        if (preview)
+            preview->frameOptions = opts; // Cache trace size, not the upscaled viewport size.
     }
     if (traceWidth != fullWidth || traceHeight != fullHeight) {
         if (rgba.size() != std::size_t(traceWidth) * traceHeight * 4) {
@@ -612,7 +619,8 @@ bool TraceSceneFrame(const SceneRenderList& list, const SceneDisplayOptions& dis
         for (unsigned y = 0; y < fullHeight; ++y) {
             const unsigned sy = (std::min)(traceHeight - 1, unsigned(y * traceHeight / fullHeight));
             for (unsigned x = 0; x < fullWidth; ++x) {
-                const unsigned sx = (std::min)(traceWidth - 1, unsigned(x * traceWidth / fullWidth));
+                const unsigned sx =
+                    (std::min)(traceWidth - 1, unsigned(x * traceWidth / fullWidth));
                 const auto* src = &rgba[(std::size_t(sy) * traceWidth + sx) * 4];
                 auto* dst = &scaled[(std::size_t(y) * fullWidth + x) * 4];
                 dst[0] = src[0];

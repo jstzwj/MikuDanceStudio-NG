@@ -9,7 +9,7 @@
 //     area lights, primary-hit emission in scenes without explicit lights.
 //
 // Binding layout (set 0):
-//   0 RaytracingAccelerationStructure TLAS
+//   0 RWTexture2D<float4>              linear output RGBA16F
 //   1 RWTexture2D<float4>              output RGBA8
 //   2 cbuffer RayPTParams              camera / sky / options / area lights
 //   3 StructuredBuffer<float4>         vertex positions (xyz)
@@ -17,13 +17,19 @@
 //   5 StructuredBuffer<float4>         vertex uvs (xy)
 //   6 StructuredBuffer<uint>           triangle indices
 //   7 StructuredBuffer<uint>           per-triangle material index
-//   8 StructuredBuffer<float4>         material table, 4 float4 per material
+//   8 StructuredBuffer<float4>         material table
+//  11 RaytracingAccelerationStructure  TLAS (hardware traversal)
 //
-// Material layout (4 x float4):
+// Material layout (matches RayPTSceneResources::Build):
 //   m0: albedo.rgb, smoothness
 //   m1: emission.rgb, emissionScale
 //   m2: metallic, ior, transmission, roughness
 //   m3: extinction.rgb, checker (0/1)
+//   m4: opacity, atlas, one-sided emission, unused
+//   m5: checker colour.rgb, checker scale
+//   m6: atlas offset.xy, scale.zw
+static const uint kMaterialStride = 7u;
+
 // D3D compiles this file as plain HLSL (compute-BVH fallback), where the
 // Vulkan binding attribute is unknown; SPIR-V uses explicit bindings instead.
 #ifdef __spirv__
@@ -387,10 +393,9 @@ bool TraceOccluded(RaySpec spec) {
     return query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
 }
 #else
-// Software BVH over the same merged mesh. Node i starts at gBvh[i * 3]:
-//   0: bounds min.xyz, left child or first triangle (asuint)
-//   1: bounds max.xyz, right child or triangle count (asuint)
-//   2: leaf flag, 0, 0, 0
+// Software BVH in preorder (see ray_scene_bvh.hpp). Each node is two float4s:
+//   0: bounds min.xyz, first triangle or index after this subtree (asuint)
+//   1: bounds max.xyz, triangle count or zero for interiors (asuint)
 // Triangle ids follow the nodes as float4s holding one id each (low word).
 bool SlabHit(float3 boundsMin, float3 boundsMax, RaySpec ray, float best) {
     const float3 inv = 1.0 / ray.Direction;
@@ -428,83 +433,49 @@ bool IntersectTriangle(const float3 p0, const float3 p1, const float3 p2, RaySpe
     return true;
 }
 
-Hit TraceClosest(RaySpec ray) {
-    Hit result;
-    result.hit = false;
-    result.t = 0.0;
-    result.primitive = 0;
-    result.bary = float2(0, 0);
+// Avoid dynamically indexed per-invocation stacks in the path and shadow loops.
+// Each step either descends to the next node or skips a contiguous subtree.
+Hit TraceBvh(RaySpec ray, bool anyHit) {
+    Hit result = (Hit)0;
     float best = ray.TMax;
-    uint stack[64];
-    uint top = 0;
-    stack[top++] = 0;
+    uint node = 0;
     [loop]
-    while (top > 0) {
-        const uint node = stack[--top];
-        const float4 a = gBvh[node * 3 + 0];
-        const float4 b = gBvh[node * 3 + 1];
-        const float4 c = gBvh[node * 3 + 2];
-        if (!SlabHit(a.xyz, b.xyz, ray, best))
+    while (node < gBvhInfo.x) {
+        const float4 a = gBvh[node * 2];
+        const float4 b = gBvh[node * 2 + 1];
+        const uint firstOrEnd = asuint(a.w);
+        const uint count = asuint(b.w);
+        ++node;
+        if (!SlabHit(a.xyz, b.xyz, ray, best)) {
+            if (count == 0)
+                node = firstOrEnd;
             continue;
-        const uint left = asuint(a.w);
-        const uint right = asuint(b.w);
-        if (asuint(c.x) != 0) {
-            const uint idBase = gBvhInfo.z;
-            for (uint i = 0; i < right; ++i) {
-                const uint triId = asuint(gBvh[idBase + left + i].x);
-                const uint3 indices = uint3(gIndices[triId * 3 + 0],
-                                            gIndices[triId * 3 + 1],
-                                            gIndices[triId * 3 + 2]);
-                float2 bary;
-                if (IntersectTriangle(gPositions[indices.x].xyz, gPositions[indices.y].xyz,
-                                      gPositions[indices.z].xyz, ray, best, bary)) {
-                    result.hit = true;
-                    result.t = best;
-                    result.primitive = triId;
-                    result.bary = bary;
-                }
+        }
+        for (uint i = 0; i < count; ++i) {
+            const uint triId = asuint(gBvh[gBvhInfo.z + firstOrEnd + i].x);
+            const uint3 indices = uint3(gIndices[triId * 3], gIndices[triId * 3 + 1],
+                                        gIndices[triId * 3 + 2]);
+            float2 bary;
+            if (IntersectTriangle(gPositions[indices.x].xyz, gPositions[indices.y].xyz,
+                                  gPositions[indices.z].xyz, ray, best, bary)) {
+                result.hit = true;
+                result.t = best;
+                result.primitive = triId;
+                result.bary = bary;
+                if (anyHit)
+                    return result;
             }
-        } else {
-            stack[top++] = left;
-            stack[top++] = right;
         }
     }
     return result;
 }
 
+Hit TraceClosest(RaySpec ray) {
+    return TraceBvh(ray, false);
+}
+
 bool TraceOccluded(RaySpec ray) {
-    float best = ray.TMax;
-    uint stack[64];
-    uint top = 0;
-    stack[top++] = 0;
-    [loop]
-    while (top > 0) {
-        const uint node = stack[--top];
-        const float4 a = gBvh[node * 3 + 0];
-        const float4 b = gBvh[node * 3 + 1];
-        const float4 c = gBvh[node * 3 + 2];
-        if (!SlabHit(a.xyz, b.xyz, ray, best))
-            continue;
-        const uint left = asuint(a.w);
-        const uint right = asuint(b.w);
-        if (asuint(c.x) != 0) {
-            const uint idBase = gBvhInfo.z;
-            for (uint i = 0; i < right; ++i) {
-                const uint triId = asuint(gBvh[idBase + left + i].x);
-                const uint3 indices = uint3(gIndices[triId * 3 + 0],
-                                            gIndices[triId * 3 + 1],
-                                            gIndices[triId * 3 + 2]);
-                float2 bary;
-                if (IntersectTriangle(gPositions[indices.x].xyz, gPositions[indices.y].xyz,
-                                      gPositions[indices.z].xyz, ray, best, bary))
-                    return true;
-            }
-        } else {
-            stack[top++] = left;
-            stack[top++] = right;
-        }
-    }
-    return false;
+    return TraceBvh(ray, true).hit;
 }
 #endif
 
@@ -533,13 +504,13 @@ float3 TraceShadowTransmission(RaySpec spec) {
         if (any(sigma > 0.0))
             transmittance *= exp(-sigma * max(hit.t - enteredAt, 0.0));
         const uint material = gTriMaterial[hit.primitive];
-        const float4 m2 = gMaterials[material * 6 + 2];
+        const float4 m2 = gMaterials[material * kMaterialStride + 2];
         // Fractional coverage: the CPU reference lets a shadow ray pass a
         // partially covering surface with probability (1 - opacity). Attenuating
         // by the uncovered fraction and marching on is the deterministic
         // equivalent, and it stops transparent accessories/panes from casting
         // fully opaque shadows (they were 17% too dark on the opacity probe).
-        const float opacity = saturate(gMaterials[material * 6 + 4].x);
+        const float opacity = saturate(gMaterials[material * kMaterialStride + 4].x);
         if (opacity < 1.0) {
             transmittance *= 1.0 - opacity;
             if (all(transmittance <= 1e-4))
@@ -561,8 +532,8 @@ float3 TraceShadowTransmission(RaySpec spec) {
         const float fresnel = FresnelDielectricExact(1.0, m2.y, spec.Direction, nf);
         transmittance *= saturate(1.0 - fresnel);
         // Entering a new medium: subsequent segments absorb over their own length.
-        const float4 m3 = gMaterials[material * 6 + 3];
-        const float3 albedo = gMaterials[material * 6 + 0].rgb;
+        const float4 m3 = gMaterials[material * kMaterialStride + 3];
+        const float3 albedo = gMaterials[material * kMaterialStride + 0].rgb;
         sigma = (1.0 - SrgbLinearToAcescg(saturate(albedo))) *
                 max(SrgbLinearToAcescg(max(m3.rgb, 0.0)), 0.0);
         enteredAt = hit.t;
@@ -647,15 +618,21 @@ float3 SampleAtlas(float2 uv) {
     return lerp(top, bottom, f.y);
 }
 
-float3 MaterialAlbedo(uint material, float2 uv) {
-    float4 m0 = gMaterials[material * 6 + 0];
-    float3 albedo = m0.rgb;
-    float4 m3 = gMaterials[material * 6 + 3];
-    if (m3.w > 0.5) {
-        int cx = (int)floor(uv.x);
-        int cy = (int)floor(uv.y);
-        if (((cx + cy) & 1) != 0)
-            albedo *= 0.35;
+float3 MaterialAlbedo(uint material, float2 uv, uint primitive) {
+    const uint base = material * kMaterialStride;
+    float3 albedo = gMaterials[base].rgb;
+    if (gAtlasInfo.z != 0u && gMaterials[base + 4].y > 0.5) {
+        const float4 rect = gMaterials[base + 6];
+        // Only wrap at the hit: wrapping the vertices collapses integer repeats.
+        albedo *= SampleAtlas(rect.xy + frac(uv) * rect.zw);
+    } else if (gBvhInfo.y != 0u && gAtlasInfo.z == 0u) {
+        albedo = gTriangleAlbedo[primitive].rgb; // already tinted
+    }
+    if (gMaterials[base + 3].w > 0.5) {
+        const float4 checker = gMaterials[base + 5];
+        const int2 cell = int2(floor(uv * max(0.0001, checker.w)));
+        if (((cell.x + cell.y) & 1) != 0)
+            albedo *= checker.rgb;
     }
     return albedo;
 }
@@ -668,8 +645,9 @@ float3 TracePath(RaySpec primaryRay, inout uint rng) {
     // delta event). Feeds the MIS weight of catalogue emitters.
     float lastBsdfPdf = 0.0;
     // Solar disc: zero radius keeps the delta-light behaviour.
-    const float sunRadius = max(gCameraMisc.y, 0.0);
-    const float sunWidth = sunRadius > 0.0 ? 1.0 - cos(sunRadius) : 0.0;
+    const float sunHalfSine = sin(0.5 * clamp(gCameraMisc.y, 0.0, PT_PI));
+    const float sunWidth = 2.0 * sunHalfSine * sunHalfSine;
+    const float sunSolidAngle = 2.0 * PT_PI * sunWidth;
     RaySpec ray = primaryRay;
     uint opaqueBounces = 0;
     uint transparentBounces = 0;
@@ -694,34 +672,27 @@ float3 TracePath(RaySpec primaryRay, inout uint rng) {
         throughput *= max(AcescgToSrgbLinear(exp(-mediumSigma * max(hit.t, 0.0))), 0.0);
         if (!hit.hit) {
             radiance += throughput * SkyRadiance(ray.Direction);
-            // Visible solar disc for a finite angular radius: radiance is
-            // irradiance / solidAngle, matching the CPU's escape branch.
+            // Balance a BSDF hit on the disc against explicit sun sampling.
+            // Primary and delta rays have no competing sample and see the full disc.
             if (sunWidth > 1e-9 && gSunDir.w > 0.0 &&
-                dot(ray.Direction, normalize(gSunDir.xyz)) >= 1.0 - sunWidth)
-                radiance += throughput * gSunColor.rgb * (gSunDir.w / (2.0 * PT_PI * sunWidth));
+                dot(ray.Direction, normalize(gSunDir.xyz)) >= 1.0 - sunWidth) {
+                const float sunPdf = 1.0 / sunSolidAngle;
+                const float mis = lastBsdfPdf > 0.0 ? lastBsdfPdf / (lastBsdfPdf + sunPdf) : 1.0;
+                radiance += throughput * gSunColor.rgb * (gSunDir.w * sunPdf * mis);
+            }
             break;
         }
         Surface surface = MakeSurface(ray, hit);
-        float4 m0 = gMaterials[surface.material * 6 + 0];
-        float4 m1 = gMaterials[surface.material * 6 + 1];
-        float4 m2 = gMaterials[surface.material * 6 + 2];
-        float4 m3 = gMaterials[surface.material * 6 + 3];
-        const float materialOpacity = gMaterials[surface.material * 6 + 4].x;
-        float3 albedo = MaterialAlbedo(surface.material, surface.uv);
-        if (gAtlasInfo.z != 0u && gMaterials[surface.material * 6 + 4].y > 0.5)
-            albedo = SampleAtlas(surface.uv);
-        // Baked texture colour (one entry per triangle) wins over the material
-        // albedo when the caller provided it.
-        if (gBvhInfo.y != 0u && gAtlasInfo.z == 0u)
-            albedo = gTriangleAlbedo[hit.primitive].rgb;
-        const float4 m5 = gMaterials[surface.material * 6 + 5];
-        if (m3.w > 0.5) {
-            const float checkerScale = max(0.0001, m5.w);
-            const int cx = int(floor(surface.uv.x * checkerScale));
-            const int cy = int(floor(surface.uv.y * checkerScale));
-            if (((cx + cy) & 1) != 0)
-                albedo *= m5.rgb;
-        }
+        float4 m0 = gMaterials[surface.material * kMaterialStride + 0];
+        float4 m1 = gMaterials[surface.material * kMaterialStride + 1];
+        float4 m2 = gMaterials[surface.material * kMaterialStride + 2];
+        float4 m3 = gMaterials[surface.material * kMaterialStride + 3];
+        const float materialOpacity = gMaterials[surface.material * kMaterialStride + 4].x;
+        float3 albedo = MaterialAlbedo(surface.material, surface.uv, hit.primitive);
+#ifdef MDS_RT_DEBUG_ALBEDO
+        if (primary)
+            return albedo;
+#endif
         float3 emission = m1.rgb * m1.w;
         // Stochastic coverage: alpha below one lets the ray pass through
         // without shading, matching the coverage model of the legacy worker.
@@ -731,7 +702,7 @@ float3 TracePath(RaySpec primaryRay, inout uint rng) {
             continue;
         }
         const bool frontSide = dot(ray.Direction, surface.normal) <= 0.0;
-        const bool oneSided = gMaterials[surface.material * 6 + 4].z > 0.5;
+        const bool oneSided = gMaterials[surface.material * kMaterialStride + 4].z > 0.5;
         const bool catalogueMode = gLightCount.x == 0 && uint(gLightTri.x) != 0;
         if ((primary || (gLightCount.x == 0 && uint(gLightTri.x) == 0)) &&
             (!oneSided || frontSide))
@@ -850,8 +821,10 @@ float3 TracePath(RaySpec primaryRay, inout uint rng) {
                     const float3 sunVisibility = TraceShadowTransmission(shadow);
                     if (any(sunVisibility > 0.0)) {
                         const BsdfValue sunValue = EvaluateBsdf(bsdf, wo, ToLocal(frame, L));
+                        const float mis = sunWidth > 1e-9 ? 1.0 / (1.0 + sunValue.pdf * sunSolidAngle)
+                                                          : 1.0;
                         radiance += throughput * sunValue.energy * gSunColor.rgb * gSunDir.w *
-                                    sunVisibility;
+                                    sunVisibility * mis;
                     }
                 }
             }
@@ -1040,6 +1013,7 @@ float3 ACESFilmic(float3 x) {
 // ---------------------------------------------------------------------------
 struct PhotonSurface {
     bool hit;
+    uint primitive;
     float t;
     uint material;
     float3 position;
@@ -1055,6 +1029,7 @@ PhotonSurface PhotonClosest(RaySpec ray) {
         return result;
     const Surface surface = MakeSurface(ray, hit);
     result.t = hit.t;
+    result.primitive = hit.primitive;
     result.material = surface.material;
     result.position = surface.position;
     result.normal = surface.normal;
@@ -1175,9 +1150,9 @@ void RayPhotonCS(uint3 tid : SV_DispatchThreadID) {
             const PhotonSurface surface = PhotonClosest(ray);
             if (!surface.hit)
                 break;
-            const float4 m2 = gMaterials[surface.material * 6 + 2];
-            const float4 m3 = gMaterials[surface.material * 6 + 3];
-            const float3 albedo = MaterialAlbedo(surface.material, surface.uv);
+            const float4 m2 = gMaterials[surface.material * kMaterialStride + 2];
+            const float4 m3 = gMaterials[surface.material * kMaterialStride + 3];
+            const float3 albedo = MaterialAlbedo(surface.material, surface.uv, surface.primitive);
             if (m2.z > 0.5) {
                 // Glass: refract or reflect with the Fresnel split, then absorb
                 // over the segment inside the medium.

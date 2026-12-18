@@ -3,9 +3,10 @@
 // tracer when the device has no inline ray query. The layout matches what
 // ray_pt_passes.hlsl walks in its MDS_RAY_QUERY-less branch:
 //
-//   node i: [3*i + 0] = (min.xyz, left child index or first triangle as uint bits)
-//           [3*i + 1] = (max.xyz, right child index or triangle count as uint bits)
-//           [3*i + 2] = (leaf flag, 0, 0, 0)
+//   node i: [2*i + 0] = (min.xyz, first triangle or subtree end as uint bits)
+//           [2*i + 1] = (max.xyz, triangle count as uint bits, zero for interiors)
+// Nodes are in preorder. The first child follows its parent; on a miss skip
+// directly to the first node after the subtree, without a per-ray stack.
 //   triangle ids follow the nodes, one id per float4 (low word).
 #include <algorithm>
 #include <cstdint>
@@ -27,9 +28,8 @@ namespace detail {
 struct BvhBuildNode {
     float min[3]{};
     float max[3]{};
-    std::uint32_t left = 0;
-    std::uint32_t right = 0;
-    bool leaf = false;
+    std::uint32_t firstOrEnd = 0;
+    std::uint32_t count = 0;
 };
 
 struct BvhBuildState {
@@ -52,7 +52,7 @@ struct BvhBuildState {
         }
     }
 
-    std::uint32_t Build(std::uint32_t begin, std::uint32_t end) {
+    void Build(std::uint32_t begin, std::uint32_t end) {
         const std::uint32_t index = std::uint32_t(nodes.size());
         nodes.emplace_back();
         float boundsMin[3] = {std::numeric_limits<float>::max(), std::numeric_limits<float>::max(),
@@ -85,12 +85,11 @@ struct BvhBuildState {
         }
         const std::uint32_t count = end - begin;
         if (count <= 4) {
-            node.leaf = true;
-            node.left = std::uint32_t(triangleIds.size());
-            node.right = count;
+            node.firstOrEnd = std::uint32_t(triangleIds.size());
+            node.count = count;
             for (std::uint32_t i = begin; i < end; ++i)
                 triangleIds.push_back(order[i]);
-            return index;
+            return;
         }
         int axis = 0;
         for (int candidate = 1; candidate < 3; ++candidate)
@@ -106,9 +105,10 @@ struct BvhBuildState {
                              return 0.5f * (aMin[axis] + aMax[axis]) <
                                     0.5f * (bMin[axis] + bMax[axis]);
                          });
-        node.left = Build(begin, mid);
-        node.right = Build(mid, end);
-        return index;
+        // Preserve the previous LIFO traversal's right-before-left tie breaking.
+        Build(mid, end);
+        Build(begin, mid);
+        nodes[index].firstOrEnd = std::uint32_t(nodes.size());
     }
 };
 
@@ -127,31 +127,24 @@ inline SceneBvh BuildSceneBvh(const std::vector<float>& positions,
     state.nodes.reserve(triangleCount * 2);
     state.Build(0, std::uint32_t(triangleCount));
     result.nodeCount = std::uint32_t(state.nodes.size());
-    result.triangleIdOffset = result.nodeCount * 3;
+    result.triangleIdOffset = result.nodeCount * 2;
     result.data.reserve(std::size_t(result.triangleIdOffset) * 4 + state.triangleIds.size() * 4);
-    const auto writeUint = [&](float value, std::uint32_t bits) {
-        (void)value;
-        std::uint32_t raw = bits;
-        float out;
-        std::memcpy(&out, &raw, sizeof(out));
-        result.data.push_back(out);
+    const auto writeUint = [&](std::uint32_t bits) {
+        result.data.emplace_back();
+        std::memcpy(&result.data.back(), &bits, sizeof(bits));
     };
     for (const auto& node : state.nodes) {
         result.data.push_back(node.min[0]);
         result.data.push_back(node.min[1]);
         result.data.push_back(node.min[2]);
-        writeUint(0.0f, node.left);
+        writeUint(node.firstOrEnd);
         result.data.push_back(node.max[0]);
         result.data.push_back(node.max[1]);
         result.data.push_back(node.max[2]);
-        writeUint(0.0f, node.right);
-        result.data.push_back(node.leaf ? 1.0f : 0.0f);
-        result.data.push_back(0.0f);
-        result.data.push_back(0.0f);
-        result.data.push_back(0.0f);
+        writeUint(node.count);
     }
     for (std::uint32_t id : state.triangleIds) {
-        writeUint(0.0f, id);
+        writeUint(id);
         result.data.push_back(0.0f);
         result.data.push_back(0.0f);
         result.data.push_back(0.0f);

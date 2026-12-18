@@ -809,8 +809,11 @@ bool VulkanDevice::ReadTexture(Handle handle, void* output, std::size_t rowPitch
         bytes < rowPitch * (resource->texture.height - 1) +
                     std::size_t(resource->texture.width) * pixelBytes)
         return false;
+    // With bufferRowLength = 0 the Vulkan copy is tightly packed, even when
+    // the caller requests a padded destination pitch.
+    const std::size_t rowBytes = std::size_t(resource->texture.width) * pixelBytes;
     Buffer staging;
-    if (!AllocateBuffer(rowPitch * resource->texture.height, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+    if (!AllocateBuffer(rowBytes * resource->texture.height, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                         staging))
         return false;
     if (!BeginTransfer()) {
@@ -843,8 +846,8 @@ bool VulkanDevice::ReadTexture(Handle handle, void* output, std::size_t rowPitch
     }
     for (unsigned y = 0; y < resource->texture.height; ++y)
         std::memcpy(static_cast<std::uint8_t*>(output) + std::size_t(y) * rowPitch,
-                    static_cast<const std::uint8_t*>(staging.mapped) + std::size_t(y) * rowPitch,
-                    std::size_t(resource->texture.width) * 4);
+                    static_cast<const std::uint8_t*>(staging.mapped) + std::size_t(y) * rowBytes,
+                    rowBytes);
     Release(staging);
     return true;
 }

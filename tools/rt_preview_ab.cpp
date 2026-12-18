@@ -143,9 +143,16 @@ int Run(const std::filesystem::path& scenePath, std::uint32_t width, std::uint32
         unsigned advances = 1;
         if (const char* value = std::getenv("MDS_PREVIEW_AB_ADVANCES"))
             advances = (std::max)(1u, unsigned(std::atoi(value)));
+        const unsigned batch = preview.scheme3.samples;
         for (unsigned step = 1; ok && step < advances; ++step) {
             ok = render::TraceSceneFrame(list, display, scenePath, quality, frame, localReason,
                                          backend, false, nullptr, &preview, false, false, nullptr);
+            if (ok && batch && preview.scheme3.samples != batch * (step + 1)) {
+                std::fprintf(stderr, "Scheme-3 preview changed batch size: %u samples after %u "
+                                     "advances, expected %u\n",
+                             preview.scheme3.samples, step + 1, batch * (step + 1));
+                return false;
+            }
         }
         if (!ok) {
             std::fprintf(stderr, "TraceSceneFrame(%s) failed: %s\n",

@@ -9,7 +9,7 @@
 namespace mikudancestudio::ray {
 
 // Per-material shading data for the GPU path tracer. This mirrors the CPU
-// implementation in rt_scene.hpp; the shader consumes four float4s per material.
+// implementation in rt_scene.hpp; the shader consumes seven float4s per material.
 struct RayPTMaterial {
     std::array<float, 3> albedo{1.0f, 1.0f, 1.0f};
     std::array<float, 3> emission{0.0f, 0.0f, 0.0f};
@@ -27,10 +27,10 @@ struct RayPTMaterial {
     // UV-space checkerboard tint: odd cells multiply the albedo by this colour.
     float checkerColor[3] = {1.0f, 1.0f, 1.0f};
     float checkerScale = 1.0f;
-    // When true, the vertex UVs address the shared albedo atlas instead of a
-    // flat material colour.
     bool atlas = false;
     float opacity = 1.0f; // fractional surface coverage (stochastic alpha)
+    // Normalized offset.xy and scale.zw, applied after wrapping interpolated UVs.
+    std::array<float, 4> atlasRect{0.0f, 0.0f, 1.0f, 1.0f};
 };
 
 // A single merged triangle mesh: the path tracer builds one BLAS so every ray
@@ -136,7 +136,7 @@ public:
     RayPTSceneResources(const RayPTSceneResources&) = delete;
     RayPTSceneResources& operator=(const RayPTSceneResources&) = delete;
 
-    // RGBA8 sRGB albedo atlas. UVs must already be expressed in atlas space.
+    // RGBA8 sRGB albedo atlas. Supply unwrapped mesh UVs and per-material atlasRect.
     void SetAlbedoAtlas(std::vector<std::uint8_t> rgba, std::uint32_t width, std::uint32_t height) {
         atlasRgba_ = std::move(rgba);
         atlasWidth_ = width;

@@ -740,6 +740,19 @@ void BuildTextureGrey(rt::RtScene& scene) {
     BuildTexturePattern(scene, 1);
 }
 
+// All corners have the same fractional UV. Wrapping before interpolation
+// collapses the entire wall to one texel, even if mean brightness still matches.
+void BuildTextureRepeat(rt::RtScene& scene) {
+    BuildTexturePattern(scene, 1);
+    scene.materials.front().albedo = {0.8f, 0.65f, 0.5f};
+    for (auto& triangle : scene.triangles) {
+        for (auto& uv : triangle.uv) {
+            uv[0] = uv[0] * 4.0f - 2.25f;
+            uv[1] = 1.125f - uv[1] * 4.0f;
+        }
+    }
+}
+
 // Uniform saturated texture: isolates sRGB decode / working space from the
 // checker's bilinear filtering.
 void BuildTextureSolid(rt::RtScene& scene) {
@@ -830,6 +843,7 @@ struct Probe {
     // The subset must cover every transport family: direct light, an emitter, a
     // specular lobe, a texture, a coverage term and the closed-form anchor.
     bool quick = false;
+    double maxDisplayMad = 0.0; // optional spatial gate for low-noise fixtures
 };
 
 // Direct-light calibration: a unit-albedo floor under a 0.1 x 0.1 emitter of
@@ -937,6 +951,8 @@ const Probe kProbes[] = {
      false, false, 0.0, false, true},
     {"texture_grey", "neutral checker wall (colour-space control)", BuildTextureGrey, 0.97, 1.03,
      20.0, false, false, false, 0.0, false},
+    {"texture_repeat", "tinted checker spanning negative and repeated UVs", BuildTextureRepeat,
+     0.97, 1.03, 5.0, false, false, false, 0.0, false, false, 5.0},
     {"texture_solid", "uniform saturated texture (decode control)", BuildTextureSolid, 0.97, 1.03,
      20.0, false, false, false, 0.0, false},
     {"ortho", "orthographic camera wall/floor", BuildOrtho, 0.97, 1.03, 40.0, false, false,
@@ -1425,7 +1441,8 @@ Result RunProbe(const Probe& probe, const Options& options) {
     const bool ratioOk = result.ratio >= probe.ratioLow && result.ratio <= probe.ratioHigh;
     const bool alphaOk = !probe.compareAlpha ||
                          std::fabs(result.cpuDisplay.alpha - result.gpuDisplay.alpha) <= 0.02;
-    result.passed = ratioOk && alphaOk && centerOk && channelOk && thirdsOk && peakOk;
+    const bool spatialOk = probe.maxDisplayMad <= 0.0 || result.mad <= probe.maxDisplayMad;
+    result.passed = ratioOk && alphaOk && centerOk && channelOk && thirdsOk && peakOk && spatialOk;
 
     if (!options.imageDir.empty()) {
         std::error_code error;

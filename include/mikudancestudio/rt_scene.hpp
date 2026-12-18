@@ -212,6 +212,8 @@ struct ReferencePreview {
     unsigned samples = 0;
     // Scheme-3 preview state; populated when the bridge renders this preview.
     Scheme3Preview scheme3;
+    // TraceSceneFrame keeps the initial film settings across refinements.
+    RtRenderOptions frameOptions;
     // FP32 can represent every integer weight through 2^24.
     static constexpr unsigned MaxSamples = 1u << 24;
 };

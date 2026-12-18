@@ -15,6 +15,7 @@ typedef unsigned char BYTE;
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 
 namespace mikudancestudio::ray {
@@ -179,6 +180,7 @@ CreateRayPTComputeProgram(const unsigned char* moduleData, std::size_t moduleByt
         addBinding(graphics::ShaderBindingKind::StorageBuffer, 10, 0, true);
         addBinding(graphics::ShaderBindingKind::StorageBuffer, 14, 0, true);
         addBinding(graphics::ShaderBindingKind::StorageBuffer, photonSlot);
+        addBinding(graphics::ShaderBindingKind::Texture, 15);
         return graphics::Graphics::CreateComputeProgram(desc, reason);
     }
     addBinding(graphics::ShaderBindingKind::StorageTexture, 1);
@@ -284,9 +286,11 @@ bool RayPTSceneResources::Build(const RayPTMesh& mesh, const std::vector<RayPTMa
     // them on the compute BVH; an explicit RayQuery request still gets the
     // driver's answer.
     const bool softwareDevice = systemInfo.features.softwareDevice;
-    if (traversal == RayPTTraversal::Auto)
-        traversal = (deviceRayQuery && !softwareDevice) ? RayPTTraversal::RayQuery
-                                                        : RayPTTraversal::ComputeBvh;
+    if (traversal == RayPTTraversal::Auto) {
+        const bool disabled = std::getenv("MDS_RT_DISABLE_RAY_QUERY") != nullptr;
+        traversal = (deviceRayQuery && !softwareDevice && !disabled) ? RayPTTraversal::RayQuery
+                                                                     : RayPTTraversal::ComputeBvh;
+    }
     if (traversal == RayPTTraversal::RayQuery && !deviceRayQuery) {
         reason = "ray_query_not_supported";
         return false;
@@ -319,9 +323,6 @@ bool RayPTSceneResources::Build(const RayPTMesh& mesh, const std::vector<RayPTMa
 
         graphics::AccelerationStructureInstance instance;
         instance.blas = blas_;
-        const float identity[12] = {1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f,
-                                    0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f};
-        std::memcpy(instance.transform, identity, sizeof(identity));
         instance.customIndex = 0;
         instance.mask = 0xFF;
         instance.forceOpaque = true;
@@ -363,10 +364,11 @@ bool RayPTSceneResources::Build(const RayPTMesh& mesh, const std::vector<RayPTMa
         uvs[i * 4 + 0] = mesh.uvs[i * 2 + 0];
         uvs[i * 4 + 1] = mesh.uvs[i * 2 + 1];
     }
-    std::vector<float> materialData(materials.size() * 24, 0.0f);
+    constexpr std::size_t materialFloats = 7 * 4; // kMaterialStride in ray_pt_passes.hlsl
+    std::vector<float> materialData(materials.size() * materialFloats, 0.0f);
     for (std::size_t i = 0; i < materials.size(); ++i) {
         const auto& m = materials[i];
-        float* row = materialData.data() + i * 24;
+        float* row = materialData.data() + i * materialFloats;
         row[0] = m.albedo[0];
         row[1] = m.albedo[1];
         row[2] = m.albedo[2];
@@ -391,6 +393,7 @@ bool RayPTSceneResources::Build(const RayPTMesh& mesh, const std::vector<RayPTMa
         row[21] = m.checkerColor[1];
         row[22] = m.checkerColor[2];
         row[23] = m.checkerScale;
+        std::copy(m.atlasRect.begin(), m.atlasRect.end(), row + 24);
     }
 
     const auto createStorage = [&](const void* data, std::size_t bytes, std::uint32_t stride,
@@ -934,6 +937,7 @@ void RayTracedPhotonPass::Setup(graphics::RenderGraphPassBuilder& builder) {
     bindings.buffers.push_back({10, handles_.triangleAlbedoBuffer});
     bindings.buffers.push_back({14, handles_.lightTriangleBuffer});
     bindings.buffers.push_back({resources_.PhotonSlot(), handles_.photonBuffer});
+    bindings.graphTextures.push_back({15, handles_.atlasTexture});
     if (!resources_.UsesRayQuery())
         bindings.buffers.push_back({9, handles_.bvhBuffer});
     const std::uint32_t groupsX = (resources_.Width() + 7u) / 8u;

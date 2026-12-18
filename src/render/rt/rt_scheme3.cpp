@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -65,6 +66,24 @@ graphics::GraphicsDeviceType DeviceFor(rhi::Backend backend) {
     default:
         return GraphicsDeviceType::Unknown;
     }
+}
+
+// Use the same driver selection as the caller's backend. Software-only output
+// remains available for CI, but an explicit hardware request must not silently
+// become Lavapipe/WARP. A default request may still fall back when the machine
+// has no hardware device, which keeps the offline parity tools portable.
+std::unique_ptr<GraphicsHost> CreateScheme3Host(std::uint32_t width, std::uint32_t height,
+                                                GraphicsDeviceType deviceType, bool softwareDriver,
+                                                std::string& reason) {
+    if (!softwareDriver) {
+        if (auto host = GraphicsHost::CreateOffscreen(width, height, deviceType, reason))
+            return host;
+        const char* driver = std::getenv("MDS_GPU_DRIVER");
+        if (driver && std::string(driver) == "hardware")
+            return nullptr;
+        reason.clear();
+    }
+    return GraphicsHost::CreateOffscreenSoftware(width, height, deviceType, reason);
 }
 
 float SrgbToLinear(float value) {
@@ -117,33 +136,21 @@ void BuildLightCatalogue(const RtScene& scene, std::vector<ray::RayPTLightTriang
     }
 }
 
-// Lightweight bilateral pass for the interactive preview. Tonemapping is
-// concave, so filtering the linear film would brighten the frame; the legacy
-// SVG filter works on displayed values, and so does this one.
-void DenoiseToRgba(const std::vector<float>& linear, std::uint32_t width, std::uint32_t height,
-                   float exposure, std::vector<std::uint8_t>& rgba) {
-    const std::size_t pixels = std::size_t(width) * height;
-    std::vector<float> display(pixels * 3, 0.0f);
-    const auto tonemap = [](float value) {
-        const float x = (std::max)(value, 0.0f);
-        const float mapped = (x * (2.51f * x + 0.03f)) / (x * (2.43f * x + 0.59f) + 0.14f);
-        const float clamped = (std::min)((std::max)(mapped, 0.0f), 1.0f);
-        return std::pow(clamped, 1.0f / 2.2f) * 255.0f;
-    };
-    for (std::size_t i = 0; i < pixels; ++i) {
-        display[i * 3 + 0] = tonemap(linear[i * 3 + 0] * exposure);
-        display[i * 3 + 1] = tonemap(linear[i * 3 + 1] * exposure);
-        display[i * 3 + 2] = tonemap(linear[i * 3 + 2] * exposure);
-    }
-    const auto luminance = [&](std::uint32_t x, std::uint32_t y) {
-        const std::size_t index = (std::size_t(y) * width + x) * 3;
+// Filter the shader's display output, not the accumulated linear film. This
+// keeps its exact exposure, sRGB transform and coverage and halves readback.
+void DenoisePreview(std::vector<std::uint8_t>& rgba, std::uint32_t width, std::uint32_t height) {
+    const auto display = rgba;
+    const auto luminance = [&](std::size_t index) {
         return 0.2126f * display[index] + 0.7152f * display[index + 1] +
                0.0722f * display[index + 2];
     };
-    rgba.assign(pixels * 4, 0);
+    float tolerance = 0.08f; // ~12 display levels of luminance difference.
+    if (const char* value = std::getenv("MDS_SCHEME3_DENOISE_WEIGHT"))
+        tolerance = (std::max)(0.0f, float(std::atof(value)));
     for (std::uint32_t y = 0; y < height; ++y) {
         for (std::uint32_t x = 0; x < width; ++x) {
-            const float center = luminance(x, y);
+            const std::size_t out = (std::size_t(y) * width + x) * 4;
+            const float center = luminance(out);
             float sum[3] = {0.0f, 0.0f, 0.0f};
             float total = 0.0f;
             for (int dy = -1; dy <= 1; ++dy) {
@@ -152,25 +159,20 @@ void DenoiseToRgba(const std::vector<float>& linear, std::uint32_t width, std::u
                     const int sy = int(y) + dy;
                     if (sx < 0 || sy < 0 || sx >= int(width) || sy >= int(height))
                         continue;
-                    const float difference =
-                        std::abs(luminance(std::uint32_t(sx), std::uint32_t(sy)) - center);
-                    // 8-bit luminance units: ~12 levels tolerance keeps edges.
-                    float tolerance = 0.08f;
-                    if (const char* value = std::getenv("MDS_SCHEME3_DENOISE_WEIGHT"))
-                        tolerance = float(std::atof(value));
+                    const std::size_t index = (std::size_t(sy) * width + std::uint32_t(sx)) * 4;
+                    if (display[index + 3] != display[out + 3])
+                        continue;
+                    const float difference = std::abs(luminance(index) - center);
                     const float weight = 1.0f / (1.0f + difference * tolerance);
-                    const std::size_t index = (std::size_t(sy) * width + std::uint32_t(sx)) * 3;
                     sum[0] += display[index + 0] * weight;
                     sum[1] += display[index + 1] * weight;
                     sum[2] += display[index + 2] * weight;
                     total += weight;
                 }
             }
-            const std::size_t out = (std::size_t(y) * width + x) * 4;
             for (int c = 0; c < 3; ++c)
                 rgba[out + c] =
                     std::uint8_t(std::lround((std::min)((std::max)(sum[c] / total, 0.0f), 255.0f)));
-            rgba[out + 3] = 255;
         }
     }
 }
@@ -189,12 +191,11 @@ struct AtlasRect {
     bool valid = false;
 };
 
-// Packs every used albedo texture into one RGBA8 atlas (each scaled to at most
-// kMaxTexture) and rewrites the mesh UVs into atlas space. Returns false when
-// the scene has no usable textures.
-bool PrepareAtlas(const RtScene& scene, ray::RayPTMesh& mesh,
-                  std::vector<ray::RayPTMaterial>& materials, std::vector<std::uint8_t>& rgba,
-                  std::uint32_t& atlasWidth, std::uint32_t& atlasHeight) {
+// Keep mesh UVs unwrapped: a triangle may span many repeats even when its
+// three vertices have the same fractional UV. Map into the atlas at the hit.
+bool PrepareAtlas(const RtScene& scene, std::vector<ray::RayPTMaterial>& materials,
+                  std::vector<std::uint8_t>& rgba, std::uint32_t& atlasWidth,
+                  std::uint32_t& atlasHeight) {
     constexpr std::uint32_t kMaxTexture = 256;
     constexpr std::uint32_t kAtlas = 2048;
     std::vector<AtlasRect> rects(scene.textures.size());
@@ -253,27 +254,20 @@ bool PrepareAtlas(const RtScene& scene, ray::RayPTMesh& mesh,
     if (!any)
         return false;
     atlasWidth = atlasHeight = kAtlas;
-    bool rewritten = false;
-    for (std::size_t tri = 0; tri < mesh.triangleMaterial.size(); ++tri) {
-        const std::uint32_t materialIndex = mesh.triangleMaterial[tri];
-        if (materialIndex >= materials.size() || materialIndex >= scene.materials.size())
-            continue;
+    bool used = false;
+    for (std::size_t materialIndex = 0; materialIndex < materials.size(); ++materialIndex) {
         const int textureIndex = scene.materials[materialIndex].texture;
         if (textureIndex < 0 || std::size_t(textureIndex) >= rects.size() ||
             !rects[std::size_t(textureIndex)].valid)
             continue;
         const AtlasRect& rect = rects[std::size_t(textureIndex)];
         materials[materialIndex].atlas = true;
-        for (int corner = 0; corner < 3; ++corner) {
-            const std::size_t offset = (tri * 3 + std::size_t(corner)) * 2;
-            float u = mesh.uvs[offset] - std::floor(mesh.uvs[offset]);
-            float v = mesh.uvs[offset + 1] - std::floor(mesh.uvs[offset + 1]);
-            mesh.uvs[offset] = (float(rect.x) + u * float(rect.w)) / float(atlasWidth);
-            mesh.uvs[offset + 1] = (float(rect.y) + v * float(rect.h)) / float(atlasHeight);
-        }
-        rewritten = true;
+        materials[materialIndex].atlasRect = {
+            float(rect.x) / atlasWidth, float(rect.y) / atlasHeight, float(rect.w) / atlasWidth,
+            float(rect.h) / atlasHeight};
+        used = true;
     }
-    return rewritten;
+    return used;
 }
 
 void Flatten(const RtScene& scene, ray::RayPTMesh& mesh,
@@ -349,7 +343,7 @@ bool PrepareResources(const RtScene& scene, ray::RayPTSceneResources& resources,
 
     std::vector<std::uint8_t> atlas;
     std::uint32_t atlasWidth = 0, atlasHeight = 0;
-    if (PrepareAtlas(scene, mesh, materials, atlas, atlasWidth, atlasHeight)) {
+    if (PrepareAtlas(scene, materials, atlas, atlasWidth, atlasHeight)) {
         resources.SetAlbedoAtlas(std::move(atlas), atlasWidth, atlasHeight);
         mesh.triangleAlbedos.clear();
     }
@@ -386,11 +380,11 @@ bool PrepareResources(const RtScene& scene, ray::RayPTSceneResources& resources,
 }
 
 int RenderScene(const RtScene& scene, const RtRenderOptions& options,
-                graphics::GraphicsDeviceType deviceType, std::vector<std::uint8_t>& rgba,
-                std::string& engine, std::string& reason, const std::atomic_bool* cancelled,
-                std::vector<Float3>* linear) {
+                graphics::GraphicsDeviceType deviceType, bool softwareDriver,
+                std::vector<std::uint8_t>& rgba, std::string& engine, std::string& reason,
+                const std::atomic_bool* cancelled, std::vector<Float3>* linear) {
     auto host =
-        GraphicsHost::CreateOffscreenSoftware(options.width, options.height, deviceType, reason);
+        CreateScheme3Host(options.width, options.height, deviceType, softwareDriver, reason);
     if (!host)
         return false;
     host->MakeCurrent();
@@ -744,12 +738,9 @@ bool AdvancePreviewFrame(Scheme3Preview::State& state, const RtRenderOptions& op
                     const bool denoise =
                         (options.previewDenoise || options.suppressPreviewFireflies) &&
                         !std::getenv("MDS_SCHEME3_NO_DENOISE");
-                    std::vector<float> linear;
-                    if (denoise && state.resources.ReadOutputLinear(linear, reason)) {
-                        DenoiseToRgba(linear, state.width, state.height, options.exposure, rgba);
-                    } else {
-                        ok = state.resources.ReadOutputRgba(rgba, reason);
-                    }
+                    ok = state.resources.ReadOutputRgba(rgba, reason);
+                    if (ok && denoise)
+                        DenoisePreview(rgba, state.width, state.height);
                 }
             }
         }
@@ -796,8 +787,8 @@ bool AdvanceScheme3Preview(Scheme3Preview& preview, const RtScene* newScene,
             return false;
         if (!state.host || state.device != deviceType || state.width != options.width ||
             state.height != options.height) {
-            state.host = GraphicsHost::CreateOffscreenSoftware(options.width, options.height,
-                                                               deviceType, reason);
+            state.host = CreateScheme3Host(options.width, options.height, deviceType,
+                                           backend.driver == rhi::BackendDriver::Software, reason);
             if (!state.host)
                 return false;
             state.device = deviceType;
@@ -885,7 +876,8 @@ bool RenderRtSceneScheme3(const RtScene& scene, const RtRenderOptions& options,
         return false;
     }
     const int result =
-        RenderScene(scene, options, deviceType, rgba, engine, reason, cancelled, linear);
+        RenderScene(scene, options, deviceType, backend.driver == rhi::BackendDriver::Software,
+                    rgba, engine, reason, cancelled, linear);
     return result != 0;
 }
 
