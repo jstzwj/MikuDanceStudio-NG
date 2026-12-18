@@ -3,7 +3,7 @@
 #include <QWidget>
 #include <QImage>
 namespace mikudancestudio::qt {
-QImage InterpolationImage(const editor::InterpolationSelection&);
+QImage InterpolationImage(const editor::InterpolationSelection&, bool dark = false);
 class Interpolation final : public QWidget {
 public:
     Interpolation(editor::EditorSession&, QWidget*);

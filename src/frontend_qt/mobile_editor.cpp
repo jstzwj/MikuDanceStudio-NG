@@ -2,6 +2,7 @@
 #include "timeline.hpp"
 #include "interpolation.hpp"
 #include "editor_font.hpp"
+#include "editor_chrome.hpp"
 #include "mikudancestudio/mmd_editor_labels.hpp"
 #include <QAbstractButton>
 #include <QComboBox>
@@ -34,20 +35,18 @@ public:
 protected:
     void paintEvent(QPaintEvent*) override {
         QPainter p(this);
-        p.fillRect(rect(), QColor(64, 64, 64));
+        const bool dark = DarkEditorPalette(palette());
+        p.fillRect(rect(), dark ? palette().window().color() : QColor(64, 64, 64));
         if (!timeline_)
             p.scale(kPanelScale, kPanelScale);
         p.translate(-source_.topLeft());
         ui::EditorLayoutOptions options;
         options.cameraMode = camera_;
-        const auto color = [](unsigned c) {
-            return QColor(c & 255, (c >> 8) & 255, (c >> 16) & 255);
-        };
-        for (const auto& f : ui::MmdPanelFills(kSide, kBottom, options)) {
+        for (const auto& f : ui::MmdPanelFills(kSide, kBottom, options, EditorThemeColors(dark))) {
             QLinearGradient gradient(f.left, f.top, f.vertical ? f.left : f.right,
                                      f.vertical ? f.bottom : f.top);
-            gradient.setColorAt(0, color(f.color));
-            gradient.setColorAt(1, color(f.color2));
+            gradient.setColorAt(0, ChromeColor(f.color));
+            gradient.setColorAt(1, ChromeColor(f.color2));
             p.fillRect(QRect(f.left, f.top, f.right - f.left, f.bottom - f.top), gradient);
         }
         p.setPen(Qt::white);
@@ -134,7 +133,6 @@ MobileEditor::MobileEditor(Language& language, QWidget* canvas)
     QScroller::ungrabGesture(timelineScroll->viewport());
     pages_->addWidget(timelineScroll);
     tools_ = new QToolBox(pages_);
-    tools_->setStyleSheet("QToolBox::tab { min-height: 32px; }");
     auto* toolScroll = Scroll(tools_, pages_);
     toolScroll->setWidgetResizable(true);
     connect(tools_, &QToolBox::currentChanged, this, [this, toolScroll] {
@@ -180,6 +178,10 @@ void MobileEditor::BuildSections(bool camera) {
     readouts_ = new QWidget(tools_);
     readouts_->setMinimumWidth(280);
     tools_->addItem(Scroll(readouts_, tools_), QString());
+    // Size only the tabs. A toolbox style sheet can leave hidden controls with
+    // a stale palette after they are reparented to the tablet canvas.
+    for (auto* tab : tools_->findChildren<QAbstractButton*>(Qt::FindDirectChildrenOnly))
+        tab->setMinimumHeight(32);
     // Reserve the active panel's height as well as every tab. Otherwise a
     // landscape phone can allocate almost zero height to the selected panel;
     // its clipped controls then sit beneath another tab's touch target.

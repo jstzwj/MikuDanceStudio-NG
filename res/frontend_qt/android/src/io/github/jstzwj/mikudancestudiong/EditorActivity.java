@@ -1,5 +1,7 @@
 package io.github.jstzwj.mikudancestudiong;
 
+import android.content.res.Configuration;
+import android.content.res.TypedArray;
 import android.os.Bundle;
 import android.view.MotionEvent;
 import android.view.View;
@@ -20,6 +22,22 @@ public class EditorActivity extends QtActivity {
         WindowCompat.setDecorFitsSystemWindows(getWindow(), true);
         View decor = getWindow().getDecorView();
         decor.getViewTreeObserver().addOnGlobalLayoutListener(() -> installTouchAdapter(decor));
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration configuration) {
+        super.onConfigurationChanged(configuration);
+        // uiMode is handled in place. The existing Window won't re-read the
+        // system bar colors from the updated day/night theme on its own.
+        TypedArray bars = obtainStyledAttributes(new int[] {
+            android.R.attr.statusBarColor, android.R.attr.navigationBarColor
+        });
+        try {
+            getWindow().setStatusBarColor(bars.getColor(0, getWindow().getStatusBarColor()));
+            getWindow().setNavigationBarColor(bars.getColor(1, getWindow().getNavigationBarColor()));
+        } finally {
+            bars.recycle();
+        }
     }
 
     @Override

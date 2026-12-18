@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="MdsEditorBase" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:forceDarkAllowed">false</item>
+        <item name="android:windowBackground">#22252b</item>
+        <item name="android:statusBarColor">#171a1f</item>
+        <item name="android:navigationBarColor">#171a1f</item>
+    </style>
+</resources>

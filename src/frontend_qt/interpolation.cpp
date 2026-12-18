@@ -1,11 +1,12 @@
 #include "interpolation.hpp"
+#include "editor_style.hpp"
 #include <QPainter>
 #include <QMouseEvent>
 #include <cmath>
 namespace mikudancestudio::qt {
-QImage InterpolationImage(const editor::InterpolationSelection& selected) {
+QImage InterpolationImage(const editor::InterpolationSelection& selected, bool dark) {
     QImage image(128, 128, QImage::Format_ARGB32);
-    image.fill(Qt::white);
+    image.fill(dark ? QColor(23, 26, 31) : QColor(Qt::white));
     QPainter painter(&image);
     const auto line = [&](QPoint first, QPoint last) {
         // GDI integer line rule: nearest minor-axis pixel, half ties toward
@@ -32,7 +33,7 @@ QImage InterpolationImage(const editor::InterpolationSelection& selected) {
                 painter.fillRect(QRect(pixel, QSize(1, 1)), painter.pen().color());
         }
     };
-    painter.setPen(QPen(Qt::blue, 1));
+    painter.setPen(QPen(dark ? QColor(115, 189, 255) : QColor(Qt::blue), 1));
     for (const auto& c : selected.curves) {
         QPoint previous(0, 126);
         for (int step = 1; step < 100; ++step) {
@@ -54,13 +55,14 @@ QImage InterpolationImage(const editor::InterpolationSelection& selected) {
         // antialiasing disabled, so preserve the 7x7 control marker explicitly.
         constexpr const char* cross[]{"##...##", "###.###", ".#####.", "..###..",
                                       ".#####.", "###.###", "##...##"};
+        const auto marker = dark ? QColor(255, 120, 128) : QColor(Qt::red);
         for (unsigned i = 0; i < 4; i += 2) {
             for (int y = 0; y < 7; ++y)
                 for (int x = 0; x < 7; ++x)
                     if (cross[y][x] == '#')
-                        painter.fillRect(c[i] - 3 + x, 124 - c[i + 1] + y, 1, 1, Qt::red);
+                        painter.fillRect(c[i] - 3 + x, 124 - c[i + 1] + y, 1, 1, marker);
         }
-        painter.setPen(QPen(Qt::black, 1));
+        painter.setPen(QPen(dark ? QColor(215, 222, 232) : QColor(Qt::black), 1));
         line({0, 127}, {c[0], 127 - c[1]});
         line({127, 0}, {c[2], 127 - c[3]});
     }
@@ -89,7 +91,8 @@ void Interpolation::SetDisplayScale(double scale) {
 void Interpolation::paintEvent(QPaintEvent*) {
     QPainter painter(this);
     painter.scale(displayScale_, displayScale_);
-    painter.drawImage(0, 0, InterpolationImage(session_.Interpolation(channel_)));
+    painter.drawImage(
+        0, 0, InterpolationImage(session_.Interpolation(channel_), DarkEditorPalette(palette())));
 }
 void Interpolation::mousePressEvent(QMouseEvent* event) {
     if (event->button() != Qt::LeftButton || session_.Playing())

@@ -177,8 +177,10 @@ def capture(output, name):
 
 
 def visible_control(output, name, node):
-    """Require actual light control chrome and dark text, not only a11y nodes."""
+    """Require the system scheme's control background and contrasting text, not only a11y nodes."""
     from PIL import Image
+    config = text('shell', 'am', 'get-config').splitlines()[0]
+    night = 'night' in config.split('-')
     deadline = time.monotonic() + 25
     while True:
         capture(output, name)
@@ -188,7 +190,8 @@ def visible_control(output, name, node):
         neutral = [p for p in pixels if max(p) - min(p) < 16]
         light = sum(min(p) > 180 for p in neutral)
         dark = sum(max(p) < 100 for p in neutral)
-        if light > len(pixels) * .55 and dark > max(8, len(pixels) * .001):
+        background, foreground = (dark, light) if night else (light, dark)
+        if background > len(pixels) * .55 and foreground > max(8, len(pixels) * .001):
             return
         assert time.monotonic() < deadline, 'Accessible control was not visibly painted: ' + repr(node.attrib)
         time.sleep(.4)

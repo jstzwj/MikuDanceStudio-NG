@@ -1,5 +1,6 @@
 #include "editor_window.hpp"
 #include "editor_canvas.hpp"
+#include "editor_style.hpp"
 #include "mobile_editor.hpp"
 #include "model_physics_dialog.hpp"
 #include "mikudancestudio/sidebar_navigation.hpp"
@@ -208,10 +209,8 @@ void EditorWindow::SetFullScreenViewport(bool enabled) {
 void EditorWindow::Layout() {
     if (!canvas_)
         return;
-    const bool mobilePlatform = QGuiApplication::platformName() == "android" ||
-                                qEnvironmentVariableIsSet("MDS_TEST_MOBILE_UI");
-    const bool compact =
-        mobilePlatform && !fullScreen_ && !separate_ && MobileEditor::Required(canvas_->size());
+    const bool compact = MobileEditorPlatform() && !fullScreen_ && !separate_ &&
+                         MobileEditor::Required(canvas_->size());
     if (compact) {
         if (!mobile_)
             mobile_ = new MobileEditor(language_, canvas_);

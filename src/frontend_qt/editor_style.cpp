@@ -4,6 +4,7 @@
 #include <QApplication>
 #include <QProxyStyle>
 #include <QStyleFactory>
+#include <QStyleHints>
 #include <QStyleOptionButton>
 #include <QStyleOptionSlider>
 #include <QStyleOptionComboBox>
@@ -80,6 +81,16 @@ public:
                 if (DrawWindowsTrackbar(*painter, *slider, SliderGeometry(*slider), widget))
                     return;
 #endif
+        // Fusion uses the button face for the very small trackbar thumb.
+        if (control == CC_Slider && DarkEditorPalette(option->palette))
+            if (const auto* slider = qstyleoption_cast<const QStyleOptionSlider*>(option)) {
+                auto styled = *slider;
+                styled.palette.setColor(QPalette::Button, slider->palette.accent().color());
+                styled.palette.setColor(QPalette::Window,
+                                        slider->palette.placeholderText().color());
+                QProxyStyle::drawComplexControl(control, &styled, painter, widget);
+                return;
+            }
         QProxyStyle::drawComplexControl(control, option, painter, widget);
     }
     void drawPrimitive(PrimitiveElement element, const QStyleOption* option, QPainter* painter,
@@ -138,6 +149,15 @@ public:
                 return;
         }
 #endif
+        if ((element == PE_IndicatorRadioButton || element == PE_IndicatorCheckBox) &&
+            DarkEditorPalette(option->palette))
+            if (const auto* button = qstyleoption_cast<const QStyleOptionButton*>(option)) {
+                auto styled = *button;
+                styled.palette.setColor(QPalette::Window,
+                                        button->palette.placeholderText().color());
+                QProxyStyle::drawPrimitive(element, &styled, painter, widget);
+                return;
+            }
         QProxyStyle::drawPrimitive(element, option, painter, widget);
     }
     void drawControl(ControlElement element, const QStyleOption* option, QPainter* painter,
@@ -269,7 +289,48 @@ private:
         return geometry;
     }
 };
+
+QPalette LightPalette(QStyle* base) {
+    auto palette = base->standardPalette();
+    palette.setColor(QPalette::Window, QColor(240, 240, 240));
+    palette.setColor(QPalette::Button, QColor(240, 240, 240));
+    palette.setColor(QPalette::Highlight, QColor(0, 120, 212));
+    for (const auto role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText})
+        palette.setColor(QPalette::Disabled, role, QColor(109, 109, 109));
+    return palette;
 }
+
+QPalette DarkPalette() {
+    QPalette palette(QColor(56, 60, 68), QColor(34, 37, 43));
+    palette.setColor(QPalette::Base, QColor(23, 26, 31));
+    palette.setColor(QPalette::AlternateBase, QColor(41, 45, 52));
+    palette.setColor(QPalette::Mid, QColor(88, 95, 106));
+    palette.setColor(QPalette::ToolTipBase, QColor(49, 54, 63));
+    palette.setColor(QPalette::PlaceholderText, QColor(161, 170, 182));
+    palette.setColor(QPalette::Highlight, QColor(34, 101, 164));
+    palette.setColor(QPalette::HighlightedText, Qt::white);
+    palette.setColor(QPalette::Accent, QColor(115, 189, 255));
+    palette.setColor(QPalette::Link, palette.accent().color());
+    palette.setColor(QPalette::LinkVisited, QColor(201, 162, 255));
+    for (const auto role :
+         {QPalette::WindowText, QPalette::Text, QPalette::ButtonText, QPalette::ToolTipText}) {
+        palette.setColor(role, QColor(237, 240, 245));
+        palette.setColor(QPalette::Disabled, role, QColor(153, 161, 173));
+    }
+    return palette;
+}
+}
+
+bool MobileEditorPlatform() {
+    static const bool mobile = QGuiApplication::platformName() == "android" ||
+                               qEnvironmentVariableIsSet("MDS_TEST_MOBILE_UI");
+    return mobile;
+}
+
+bool DarkEditorPalette(const QPalette& palette) {
+    return palette.window().color().lightness() < 128 && MobileEditorPlatform();
+}
+
 void InstallEditorStyle(QApplication& app) {
     InstallEditorFonts();
     if (app.style()->objectName() == "mmd.editorStyle")
@@ -281,18 +342,22 @@ void InstallEditorStyle(QApplication& app) {
 #endif
     if (!base)
         base = QStyleFactory::create(QStringLiteral("Fusion"));
-    // On Windows retain the current common-controls palette, rather than
-    // QWindowsStyle's classic beige. Portable clients use the original light
-    // dialog profile instead of inheriting Cocoa white or a host dark theme.
     app.setStyle(new EditorStyle(base));
+    if (MobileEditorPlatform()) {
+        const auto apply = [base](Qt::ColorScheme scheme) {
+            QApplication::setPalette(scheme == Qt::ColorScheme::Dark ? DarkPalette()
+                                                                     : LightPalette(base));
+        };
+        auto* hints = QGuiApplication::styleHints();
+        // Qt emits colorSchemeChanged before installing the new platform palette.
+        QObject::connect(hints, &QStyleHints::colorSchemeChanged, base, apply,
+                         Qt::QueuedConnection);
+        apply(hints->colorScheme());
+        return;
+    }
 #ifndef _WIN32
-    auto palette = base->standardPalette();
-    palette.setColor(QPalette::Window, QColor(240, 240, 240));
-    palette.setColor(QPalette::Button, QColor(240, 240, 240));
-    palette.setColor(QPalette::Highlight, QColor(0, 120, 212));
-    for (const auto role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText})
-        palette.setColor(QPalette::Disabled, role, QColor(109, 109, 109));
-    app.setPalette(palette);
+    // Desktop clients retain the original light dialog profile (native on Windows).
+    app.setPalette(LightPalette(base));
 #endif
 }
 }

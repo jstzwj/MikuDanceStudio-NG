@@ -692,14 +692,17 @@ TemplateDialog::TemplateDialog(const ui::NumericTemplate& description, const Lan
         } else if (control.kind == ui::NumericControlKind::Listbox) {
             auto* list = new QListWidget(this);
             list->setProperty("mmdNativeSunkenBorder", true);
-            auto colors = list->palette();
+            // A local Base brush would survive Android day/night changes.
+            if (!MobileEditorPlatform()) {
+                auto colors = list->palette();
 #ifdef _WIN32
-            if (QGuiApplication::platformName() == "windows")
-                ConfigureWindowsListPalette(colors);
+                if (QGuiApplication::platformName() == "windows")
+                    ConfigureWindowsListPalette(colors);
 #endif
-            colors.setColor(QPalette::Disabled, QPalette::Base,
-                            colors.color(QPalette::Active, QPalette::Base));
-            list->setPalette(colors);
+                colors.setColor(QPalette::Disabled, QPalette::Base,
+                                colors.color(QPalette::Active, QPalette::Base));
+                list->setPalette(colors);
+            }
             list->setFocusPolicy(Qt::ClickFocus);
             list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
             list->setSelectionMode(QAbstractItemView::SingleSelection);

@@ -112,6 +112,11 @@ editor controls. It never copies the session or reloads model resources.
 Sections/readouts scroll and retain standard Qt text focus and IME behavior.
 Larger landscape tablets retain the original-style complete layout.
 
+Both layouts follow Android's light or dark appearance at startup and when
+`uiMode` changes. Qt updates the controls, panels, timeline, waveform and
+interpolation graph in place. The system theme does not change the scene
+background, lighting or exported colors.
+
 One finger orbits the camera in camera mode; two fingers pan and pinch to zoom.
 Bone selection and axis tools continue through their existing command paths.
 Cancel, focus loss and geometry changes retire the touch gesture.
@@ -141,7 +146,9 @@ event loops available during IME closing, window resizing and Surface changes.
 
 `qt_mobile_editor` runs offscreen on desktop CI. It covers drawer/frame editing,
 all 15 languages, camera/model modes and phone/tablet layout transitions while
-checking that the same viewport and model resources survive.
+checking that the same viewport and model resources survive. At tablet size it
+simulates Qt's light → dark → light notifications and checks the controls and
+custom-painted regions without reloading the document.
 
 The shipping APK's emulator gate additionally invokes both Android regression
 scripts. `test_android_ui.py --phone --ime out/android-test-ime/test-ime.apk`

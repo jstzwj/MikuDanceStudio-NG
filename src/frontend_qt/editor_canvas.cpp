@@ -1,4 +1,5 @@
 #include "editor_canvas.hpp"
+#include "editor_chrome.hpp"
 #include "editor_window.hpp"
 #include "editor_font.hpp"
 #include "model_labels.hpp"
@@ -50,19 +51,18 @@ QString Canvas::ViewportTitle() const {
 }
 void Canvas::paintEvent(QPaintEvent*) {
     QPainter p(this);
+    const bool dark = DarkEditorPalette(palette());
     if (property("mmdMobileLayout").toBool()) {
-        p.fillRect(rect(), QColor(64, 64, 64));
+        p.fillRect(rect(), dark ? palette().window().color() : QColor(64, 64, 64));
         return;
     }
     if (fullScreen_) {
         p.fillRect(rect(), Qt::black);
         return;
     }
-    const auto color = [](std::uint32_t value) {
-        return QColor(value & 255, (value >> 8) & 255, (value >> 16) & 255);
-    };
+    const auto& colors = EditorThemeColors(dark);
     const auto fill = [&](const ui::PanelFill& f) {
-        const auto a = color(f.color), b = color(f.color2);
+        const auto a = ChromeColor(f.color), b = ChromeColor(f.color2);
         QLinearGradient gradient(f.left, f.top, f.vertical ? f.left : f.right,
                                  f.vertical ? f.bottom : f.top);
         gradient.setColorAt(0, a);
@@ -90,27 +90,28 @@ void Canvas::paintEvent(QPaintEvent*) {
     if (viewportOnly_) {
         p.fillRect(rect(), Qt::black);
     } else {
-        p.fillRect(rect(), color(ui::kDefaultThemeColors[0]));
+        p.fillRect(rect(), ChromeColor(colors[0]));
         if (!detached_)
             p.fillRect(side + 9, 0, width() - side - 9, height() - 160, Qt::black);
-        fill({0, bottom - 160, width(), bottom, ui::kDefaultThemeColors[0],
-              ui::kDefaultThemeColors[1], true});
-        for (const auto& f : ui::MmdPanelFills(side, bottom, options))
+        fill({0, bottom - 160, width(), bottom, colors[0], colors[1], true});
+        for (const auto& f : ui::MmdPanelFills(side, bottom, options, colors))
             fill(f);
-        p.fillRect(side, 0, 6, bottom - 159, QColor(220, 220, 220));
-        // The original TimelineDC contains two white waveform rows even
-        // without an imported WAV. This is separate from the key grid.
-        p.fillRect(6, 95, std::max(1, side - 10), 50, Qt::white);
-        p.setPen(Qt::black);
+        p.fillRect(side, 0, 6, bottom - 159,
+                   dark ? palette().mid().color() : QColor(220, 220, 220));
+        // TimelineDC contains two waveform rows even without an imported WAV.
+        p.fillRect(6, 95, std::max(1, side - 10), 50,
+                   dark ? palette().base().color() : QColor(Qt::white));
+        p.setPen(dark ? palette().mid().color() : QColor(Qt::black));
         p.drawRect(6, 95, std::max(1, side - 11), 49);
         p.drawLine(6, 120, side - 5, 120);
     }
     if (viewportOnly_ || !detached_) {
         const int inset = viewportOnly_ ? 0 : side + 9;
-        fill({inset, viewport.y - 25, width(), viewport.y - 1, 0x969696, 0x646464, true});
+        fill({inset, viewport.y - 25, width(), viewport.y - 1, dark ? colors[2] : 0x969696,
+              dark ? colors[3] : 0x646464, true});
         p.drawImage(QPoint(width() - 58, viewport.y - 24), viewTools_);
         fill({inset, viewport.y + viewport.height, width(), viewport.y + viewport.height + 32,
-              0x787878, 0xc8c8c8, true});
+              dark ? colors[3] : 0x787878, dark ? colors[2] : 0xc8c8c8, true});
         const bool english = language_.EnglishLayout();
         const QString title = ViewportTitle();
         p.setPen(Qt::white);
@@ -118,7 +119,7 @@ void Canvas::paintEvent(QPaintEvent*) {
         p.drawText(QRect(inset + 10, viewport.y - (english ? 22 : 20),
                          std::max(1, width() - inset - 20), 24),
                    Qt::AlignLeft | Qt::AlignTop, title);
-        p.setPen(Qt::black);
+        p.setPen(dark ? palette().windowText().color() : QColor(Qt::black));
         p.setFont(GlyphFont(language_.Code(), 14));
         const int stripY = viewport.y + viewport.height;
         const int positionX = options.cameraMode ? (english ? 90 : 72) : (english ? 66 : 68);

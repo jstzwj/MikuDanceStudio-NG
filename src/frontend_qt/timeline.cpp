@@ -2,7 +2,7 @@
 #include "model_labels.hpp"
 #include "editor_font.hpp"
 #include "mikudancestudio/text_encoding.hpp"
-#include "mikudancestudio/mmd_editor_chrome.hpp"
+#include "editor_chrome.hpp"
 #include <QPainter>
 #include <QMouseEvent>
 #include <QWheelEvent>
@@ -150,10 +150,9 @@ bool Timeline::Selected(const Row& row) const {
 }
 void Timeline::paintEvent(QPaintEvent*) {
     QPainter p(this);
-    const auto color = [](unsigned n) {
-        const auto v = ui::kDefaultThemeColors[n];
-        return QColor(v & 255, (v >> 8) & 255, (v >> 16) & 255);
-    };
+    const bool dark = DarkEditorPalette(palette());
+    const auto& colors = EditorThemeColors(dark);
+    const auto color = [&](unsigned n) { return ChromeColor(colors[n]); };
     p.fillRect(rect(), color(22));
     p.fillRect(1, 15, 89, height() - 15, color(27));
     p.fillRect(90, 1, width() - 90, 14, color(27));
@@ -161,9 +160,7 @@ void Timeline::paintEvent(QPaintEvent*) {
         p.fillRect(1, y, 89, 15, color(28));
         p.fillRect(91, y, width() - 91, 15, color(23));
     }
-    const auto corner =
-        ui::ColorLerp(ui::kDefaultThemeColors[2], ui::kDefaultThemeColors[3], .08281938f);
-    p.fillRect(0, 0, 89, 15, QColor(corner & 255, (corner >> 8) & 255, (corner >> 16) & 255));
+    p.fillRect(0, 0, 89, 15, ChromeColor(ui::ColorLerp(colors[2], colors[3], .08281938f)));
     for (int y = 15; y < height(); y += 14) {
         p.setPen(color(29));
         p.drawLine(1, y, 89, y);
@@ -188,7 +185,7 @@ void Timeline::paintEvent(QPaintEvent*) {
         p.setClipRect(0, y, 90, labelHeight);
         p.drawText(QPoint(row.indent, y + baseline), row.name);
         if (row.group >= 0) {
-            p.setPen(Qt::black);
+            p.setPen(color(33));
             p.drawText(QPoint(1, y + baseline), row.expanded ? "-" : "+");
         }
         p.restore();
