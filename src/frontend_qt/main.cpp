@@ -315,6 +315,8 @@ int main(int argc, char** argv) {
     parser.addOption({"gpu-driver", "GPU driver: hardware or software", "driver"});
     parser.addOption({"render-path",
                       "Scene render path: legacy, ray, raytracing or raytracing-gpu", "path"});
+    parser.addOption({"no-ray-query",
+                      "Use the compute-BVH path for GPU ray tracing even when ray query is available"});
     parser.addOption({"assets", "Builtin asset directory", "directory",
                       QDir(QCoreApplication::applicationDirPath() + "/../Resources/assets").exists()
                           ? QCoreApplication::applicationDirPath() + "/../Resources/assets"
@@ -350,6 +352,8 @@ int main(int argc, char** argv) {
             parser.showHelp(2);
         qputenv("MDS_GPU_DRIVER", driver.toLatin1());
     }
+    if (parser.isSet("no-ray-query"))
+        qputenv("MDS_RT_DISABLE_RAY_QUERY", "1");
     std::optional<mikudancestudio::SceneRenderPath> requestedRenderPath;
     if (parser.isSet("render-path")) {
         using mikudancestudio::SceneRenderPath;

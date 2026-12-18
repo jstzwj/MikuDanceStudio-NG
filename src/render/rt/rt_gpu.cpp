@@ -1,6 +1,8 @@
 #include "mikudancestudio/rt_scene.hpp"
 #include "mikudancestudio/rhi_backend.hpp"
 #include "mikudancestudio/rhi_shader.hpp"
+#include <chrono>
+#include <stdexcept>
 #if defined(MIKUDANCESTUDIO_RAY_SPIRV)
 #include "ray_builtin_spirv.hpp"
 #endif
@@ -557,7 +559,7 @@ public:
         if (options.backend == rhi::Backend::Vulkan && caps.softwareDevice &&
             options.driver != rhi::BackendDriver::Software)
             throw std::runtime_error("Vulkan hardware compute adapter unavailable");
-        query = allowQuery && caps.rayQuery;
+        query = allowQuery && caps.rayQuery && !std::getenv("MDS_RT_DISABLE_RAY_QUERY");
         const char* api = ApiName(options.backend);
         if (caps.softwareDevice) {
             name = std::string("RayTracing (software ") + api + (query ? " Ray Query)" : " compute)");
@@ -634,7 +636,12 @@ public:
             if (!token)
                 throw std::runtime_error("GPU reference preview submission failed");
             auto status = device.PollCompute(token);
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
             while (status == rhi::CompletionState::Pending) {
+                if (std::chrono::steady_clock::now() >= deadline)
+                    throw std::runtime_error(query
+                                                 ? "GPU ray-query preview timed out"
+                                                 : "GPU compute-BVH preview timed out");
                 device.WaitCompute(token, 2);
                 status = device.PollCompute(token);
             }
