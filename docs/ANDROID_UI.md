@@ -9,6 +9,10 @@ emulator gate exercises all four paths and the ordinary touch/accessibility flow
 while the default Ray path is active; see [distribution](../docs/DISTRIBUTION.md)
 for the `--render-path` qualification option.
 
+`File → example scene` loads the bundled Ray-MMD sphere-grid example from the
+APK assets, so a fresh install can exercise lighting and materials without
+importing an external workspace.
+
 ## Coordinates and system bars
 
 * Android dispatches view-local native pixels. Qt 6.8.3's Java handler adds
