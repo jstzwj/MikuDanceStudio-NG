@@ -2309,6 +2309,7 @@ public:
             return false;
         }
         if (!WaitCompletion({identity, issued}, 60000)) {
+            genericError = "compute_dispatch_timeout";
             pending = true;
             return false;
         }
@@ -2618,7 +2619,9 @@ public:
                          const ComputeAccelerationStructureBinding* accelerationStructures,
                          std::size_t accelerationStructureCount) override {
         if (!Live() || inFrame || !computeReady) {
-            genericError = "compute_dispatch_not_supported";
+            genericError = !Live()   ? "compute_dispatch_device_not_live"
+                           : inFrame ? "compute_dispatch_in_frame"
+                                     : "compute_dispatch_not_ready";
             return false;
         }
         const auto found = computePrograms.find(ComputeKey(description));
@@ -2631,8 +2634,10 @@ public:
                             storageTextures, storageTextureCount, samplerBindings, samplerCount,
                             accelerationStructures, accelerationStructureCount, uses))
             return false;
-        if (!FlushUploadsNow())
+        if (!FlushUploadsNow()) {
+            genericError = "compute_dispatch_upload_flush_failed";
             return false;
+        }
         if (!ApplyComputeWait(queue.Get()))
             return false;
         if (!RecordCompute(computeList.Get(), computeAllocator.Get(), computeViews.Get(),
@@ -2645,6 +2650,7 @@ public:
             return false;
         }
         if (!WaitCompletion({identity, issued}, 60000)) {
+            genericError = "compute_dispatch_timeout";
             pending = true;
             return false;
         }
@@ -2745,8 +2751,10 @@ public:
             genericError = "compute_readback_not_supported";
             return false;
         }
-        if (!FlushUploadsNow())
+        if (!FlushUploadsNow()) {
+            genericError = "compute_dispatch_upload_flush_failed";
             return false;
+        }
         if (!ApplyComputeWait(queue.Get()))
             return false;
         ComPtr<ID3D12Resource> readback;
@@ -2804,8 +2812,10 @@ public:
             genericError = "compute_texture_readback_not_supported";
             return false;
         }
-        if (!FlushUploadsNow())
+        if (!FlushUploadsNow()) {
+            genericError = "compute_dispatch_upload_flush_failed";
             return false;
+        }
         if (!ApplyComputeWait(queue.Get()))
             return false;
         D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};

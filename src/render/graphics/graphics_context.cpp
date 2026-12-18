@@ -221,7 +221,8 @@ ComputeProgramHandle GraphicsContext::CreateComputeProgram(const ComputeProgramD
         native.bindings.push_back(mapped);
     }
     if (!Device().PrepareComputeProgram(native)) {
-        reason = "compute_program_not_supported";
+        const char* diag = Device().ShaderDiagnostic();
+        reason = (diag && *diag) ? diag : "compute_program_not_supported";
         return {};
     }
     const ComputeProgramHandle handle{nextHandle_};
@@ -535,8 +536,10 @@ GraphicsResult GraphicsContext::DispatchCompute(ComputeProgramHandle program,
             *description, native.buffers.data(), native.buffers.size(), native.textures.data(),
             native.textures.size(), native.storageTextures.data(), native.storageTextures.size(),
             native.samplers.data(), native.samplers.size(), groupsX, groupsY, groupsZ,
-            native.accelerationStructures.data(), native.accelerationStructures.size()))
-        return {false, "compute_dispatch_not_supported"};
+            native.accelerationStructures.data(), native.accelerationStructures.size())) {
+        const char* diag = Device().ShaderDiagnostic();
+        return {false, (diag && *diag) ? diag : "compute_dispatch_not_supported"};
+    }
     return {true, {}};
 }
 

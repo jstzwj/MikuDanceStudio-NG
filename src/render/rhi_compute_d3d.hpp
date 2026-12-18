@@ -96,6 +96,8 @@ inline bool CompileD3DCompute(const ComputeProgramDesc& description, bool allowD
                           description.name.c_str(), nullptr, nullptr,
                           description.module.entry.c_str(), "cs_5_0", 0, 0, &bytecode, &errors))) {
         error = "compute_shader_compile_failed";
+        if (errors && errors->GetBufferSize())
+            error.append(": ").append(static_cast<const char*>(errors->GetBufferPointer()));
         return false;
     }
     return true;
