@@ -317,6 +317,10 @@ int main(int argc, char** argv) {
                       "Scene render path: legacy, ray, raytracing or raytracing-gpu", "path"});
     parser.addOption({"no-ray-query",
                       "Use the compute-BVH path for GPU ray tracing even when ray query is available"});
+    parser.addOption({"rt-preview-edge",
+                      "Longest edge of the interactive ray tracing preview in pixels", "pixels"});
+    parser.addOption({"rt-preview-samples",
+                      "Samples per interactive ray tracing preview update", "samples"});
     parser.addOption({"assets", "Builtin asset directory", "directory",
                       QDir(QCoreApplication::applicationDirPath() + "/../Resources/assets").exists()
                           ? QCoreApplication::applicationDirPath() + "/../Resources/assets"
@@ -354,6 +358,10 @@ int main(int argc, char** argv) {
     }
     if (parser.isSet("no-ray-query"))
         qputenv("MDS_RT_DISABLE_RAY_QUERY", "1");
+    if (parser.isSet("rt-preview-edge"))
+        qputenv("MDS_RT_PREVIEW_EDGE", parser.value("rt-preview-edge").toLatin1());
+    if (parser.isSet("rt-preview-samples"))
+        qputenv("MDS_RT_PREVIEW_SAMPLES", parser.value("rt-preview-samples").toLatin1());
     std::optional<mikudancestudio::SceneRenderPath> requestedRenderPath;
     if (parser.isSet("render-path")) {
         using mikudancestudio::SceneRenderPath;

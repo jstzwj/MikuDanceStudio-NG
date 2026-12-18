@@ -435,20 +435,35 @@ bool TraceSceneFrame(const SceneRenderList& list, const SceneDisplayOptions& dis
     const unsigned fullHeight = list.camera.height;
     unsigned traceWidth = fullWidth;
     unsigned traceHeight = fullHeight;
-#ifdef __ANDROID__
     // Phone-class CPUs/GPUs cannot trace a full tablet/phone viewport at the
-    // desktop preview sample count before the viewport appears frozen. Trace a
-    // bounded-resolution preview and scale the finished film for display; the
-    // export path keeps the requested resolution.
-    constexpr unsigned kAndroidPreviewEdge = 640;
+    // desktop preview sample count before the viewport appears frozen. The
+    // interactive preview is deliberately bounded and can be tuned from the
+    // command line; exports keep the requested resolution and sample count.
+    unsigned previewEdge = 640;
+    unsigned previewSamples = 4;
+#ifdef __ANDROID__
+    previewEdge = 320;
+    previewSamples = 1;
+#endif
+    const auto envUnsigned = [](const char* name, unsigned fallback, unsigned low, unsigned high) {
+        const char* value = std::getenv(name);
+        if (!value || !*value)
+            return fallback;
+        char* end = nullptr;
+        const auto parsed = std::strtoul(value, &end, 10);
+        if (!end || *end || parsed < low || parsed > high)
+            return fallback;
+        return unsigned(parsed);
+    };
+    previewEdge = envUnsigned("MDS_RT_PREVIEW_EDGE", previewEdge, 160, 4096);
+    previewSamples = envUnsigned("MDS_RT_PREVIEW_SAMPLES", previewSamples, 1, 64);
     if (quality == ReferenceQuality::Preview &&
-        (std::max(fullWidth, fullHeight) > kAndroidPreviewEdge)) {
-        const double scale = double(kAndroidPreviewEdge) /
+        (std::max(fullWidth, fullHeight) > previewEdge)) {
+        const double scale = double(previewEdge) /
                              double((std::max)(fullWidth, fullHeight));
         traceWidth = (std::max)(1u, unsigned(double(fullWidth) * scale));
         traceHeight = (std::max)(1u, unsigned(double(fullHeight) * scale));
     }
-#endif
     opts.width = traceWidth;
     opts.height = traceHeight;
     std::vector<std::uint8_t> rgba;
@@ -534,11 +549,7 @@ bool TraceSceneFrame(const SceneRenderList& list, const SceneDisplayOptions& dis
             } else
                 ray::LoadRayConfigForScene(project, config, &sidecar);
         }
-        unsigned samples = quality == ReferenceQuality::Preview ? 4 : 64;
-#ifdef __ANDROID__
-        if (quality == ReferenceQuality::Preview)
-            samples = 1;
-#endif
+        unsigned samples = quality == ReferenceQuality::Preview ? previewSamples : 64;
         opts.previewDenoise = quality == ReferenceQuality::Preview;
         if (preview && restart && gpu && !transparent && quality == ReferenceQuality::Preview &&
             config.svgfEnabled) {
