@@ -358,6 +358,8 @@ inline constexpr TranslationMessage kTranslationMessages[] = {
     {QT_TRID_NOOP("file.new"), "new(&N)"},
     //% "open(&O)"
     {QT_TRID_NOOP("file.open"), "open(&O)"},
+    //% "example scene"
+    {QT_TRID_NOOP("file.example"), "example scene"},
     //% "save(&S)"
     {QT_TRID_NOOP("file.save"), "save(&S)"},
     //% "save as(&A)"

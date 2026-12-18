@@ -266,10 +266,16 @@ void EditorWindow::BuildMenus() {
         });
     }
     auto* file = findChild<QMenu*>("menu.file");
+    auto* example = new QAction(language_.Text("file.example"), file);
+    example->setObjectName("file.example");
+    example->setProperty("mmdTextId", "file.example");
+    example->setProperty("ngExtension", true);
+    connect(example, &QAction::triggered, this, [this] { FileAction("file.example"); });
     auto* preferences = new QAction(language_.Text("preferences.menu"), file);
     preferences->setObjectName("file.preferences");
     preferences->setProperty("mmdTextId", "preferences.menu");
     preferences->setProperty("ngExtension", true);
+    file->insertAction(preferences, example);
     preferences->setMenuRole(QAction::NoRole);
     preferences->setShortcut(QKeySequence::Preferences);
     file->insertAction(actions_.at("file.exit"), preferences);

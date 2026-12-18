@@ -711,6 +711,11 @@
             <source>open(&amp;O)</source>
             <translation>開く(&amp;O)</translation>
         </message>
+        <message id="file.example">
+            <source>example scene</source>
+            <translation>サンプルシーン</translation>
+        </message>
+
         <message id="file.save">
             <source>save(&amp;S)</source>
             <translation>保存(&amp;S)</translation>

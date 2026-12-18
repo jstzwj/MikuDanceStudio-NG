@@ -4,6 +4,8 @@
 #include "english_name_dialog.hpp"
 #include "model_physics_dialog.hpp"
 #include "mikudancestudio/file_drop.hpp"
+#include <filesystem>
+#include <system_error>
 #include <QApplication>
 #include <QAbstractButton>
 #include <QCompleter>
@@ -148,6 +150,17 @@ QString EditorWindow::ChooseFile(FileKind kind, bool save, const QString& title,
     return path;
 }
 void EditorWindow::FileAction(const QString& id, const QString& inputPath) {
+    if (id == "file.example") {
+        const auto path = assets_ / "examples/sphere_grid/01_sphere_grid.pmm";
+        std::error_code error;
+        if (!std::filesystem::exists(path, error)) {
+            Result(false, "builtin-example-missing");
+            return;
+        }
+        Open(path);
+        Refresh();
+        return;
+    }
     if (id == "model.enhanced_save") {
         const auto resource = session_.Runtime().Resource(session_.Selected().model);
         if (!resource || resource->SourceKind() != format::ModelKind::Pmd || session_.Playing())

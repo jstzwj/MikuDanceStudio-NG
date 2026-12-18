@@ -711,6 +711,11 @@
             <source>open(&amp;O)</source>
             <translation>openen(&amp;O)</translation>
         </message>
+        <message id="file.example">
+            <source>example scene</source>
+            <translation>voorbeeldscène</translation>
+        </message>
+
         <message id="file.save">
             <source>save(&amp;S)</source>
             <translation>opslaan(&amp;S)</translation>

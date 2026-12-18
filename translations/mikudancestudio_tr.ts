@@ -711,6 +711,11 @@
             <source>open(&amp;O)</source>
             <translation>aç(&amp;O)</translation>
         </message>
+        <message id="file.example">
+            <source>example scene</source>
+            <translation>örnek sahne</translation>
+        </message>
+
         <message id="file.save">
             <source>save(&amp;S)</source>
             <translation>kaydet(&amp;S)</translation>

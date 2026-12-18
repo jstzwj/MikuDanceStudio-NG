@@ -711,6 +711,11 @@
             <source>open(&amp;O)</source>
             <translation>열기(&amp;O)</translation>
         </message>
+        <message id="file.example">
+            <source>example scene</source>
+            <translation>예제 장면</translation>
+        </message>
+
         <message id="file.save">
             <source>save(&amp;S)</source>
             <translation>저장(&amp;S)</translation>

@@ -711,6 +711,11 @@
             <source>open(&amp;O)</source>
             <translation>打开(&amp;O)</translation>
         </message>
+        <message id="file.example">
+            <source>example scene</source>
+            <translation>示例场景</translation>
+        </message>
+
         <message id="file.save">
             <source>save(&amp;S)</source>
             <translation>保存(&amp;S)</translation>
