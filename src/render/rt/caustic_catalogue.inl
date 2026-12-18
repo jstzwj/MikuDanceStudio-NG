@@ -89,6 +89,8 @@ struct CausticCatalogue {
 };
 
 inline bool AllowLightParticles(const RtRenderOptions& o) {
+    if (std::getenv("MDS_RT_NO_PARTICLES"))
+        return false;
     return o.maxOpaqueBounces == UINT32_MAX &&
            o.maxTransparentBounces == UINT32_MAX && !o.legacyGlassShadows &&
            !o.refractedGlassShadows;

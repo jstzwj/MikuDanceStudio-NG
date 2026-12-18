@@ -10,6 +10,8 @@ from pathlib import Path
 parser = argparse.ArgumentParser()
 parser.add_argument('--output', required=True)
 parser.add_argument('--common')
+parser.add_argument('--module-define', action='append', default=[],
+                    help='SYMBOL=DEFINE;DEFINE applies defines to that module only')
 parser.add_argument('modules', nargs='+', help='symbol=path.hlsl')
 args = parser.parse_args()
 
@@ -20,11 +22,19 @@ lines = [
     '#include <cstddef>',
     'namespace mikudancestudio::rhi::hlsl {',
 ]
+module_defines = {}
+for entry in args.module_define:
+    symbol, defines = entry.split('=', 1)
+    module_defines[symbol] = defines
+
 for module in args.modules:
     name, path = module.split('=', 1)
     if not name.isidentifier():
         raise ValueError(f'invalid symbol: {name}')
     text = Path(path).read_text(encoding='utf-8')
+    prefix = ''.join(f'#define {define}\n'
+                     for define in module_defines.get(name, '').split(';') if define)
+    text = prefix + text
     if args.common:
         text = '\n'.join(line for line in text.splitlines() if f'#include "{Path(args.common).name}"' not in line)
     data = (common + '\n' + text).encode('utf-8')

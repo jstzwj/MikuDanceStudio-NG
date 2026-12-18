@@ -175,6 +175,7 @@ add_library(mikudancestudio_ray_scene_passes STATIC
     src/render/scene_passes/ray/ray_passes_stage2.cpp
     src/render/scene_passes/ray/ray_passes_stage3.cpp
     src/render/rt/rt_gpu.cpp
+    src/render/rt/rt_scheme3.cpp
     src/render/scene_passes/ray/ray_pt_pass.cpp
     src/render/scene_passes/ray/ray_rt_passes.cpp
     src/render/scene_passes/ray/ray_scene_bridge.cpp)

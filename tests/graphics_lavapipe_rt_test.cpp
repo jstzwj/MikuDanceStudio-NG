@@ -543,8 +543,9 @@ int Run(bool dx12) {
     if (!dx12)
         CHECK(info.features.softwareDevice);
     if (!info.features.rayQuery) {
-        // Capability gate: both ray-query pass resources must refuse to build
-        // with an explicit reason rather than silently degrading to raster.
+        // The path-trace pass falls back to a compute BVH when the device has no
+        // inline ray query; the Ray-MMD passes still refuse with an explicit
+        // reason rather than silently degrading to raster.
         RayPTMesh mesh;
         mesh.positions = {0, 0, 0, 1, 0, 0, 0, 1, 0};
         mesh.normals = {0, 0, 1, 0, 0, 1, 0, 0, 1};
@@ -554,8 +555,9 @@ int Run(bool dx12) {
         RayPTMaterial material;
         RayPTSceneResources rejectedPathTrace;
         std::string pathTraceReason;
-        CHECK(!rejectedPathTrace.Build(mesh, {material}, 4, 4, pathTraceReason));
-        CHECK(pathTraceReason == "ray_query_not_supported");
+        CHECK(rejectedPathTrace.Build(mesh, {material}, 4, 4, pathTraceReason));
+        CHECK(!rejectedPathTrace.UsesRayQuery());
+        CHECK(rejectedPathTrace.BvhBuffer());
         RayRTMeshInput meshInput;
         meshInput.positions = {0, 0, 0, 1, 0, 0, 0, 1, 0};
         meshInput.indices = {0, 1, 2};

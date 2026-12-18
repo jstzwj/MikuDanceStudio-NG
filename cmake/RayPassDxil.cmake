@@ -16,21 +16,38 @@ if(ray_dxil_compiler)
     file(MAKE_DIRECTORY "${MDS_RAY_DXIL_DIR}")
     set(MDS_RAY_DXIL_FILES)
 
-    function(mds_ray_dxil name entry source)
+    function(mds_ray_dxil_flags name entry source)
         set(output "${MDS_RAY_DXIL_DIR}/${name}.hpp")
         add_custom_command(OUTPUT "${output}"
-            COMMAND "${ray_dxil_compiler}" -T cs_6_5 -E ${entry} -Fh "${output}"
+            COMMAND "${ray_dxil_compiler}" -T cs_6_5 ${ARGN} -E ${entry} -Fh "${output}"
                 -Vn "${name}" "${source}"
             DEPENDS "${source}" VERBATIM)
         set(MDS_RAY_DXIL_FILES ${MDS_RAY_DXIL_FILES} "${output}" PARENT_SCOPE)
     endfunction()
 
-    mds_ray_dxil(ray_rt_path_cs RayTracedPathCS
+    mds_ray_dxil_flags(ray_rt_path_cs RayTracedPathCS
         "${PROJECT_SOURCE_DIR}/src/render/shaders/ray_rt_passes.hlsl")
-    mds_ray_dxil(ray_rt_shadow_mask_cs RayTracedShadowMaskCS
+    mds_ray_dxil_flags(ray_rt_shadow_mask_cs RayTracedShadowMaskCS
         "${PROJECT_SOURCE_DIR}/src/render/shaders/ray_rt_passes.hlsl")
-    mds_ray_dxil(ray_pt_path_cs RayTracedPathTraceCS
+    mds_ray_dxil_flags(ray_pt_path_cs RayTracedPathTraceCS
         "${PROJECT_SOURCE_DIR}/src/render/shaders/ray_pt_passes.hlsl")
+    mds_ray_dxil_flags(ray_photon_query_cs RayPhotonCS
+        "${PROJECT_SOURCE_DIR}/src/render/shaders/ray_pt_passes.hlsl" -DMDS_PHOTON_PASS=1)
+
+    # Compute-BVH fallback for the same pass: plain HLSL embedded as text and
+    # compiled to cs_5_0 by the RHI, so it runs without inline ray query.
+    set(ray_pt_compute_hlsl "${CMAKE_CURRENT_BINARY_DIR}/generated/ray_pt_compute_hlsl.hpp")
+    add_custom_command(OUTPUT "${ray_pt_compute_hlsl}"
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/embed_hlsl.py"
+            --output "${ray_pt_compute_hlsl}"
+            --common "${PROJECT_SOURCE_DIR}/src/render/shaders/pt_sampling.hlsli"
+            "ray_pt_compute_cs=${PROJECT_SOURCE_DIR}/src/render/shaders/ray_pt_passes.hlsl"
+            "ray_photon_compute_cs=${PROJECT_SOURCE_DIR}/src/render/shaders/ray_pt_passes.hlsl"
+            --module-define ray_photon_compute_cs=MDS_PHOTON_PASS
+        DEPENDS "${PROJECT_SOURCE_DIR}/tools/embed_hlsl.py"
+            "${PROJECT_SOURCE_DIR}/src/render/shaders/ray_pt_passes.hlsl"
+            "${PROJECT_SOURCE_DIR}/src/render/shaders/pt_sampling.hlsli" VERBATIM)
+    target_sources(mikudancestudio_ray_scene_passes PRIVATE "${ray_pt_compute_hlsl}")
 
     target_sources(mikudancestudio_ray_scene_passes PRIVATE ${MDS_RAY_DXIL_FILES})
     target_include_directories(mikudancestudio_ray_scene_passes PRIVATE "${MDS_RAY_DXIL_DIR}")
