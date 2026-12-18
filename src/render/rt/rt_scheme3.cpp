@@ -18,6 +18,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -518,14 +520,20 @@ int RenderScene(const RtScene& scene, const RtRenderOptions& options,
             }
             return submitted;
         };
-        for (std::uint32_t done = 0; ok && done < totalSamples; done += batchSamples) {
+        for (std::uint32_t done = 0; ok && done < totalSamples;) {
             if (cancelled && cancelled->load()) {
                 reason = "reference-render-cancelled";
                 ok = false;
                 break;
             }
+            // Advance the offset by the batch that is actually dispatched, not by
+            // the self-tuned value: the old `done += batchSamples` increment used
+            // the *next* batch size, so the loop skipped samples (8 spp dispatched
+            // 1+2+2 and still reported done=8) and the seed offset drifted away
+            // from previewSamples_, which the shader uses as its blend weight.
+            const std::uint32_t batchCount = (std::min)(batchSamples, totalSamples - done);
             ray::RayPTOptions batch = ptOptions;
-            batch.samplesPerPixel = (std::min)(batchSamples, totalSamples - done);
+            batch.samplesPerPixel = batchCount;
             batch.seed = ptOptions.seed + done;
             const auto batchStart = std::chrono::steady_clock::now();
             // One particle per camera sample, as the legacy worker does.
@@ -548,6 +556,34 @@ int RenderScene(const RtScene& scene, const RtRenderOptions& options,
                 resources.SetPhotonBatch(photonSamples, batch.seed, false);
                 ok = resources.AdvancePreview(camera, sky, lights, batch, reason) && submit(false);
             }
+            // Parity debugging: MDS_SCHEME3_TRACE_BATCHES reports the linear
+            // film at the frame centre after every dispatch, which tells a
+            // normalisation defect (value drifts with the batch count) from a
+            // transport difference.
+            if (ok && std::getenv("MDS_SCHEME3_TRACE_BATCHES")) {
+                std::vector<float> trace;
+                std::string traceReason;
+                if (resources.ReadOutputLinear(trace, traceReason)) {
+                    const std::size_t traceWidth = (std::max)(1u, options.width);
+                    const std::size_t traceHeight = (std::max)(1u, options.height);
+                    const std::size_t index = ((traceHeight / 2) * traceWidth + traceWidth / 2) * 3;
+                    double sum = 0.0, lo = 1e30, hi = -1e30;
+                    for (float value : trace) {
+                        sum += value;
+                        lo = (std::min)(lo, double(value));
+                        hi = (std::max)(hi, double(value));
+                    }
+                    const double mean = trace.empty() ? 0.0 : sum / double(trace.size());
+                    std::fprintf(stderr,
+                                 "[scheme3] done=%u batch=%u centre=(%g,%g,%g) mean=%g "
+                                 "min=%g max=%g\n",
+                                 done, batch.samplesPerPixel,
+                                 index + 2 < trace.size() ? double(trace[index]) : -1.0,
+                                 index + 2 < trace.size() ? double(trace[index + 1]) : -1.0,
+                                 index + 2 < trace.size() ? double(trace[index + 2]) : -1.0, mean,
+                                 lo, hi);
+                }
+            }
             // Self-tune to the device watchdog: long dispatches shrink the next
             // batch, short ones grow it again (bounded by the budget above).
             const double seconds =
@@ -560,6 +596,7 @@ int RenderScene(const RtScene& scene, const RtRenderOptions& options,
                 batchSamples = (std::max)(1u, batchSamples / 2);
             else if (seconds < 1.0)
                 batchSamples = (std::min)(batchCap, batchSamples * 2);
+            done += batchCount;
         }
         Graphics::Destroy(target);
         return ok;
