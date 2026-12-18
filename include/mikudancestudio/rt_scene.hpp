@@ -144,6 +144,9 @@ struct RtRenderOptions {
     std::uint32_t threads = 0; // 0 = hardware concurrency
     // Progressive RGBA8 display only. Offline and linear outputs use the sample mean.
     bool suppressPreviewFireflies = false;
+    // Interactive preview quality: scheme 3 clamps fireflies and runs its
+    // bilateral denoise before returning bytes (the legacy worker relied on SVG).
+    bool previewDenoise = false;
     // Interactive GPU preview only. Zero disables temporal reconstruction.
     std::uint32_t previewHistoryMax = 0;
     float previewDepthRel = .05f;
@@ -169,6 +172,35 @@ bool RenderRtSceneGpu(const RtScene&, const RtRenderOptions&, const rhi::Backend
                       const std::atomic_bool* cancelled = nullptr,
                       std::vector<Float3>* linear = nullptr);
 
+// Progressive scheme-3 preview state. Owns its graphics host and pass
+// resources; the scene is rebuilt automatically when its fingerprint changes,
+// otherwise samples accumulate across advances.
+struct Scheme3Preview {
+    struct State;
+    std::shared_ptr<State> state;
+    // Samples accumulated in the current film; reset when resources rebuild.
+    unsigned samples = 0;
+};
+
+// True when the scheme-3 pass can render the scene (features it does not
+// implement yet are reported in reason).
+bool CanRenderWithScheme3(const RtScene&, std::string* reason = nullptr);
+
+// Renders one preview advance. `newScene` may be null to continue accumulating
+// the previous scene. `restart` forces a resources rebuild (scene edits).
+bool AdvanceScheme3Preview(Scheme3Preview&, const RtScene* newScene, const RtRenderOptions&,
+                           const rhi::BackendOptions&, std::vector<std::uint8_t>& rgba,
+                           std::string& engine, std::string& reason,
+                           const std::atomic_bool* cancelled = nullptr, bool restart = false);
+
+// Scheme-3 backend with the same contract. Scenes that need features the pass
+// does not implement yet are rejected with a scheme3_unsupported_* reason so
+// callers can fall back to the legacy worker during migration.
+bool RenderRtSceneScheme3(const RtScene&, const RtRenderOptions&, const rhi::BackendOptions&,
+                          std::vector<std::uint8_t>& rgba, std::string& engine, std::string& reason,
+                          const std::atomic_bool* cancelled = nullptr,
+                          std::vector<Float3>* linear = nullptr);
+
 // Owned by a single viewport. Each advance runs after the previous one completes.
 struct ReferencePreview {
     struct CpuState;
@@ -178,6 +210,8 @@ struct ReferencePreview {
     bool requestSharedFrame = false;
     std::shared_ptr<const rhi::SharedRgbaBuffer> sharedFrame;
     unsigned samples = 0;
+    // Scheme-3 preview state; populated when the bridge renders this preview.
+    Scheme3Preview scheme3;
     // FP32 can represent every integer weight through 2^24.
     static constexpr unsigned MaxSamples = 1u << 24;
 };

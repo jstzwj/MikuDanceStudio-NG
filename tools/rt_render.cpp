@@ -303,13 +303,18 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "materials: glass=%zu textured=%zu emissive=%zu\n", glass, textured,
                      emissive);
     }
-    for (std::size_t i = 0; i < scene.materials.size() && i < 6; ++i) {
+    const std::size_t materialLimit = std::getenv("MDS_RT_DUMP_MATERIALS")
+                                      ? scene.materials.size()
+                                      : (std::min)(scene.materials.size(), std::size_t(6));
+    for (std::size_t i = 0; i < materialLimit; ++i) {
         const auto& m = scene.materials[i];
         std::fprintf(stderr,
                      "material[%zu] albedo=(%.2f,%.2f,%.2f) emission=(%.2f,%.2f,%.2f) "
-                     "smooth=%.2f metal=%.2f transmission=%.2f texture=%d\n",
+                     "smooth=%.2f metal=%.2f ior=%.2f transmission=%.2f "
+                     "extinction=(%.2f,%.2f,%.2f) opacity=%.2f texture=%d\n",
                      i, m.albedo[0], m.albedo[1], m.albedo[2], m.emission[0], m.emission[1],
-                     m.emission[2], m.smoothness, m.metallic, m.transmission, m.texture);
+                     m.emission[2], m.smoothness, m.metallic, m.ior, m.transmission,
+                     m.extinction[0], m.extinction[1], m.extinction[2], m.opacity, m.texture);
     }
     if (!scene.triangles.empty()) {
         float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f};
@@ -333,8 +338,24 @@ int main(int argc, char** argv) {
         if (options.gpuSoftware)
             backend.driver = rhi::BackendDriver::Software;
         std::string executor;
-        if (!rt::RenderRtSceneGpu(scene, render, backend, rgba, executor, reason, nullptr,
-                                  linear)) {
+        // Scheme 3 is the preferred GPU backend. Scenes that need features the
+        // RenderGraph pass does not implement yet fall back to the scheme-2
+        // worker (the reason names the missing feature).
+        // Scheme 3 is the default GPU path; the worker stays as the fallback for
+        // scenes the bridge rejects. Opt out with MDS_RT_SCHEME3=0.
+        const char* scheme3Env = std::getenv("MDS_RT_SCHEME3");
+        const bool preferScheme3 = !scheme3Env || std::string(scheme3Env) != "0";
+        bool rendered = preferScheme3 &&
+                        rt::RenderRtSceneScheme3(scene, render, backend, rgba, executor, reason,
+                                                 nullptr, linear);
+        if (!rendered) {
+            if (preferScheme3)
+                std::fprintf(stderr, "scheme3 unavailable (%s); using legacy GPU worker\n",
+                             reason.c_str());
+            rendered = rt::RenderRtSceneGpu(scene, render, backend, rgba, executor, reason, nullptr,
+                                            linear);
+        }
+        if (!rendered) {
             std::fprintf(stderr, "GPU render failed: %s\n", reason.c_str());
             return 1;
         }

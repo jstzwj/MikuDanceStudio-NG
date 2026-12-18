@@ -444,6 +444,43 @@ bool TraceSceneFrame(const SceneRenderList& list, const SceneDisplayOptions& dis
         if (!gpu)
             return rt::AdvanceCpuPreview(*preview, scene, opts, rgba, reason, cancelled);
         auto dispatch = [&] {
+            // Scheme 3 is the default; scenes with features it does not
+            // implement yet (spot lights, dispersion, ...) fall back to the
+            // scheme-2 worker. MDS_RT_SCHEME3_PREVIEW=0 keeps the legacy path
+            // available for comparisons and as an escape hatch.
+            const char* scheme3Env = std::getenv("MDS_RT_SCHEME3_PREVIEW");
+            // Scheme 3 is the default ray tracer. The software-adapter and
+            // empty-traversal safeguards in the bridge keep it correct, and the
+            // legacy worker stays as the fallback for scenes it rejects. Opt out
+            // with MDS_RT_SCHEME3_PREVIEW=0.
+            const bool scheme3Enabled = !scheme3Env || std::string(scheme3Env) != "0";
+            if (scheme3Enabled) {
+                if (!preview) {
+                    if (scene && rt::CanRenderWithScheme3(*scene)) {
+                        std::string engine3;
+                        if (rt::RenderRtSceneScheme3(*scene, opts, backend, rgba, engine3, reason,
+                                                     cancelled)) {
+                            engine = engine3;
+                            return true;
+                        }
+                        reason.clear();
+                    }
+                } else if (scene && rt::CanRenderWithScheme3(*scene)) {
+                    if (rt::AdvanceScheme3Preview(preview->scheme3, scene, opts, backend, rgba,
+                                                  engine, reason, cancelled, restart)) {
+                        preview->samples = preview->scheme3.samples;
+                        return true;
+                    }
+                    reason.clear();
+                } else if (!scene && preview->scheme3.state && preview->scheme3.samples) {
+                    if (rt::AdvanceScheme3Preview(preview->scheme3, nullptr, opts, backend, rgba,
+                                                  engine, reason, cancelled, false)) {
+                        preview->samples = preview->scheme3.samples;
+                        return true;
+                    }
+                    reason.clear();
+                }
+            }
             if (!preview)
                 return rt::RenderRtSceneGpu(*scene, opts, backend, rgba, engine, reason, cancelled);
             return rt::AdvanceGpuPreview(*preview, scene, opts, backend, rgba, engine, reason,
@@ -480,6 +517,7 @@ bool TraceSceneFrame(const SceneRenderList& list, const SceneDisplayOptions& dis
                 ray::LoadRayConfigForScene(project, config, &sidecar);
         }
         unsigned samples = quality == ReferenceQuality::Preview ? 4 : 64;
+        opts.previewDenoise = quality == ReferenceQuality::Preview;
         if (preview && restart && gpu && !transparent && quality == ReferenceQuality::Preview &&
             config.svgfEnabled) {
             opts.previewHistoryMax = config.svgfHistoryMax;
