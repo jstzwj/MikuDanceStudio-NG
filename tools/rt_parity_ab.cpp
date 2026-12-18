@@ -1128,6 +1128,8 @@ struct Options {
     // Fast CI subset: a handful of probes at a small extent and low spp. Keeps the
     // "quick subset under 30 s" acceptance item of docs/SCHEME3_CPU_PARITY_PLAN.md.
     bool quick = false;
+    // -1 keeps the production glass-shadow flags; 0/1/2 select a model.
+    int glassShadows = -1;
 };
 
 struct Result {
@@ -1202,6 +1204,10 @@ bool ParseArguments(int argc, char** argv, Options& options) {
             if (i + 1 >= argc)
                 return false;
             options.noiseSeeds = std::uint32_t(std::strtoul(argv[++i], nullptr, 10));
+        } else if (argument == "--glass-shadows") {
+            if (i + 1 >= argc)
+                return false;
+            options.glassShadows = int(std::strtol(argv[++i], nullptr, 10));
         } else if (argument == "--quick") {
             options.quick = true;
         } else if (argument == "--gate") {
@@ -1225,6 +1231,7 @@ bool ParseArguments(int argc, char** argv, Options& options) {
                 "  --backend NAME   dx12|dx11|vulkan|lavapipe (default dx12)\n"
                 "  --quick          fast CI subset (small extent, low spp)\n"
                 "  --noise K        measure sampling noise over K extra seeds (0 = off)\n"
+                "  --glass-shadows N  glass shadow model 0/1/2 (default: production)\n"
                 "  --gate           exit 1 when a probe leaves its parity window\n"
                 "  --json PATH      write machine-readable metrics\n"
                 "  --images DIR     write cpu/gpu/diff PNGs\n");
@@ -1257,6 +1264,14 @@ Result RunProbe(const Probe& probe, const Options& options) {
     render.previewDenoise = false;
     render.suppressPreviewFireflies = false;
     render.transparentBackground = probe.transparentBackdrop;
+    // Diagnostic override for the glass-shadow model: 0 = path transport (the
+    // production default), 1 = straight tint, 2 = refracted thickness. The
+    // default leaves both flags alone so the harness always measures the
+    // shipping configuration unless the caller asks otherwise.
+    if (options.glassShadows == 1)
+        render.legacyGlassShadows = true;
+    else if (options.glassShadows == 2)
+        render.refractedGlassShadows = true;
 
     std::vector<std::uint8_t> cpuRgba, gpuRgba;
     std::vector<Float3> cpuFilm, gpuFilm;
