@@ -16,7 +16,7 @@ name, so the whole folder is relocatable. Open any `.pmm` in the editor to
 preview it, or render it with the offline path tracer:
 
 ```
-out/build/mds_rt_render Example/RayTracing/01_sphere_grid.pmm out.png \
+out/build/mds_rt_render examples/RayTracing/01_sphere_grid.pmm out.png \
     --width 960 --height 540 --samples 256
 ```
 
@@ -54,8 +54,8 @@ manifest and the base `.ray.txt` sidecars here. `mds_rt_examples` turns a
 
 ```
 python tools/gen_rt_examples.py
-out/build/mds_rt_examples Example/RayTracing/01_sphere_grid.rtscene \
-    Example/RayTracing/01_sphere_grid.pmm
+out/build/mds_rt_examples examples/RayTracing/01_sphere_grid.rtscene \
+    examples/RayTracing/01_sphere_grid.pmm
 ```
 
 The main-light Cornell variant is generated separately by
@@ -104,7 +104,7 @@ VK_KHR_ray_query compute path tracer (`ray_pt_passes.hpp`). Add
 `--gpu-software` to require Mesa Lavapipe:
 
 ```
-out/build/mds_rt_render Example/RayTracing/03_cornell_box.pmm out.png \
+out/build/mds_rt_render examples/RayTracing/03_cornell_box.pmm out.png \
     --gpu-software --width 640 --height 360 --samples 64
 ```
 

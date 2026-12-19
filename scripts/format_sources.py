@@ -48,7 +48,7 @@ def find_formatter(explicit):
                 return candidates[-1]
 
     raise FileNotFoundError(
-        "Install requirements-format.txt (clang-format 21.1.8), "
+        "Install requirements/format.txt (clang-format 21.1.8), "
         "or pass --clang-format PATH."
     )
 

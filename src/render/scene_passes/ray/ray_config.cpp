@@ -561,7 +561,7 @@ bool LoadRayConfigForScene(const std::filesystem::path& scenePath, RayConfig& ou
     if (!scenePath.empty()) {
         // Both spellings are in use: `<scene>.pmm.ray.txt` keeps the whole
         // project name, `<scene>.ray.txt` replaces the project extension (the
-        // checked-in Example/RayTracing sidecars). Try both before the
+        // checked-in examples/RayTracing sidecars). Try both before the
         // directory-wide fallbacks.
         std::filesystem::path appended = scenePath;
         appended += ".ray.txt";

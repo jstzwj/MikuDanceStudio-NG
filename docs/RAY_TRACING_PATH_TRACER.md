@@ -361,7 +361,7 @@ The example assets follow a small authoring convention so a single text `.x`
 file carries the full material: `power = smoothness * 128`; for opaque
 surfaces `specular.r/g` hold the metallic value and `specular.b` encodes
 `(ior - 1) / 1.8`; for glass `specular.g` encodes the IOR and `specular.b`
-the extinction coefficient / 20. This is documented in `Example/RayTracing/README.md`.
+the extinction coefficient / 20. This is documented in `examples/RayTracing/README.md`.
 
 ## Camera
 
@@ -374,8 +374,8 @@ scene `.ray.txt`; the PMM camera still drives the editor preview.
 
 ```
 python tools/gen_rt_examples.py
-out/build/mds_rt_examples Example/RayTracing/01_sphere_grid.rtscene Example/RayTracing/01_sphere_grid.pmm
-out/build/mds_rt_render Example/RayTracing/01_sphere_grid.pmm Example/RayTracing/01_sphere_grid.png \
+out/build/mds_rt_examples examples/RayTracing/01_sphere_grid.rtscene examples/RayTracing/01_sphere_grid.pmm
+out/build/mds_rt_render examples/RayTracing/01_sphere_grid.pmm examples/RayTracing/01_sphere_grid.png \
     --width 960 --height 540 --samples 256
 ```
 
@@ -400,7 +400,7 @@ Sidecar keys read by the offline renderer (in addition to the shared
 | `rt_env_map` | equirectangular Radiance `.hdr` used as IBL and background |
 | `rt_env_intensity` | multiplier for the environment map (also sky intensity) |
 
-The checked-in stills are `Example/RayTracing/*.png` (800x450, 128 spp,
+The checked-in stills are `examples/RayTracing/*.png` (800x450, 128 spp,
 `--bounces 6`). Tests: `ctest -R "rt_"` runs `rt_sampler` (camera sequence
 nets), `rt_path_tracer` (unit, portable) and `rt_render_example` (Windows
 end-to-end PMM -> PNG).

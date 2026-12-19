@@ -99,15 +99,15 @@ if(TARGET mikudancestudio_editor_core AND TARGET mikudancestudio_scene_render)
         set(parity_emission_backends "")
         if(TARGET rt_preview_ab)
             add_test(NAME rt_preview_ab_scene
-                     COMMAND rt_preview_ab "${MDS_SOURCE}/Example/RayTracing/03_cornell_box.pmm" 160 96)
+                     COMMAND rt_preview_ab "${MDS_SOURCE}/examples/RayTracing/03_cornell_box.pmm" 160 96)
             set_tests_properties(rt_preview_ab_scene PROPERTIES
                 ENVIRONMENT "MDS_PREVIEW_AB_CHECK=1;MDS_PREVIEW_AB_ADVANCES=2"
                 WORKING_DIRECTORY "${MDS_SOURCE}"
                 LABELS "gpu;slow")
             add_test(NAME rt_preview_camera_reuse
                      COMMAND rt_preview_ab --camera-reuse
-                             "${MDS_SOURCE}/Example/RayTracing/03_cornell_box.pmm" 160 96
-                             "${MDS_SOURCE}/Example/RayTracing/03_cornell_box_mainlight.ray.txt")
+                             "${MDS_SOURCE}/examples/RayTracing/03_cornell_box.pmm" 160 96
+                             "${MDS_SOURCE}/examples/RayTracing/03_cornell_box_mainlight.ray.txt")
             set_tests_properties(rt_preview_camera_reuse PROPERTIES
                 WORKING_DIRECTORY "${MDS_SOURCE}"
                 LABELS "gpu;rt" TIMEOUT 180)
@@ -220,7 +220,7 @@ if(BUILD_TESTING)
     if(WIN32 AND TARGET mds_rt_render)
         # End-to-end: PMM -> editor scene pipeline -> CPU path tracer -> PNG.
         add_test(NAME rt_render_example
-            COMMAND mds_rt_render "${MDS_SOURCE}/Example/RayTracing/03_cornell_box.pmm"
+            COMMAND mds_rt_render "${MDS_SOURCE}/examples/RayTracing/03_cornell_box.pmm"
                     "${CMAKE_BINARY_DIR}/rt_render_example.png"
                     --width 96 --height 54 --samples 4)
         set_tests_properties(rt_render_example PROPERTIES

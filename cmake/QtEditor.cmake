@@ -145,7 +145,7 @@ function(mds_add_qt_editor)
         qt_add_executable(qt_reference_render_test "${root}/tests/qt_reference_render_test.cpp")
         target_link_libraries(qt_reference_render_test PRIVATE mikudancestudio_frontend_qt)
         add_test(NAME qt_reference_render COMMAND qt_reference_render_test "${root}/res/assets"
-            "${root}/Example/RayTracing/03_cornell_box.pmm")
+            "${root}/examples/RayTracing/03_cornell_box.pmm")
         set_tests_properties(qt_reference_render PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
         qt_add_executable(qt_mobile_editor_test "${root}/tests/qt_mobile_editor_test.cpp")
         target_link_libraries(qt_mobile_editor_test PRIVATE mikudancestudio_frontend_qt Qt6::Test)

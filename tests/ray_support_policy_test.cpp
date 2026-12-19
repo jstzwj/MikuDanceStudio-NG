@@ -71,7 +71,7 @@ int Run() {
 
     // The scene hint resolves `<scene>.ray.txt`, including accessory-only PMMs
     // that carry no model path for the legacy hint. Both the replaced-extension
-    // spelling used by Example/RayTracing and the appended spelling work.
+    // spelling used by examples/RayTracing and the appended spelling work.
     const auto directory = std::filesystem::temp_directory_path() / "mds-ray-support-policy-test";
     std::error_code ec;
     std::filesystem::remove_all(directory, ec);

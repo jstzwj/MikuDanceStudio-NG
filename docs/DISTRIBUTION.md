@@ -21,7 +21,7 @@ A package build is not a claim of full MMD/MME/Ray compatibility.
 
 ## Build and deploy a desktop package
 
-Install the pinned Qt 6.8.3 SDK and modules using `requirements-build.txt` and
+Install the pinned Qt 6.8.3 SDK and modules using `requirements/build.txt` and
 `python tools/setup_qt.py`. Windows defaults to the native x64/ARM64 Qt SDK;
 Linux uses gcc_64 and macOS clang_64. Configure `Qt6_ROOT` or `CMAKE_PREFIX_PATH`
 when using another SDK installation. Qt Linguist tools and matching Qt base

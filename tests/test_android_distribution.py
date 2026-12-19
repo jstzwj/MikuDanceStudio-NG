@@ -79,8 +79,8 @@ def check_render_paths(driver, output, uid, root):
     scene = FILES + '/scene'
     adb('shell', 'mkdir', '-p', scene)
     for name in RAY_SCENE_FILES:
-        adb('push', str(root / 'Example/RayTracing' / name), scene + '/')
-    adb('push', str(root / 'Example/RayTracing/env'), scene + '/')
+        adb('push', str(root / 'examples/RayTracing' / name), scene + '/')
+    adb('push', str(root / 'examples/RayTracing/env'), scene + '/')
     adb('shell', 'chown', '-R', uid + ':' + uid, scene)
     adb('shell', 'restorecon', '-RF', scene)
     for name, expected in (('ray', 0), ('raytracing', 2), ('raytracing-gpu', 3)):

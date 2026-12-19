@@ -12,8 +12,8 @@ import struct
 import sys
 from pathlib import Path
 
-SRC = Path("Example/RayTracing/03_cornell_box.pmm")
-DST = Path("Example/RayTracing/03_cornell_box_mainlight.pmm")
+SRC = Path("examples/RayTracing/03_cornell_box.pmm")
+DST = Path("examples/RayTracing/03_cornell_box_mainlight.pmm")
 
 # Direction the light travels. The box opening faces -Z; this enters the opening
 # from the front-right at a low angle so the beam reaches the back wall.

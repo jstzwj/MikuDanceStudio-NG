@@ -8,12 +8,12 @@ The three scenes reproduce the reference stills of Timroo/RayTracing-unity
   02_glass_orbs   -- frosted/polished glass spheres above colored emissive pads
   03_cornell_box  -- Cornell box with a glass teapot, spheres and a glass rod
 
-The script is the source of truth for Example/RayTracing/: it writes the .x
+The script is the source of truth for examples/RayTracing/: it writes the .x
 meshes (text X format, triangles + explicit normals + UVs + materials), the
 checker texture, the .rtscene manifests consumed by mds_rt_examples and the
 .ray.txt lighting configuration consumed by mds_rt_render.
 
-Usage: python tools/gen_rt_examples.py [--root Example/RayTracing]
+Usage: python tools/gen_rt_examples.py [--root examples/RayTracing]
 """
 import argparse
 import math
@@ -684,7 +684,7 @@ tonemap_operator = aces
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--root", default="Example/RayTracing")
+    parser.add_argument("--root", default="examples/RayTracing")
     parser.add_argument("--teapot", default="out/refs/rt-assets/teapot.obj")
     args = parser.parse_args()
     root = args.root

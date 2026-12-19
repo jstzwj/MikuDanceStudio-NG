@@ -454,7 +454,7 @@ rhi_d3d11.cpp / rhi_d3d12.cpp / rhi_metal.mm / vulkan/*    原生 API 仅限此�
   `RayTracedPathTracePass`）
 - 实现 `src/render/scene_passes/ray/ray_pt_pass.cpp`
 - 唯一测试 `tests/graphics_pm_rt_path_test.cpp`
-- 文档 `Example/RayTracing/README.md`
+- 文档 `examples/RayTracing/README.md`
 
 | 选项 | 影响 | 成本 |
 |---|---|---|
@@ -564,7 +564,7 @@ rhi_d3d11.cpp / rhi_d3d12.cpp / rhi_metal.mm / vulkan/*    原生 API 仅限此�
   聚光灯、色散、分数不透明度、双面光源仍返回 `scheme3_unsupported_*`。
 - `rt_scheme_ab` 新增环境校验：全 6.0 白色 equirect 经桥渲染成功，
   与无环境图 MAD `172/255`（开口方向被环境照亮），全套检查通过。
-- **首个真实消费者落地**：`mds_rt_render --gpu Example/RayTracing/03_cornell_box.pmm`
+- **首个真实消费者落地**：`mds_rt_render --gpu examples/RayTracing/03_cornell_box.pmm`
   现在走 `RayTracing (GPU, scheme3 ray-query)`（3.3 s，240×135×8spp），
   不再回退旧 worker。
 - 下一步：聚光灯与分数不透明度，然后切换 `rt_scene_frame` 并删除 `rt_gpu.cpp`。
@@ -787,7 +787,7 @@ rhi_d3d11.cpp / rhi_d3d12.cpp / rhi_metal.mm / vulkan/*    原生 API 仅限此�
 - `rt_preview_ab` 增加 `MDS_PREVIEW_AB_CHECK` 验收模式：要求两侧均值比在
   `0.6..1.6`、MAD ≤ 40，否则返回非零。这是“已接受玻璃/高光差异”的可机读边界，
   用来守护默认值而不是要求逐像素一致。
-- CMake 注册 `rt_preview_ab_scene`（`Example/RayTracing/03_cornell_box.pmm`，
+- CMake 注册 `rt_preview_ab_scene`（`examples/RayTracing/03_cornell_box.pmm`，
   160×96）：`100% tests passed`，`preview A/B check passed: ratio=1.29 MAD=21.2`，
   耗时约 12 s。膨胀后的验收链条现在是：
   `rt_scheme_ab`（合成场景契约 + 目录 parity + 纹理/环境/聚光灯/不透明度/预览/桥）

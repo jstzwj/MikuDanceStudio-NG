@@ -35,7 +35,7 @@ files (about 160 MB) from `raw.githubusercontent` instead of cloning the whole
 
 Usage:
   python tools/gen_sanmiguel_example.py --source <pbrt-v4-scenes checkout> \
-      --fetch --out Example/RayTracing [--texture-size 384] [--max-triangles N]
+      --fetch --out examples/RayTracing [--texture-size 384] [--max-triangles N]
 """
 
 from __future__ import annotations
@@ -908,7 +908,7 @@ def main(argv=None):
     parser.add_argument("--source", required=True, help="pbrt-v4-scenes checkout")
     parser.add_argument("--fetch", action="store_true",
                         help="download the missing scene files from pbrt-v4-scenes first")
-    parser.add_argument("--out", default="Example/RayTracing", help="example directory")
+    parser.add_argument("--out", default="examples/RayTracing", help="example directory")
     parser.add_argument("--texture-size", type=int, default=512)
     parser.add_argument("--max-triangles", type=int, default=0,
                         help="stop after N triangles (0 = keep everything visible)")
