@@ -2,7 +2,7 @@
 
 CommandBuffer / Graphics / SystemInfo / CommandBufferPool：应用层录制、调度、能力查询与命令缓冲区复用；RHI 类型不进入这一层。
 
-头文件：`include/mikudancestudio/graphics/command_buffer.hpp`, `include/mikudancestudio/graphics/command_buffer_pool.hpp`, `include/mikudancestudio/graphics/graphics.hpp`, `include/mikudancestudio/graphics/program.hpp`, `include/mikudancestudio/graphics/render_graph.hpp`, `include/mikudancestudio/graphics/system_info.hpp`, `include/mikudancestudio/graphics/types.hpp`, `include/mikudancestudio/graphics_frame_compiler.hpp`, `include/mikudancestudio/graphics_host.hpp`, `include/mikudancestudio/graphics_scene.hpp`
+头文件：`include/mikudancestudio/graphics/command_buffer.hpp`, `include/mikudancestudio/graphics/command_buffer_pool.hpp`, `include/mikudancestudio/graphics/graphics.hpp`, `include/mikudancestudio/graphics/program.hpp`, `include/mikudancestudio/graphics/render_graph.hpp`, `include/mikudancestudio/graphics/system_info.hpp`, `include/mikudancestudio/graphics/types.hpp`, `include/mikudancestudio/graphics_frame_compiler.hpp`, `include/mikudancestudio/graphics_host.hpp`, `include/mikudancestudio/graphics_scene.hpp`, `include/mikudancestudio/ray_pt_preview_denoise.hpp`, `include/mikudancestudio/ray_pt_preview_svgf.hpp`
 
 ## 类型
 
@@ -41,7 +41,7 @@ CommandBuffer / Graphics / SystemInfo / CommandBufferPool：应用层录制、�
 | [`GraphicsBufferHandle`](#graphicsbufferhandle) | 结构体 | 不透明通用缓冲句柄；由 Graphics::CreateBuffer 返回 |
 | [`GraphicsCamera`](#graphicscamera) | 结构体 | 手动相机参数：position/rotation/distance/fov/perspective、逐通道 Bezier interpolation，以及可选的 parentModel/parentBone（通过模型骨骼 attachment 组合相机世界变换） |
 | [`GraphicsDeviceType`](#graphicsdevicetype) | 枚举 | 应用层可见的后端类别，用于诊断与能力查询；不携带原生设备或句柄 |
-| [`GraphicsFeatures`](#graphicsfeatures) | 结构体 | 已实现的图形特性开关；`copyTexture` 只在后端实现精确纹理拷贝时为 true，不报告 API 理论能力 |
+| [`GraphicsFeatures`](#graphicsfeatures) | 结构体 | 当前图形上下文的特性开关；`copyTexture` 只在后端实现精确纹理拷贝时为 true，不报告 API 理论能力 |
 | [`GraphicsFence`](#graphicsfence) | 结构体 | 公共不透明完成令牌：Submit 成功后返回；IsComplete 轮询、Wait 等待并收集当前帧，ReadTarget 也会等待 |
 | [`GraphicsFenceType`](#graphicsfencetype) | 枚举 | GraphicsFence 的同步类型：图形队列或异步队列 |
 | [`GraphicsFormat`](#graphicsformat) | 枚举 | 公共纹理/渲染目标格式；由 Graphics 层映射到 RHI 内部格式，sRGB 与线性 UNORM 分开表达 |
@@ -68,6 +68,13 @@ CommandBuffer / Graphics / SystemInfo / CommandBufferPool：应用层录制、�
 | [`ProgramDesc`](#programdesc) | 结构体 | 公共图形程序描述：名称、VS/PS 模块、绑定、顶点输入和颜色输出数量 |
 | [`ProgramHandle`](#programhandle) | 结构体 | 公共图形程序句柄；由 `Graphics::CreateProgram` 创建，销毁后不可再用 |
 | [`RasterState`](#rasterstate) | 结构体 | 公共光栅状态：深度测试/写入、比较函数、混合因子、剔除、线框，以及模板测试与颜色写入掩码；与 RHI 的 BatchRasterState 对应 |
+| [`RayPTPreviewDenoiseGraphHandles`](#rayptpreviewdenoisegraphhandles) | 结构体 | 路径追踪预览降噪节点的图内资源句柄：曝光和权重参数缓冲区以及独立的 RGBA8 输出 |
+| [`RayPTPreviewDenoisePass`](#rayptpreviewdenoisepass) | 类 | 路径追踪预览的用户层计算节点：读取线性 RGBA16F 纹理，在显示空间进行 3×3 双边降噪，保留原线性累积 |
+| [`RayPTPreviewDenoiseResources`](#rayptpreviewdenoiseresources) | 类 | 管理路径追踪预览降噪程序、参数缓冲区和独立的 RGBA8 输出纹理 |
+| [`RayPTPreviewScalePass`](#rayptpreviewscalepass) | 类 | 用户层最近邻缩放节点，将 RGBA8 纹理的四个通道复制至调用方持有的独立 RGBA8 纹理；等尺寸时为逐像素复制 |
+| [`RayPTPreviewScaleResources`](#rayptpreviewscaleresources) | 类 | 管理可复用的 RGBA8 最近邻缩放计算程序，不持有输入或输出纹理 |
+| [`RayPTPreviewSvgfResources`](#rayptpreviewsvgfresources) | 类 | 管理同设备的预览重投影历史、亮度矩及方差引导空间滤波的计算资源 |
+| [`RayPTPreviewSvgfSettings`](#rayptpreviewsvgfsettings) | 结构体 | 交互预览 SVGF 参数：历史长度上限、相对深度误差、法线点积阈值和时域混合的最小新帧权重 |
 | [`RenderGraph`](#rendergraph) | 类 | 公共 RenderGraph 对象：Begin/End、导入/创建/持久导出纹理、graph buffer、共享 Scene namespace、AddPass、SetFinalOutput、Compile/Execute 和统计 |
 | [`RenderGraphAccelerationStructureBinding`](#rendergraphaccelerationstructurebinding) | 结构体 | RenderGraph 计算/RayQuery Pass 的加速结构绑定项，将图内加速结构句柄映射到指定着色器绑定槽位 |
 | [`RenderGraphAccelerationStructureHandle`](#rendergraphaccelerationstructurehandle) | 结构体 | RenderGraph 图内加速结构句柄，仅在所属 RenderGraph 的 Begin/End 期间有效，通过 ImportAccelerationStructure 导入外部 TLAS 获得 |
@@ -878,7 +885,7 @@ struct ComputeBufferBinding
 struct ComputeFence
 ```
 
-来源：[`include/mikudancestudio/graphics/types.hpp:345`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/graphics/types.hpp#L345)
+来源：[`include/mikudancestudio/graphics/types.hpp:348`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/graphics/types.hpp#L348)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -1867,7 +1874,7 @@ enum class GraphicsDeviceType
 
 *结构体*
 
-已实现的图形特性开关；`copyTexture` 只在后端实现精确纹理拷贝时为 true，不报告 API 理论能力。
+当前图形上下文的特性开关；`copyTexture` 只在后端实现精确纹理拷贝时为 true，不报告 API 理论能力。
 
 ```cpp
 struct GraphicsFeatures
@@ -1889,6 +1896,10 @@ struct GraphicsFeatures
 | `graphicsFence` | `bool` | `false` | - |
 | `rayQuery` | `bool` | `false` | - |
 | `softwareDevice` | `bool` | `false` | - |
+| `shaderInt64Atomics` | `bool` | `false` | 实际设备已启用 64 位整数着色器运算及存储缓冲区 64 位整数原子操作。 |
+| `shaderFloat16Storage` | `bool` | `false` | 实际设备已启用原生 16 位浮点着色器运算及 16 位存储缓冲区访问。 |
+
+**相关类型**：`graphics::SystemInfo`、`rhi::Capabilities`
 
 ---
 
@@ -1902,7 +1913,7 @@ struct GraphicsFeatures
 struct GraphicsFence
 ```
 
-来源：[`include/mikudancestudio/graphics/types.hpp:337`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/graphics/types.hpp#L337)
+来源：[`include/mikudancestudio/graphics/types.hpp:340`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/graphics/types.hpp#L340)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -2433,7 +2444,7 @@ struct GraphicsModelSlot
 struct GraphicsResult
 ```
 
-来源：[`include/mikudancestudio/graphics/types.hpp:314`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/graphics/types.hpp#L314)
+来源：[`include/mikudancestudio/graphics/types.hpp:317`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/graphics/types.hpp#L317)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -2970,7 +2981,7 @@ struct GraphicsSceneDesc
 struct GraphicsStats
 ```
 
-来源：[`include/mikudancestudio/graphics/types.hpp:320`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/graphics/types.hpp#L320)
+来源：[`include/mikudancestudio/graphics/types.hpp:323`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/graphics/types.hpp#L323)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -3322,7 +3333,7 @@ CommandBufferPool 统计：获取、释放、复用、分配次数与池字节�
 struct PoolStats
 ```
 
-来源：[`include/mikudancestudio/graphics/types.hpp:326`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/graphics/types.hpp#L326)
+来源：[`include/mikudancestudio/graphics/types.hpp:329`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/graphics/types.hpp#L329)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -3412,6 +3423,516 @@ struct RasterState
 | `stencilReadMask` | `std::uint8_t` | `0xFF` | 读取模板值时与参考值一起参与比较的 8 位掩码，默认 `0xFF`（比较全部位）。 |
 | `stencilWriteMask` | `std::uint8_t` | `0` | 允许写回模板缓冲的 8 位掩码，默认 0，即不写模板。 |
 | `colorWriteMask` | `std::uint8_t` | `0xF` | 颜色写入掩码：bit i 对应 SV_Target i，0 表示只写深度/模板；默认 `0xF`。 |
+
+---
+
+### RayPTPreviewDenoiseGraphHandles
+
+*结构体*
+
+路径追踪预览降噪节点的图内资源句柄：曝光和权重参数缓冲区以及独立的 RGBA8 输出。
+
+```cpp
+struct RayPTPreviewDenoiseGraphHandles
+```
+
+来源：[`include/mikudancestudio/ray_pt_preview_denoise.hpp:13`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/ray_pt_preview_denoise.hpp#L13)
+
+| 成员 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `params` | `graphics::RenderGraphBufferHandle` | `{}` | - |
+| `output` | `graphics::ComputeTextureHandle` | `{}` | - |
+
+---
+
+### RayPTPreviewDenoisePass
+
+*类*
+
+路径追踪预览的用户层计算节点：读取线性 RGBA16F 纹理，在显示空间进行 3×3 双边降噪，保留原线性累积。
+
+> Reads the imported Rgba16Float film at the denoiser's full output extent. Must be added after the path trace (and before any consumer of its result).
+
+```cpp
+class RayPTPreviewDenoisePass final : public graphics::RenderGraphPass
+```
+
+来源：[`include/mikudancestudio/ray_pt_preview_denoise.hpp:52`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/ray_pt_preview_denoise.hpp#L52)
+
+继承/实现：`public`, `graphics`, `::`, `RenderGraphPass`
+
+**方法**
+
+<details><summary><code>RayPTPreviewDenoisePass(const RayPTPreviewDenoiseResources& resources, graphics::ComputeTextureHandle linear, RayPTPreviewDenoiseGraphHandles handles)</code></summary>
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `resources` | `const RayPTPreviewDenoiseResources&` | - |
+| `linear` | `graphics::ComputeTextureHandle` | - |
+| `handles` | `RayPTPreviewDenoiseGraphHandles` | - |
+
+```cpp
+RayPTPreviewDenoisePass instance(resources, linear, handles);
+```
+
+</details>
+
+<details><summary><code>void Setup(graphics::RenderGraphPassBuilder& builder) override</code></summary>
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `builder` | `graphics::RenderGraphPassBuilder&` | - |
+
+```cpp
+rayPTPreviewDenoisePass.Setup(builder);
+```
+
+</details>
+
+<details><summary><code>void Execute(graphics::RenderGraphContext&) override</code></summary>
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `-` | `graphics::RenderGraphContext&` | - |
+
+```cpp
+rayPTPreviewDenoisePass.Execute(renderGraphContext);
+```
+
+</details>
+
+---
+
+### RayPTPreviewDenoiseResources
+
+*类*
+
+管理路径追踪预览降噪程序、参数缓冲区和独立的 RGBA8 输出纹理。在资源所属的 GraphicsHost 处于绑定状态时创建、更新和释放。
+
+> Owns a display-referred RGBA8 result, separate from the path tracer's film. Build, update and release with the owning GraphicsHost bound.
+
+```cpp
+class RayPTPreviewDenoiseResources
+```
+
+来源：[`include/mikudancestudio/ray_pt_preview_denoise.hpp:20`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/ray_pt_preview_denoise.hpp#L20)
+
+**方法**
+
+<details><summary><code>RayPTPreviewDenoiseResources() = default</code></summary>
+
+```cpp
+RayPTPreviewDenoiseResources instance();
+```
+
+</details>
+
+<details><summary><code>~RayPTPreviewDenoiseResources()</code></summary>
+
+</details>
+
+<details><summary><code>RayPTPreviewDenoiseResources(const RayPTPreviewDenoiseResources&) = delete</code></summary>
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `-` | `const RayPTPreviewDenoiseResources&` | - |
+
+```cpp
+RayPTPreviewDenoiseResources instance(rayPTPreviewDenoiseResources);
+```
+
+</details>
+
+<details><summary><code>RayPTPreviewDenoiseResources& operator=(const RayPTPreviewDenoiseResources&) = delete</code></summary>
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `-` | `const RayPTPreviewDenoiseResources&` | - |
+
+</details>
+
+<details><summary><code>bool Build(std::uint32_t width, std::uint32_t height, std::string& reason)</code></summary>
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `width` | `std::uint32_t` | - |
+| `height` | `std::uint32_t` | - |
+| `reason` | `std::string&` | - |
+
+```cpp
+auto result = rayPTPreviewDenoiseResources.Build(width, height, reason);
+```
+
+</details>
+
+<details><summary><code>bool UpdateParams(float exposure, float tolerance, std::string& reason)</code></summary>
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `exposure` | `float` | - |
+| `tolerance` | `float` | - |
+| `reason` | `std::string&` | - |
+
+```cpp
+auto result = rayPTPreviewDenoiseResources.UpdateParams(exposure, tolerance, reason);
+```
+
+</details>
+
+<details><summary><code>void Release()</code></summary>
+
+```cpp
+rayPTPreviewDenoiseResources.Release();
+```
+
+</details>
+
+<details><summary><code>bool Valid() const</code></summary>
+
+```cpp
+auto result = rayPTPreviewDenoiseResources.Valid();
+```
+
+</details>
+
+<details><summary><code>graphics::ComputeTextureHandle OutputTexture() const</code></summary>
+
+```cpp
+auto result = rayPTPreviewDenoiseResources.OutputTexture();
+```
+
+</details>
+
+<details><summary><code>bool ReadOutputRgba(std::vector<std::uint8_t>& rgba, std::string& reason) const</code></summary>
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `rgba` | `std::vector<std::uint8_t>&` | - |
+| `reason` | `std::string&` | - |
+
+```cpp
+auto result = rayPTPreviewDenoiseResources.ReadOutputRgba(rgba, reason);
+```
+
+</details>
+
+---
+
+### RayPTPreviewScalePass
+
+*类*
+
+用户层最近邻缩放节点，将 RGBA8 纹理的四个通道复制至调用方持有的独立 RGBA8 纹理；等尺寸时为逐像素复制。
+
+> Copies/scales all four channels to a distinct, caller-owned RGBA8 texture. Both textures must be imported; width and height are the destination extent.
+
+```cpp
+class RayPTPreviewScalePass final : public graphics::RenderGraphPass
+```
+
+来源：[`include/mikudancestudio/ray_pt_preview_denoise.hpp:85`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/ray_pt_preview_denoise.hpp#L85)
+
+继承/实现：`public`, `graphics`, `::`, `RenderGraphPass`
+
+**方法**
+
+<details><summary><code>RayPTPreviewScalePass(const RayPTPreviewScaleResources& resources, graphics::ComputeTextureHandle input, graphics::ComputeTextureHandle output, std::uint32_t width, std::uint32_t height)</code></summary>
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `resources` | `const RayPTPreviewScaleResources&` | - |
+| `input` | `graphics::ComputeTextureHandle` | - |
+| `output` | `graphics::ComputeTextureHandle` | - |
+| `width` | `std::uint32_t` | - |
+| `height` | `std::uint32_t` | - |
+
+```cpp
+RayPTPreviewScalePass instance(resources, input, output, width, height);
+```
+
+</details>
+
+<details><summary><code>void Setup(graphics::RenderGraphPassBuilder& builder) override</code></summary>
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `builder` | `graphics::RenderGraphPassBuilder&` | - |
+
+```cpp
+rayPTPreviewScalePass.Setup(builder);
+```
+
+</details>
+
+<details><summary><code>void Execute(graphics::RenderGraphContext&) override</code></summary>
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `-` | `graphics::RenderGraphContext&` | - |
+
+```cpp
+rayPTPreviewScalePass.Execute(renderGraphContext);
+```
+
+</details>
+
+---
+
+### RayPTPreviewScaleResources
+
+*类*
+
+管理可复用的 RGBA8 最近邻缩放计算程序，不持有输入或输出纹理。
+
+> Owns only the reusable RGBA8 nearest-neighbor scale program.
+
+```cpp
+class RayPTPreviewScaleResources
+```
+
+来源：[`include/mikudancestudio/ray_pt_preview_denoise.hpp:67`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/ray_pt_preview_denoise.hpp#L67)
+
+**方法**
+
+<details><summary><code>RayPTPreviewScaleResources() = default</code></summary>
+
+```cpp
+RayPTPreviewScaleResources instance();
+```
+
+</details>
+
+<details><summary><code>~RayPTPreviewScaleResources()</code></summary>
+
+</details>
+
+<details><summary><code>RayPTPreviewScaleResources(const RayPTPreviewScaleResources&) = delete</code></summary>
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `-` | `const RayPTPreviewScaleResources&` | - |
+
+```cpp
+RayPTPreviewScaleResources instance(rayPTPreviewScaleResources);
+```
+
+</details>
+
+<details><summary><code>RayPTPreviewScaleResources& operator=(const RayPTPreviewScaleResources&) = delete</code></summary>
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `-` | `const RayPTPreviewScaleResources&` | - |
+
+</details>
+
+<details><summary><code>bool Build(std::string& reason)</code></summary>
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `reason` | `std::string&` | - |
+
+```cpp
+auto result = rayPTPreviewScaleResources.Build(reason);
+```
+
+</details>
+
+<details><summary><code>void Release()</code></summary>
+
+```cpp
+rayPTPreviewScaleResources.Release();
+```
+
+</details>
+
+<details><summary><code>bool Valid() const</code></summary>
+
+```cpp
+auto result = rayPTPreviewScaleResources.Valid();
+```
+
+</details>
+
+---
+
+### RayPTPreviewSvgfResources
+
+*类*
+
+管理同设备的预览重投影历史、亮度矩及方差引导空间滤波的计算资源。只处理显示，不写回路径追踪累积。
+
+> Bound to the current GraphicsHost. Reuse at one extent, invalidate when scene content changes, and release with the owning host bound (like RayPTGpuResources).
+
+```cpp
+class RayPTPreviewSvgfResources
+```
+
+来源：[`include/mikudancestudio/ray_pt_preview_svgf.hpp:16`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/ray_pt_preview_svgf.hpp#L16)
+
+**注意**
+
+- 仅在图执行成功且帧未被取消时提交历史；场景、设备和尺寸不兼容时使历史失效。
+
+**方法**
+
+<details><summary><code>RayPTPreviewSvgfResources() = default</code></summary>
+
+```cpp
+RayPTPreviewSvgfResources instance();
+```
+
+</details>
+
+<details><summary><code>~RayPTPreviewSvgfResources()</code></summary>
+
+</details>
+
+<details><summary><code>RayPTPreviewSvgfResources(const RayPTPreviewSvgfResources&) = delete</code></summary>
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `-` | `const RayPTPreviewSvgfResources&` | - |
+
+```cpp
+RayPTPreviewSvgfResources instance(rayPTPreviewSvgfResources);
+```
+
+</details>
+
+<details><summary><code>RayPTPreviewSvgfResources& operator=(const RayPTPreviewSvgfResources&) = delete</code></summary>
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `-` | `const RayPTPreviewSvgfResources&` | - |
+
+</details>
+
+<details><summary><code>bool Build(std::uint32_t width, std::uint32_t height, std::string& reason)</code></summary>
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `width` | `std::uint32_t` | - |
+| `height` | `std::uint32_t` | - |
+| `reason` | `std::string&` | - |
+
+```cpp
+auto result = rayPTPreviewSvgfResources.Build(width, height, reason);
+```
+
+</details>
+
+<details><summary><code>bool UpdateParams(const RayPTCamera& camera, float exposure, std::string& reason, bool allowHistory = true, std::uint32_t filmSamples = 1, const RayPTPreviewSvgfSettings& settings = {})</code></summary>
+
+filmSamples is the total spp already represented by the linear film. With allowHistory=false the raw film mean seeds new history without blending twice.
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `camera` | `const RayPTCamera&` | - |
+| `exposure` | `float` | - |
+| `reason` | `std::string&` | - |
+| `allowHistory` | `bool` | `true` |
+| `filmSamples` | `std::uint32_t` | `1` |
+| `settings` | `const RayPTPreviewSvgfSettings&` | `{}` |
+
+```cpp
+auto result = rayPTPreviewSvgfResources.UpdateParams(camera, exposure, reason, allowHistory, filmSamples, settings);
+```
+
+</details>
+
+<details><summary><code>void CommitFrame()</code></summary>
+
+Only after the enqueued graph has completed successfully on the GPU.
+
+```cpp
+rayPTPreviewSvgfResources.CommitFrame();
+```
+
+</details>
+
+<details><summary><code>void InvalidateHistory()</code></summary>
+
+```cpp
+rayPTPreviewSvgfResources.InvalidateHistory();
+```
+
+</details>
+
+<details><summary><code>void Release()</code></summary>
+
+```cpp
+rayPTPreviewSvgfResources.Release();
+```
+
+</details>
+
+<details><summary><code>bool Valid() const</code></summary>
+
+```cpp
+auto result = rayPTPreviewSvgfResources.Valid();
+```
+
+</details>
+
+<details><summary><code>graphics::ComputeTextureHandle OutputTexture() const</code></summary>
+
+```cpp
+auto result = rayPTPreviewSvgfResources.OutputTexture();
+```
+
+</details>
+
+<details><summary><code>bool ReadOutputRgba(std::vector<std::uint8_t>& rgba, std::string& reason) const</code></summary>
+
+The caller must wait for the produced frame before reading (commit may follow readback).
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `rgba` | `std::vector<std::uint8_t>&` | - |
+| `reason` | `std::string&` | - |
+
+```cpp
+auto result = rayPTPreviewSvgfResources.ReadOutputRgba(rgba, reason);
+```
+
+</details>
+
+<details><summary><code>bool ReadHistoryLength(std::vector<float>& length, std::string& reason) const</code></summary>
+
+Explicit diagnostic readback of the last committed frame (row-major; 0 for invalid guides).
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `length` | `std::vector<float>&` | - |
+| `reason` | `std::string&` | - |
+
+```cpp
+auto result = rayPTPreviewSvgfResources.ReadHistoryLength(length, reason);
+```
+
+</details>
+
+---
+
+### RayPTPreviewSvgfSettings
+
+*结构体*
+
+交互预览 SVGF 参数：历史长度上限、相对深度误差、法线点积阈值和时域混合的最小新帧权重。
+
+```cpp
+struct RayPTPreviewSvgfSettings
+```
+
+来源：[`include/mikudancestudio/ray_pt_preview_svgf.hpp:7`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/ray_pt_preview_svgf.hpp#L7)
+
+| 成员 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `historyMax` | `std::uint32_t` | `16` | - |
+| `depthRel` | `float` | `0.05f` | - |
+| `normalDot` | `float` | `0.9f` | - |
+| `alphaMin` | `float` | `0.05f` | - |
 
 ---
 
@@ -4764,7 +5285,7 @@ struct RenderTargetBinding
 struct RenderTargetReadback
 ```
 
-来源：[`include/mikudancestudio/graphics/types.hpp:331`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/graphics/types.hpp#L331)
+来源：[`include/mikudancestudio/graphics/types.hpp:334`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/graphics/types.hpp#L334)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -6009,6 +6530,55 @@ using TemporaryTextureId = RenderTextureHandle;
 ---
 
 ## 自由函数
+
+#### `AddRayPTPreviewSvgfPasses`
+
+向当前图添加预览的时域重投影和方差引导空间滤波，返回显示用 RGBA8 图内资源。
+
+```cpp
+graphics::ComputeTextureHandle AddRayPTPreviewSvgfPasses(graphics::RenderGraph& graph, RayPTPreviewSvgfResources& resources, graphics::ComputeTextureHandle linear, graphics::ComputeTextureHandle guidePosition, graphics::ComputeTextureHandle guideNormal)
+```
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `graph` | `graphics::RenderGraph&` | - |
+| `resources` | `RayPTPreviewSvgfResources&` | - |
+| `linear` | `graphics::ComputeTextureHandle` | - |
+| `guidePosition` | `graphics::ComputeTextureHandle` | - |
+| `guideNormal` | `graphics::ComputeTextureHandle` | - |
+
+返回：`graphics::ComputeTextureHandle`
+
+```cpp
+auto result = AddRayPTPreviewSvgfPasses(graph, resources, linear, guidePosition, guideNormal);
+```
+
+来源：[`include/mikudancestudio/ray_pt_preview_svgf.hpp:63`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/ray_pt_preview_svgf.hpp#L63)
+
+---
+
+#### `ImportRayPTPreviewDenoiseResources`
+
+把预览降噪参数缓冲区与输出纹理导入当前 RenderGraph，保留调用方对实际资源的所有权。
+
+```cpp
+RayPTPreviewDenoiseGraphHandles ImportRayPTPreviewDenoiseResources(graphics::RenderGraph& graph, const RayPTPreviewDenoiseResources& resources)
+```
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `graph` | `graphics::RenderGraph&` | - |
+| `resources` | `const RayPTPreviewDenoiseResources&` | - |
+
+返回：`RayPTPreviewDenoiseGraphHandles`
+
+```cpp
+auto result = ImportRayPTPreviewDenoiseResources(graph, resources);
+```
+
+来源：[`include/mikudancestudio/ray_pt_preview_denoise.hpp:46`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/include/mikudancestudio/ray_pt_preview_denoise.hpp#L46)
+
+---
 
 #### `operator|`
 

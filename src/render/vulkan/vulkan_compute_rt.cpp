@@ -23,6 +23,9 @@ bool VulkanDevice::PrepareComputeProgram(const ComputeProgramDesc& description) 
     }
     ComputeProgram program;
     std::vector<unsigned> slots;
+    // Vulkan descriptor binding numbers are not limited to the first 16 slots
+    // used by the D3D compute paths. Keep room for larger compute layouts.
+    constexpr unsigned kComputeBindingSlots = 32;
     for (const auto& binding : description.bindings) {
         if ((binding.kind != ShaderBindingKind::StorageBuffer &&
              binding.kind != ShaderBindingKind::Constants &&
@@ -30,7 +33,7 @@ bool VulkanDevice::PrepareComputeProgram(const ComputeProgramDesc& description) 
              binding.kind != ShaderBindingKind::StorageTexture &&
              binding.kind != ShaderBindingKind::Sampler &&
              binding.kind != ShaderBindingKind::AccelerationStructure) ||
-            binding.slot >= 16) {
+            binding.slot >= kComputeBindingSlots) {
             genericError = "invalid_compute_binding";
             return false;
         }
@@ -77,8 +80,8 @@ bool VulkanDevice::PrepareComputeProgram(const ComputeProgramDesc& description) 
     VkPipelineLayoutCreateInfo pipelineLayoutInfo{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     pipelineLayoutInfo.setLayoutCount = 1;
     pipelineLayoutInfo.pSetLayouts = &program.layout;
-    if (!Check(
-            vkCreatePipelineLayout(native, &pipelineLayoutInfo, nullptr, &program.pipelineLayout))) {
+    if (!Check(vkCreatePipelineLayout(native, &pipelineLayoutInfo, nullptr,
+                                      &program.pipelineLayout))) {
         vkDestroyDescriptorSetLayout(native, program.layout, nullptr);
         vkDestroyShaderModule(native, program.module, nullptr);
         genericError = "compute_pipeline_layout_failed";
@@ -164,8 +167,7 @@ Handle VulkanDevice::CreateBottomLevelAS(const AccelerationStructureGeometry* ge
                 genericError = "blas_index_buffer_failed";
                 return {};
             }
-            std::memcpy(ibuf.mapped, g.indices,
-                        std::size_t(primCount) * 3 * sizeof(std::uint32_t));
+            std::memcpy(ibuf.mapped, g.indices, std::size_t(primCount) * 3 * sizeof(std::uint32_t));
             iAddr = bufferAddress(ibuf.native);
             tempBuffers.push_back(ibuf);
         }
@@ -181,7 +183,8 @@ Handle VulkanDevice::CreateBottomLevelAS(const AccelerationStructureGeometry* ge
         vg.geometry.triangles.vertexData.deviceAddress = vAddr;
         vg.geometry.triangles.vertexStride = 12;
         vg.geometry.triangles.maxVertex = g.vertexCount - 1;
-        vg.geometry.triangles.indexType = hasIndices ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_NONE_KHR;
+        vg.geometry.triangles.indexType =
+            hasIndices ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_NONE_KHR;
         vg.geometry.triangles.indexData.deviceAddress = iAddr;
 
         ranges[i] = {};
@@ -266,8 +269,7 @@ Handle VulkanDevice::CreateBottomLevelAS(const AccelerationStructureGeometry* ge
     VkAccelerationStructureDeviceAddressInfoKHR addrInfo{
         VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR};
     addrInfo.accelerationStructure = r.accelerationStructure;
-    r.accelerationStructureAddress =
-        vkGetAccelerationStructureDeviceAddressKHR(native, &addrInfo);
+    r.accelerationStructureAddress = vkGetAccelerationStructureDeviceAddressKHR(native, &addrInfo);
     r.uploaded = true;
     genericError.clear();
     return Insert(std::move(r));
@@ -402,8 +404,7 @@ Handle VulkanDevice::CreateTopLevelAS(const AccelerationStructureInstance* insta
     VkAccelerationStructureDeviceAddressInfoKHR addrInfo{
         VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR};
     addrInfo.accelerationStructure = r.accelerationStructure;
-    r.accelerationStructureAddress =
-        vkGetAccelerationStructureDeviceAddressKHR(native, &addrInfo);
+    r.accelerationStructureAddress = vkGetAccelerationStructureDeviceAddressKHR(native, &addrInfo);
     r.uploaded = true;
     genericError.clear();
     return Insert(std::move(r));
@@ -596,8 +597,7 @@ bool VulkanDevice::DispatchCompute(
             const auto* value = findAS(binding.slot);
             auto* resource = Find(value->accelerationStructure);
             asHandles[asIndex] = resource->accelerationStructure;
-            asWrites[asIndex] = {
-                VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR};
+            asWrites[asIndex] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR};
             asWrites[asIndex].accelerationStructureCount = 1;
             asWrites[asIndex].pAccelerationStructures = &asHandles[asIndex];
             write.descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
@@ -644,8 +644,12 @@ bool VulkanDevice::DispatchCompute(
         VkBufferMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
         barrier.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
         barrier.srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT;
-        barrier.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
-        barrier.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
+        // Storage buffers can be consumed by a later compute pass without a
+        // host read (or another upload) between the two dispatches.
+        barrier.dstStageMask =
+            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_HOST_BIT;
+        barrier.dstAccessMask =
+            VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_HOST_READ_BIT;
         barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         barrier.buffer = resource->buffer.native;
         barrier.offset = 0;
@@ -877,8 +881,7 @@ ComputeToken VulkanDevice::DispatchComputeAsync(
             const auto* value = findAS(binding.slot);
             auto* resource = Find(value->accelerationStructure);
             asHandles[asIndex] = resource->accelerationStructure;
-            asWrites[asIndex] = {
-                VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR};
+            asWrites[asIndex] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR};
             asWrites[asIndex].accelerationStructureCount = 1;
             asWrites[asIndex].pAccelerationStructures = &asHandles[asIndex];
             write.descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
@@ -931,8 +934,10 @@ ComputeToken VulkanDevice::DispatchComputeAsync(
         VkBufferMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
         barrier.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
         barrier.srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT;
-        barrier.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
-        barrier.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
+        barrier.dstStageMask =
+            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_HOST_BIT;
+        barrier.dstAccessMask =
+            VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_HOST_READ_BIT;
         barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         barrier.buffer = resource->buffer.native;
         barrier.offset = 0;
@@ -982,6 +987,8 @@ ComputeToken VulkanDevice::DispatchComputeAsync(
         return {};
     }
     asyncIssued = nextValue;
+    for (std::size_t i = 0; i < storageTextureCount; ++i)
+        Find(storageTextures[i].texture)->lastAsyncWrite = nextValue;
     genericError.clear();
     return {identity, asyncIssued};
 }

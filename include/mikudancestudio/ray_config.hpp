@@ -224,6 +224,7 @@ struct RayConfig {
     float aaEdgeThresholdMin = 0.0333f;
     float taaBlendWeight = 0.85f;
     bool svgfEnabled = false;
+    bool svgfEnabledSpecified = false; // A valid svgf_enabled key was parsed.
     std::uint32_t svgfHistoryMax = 32;
     float svgfDepthRel = .05f;
     float svgfNormalDot = .9f;

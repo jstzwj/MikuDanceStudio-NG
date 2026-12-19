@@ -79,8 +79,12 @@ CpuMesh MakeSphere(float radius, int stacks, int slices) {
             const auto b = static_cast<std::uint16_t>((i + 1) * row + j);
             const auto c = static_cast<std::uint16_t>((i + 1) * row + j + 1);
             const auto d = static_cast<std::uint16_t>(i * row + j + 1);
-            m.indices.push_back(a); m.indices.push_back(c); m.indices.push_back(b);
-            m.indices.push_back(a); m.indices.push_back(d); m.indices.push_back(c);
+            m.indices.push_back(a);
+            m.indices.push_back(c);
+            m.indices.push_back(b);
+            m.indices.push_back(a);
+            m.indices.push_back(d);
+            m.indices.push_back(c);
         }
     }
     return m;
@@ -91,16 +95,16 @@ CpuMesh MakeQuad(float halfW, float halfH, bool horizontal) {
     if (horizontal) {
         m.vertices = {
             {-halfW, 0.0f, -halfH, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f},
-            { halfW, 0.0f, -halfH, 0.0f, 1.0f, 0.0f, 1.0f, 1.0f},
-            { halfW, 0.0f,  halfH, 0.0f, 1.0f, 0.0f, 1.0f, 0.0f},
-            {-halfW, 0.0f,  halfH, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f},
+            {halfW, 0.0f, -halfH, 0.0f, 1.0f, 0.0f, 1.0f, 1.0f},
+            {halfW, 0.0f, halfH, 0.0f, 1.0f, 0.0f, 1.0f, 0.0f},
+            {-halfW, 0.0f, halfH, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f},
         };
     } else {
         m.vertices = {
             {-halfW, -halfH, 0.0f, 0.0f, 0.0f, -1.0f, 0.0f, 1.0f},
-            { halfW, -halfH, 0.0f, 0.0f, 0.0f, -1.0f, 1.0f, 1.0f},
-            { halfW,  halfH, 0.0f, 0.0f, 0.0f, -1.0f, 1.0f, 0.0f},
-            {-halfW,  halfH, 0.0f, 0.0f, 0.0f, -1.0f, 0.0f, 0.0f},
+            {halfW, -halfH, 0.0f, 0.0f, 0.0f, -1.0f, 1.0f, 1.0f},
+            {halfW, halfH, 0.0f, 0.0f, 0.0f, -1.0f, 1.0f, 0.0f},
+            {-halfW, halfH, 0.0f, 0.0f, 0.0f, -1.0f, 0.0f, 0.0f},
         };
     }
     m.indices = {0, 2, 1, 0, 3, 2};
@@ -176,8 +180,7 @@ CompareMetrics CompareRGBA8(const std::vector<std::uint8_t>& a,
     return m;
 }
 
-CompareMetrics CompareR32F(const std::vector<std::uint8_t>& a,
-                           const std::vector<std::uint8_t>& b) {
+CompareMetrics CompareR32F(const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& b) {
     CompareMetrics m{};
     m.count = (std::min)(a.size(), b.size()) / 4;
     double sumSq = 0.0;
@@ -224,8 +227,7 @@ CompareMetrics CompareRGBA16F(const std::vector<std::uint8_t>& a,
 
 // Build the exact shared deterministic 3D test scene matching MikuDanceStudio/tests/ray_dx9_ab_oracle.cpp
 RaySceneInputs MakeOracleScene(std::uint32_t W, std::uint32_t H, MeshHandle sphere,
-                               MeshHandle ground, MeshHandle glass,
-                               const RayProgramLibrary& lib) {
+                               MeshHandle ground, MeshHandle glass, const RayProgramLibrary& lib) {
     RaySceneInputs s;
     s.width = W;
     s.height = H;
@@ -398,6 +400,13 @@ int TestRayConfigTxt() {
     CHECK(std::abs(cfg2.sunIntensity - cfg.sunIntensity) < 1e-3f);
     CHECK(cfg2.tonemapOperator == cfg.tonemapOperator);
     CHECK(cfg2.aaMode == cfg.aaMode);
+    CHECK(!cfg2.svgfEnabled && !cfg2.svgfEnabledSpecified);
+    CHECK(ParseRayConfigText("svgf_enabled = false\n", cfg, &warn));
+    CHECK(ParseRayConfigText(SerializeRayConfigText(cfg), cfg2, &warn));
+    CHECK(!cfg2.svgfEnabled && cfg2.svgfEnabledSpecified);
+    CHECK(ParseRayConfigText("svgf_enabled = true\n", cfg, &warn));
+    CHECK(ParseRayConfigText(SerializeRayConfigText(cfg), cfg2, &warn));
+    CHECK(cfg2.svgfEnabled && cfg2.svgfEnabledSpecified);
     std::printf("  [PASS] RayConfig .txt parse & round-trip\n");
     return 0;
 }
@@ -437,23 +446,40 @@ int RunStage1UnitAndABTests() {
     const auto scene = MakeOracleScene(W, H, sphere, ground, glass, lib);
 
     // Create imported targets so we can ReadTarget() every Stage 1 pass output
-    const auto rtScn = Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba16Float), reason);
-    const auto rtGb1 = Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba8Unorm), reason);
-    const auto rtGb2 = Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba8Unorm), reason);
-    const auto rtGb3 = Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba8Unorm), reason);
-    const auto rtGb4 = Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba16Float), reason);
-    const auto rtGb5 = Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba8Unorm), reason);
-    const auto rtGb6 = Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba8Unorm), reason);
-    const auto rtGb7 = Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba8Unorm), reason);
-    const auto rtGb8 = Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba16Float), reason);
-    const auto rtPssm1 = Graphics::CreateRenderTexture(TargetDesc(128, 128, GraphicsFormat::R32Float), reason);
-    const auto rtSsaoVis = Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::R8Unorm), reason);
-    const auto rtIbl = Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba16Float), reason);
-    const auto rtMlDiff = Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba16Float), reason);
-    const auto rtMlSpec = Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba16Float), reason);
-    const auto rtFog = Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba16Float), reason);
-    const auto rtOutline = Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba8Unorm), reason);
-    const auto rtSink = Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba8Unorm), reason);
+    const auto rtScn =
+        Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba16Float), reason);
+    const auto rtGb1 =
+        Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba8Unorm), reason);
+    const auto rtGb2 =
+        Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba8Unorm), reason);
+    const auto rtGb3 =
+        Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba8Unorm), reason);
+    const auto rtGb4 =
+        Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba16Float), reason);
+    const auto rtGb5 =
+        Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba8Unorm), reason);
+    const auto rtGb6 =
+        Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba8Unorm), reason);
+    const auto rtGb7 =
+        Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba8Unorm), reason);
+    const auto rtGb8 =
+        Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba16Float), reason);
+    const auto rtPssm1 =
+        Graphics::CreateRenderTexture(TargetDesc(128, 128, GraphicsFormat::R32Float), reason);
+    const auto rtSsaoVis =
+        Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::R8Unorm), reason);
+    const auto rtIbl =
+        Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba16Float), reason);
+    const auto rtMlDiff =
+        Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba16Float), reason);
+    const auto rtMlSpec =
+        Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba16Float), reason);
+    const auto rtFog =
+        Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba16Float), reason);
+    const auto rtOutline =
+        Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba8Unorm), reason);
+    const auto rtSink =
+        Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba8Unorm), reason);
     CHECK(rtScn && rtGb1 && rtGb2 && rtGb3 && rtGb4 && rtGb5 && rtGb6 && rtGb7 && rtGb8 &&
           rtPssm1 && rtSsaoVis && rtIbl && rtMlDiff && rtMlSpec && rtFog && rtOutline && rtSink);
 
@@ -465,11 +491,11 @@ int RunStage1UnitAndABTests() {
         RayGraphHandles h;
         const auto gScn = graph.ImportTexture(rtScn);
         const std::array<RenderGraphTextureHandle, 4> gOp = {
-            graph.ImportTexture(rtGb1), graph.ImportTexture(rtGb2),
-            graph.ImportTexture(rtGb3), graph.ImportTexture(rtGb4)};
+            graph.ImportTexture(rtGb1), graph.ImportTexture(rtGb2), graph.ImportTexture(rtGb3),
+            graph.ImportTexture(rtGb4)};
         const std::array<RenderGraphTextureHandle, 4> gAl = {
-            graph.ImportTexture(rtGb5), graph.ImportTexture(rtGb6),
-            graph.ImportTexture(rtGb7), graph.ImportTexture(rtGb8)};
+            graph.ImportTexture(rtGb5), graph.ImportTexture(rtGb6), graph.ImportTexture(rtGb7),
+            graph.ImportTexture(rtGb8)};
         const auto gPssm1 = graph.ImportTexture(rtPssm1);
         const auto gSsaoVis = graph.ImportTexture(rtSsaoVis);
         const auto gIbl = graph.ImportTexture(rtIbl);
@@ -494,7 +520,8 @@ int RunStage1UnitAndABTests() {
         graph.AddPass<RayIBLProbePass>("RayIBLProbePass", lib, scene, h, false, gIbl);
         graph.AddPass<RayIBLProbePass>("RayIBLProbeAlphaPass", lib, scene, h, true);
         // Pass 6: Multi-Light (Opaque + Alpha)
-        graph.AddPass<RayMultiLightPass>("RayMultiLightPass", lib, scene, h, false, gMlDiff, gMlSpec);
+        graph.AddPass<RayMultiLightPass>("RayMultiLightPass", lib, scene, h, false, gMlDiff,
+                                         gMlSpec);
         graph.AddPass<RayMultiLightPass>("RayMultiLightAlphaPass", lib, scene, h, true);
         // Pass 7: Volumetric Fog
         graph.AddPass<RayVolumetricFogPass>("RayVolumetricFogPass", lib, scene, h, gFog);
@@ -547,7 +574,8 @@ int RunStage1UnitAndABTests() {
         return 1;
     }
     CHECK(runA == runB);
-    std::printf("  [PASS] Stage 1 all 8 RenderGraphPass classes execute & are byte-deterministic\n");
+    std::printf(
+        "  [PASS] Stage 1 all 8 RenderGraphPass classes execute & are byte-deterministic\n");
 
     // Unit test 2: Odd-dimension resize resilience (127x95)
     {
@@ -588,19 +616,30 @@ int RunStage1UnitAndABTests() {
             double maxRmse;
         };
         const ABCheck checks[] = {
-            {"Pass1:RayForwardBasePass", "forward_base.bin", rtScn, GraphicsFormat::Rgba16Float, 0.02},
-            {"Pass2:RayGBuffer1(Albedo+Smooth)", "gbuffer1.bin", rtGb1, GraphicsFormat::Rgba8Unorm, 0.03},
-            {"Pass2:RayGBuffer2(Normal+CustA)", "gbuffer2.bin", rtGb2, GraphicsFormat::Rgba8Unorm, 0.04},
-            {"Pass2:RayGBuffer3(Spec/CustB)", "gbuffer3.bin", rtGb3, GraphicsFormat::Rgba8Unorm, 0.03},
-            {"Pass2:RayGBuffer4(Depth+ID)", "gbuffer4.bin", rtGb4, GraphicsFormat::Rgba16Float, 0.15},
-            {"Pass2:RayGBuffer5(AlphaAlbedo)", "gbuffer5.bin", rtGb5, GraphicsFormat::Rgba8Unorm, 0.03},
-            {"Pass2:RayGBuffer8(AlphaDepth)", "gbuffer8.bin", rtGb8, GraphicsFormat::Rgba16Float, 0.15},
+            {"Pass1:RayForwardBasePass", "forward_base.bin", rtScn, GraphicsFormat::Rgba16Float,
+             0.02},
+            {"Pass2:RayGBuffer1(Albedo+Smooth)", "gbuffer1.bin", rtGb1, GraphicsFormat::Rgba8Unorm,
+             0.03},
+            {"Pass2:RayGBuffer2(Normal+CustA)", "gbuffer2.bin", rtGb2, GraphicsFormat::Rgba8Unorm,
+             0.04},
+            {"Pass2:RayGBuffer3(Spec/CustB)", "gbuffer3.bin", rtGb3, GraphicsFormat::Rgba8Unorm,
+             0.03},
+            {"Pass2:RayGBuffer4(Depth+ID)", "gbuffer4.bin", rtGb4, GraphicsFormat::Rgba16Float,
+             0.15},
+            {"Pass2:RayGBuffer5(AlphaAlbedo)", "gbuffer5.bin", rtGb5, GraphicsFormat::Rgba8Unorm,
+             0.03},
+            {"Pass2:RayGBuffer8(AlphaDepth)", "gbuffer8.bin", rtGb8, GraphicsFormat::Rgba16Float,
+             0.15},
             {"Pass3:RayPSSMCascadePass(0)", "pssm1.bin", rtPssm1, GraphicsFormat::R32Float, 0.03},
-            {"Pass4:RaySSAOVisibilityPass", "ssao_visibility.bin", rtSsaoVis, GraphicsFormat::R8Unorm, 0.03},
+            {"Pass4:RaySSAOVisibilityPass", "ssao_visibility.bin", rtSsaoVis,
+             GraphicsFormat::R8Unorm, 0.03},
             {"Pass5:RayIBLProbePass", "ibl_probe.bin", rtIbl, GraphicsFormat::Rgba16Float, 0.03},
-            {"Pass6:RayMultiLightPass(Diff)", "multi_light_diff.bin", rtMlDiff, GraphicsFormat::Rgba16Float, 0.04},
-            {"Pass6:RayMultiLightPass(Spec)", "multi_light_spec.bin", rtMlSpec, GraphicsFormat::Rgba16Float, 0.06},
-            {"Pass7:RayVolumetricFogPass", "volumetric_fog.bin", rtFog, GraphicsFormat::Rgba16Float, 0.02},
+            {"Pass6:RayMultiLightPass(Diff)", "multi_light_diff.bin", rtMlDiff,
+             GraphicsFormat::Rgba16Float, 0.04},
+            {"Pass6:RayMultiLightPass(Spec)", "multi_light_spec.bin", rtMlSpec,
+             GraphicsFormat::Rgba16Float, 0.06},
+            {"Pass7:RayVolumetricFogPass", "volumetric_fog.bin", rtFog, GraphicsFormat::Rgba16Float,
+             0.02},
             {"Pass8:RayOutlinePass", "outline.bin", rtOutline, GraphicsFormat::Rgba8Unorm, 0.05},
         };
         bool anyFail = false;
@@ -620,19 +659,20 @@ int RunStage1UnitAndABTests() {
                 m = CompareR32F(rb.bytes, ref);
             else
                 m = CompareRGBA16F(rb.bytes, ref);
-            std::printf("  [A/B] %-34s rmse=%.5f maxDiff=%.5f finite=%s", c.name, m.rmse,
-                        m.maxDiff, m.allFinite ? "true" : "false");
+            std::printf("  [A/B] %-34s rmse=%.5f maxDiff=%.5f finite=%s", c.name, m.rmse, m.maxDiff,
+                        m.allFinite ? "true" : "false");
             if (c.fmt == GraphicsFormat::Rgba16Float && rb.bytes.size() >= 16 && ref.size() >= 16) {
                 std::uint16_t ha[4], hb[4];
                 std::memcpy(ha, rb.bytes.data(), 8);
                 std::memcpy(hb, ref.data(), 8);
                 std::printf(" ng0=(%.3f,%.3f,%.3f,%.3f) ref0=(%.3f,%.3f,%.3f,%.3f)",
-                            HalfToFloat(ha[0]), HalfToFloat(ha[1]), HalfToFloat(ha[2]), HalfToFloat(ha[3]),
-                            HalfToFloat(hb[0]), HalfToFloat(hb[1]), HalfToFloat(hb[2]), HalfToFloat(hb[3]));
-            } else if (c.fmt == GraphicsFormat::Rgba8Unorm && rb.bytes.size() >= 4 && ref.size() >= 4) {
-                std::printf(" ng0=(%u,%u,%u,%u) ref0=(%u,%u,%u,%u)",
-                            rb.bytes[0], rb.bytes[1], rb.bytes[2], rb.bytes[3],
-                            ref[0], ref[1], ref[2], ref[3]);
+                            HalfToFloat(ha[0]), HalfToFloat(ha[1]), HalfToFloat(ha[2]),
+                            HalfToFloat(ha[3]), HalfToFloat(hb[0]), HalfToFloat(hb[1]),
+                            HalfToFloat(hb[2]), HalfToFloat(hb[3]));
+            } else if (c.fmt == GraphicsFormat::Rgba8Unorm && rb.bytes.size() >= 4 &&
+                       ref.size() >= 4) {
+                std::printf(" ng0=(%u,%u,%u,%u) ref0=(%u,%u,%u,%u)", rb.bytes[0], rb.bytes[1],
+                            rb.bytes[2], rb.bytes[3], ref[0], ref[1], ref[2], ref[3]);
             }
             std::printf("\n");
             if (!m.allFinite || m.rmse > c.maxRmse) {

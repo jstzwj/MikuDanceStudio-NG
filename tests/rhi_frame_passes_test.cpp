@@ -23,6 +23,36 @@ int main() {
     RenderFrame f;
     const auto access =
         TextureAccess::ColorAttachment | TextureAccess::Sampled | TextureAccess::CopySource;
+    {
+        RenderFrame frame;
+        frame.targets = {{1, {4, 2, TextureFormat::Rgba8, access}}};
+        frame.finalColor = 1;
+        frame.passes.emplace_back().copy = FrameCopy{{}, 1};
+        auto& copy = *frame.passes[0].copy;
+        CHECK(ValidateRenderFrame(frame).reason == "invalid_frame_copy_source");
+        auto resident = std::make_shared<ResidentRgbaTexture>(ResidentRgbaTexture{{0, 1, 3}, 4, 2});
+        copy.resident = resident;
+        CHECK(ValidateRenderFrame(frame));
+        copy.source = {1, 1};
+        CHECK(ValidateRenderFrame(frame).reason == "invalid_frame_copy_source");
+        copy.source = {0, 1};
+        CHECK(ValidateRenderFrame(frame).reason == "invalid_frame_copy_source");
+        copy.source = {};
+        copy.shared = std::make_shared<SharedRgbaBuffer>(
+            SharedRgbaBuffer{Backend::Vulkan, 4, 2, std::make_shared<int>(0)});
+        CHECK(ValidateRenderFrame(frame).reason == "invalid_frame_copy_source");
+        copy.resident.reset();
+        CHECK(ValidateRenderFrame(frame));
+        copy.shared.reset();
+        copy.resident = resident;
+        resident->texture = {};
+        CHECK(ValidateRenderFrame(frame).reason == "invalid_frame_copy_source");
+        resident->texture = {0, 1, 3};
+        resident->height = 0;
+        CHECK(ValidateRenderFrame(frame).reason == "invalid_frame_copy_source");
+        resident->height = 3;
+        CHECK(ValidateRenderFrame(frame).reason == "invalid_frame_copy_destination");
+    }
     f.targets = {{1, {32, 32, TextureFormat::R32Float, access}},
                  {2, {64, 64, TextureFormat::Rgba8, access}},
                  {3,

@@ -309,6 +309,9 @@ struct GraphicsFeatures {
     bool offscreen = false, presentation = false, history = false;
     bool copyTexture = false, graphicsFence = false;
     bool rayQuery = false, softwareDevice = false;
+    // Enabled shader features, not just adapter support.
+    bool shaderInt64Atomics = false;
+    bool shaderFloat16Storage = false;
 };
 
 struct GraphicsResult {

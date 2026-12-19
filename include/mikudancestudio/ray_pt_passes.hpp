@@ -173,6 +173,23 @@ public:
     void ResetPreview();
     std::uint32_t AccumulatedSamples() const { return previewSamples_; }
 
+    // Lazily allocate the optional preview guides. Failure leaves path tracing usable.
+    bool EnablePreviewGuides(std::string& reason);
+    void ReleasePreviewGuides();
+
+    // Optional Vulkan cache. Reset invalidates world-space lighting; a film-only
+    // reset can retain the cache. Commit only after all cache dispatches finish.
+    bool EnablePreviewSharc(std::string& reason);
+    void ReleasePreviewSharc();
+    void ResetPreviewSharc() { sharcFrames_ = 0; }
+    void CommitPreviewSharc() {
+        if (HasPreviewSharc() && sharcFrames_ != UINT32_MAX)
+            ++sharcFrames_;
+    }
+    std::uint32_t PreviewSharcFrames() const { return sharcFrames_; }
+    bool HasPreviewSharc() const { return bool(sharcRenderProgram_); }
+    bool PreviewSharcReady() const { return HasPreviewSharc() && sharcFrames_ >= 2; }
+
     bool ReadOutputRgba(std::vector<std::uint8_t>& outRgba, std::string& reason) const;
     // Unexposed linear radiance (RGB, row-major), matching the scheme-2 film
     // contract. Read from the Rgba16Float companion texture.
@@ -216,6 +233,9 @@ public:
     graphics::GraphicsBufferHandle BvhBuffer() const { return bvhBuffer_; }
     graphics::GraphicsBufferHandle TriangleAlbedoBuffer() const { return triangleAlbedoBuffer_; }
     graphics::ComputeTextureHandle LinearTexture() const { return linearTexture_; }
+    graphics::ComputeProgramHandle GuideProgram() const { return guideProgram_; }
+    graphics::ComputeTextureHandle GuidePosition() const { return guidePosition_; }
+    graphics::ComputeTextureHandle GuideNormal() const { return guideNormal_; }
     bool HasEnvironment() const { return environmentEnabled_; }
     graphics::GraphicsBufferHandle EnvironmentBuffer() const { return environmentBuffer_; }
     bool HasAlbedoAtlas() const { return atlasEnabled_; }
@@ -223,6 +243,7 @@ public:
     graphics::GraphicsBufferHandle LightTriangleBuffer() const { return lightTriangleBuffer_; }
 
 private:
+    friend struct RayPTSharcGraphAccess;
     bool UpdateParamsInternal(const RayPTCamera& camera, const RayPTSky& sky,
                               const std::vector<RayPTAreaLight>& lights,
                               const RayPTOptions& options, std::uint32_t accumulatedSamples,
@@ -232,6 +253,9 @@ private:
     graphics::AccelerationStructureHandle tlas_{};
     graphics::ComputeTextureHandle outputTexture_{};
     graphics::ComputeTextureHandle linearTexture_{};
+    graphics::ComputeTextureHandle guidePosition_{};
+    graphics::ComputeTextureHandle guideNormal_{};
+    graphics::ComputeProgramHandle guideProgram_{};
     graphics::GraphicsBufferHandle environmentBuffer_{};
     graphics::TextureHandle atlasTexture_{};
     std::vector<std::uint8_t> atlasRgba_;
@@ -267,6 +291,11 @@ private:
     bool usesRayQuery_ = false;
     bool triangleAlbedoEnabled_ = false;
     std::uint32_t previewSamples_ = 0;
+    graphics::ComputeProgramHandle sharcClearProgram_{}, sharcUpdateProgram_{};
+    graphics::ComputeProgramHandle sharcResolveProgram_{}, sharcRenderProgram_{};
+    graphics::GraphicsBufferHandle sharcKeys_{}, sharcAccumulation_{}, sharcResolved_{};
+    std::array<float, 3> sharcAnchor_{};
+    std::uint32_t sharcFrames_ = 0, sharcTileSide_ = 4;
 };
 
 struct RayPTGraphHandles {
@@ -286,13 +315,35 @@ struct RayPTGraphHandles {
     graphics::TextureHandle atlasTexture{};
     graphics::RenderGraphBufferHandle lightTriangleBuffer{};
     graphics::RenderGraphBufferHandle photonBuffer{};
+    graphics::RenderGraphBufferHandle sharcKeys{}, sharcAccumulation{}, sharcResolved{};
+    // Both RGBA16F: world position and normal, w = packed positive surface / 0 miss / -1 unstable.
+    graphics::ComputeTextureHandle guidePosition{};
+    graphics::ComputeTextureHandle guideNormal{};
 };
 
 RayPTGraphHandles ImportRayPTResources(graphics::RenderGraph& graph,
-                                       const RayPTSceneResources& resources);
+                                       const RayPTSceneResources& resources,
+                                       bool importGuides = false, bool importSharc = false);
 
-// RenderGraph pass that dispatches RayTracedPathTraceCS (multi-bounce path
-// tracer with glass, emissive area lights and Russian roulette).
+enum class RayPTSharcStage {
+    Clear,
+    Update,
+    Resolve
+};
+
+class RayPTSharcPass final : public graphics::RenderGraphPass {
+public:
+    RayPTSharcPass(const RayPTSceneResources& resources, RayPTGraphHandles handles,
+                   RayPTSharcStage stage);
+    void Setup(graphics::RenderGraphPassBuilder& builder) override;
+    void Execute(graphics::RenderGraphContext&) override;
+
+private:
+    const RayPTSceneResources& resources_;
+    RayPTGraphHandles handles_;
+    RayPTSharcStage stage_;
+};
+
 // RenderGraph pass that dispatches RayPhotonCS: light particles are traced from
 // the emissive catalogue through glass (Beer-Lambert in ACEScg) and splatted into
 // the screen-space photon buffer.
@@ -307,9 +358,23 @@ private:
     RayPTGraphHandles handles_;
 };
 
+// Dispatches RayTracedPathTraceCS (multi-bounce path tracer with glass, emissive
+// area lights and Russian roulette).
 class RayTracedPathTracePass final : public graphics::RenderGraphPass {
 public:
     RayTracedPathTracePass(const RayPTSceneResources& resources, RayPTGraphHandles handles);
+    void Setup(graphics::RenderGraphPassBuilder& builder) override;
+    void Execute(graphics::RenderGraphContext& context) override;
+
+private:
+    const RayPTSceneResources& resources_;
+    RayPTGraphHandles handles_;
+};
+
+// Writes unjittered primary-hit guides for preview reconstruction only.
+class RayPTGuidePass final : public graphics::RenderGraphPass {
+public:
+    RayPTGuidePass(const RayPTSceneResources& resources, RayPTGraphHandles handles);
     void Setup(graphics::RenderGraphPassBuilder& builder) override;
     void Execute(graphics::RenderGraphContext& context) override;
 

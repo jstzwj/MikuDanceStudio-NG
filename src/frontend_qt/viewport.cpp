@@ -4,6 +4,7 @@
 #include "mikudancestudio/background_placement.hpp"
 #include "mikudancestudio/ray_scene_frame.hpp"
 #include "mikudancestudio/rhi_vulkan.hpp"
+#include "../render/rt/rt_resident_preview.hpp"
 #include <QPlatformSurfaceEvent>
 #include <QMouseEvent>
 #include <QWheelEvent>
@@ -155,6 +156,10 @@ struct Viewport::Pipeline {
     CommandThread render{"MDS Render"};
     CommandThread trace{"MDS Reference"};
     std::unique_ptr<rhi::ScenePreviewController> controller;
+    std::unique_ptr<rt::ResidentScheme3Preview> residentPreview;
+    bool drewToSurface = false; // Written by Translate, consumed after Complete.
+    std::atomic<std::uint64_t> previewReadbacks{0};
+    std::atomic<std::uint64_t> previewPresentations{0};
     std::future<bool> opening;
     // Published to the caller at the completion fence, including failed draws.
     rhi::PreviewState state = rhi::PreviewState::Closed;
@@ -173,7 +178,10 @@ struct Viewport::Pipeline {
         // Drain render commands before releasing the device they submit to.
         render.Call([] {});
         trace.Call([] {});
-        backend.Call([this] { controller.reset(); });
+        backend.Call([this] {
+            residentPreview.reset();
+            controller.reset();
+        });
     }
     bool Complete(std::future<bool> result) {
         const bool ok = CommandThread::Wait(std::move(result));
@@ -195,7 +203,12 @@ struct Viewport::Pipeline {
         samples = 1;
         raySupported = false;
         surfaceExtent = {};
-        return Execute([](auto& c) { return c.Close(); });
+        return Execute([this](auto& c) {
+            residentPreview.reset();
+            previewReadbacks.store(0, std::memory_order_relaxed);
+            previewPresentations.store(0, std::memory_order_relaxed);
+            return c.Close();
+        });
     }
     bool Resize(unsigned width, unsigned height) {
         const QSize requested{int(width), int(height)};
@@ -228,6 +241,21 @@ struct Viewport::Pipeline {
                     *submitted = backend.Post([this, &frame, timings] {
                         if (timings)
                             timings->rhiThread = std::this_thread::get_id();
+                        drewToSurface = false;
+#ifdef MIKUDANCESTUDIO_RHI_VULKAN
+                        auto* device = controller->GetDevice();
+                        if (device && device->BackendType() == rhi::Backend::Vulkan) {
+                            const auto before = rhi::QueryVulkanStats(*device).presentations;
+                            const bool ok = controller->Draw(frame, nullptr,
+                                                             timings ? &timings->draw : nullptr);
+                            const auto stats = rhi::QueryVulkanStats(*device);
+                            drewToSurface = stats.presentations > before;
+                            previewReadbacks.store(stats.readbacks, std::memory_order_relaxed);
+                            previewPresentations.store(stats.presentations,
+                                                       std::memory_order_relaxed);
+                            return ok;
+                        }
+#endif
                         return controller->Draw(frame, nullptr, timings ? &timings->draw : nullptr);
                     });
                 }
@@ -327,6 +355,7 @@ Viewport::Viewport(editor::EditorSession& session, const std::filesystem::path& 
     connect(qGuiApp, &QGuiApplication::applicationStateChanged, this,
             [this](Qt::ApplicationState state) {
                 if (state != Qt::ApplicationActive) {
+                    ResetReference();
                     pipeline_->Close();
                     effects_.InvalidateTargets();
                     options_.surface.reset();
@@ -359,9 +388,22 @@ void Viewport::ResetReference() {
     // device after the captured job on the same FIFO that created it.
     referenceJob_ = {};
     if (referencePreview_)
-        pipeline_->trace.Post([old = std::move(referencePreview_)]() mutable { old.reset(); });
+        pipeline_->trace.Post(
+            [pipeline = pipeline_.get(), old = std::move(referencePreview_)]() mutable {
+                old.reset();
+                pipeline->backend.Call([&] {
+                    if (pipeline->residentPreview)
+                        pipeline->residentPreview->Collect();
+                });
+            });
     previewPose_.reset();
+    previewScenePose_.reset();
     referenceSamples_ = 0;
+    presentedReferenceEngine_.clear();
+    presentedReferenceSamples_ = 0;
+    presentedReferenceResident_ = false;
+    if (!referenceFrame_.passes.empty())
+        cachedFrame_ = {};
     referenceFrame_ = {};
 }
 #ifdef __ANDROID__
@@ -399,6 +441,7 @@ bool Viewport::Reset(std::string& reason) {
     pipeline_->surfaceExtent = {};
     producer_.ResetHistory();
     if (!pipeline_->Execute([this](auto& c) {
+            pipeline_->residentPreview.reset();
             const bool ok = c.ReplaceDevice();
             if (ok)
                 RecordDevice(c);
@@ -516,6 +559,8 @@ bool Viewport::QueueFrame(std::string& reason, bool hiddenAcceptance) {
     return RenderImpl(reason, hiddenAcceptance, !profileFrame_);
 }
 void Viewport::RecordDevice(rhi::ScenePreviewController& controller) {
+    pipeline_->previewReadbacks.store(0, std::memory_order_relaxed);
+    pipeline_->previewPresentations.store(0, std::memory_order_relaxed);
     if (auto* device = controller.GetDevice()) {
         backendType_.store(int(device->BackendType()), std::memory_order_relaxed);
         rayQuery_.store(device->Features().rayQuery, std::memory_order_relaxed);
@@ -551,7 +596,7 @@ bool Viewport::RenderImpl(std::string& reason, bool hiddenAcceptance, bool allow
     const auto w = unsigned(std::max(1, pixels.width()));
     const auto h = unsigned(std::max(1, pixels.height()));
     const auto& display = session_.DisplayOptions();
-    const bool queueReference = allowQueue || ready;
+    const bool queueReference = !hiddenAcceptance && (allowQueue || ready);
     allowQueue = allowQueue &&
                  ray::ResolveSceneRenderPath(display) == SceneRenderPath::RayDefault &&
                  !display.physicsBodies && !display.wireframe && !display.transparentModels &&
@@ -562,6 +607,7 @@ bool Viewport::RenderImpl(std::string& reason, bool hiddenAcceptance, bool allow
         return false;
 #ifdef __ANDROID__
     if (options_.surface && options_.surface->health() == rhi::SurfaceHealth::Removed) {
+        ResetReference();
         if (!pipeline_->Close()) {
             reason = PresentationReason();
             return false;
@@ -702,6 +748,12 @@ bool Viewport::RenderImpl(std::string& reason, bool hiddenAcceptance, bool allow
         PresentError(w, h);
         return false;
     }
+    if (pipeline_->drewToSurface && !referenceFrame_.passes.empty()) {
+        const auto& film = referenceFrame_.passes.front();
+        presentedReferenceSamples_ = referenceSamples_;
+        presentedReferenceEngine_ = film.name;
+        presentedReferenceResident_ = film.copy && bool(film.copy->resident);
+    }
     if (Submissions() > submissions) {
         SampleFrameRate();
         if (!effects_.Commit(reason)) {
@@ -718,14 +770,20 @@ bool Viewport::RenderImpl(std::string& reason, bool hiddenAcceptance, bool allow
     return true;
 }
 void Viewport::PresentError(unsigned w, unsigned h) {
-    if (PresentationState() == rhi::PreviewState::Failed &&
-        !pipeline_->Execute([this](auto& c) {
-            const bool ok = c.ReplaceDevice();
-            if (ok)
-                RecordDevice(c);
-            return ok;
-        }))
-        return;
+    presentedReferenceEngine_.clear();
+    presentedReferenceSamples_ = 0;
+    presentedReferenceResident_ = false;
+    if (PresentationState() == rhi::PreviewState::Failed) {
+        ResetReference();
+        if (!pipeline_->Execute([this](auto& c) {
+                pipeline_->residentPreview.reset();
+                const bool ok = c.ReplaceDevice();
+                if (ok)
+                    RecordDevice(c);
+                return ok;
+            }))
+            return;
+    }
     // The clear-only frame drops scene resources. Start a new scene lifetime,
     // so recovery can upload the same immutable CPU versions again rather than
     // attempting to revive versions retired by this diagnostic frame.
@@ -1041,37 +1099,10 @@ bool Viewport::PrepareScene(unsigned w, unsigned h, std::string& reason,
     reason.clear();
     return true;
 }
-// Runtime ticks may publish a fresh resource version even when the posed vertices
-// are identical. Only reuse radiance if the actual reference inputs still match.
-static bool SameReferencePose(const render::SceneRenderList& a, const render::SceneRenderList& b) {
-    if (a.draws.size() != b.draws.size() || a.camera.world != b.camera.world ||
-        a.camera.view != b.camera.view || a.camera.projection != b.camera.projection ||
-        a.light.enabled != b.light.enabled || a.light.direction != b.light.direction ||
-        a.light.color != b.light.color)
-        return false;
-    const auto meshEqual = [](const auto& x, const auto& y) {
-        return x == y || (x && y && x->indexFormat == y->indexFormat && x->bytes == y->bytes);
-    };
-    for (size_t i = 0; i < a.draws.size(); ++i) {
-        const auto& x = a.draws[i];
-        const auto& y = b.draws[i];
-        if (x.world != y.world || x.sceneObject != y.sceneObject ||
-            x.vertexLayout != y.vertexLayout || x.firstIndex != y.firstIndex ||
-            x.indexCount != y.indexCount || x.material.diffuse != y.material.diffuse ||
-            x.material.specular != y.material.specular ||
-            x.material.ambient != y.material.ambient ||
-            x.material.emissive != y.material.emissive ||
-            x.material.shininess != y.material.shininess ||
-            x.material.baseTexture != y.material.baseTexture ||
-            !meshEqual(x.vertices, y.vertices) || !meshEqual(x.indices, y.indices))
-            return false;
-    }
-    return true;
-}
 static bool NearlyEqualMatrix(const cpu_math::Matrix& a, const cpu_math::Matrix& b) {
     for (size_t k = 0; k < a.size(); ++k) {
         const float scale = std::max(1.f, std::max(std::abs(a[k]), std::abs(b[k])));
-        if (std::abs(a[k] - b[k]) > 1e-4f * scale)
+        if (!(std::abs(a[k] - b[k]) <= 1e-4f * scale))
             return false;
     }
     return true;
@@ -1079,7 +1110,7 @@ static bool NearlyEqualMatrix(const cpu_math::Matrix& a, const cpu_math::Matrix&
 static bool NearlyEqualVector(const cpu_math::Vec3& a, const cpu_math::Vec3& b) {
     for (size_t k = 0; k < a.size(); ++k) {
         const float scale = std::max(1.f, std::max(std::abs(a[k]), std::abs(b[k])));
-        if (std::abs(a[k] - b[k]) > 1e-4f * scale)
+        if (!(std::abs(a[k] - b[k]) <= 1e-4f * scale))
             return false;
     }
     return true;
@@ -1093,18 +1124,23 @@ static bool SameSceneGeometry(const render::SceneRenderList& a, const render::Sc
         return false;
     if (a.light.enabled != b.light.enabled || a.light.color != b.light.color)
         return false;
+    const bool orbitChanged = a.camera.world != b.camera.world;
     // MMD folds the camera orbit into the camera world, every object's world
     // and the stored main-light direction. Compare the effective reference
     // transforms so an orbit that cancels out still counts as unchanged.
     cpu_math::Matrix undoA, undoB;
-    if (!cpu_math::Inverse(a.camera.world, undoA) || !cpu_math::Inverse(b.camera.world, undoB))
+    if (orbitChanged) {
+        if (!cpu_math::Inverse(a.camera.world, undoA) || !cpu_math::Inverse(b.camera.world, undoB))
+            return false;
+        const auto worldLight = [](const auto& list, const auto& undo) {
+            const auto& d = list.light.direction;
+            return cpu_math::TransformDirection(cpu_math::Vec3{-d[0], -d[1], -d[2]}, undo);
+        };
+        if (!NearlyEqualVector(worldLight(a, undoA), worldLight(b, undoB)))
+            return false;
+    } else if (a.light.direction != b.light.direction) {
         return false;
-    const auto sunA = cpu_math::TransformDirection(
-        cpu_math::Vec3{-a.light.direction[0], -a.light.direction[1], -a.light.direction[2]}, undoA);
-    const auto sunB = cpu_math::TransformDirection(
-        cpu_math::Vec3{-b.light.direction[0], -b.light.direction[1], -b.light.direction[2]}, undoB);
-    if (!NearlyEqualVector(sunA, sunB))
-        return false;
+    }
     const auto meshEqual = [](const auto& x, const auto& y) {
         return x == y || (x && y && x->indexFormat == y->indexFormat && x->bytes == y->bytes);
     };
@@ -1115,8 +1151,9 @@ static bool SameSceneGeometry(const render::SceneRenderList& a, const render::Sc
             return false;
         if (x.sceneSubset != y.sceneSubset)
             return false;
-        if (!NearlyEqualMatrix(cpu_math::Multiply(x.world, undoA),
-                               cpu_math::Multiply(y.world, undoB)))
+        if (orbitChanged ? !NearlyEqualMatrix(cpu_math::Multiply(x.world, undoA),
+                                              cpu_math::Multiply(y.world, undoB))
+                         : x.world != y.world)
             return false;
         if (x.vertexLayout != y.vertexLayout)
             return false;
@@ -1152,11 +1189,31 @@ static bool SameSceneGeometry(const render::SceneRenderList& a, const render::Sc
     return true;
 }
 
+// Resource versions can change on a tick without changing the posed vertices.
+static bool SameReferencePose(const render::SceneRenderList& a, const render::SceneRenderList& b) {
+    return a.camera.world == b.camera.world && a.camera.view == b.camera.view &&
+           a.camera.projection == b.camera.projection && SameSceneGeometry(a, b);
+}
+
 bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std::string& reason,
                                 bool queueReference) {
     const QSize extent(int(settings.width), int(settings.height));
     const auto frameTime = session_.Runtime().Session()->Pose().frame;
     const auto path = ray::ResolveSceneRenderPath(settings.display);
+    const bool allowTemporalDenoise = queueReference && !session_.Document().view.captureMode;
+    bool allowResident = false;
+#ifdef MIKUDANCESTUDIO_RHI_VULKAN
+    allowResident = allowTemporalDenoise && path == SceneRenderPath::RayTracingGpu &&
+                    BackendType() == int(rhi::Backend::Vulkan) &&
+                    !qEnvironmentVariableIsSet("MDS_SCHEME3_NO_RESIDENT");
+#ifdef __ANDROID__
+    // Keep software traversal off the presentation queue on Android.
+    allowResident = allowResident && RayQuerySupported();
+#endif
+#endif
+    if (referencePreview_ && (referenceAllowsResident_ != allowResident ||
+                              referencePreview_->allowTemporalDenoise != allowTemporalDenoise))
+        ResetReference();
     const bool compatible = referencePreview_ && referencePath_ == path &&
                             referenceProject_ == session_.Path() && referenceExtent_ == extent &&
                             referenceRayConfig_ == settings.display.rayConfigPath;
@@ -1200,7 +1257,10 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
         referencePoll_.stop();
         if (referenceCancel_->load()) {
             previewPose_.reset();
+            previewScenePose_.reset();
             frameCached_ = false;
+        } else if (completed.rebuiltScene && completed.error.empty()) {
+            previewScenePose_ = previewPose_;
         }
         if (accept && !referenceCancel_->load() &&
             (session_.Playing() || !completed.error.empty() ||
@@ -1219,7 +1279,8 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
         }
     }
     const auto updates = session_.Runtime().Counters().frames;
-    bool restart = !compatible || !frameCached_ || !previewPose_;
+    const bool sameAppearance = referenceAppearance_ == session_.AppearanceRevision();
+    bool restart = !compatible || !frameCached_ || !previewPose_ || !sameAppearance;
     bool cameraOnly = false;
     auto pose = previewPose_;
     // A tick (including playback or a seek) can change the posed scene. The
@@ -1234,8 +1295,14 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
         // only the camera rows need to be rewritten for the next sample. This
         // also applies while the previous async frame has not been presented
         // yet (frameCached_ == false), which is the normal state during a drag.
-        if (compatible && pose && !samePose && path == SceneRenderPath::RayTracingGpu &&
-            SameSceneGeometry(*pose, *latest))
+        // Compare to a full-scene pose, not the last camera-only pose: small
+        // differences must not accumulate over successive drags.
+        const bool moved = pose && (pose->camera.world != latest->camera.world ||
+                                    pose->camera.view != latest->camera.view ||
+                                    pose->camera.projection != latest->camera.projection);
+        if (compatible && sameAppearance && moved && previewScenePose_ &&
+            cachedModel_ == session_.Selected().model && path == SceneRenderPath::RayTracingGpu &&
+            SameSceneGeometry(*previewScenePose_, *latest))
             cameraOnly = true;
         restart = restart || !samePose;
         pose = std::move(latest);
@@ -1244,6 +1311,7 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
         if (referencePreview_)
             ResetReference();
         referencePreview_ = std::make_shared<rt::ReferencePreview>();
+        referencePreview_->allowTemporalDenoise = allowTemporalDenoise;
     }
     previewPose_ = pose;
     previewPoseUpdates_ = updates;
@@ -1263,9 +1331,10 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
     referenceRevision_ = session_.Revision();
     referenceAppearance_ = session_.AppearanceRevision();
     referencePlaying_ = session_.Playing();
+    referenceAllowsResident_ = allowResident;
 #ifdef __ANDROID__
     // The Android preview traces at a reduced resolution and scales the
-    // finished film, so the GPU cannot hand over an unscaled shared buffer.
+    // film into an immutable image on the presentation device when supported.
     referencePreview_->requestSharedFrame = false;
 #else
     referencePreview_->requestSharedFrame = queueReference && sharedReferenceEnabled_;
@@ -1273,18 +1342,43 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
     frameCached_ = false;
     auto backend = options_;
     backend.surface.reset();
+    rt::ResidentPreviewDispatch dispatch;
+#ifdef MIKUDANCESTUDIO_RHI_VULKAN
+    if (allowResident) {
+        dispatch = [pipeline = pipeline_.get(), cancel = referenceCancel_](const auto& work) {
+            return pipeline->backend.Call([&] {
+                auto* device = pipeline->controller->GetDevice();
+                if (cancel->load() || !device ||
+                    pipeline->controller->State() != rhi::PreviewState::Ready ||
+                    device->BackendType() != rhi::Backend::Vulkan)
+                    return false;
+                if (!pipeline->residentPreview)
+                    pipeline->residentPreview =
+                        std::make_unique<rt::ResidentScheme3Preview>(*device);
+                return work(*pipeline->residentPreview);
+            });
+        };
+    }
+#endif
     auto render = [pose, display = settings.display, project = session_.Path(), backend,
-                   preview = referencePreview_, restart, cameraOnly, cancel = referenceCancel_] {
+                   preview = referencePreview_, restart, cameraOnly, cancel = referenceCancel_,
+                   dispatch = std::move(dispatch)] {
         ReferenceResult result;
         if (cancel->load())
             return result;
         try {
-            if (!render::TraceSceneFrame(*pose, display, project, render::ReferenceQuality::Preview,
-                                         result.frame, result.error, backend, false, cancel.get(),
-                                         preview.get(), restart, cameraOnly) &&
-                result.error.empty())
+            const bool ok =
+                dispatch ? render::TraceSceneFrameResident(*pose, display, project, result.frame,
+                                                           result.error, backend, cancel.get(),
+                                                           preview, restart, cameraOnly, dispatch)
+                         : render::TraceSceneFrame(*pose, display, project,
+                                                   render::ReferenceQuality::Preview, result.frame,
+                                                   result.error, backend, false, cancel.get(),
+                                                   preview.get(), restart, cameraOnly);
+            if (!ok && result.error.empty())
                 result.error = "reference-render-failed";
             result.samples = preview->samples;
+            result.rebuiltScene = preview->rebuiltScene;
         } catch (const std::exception& error) {
             result.error = error.what();
         }
@@ -1300,6 +1394,8 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
     reason = std::move(completed.error);
     if (!reason.empty())
         return false;
+    if (completed.rebuiltScene)
+        previewScenePose_ = previewPose_;
     frameCached_ = true;
     referenceSamples_ = completed.samples;
     referenceFrame_ = std::move(completed.frame);
@@ -1334,6 +1430,12 @@ int Viewport::ToolAt(QPointF point) {
 }
 std::uint64_t Viewport::Submissions() const {
     return pipeline_->submissions;
+}
+std::uint64_t Viewport::PreviewDeviceReadbacks() const {
+    return pipeline_->previewReadbacks.load(std::memory_order_relaxed);
+}
+std::uint64_t Viewport::PreviewDevicePresentations() const {
+    return pipeline_->previewPresentations.load(std::memory_order_relaxed);
 }
 void Viewport::SampleFrameRate() {
     if (!fpsClock_.isValid())
@@ -1547,6 +1649,7 @@ bool Viewport::event(QEvent* event) {
         FinishToolDrag();
         FinishBoxSelection();
         frameCached_ = false;
+        ResetReference();
         pipeline_->Close();
         effects_.InvalidateTargets();
         producer_.ResetHistory();

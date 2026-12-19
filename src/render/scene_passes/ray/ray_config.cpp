@@ -205,9 +205,10 @@ bool ParseRayConfigText(std::string_view text, RayConfig& out, std::string* warn
 
         bool ok = true;
         if (key.rfind("svgf_", 0) == 0) {
-            if (key == "svgf_enabled")
+            if (key == "svgf_enabled") {
                 ok = ParseBool(val, out.svgfEnabled);
-            else if (key == "svgf_history_max")
+                out.svgfEnabledSpecified |= ok;
+            } else if (key == "svgf_history_max")
                 ok = ParseUint(val, out.svgfHistoryMax);
             else if (key == "svgf_depth_rel")
                 ok = ParseFloat(val, out.svgfDepthRel);
@@ -676,7 +677,8 @@ std::string SerializeRayConfigText(const RayConfig& c) {
     o << "aa_edge_threshold = " << c.aaEdgeThreshold << "\n";
     o << "aa_edge_threshold_min = " << c.aaEdgeThresholdMin << "\n";
     o << "taa_blend_weight = " << c.taaBlendWeight << "\n";
-    o << "svgf_enabled = " << (c.svgfEnabled ? "true" : "false") << "\n";
+    if (c.svgfEnabledSpecified || c.svgfEnabled)
+        o << "svgf_enabled = " << (c.svgfEnabled ? "true" : "false") << "\n";
     o << "svgf_history_max = " << c.svgfHistoryMax << "\n";
     o << "svgf_depth_rel = " << c.svgfDepthRel << "\n";
     o << "svgf_normal_dot = " << c.svgfNormalDot << "\n";

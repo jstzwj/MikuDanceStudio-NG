@@ -93,13 +93,22 @@ mds_ray_rt_spirv(ray_rt_shadow_mask_cs RayTracedShadowMaskCS)
 
 # Multi-bounce path tracer (VK_KHR_ray_query compute, see ray_pt_passes.hpp).
 function(mds_ray_pt_spirv name entry source)
+    cmake_parse_arguments(PARSE_ARGV 3 PT "SHARC" "" "")
+    set(profile cs_6_5)
+    set(sharc_flags "")
+    set(sharc_headers "")
+    if(PT_SHARC)
+        set(profile cs_6_6)
+        set(sharc_flags -enable-16bit-types -I "${MDS_SHARC_SDK_ROOT}/include")
+        set(sharc_headers ${MDS_SHARC_SDK_HEADERS})
+    endif()
     set(output "${MDS_RAY_SPIRV_DIR}/${name}.spv")
     add_custom_command(OUTPUT "${output}"
         COMMAND "${MDS_DXC}" -spirv -fspv-target-env=vulkan1.3
-            -T cs_6_5 ${ARGN} -E ${entry} -Ges -Gis -Fo "${output}"
+            -T ${profile} ${sharc_flags} ${PT_UNPARSED_ARGUMENTS} -E ${entry} -Ges -Gis -Fo "${output}"
             "${source}"
         COMMAND "${MDS_SPIRV_VAL}" --target-env vulkan1.3 --relax-block-layout "${output}"
-        DEPENDS "${source}"
+        DEPENDS "${source}" ${sharc_headers}
                 "${PROJECT_SOURCE_DIR}/src/render/shaders/pt_sampling.hlsli" VERBATIM)
     set(MDS_RAY_SPIRV_MODULES ${MDS_RAY_SPIRV_MODULES} "${name}=${output}" PARENT_SCOPE)
     set(MDS_RAY_SPIRV_FILES ${MDS_RAY_SPIRV_FILES} "${output}" PARENT_SCOPE)
@@ -107,11 +116,34 @@ endfunction()
 
 mds_ray_pt_spirv(ray_pt_path_cs RayTracedPathTraceCS "${PROJECT_SOURCE_DIR}/src/render/shaders/ray_pt_passes.hlsl" -DMDS_RAY_QUERY=1)
 mds_ray_pt_spirv(ray_pt_path_cs_compute RayTracedPathTraceCS "${PROJECT_SOURCE_DIR}/src/render/shaders/ray_pt_passes.hlsl")
+mds_ray_pt_spirv(ray_pt_guide_cs RayPTGuideCS "${PROJECT_SOURCE_DIR}/src/render/shaders/ray_pt_passes.hlsl" -DMDS_RAY_QUERY=1)
+mds_ray_pt_spirv(ray_pt_guide_cs_compute RayPTGuideCS "${PROJECT_SOURCE_DIR}/src/render/shaders/ray_pt_passes.hlsl")
 mds_ray_pt_spirv(ray_photon_cs RayPhotonCS "${PROJECT_SOURCE_DIR}/src/render/shaders/ray_pt_passes.hlsl" -DMDS_RAY_QUERY=1 -DMDS_PHOTON_PASS=1)
 mds_ray_pt_spirv(ray_photon_cs_compute RayPhotonCS "${PROJECT_SOURCE_DIR}/src/render/shaders/ray_pt_passes.hlsl" -DMDS_PHOTON_PASS=1)
+mds_ray_pt_spirv(ray_pt_preview_denoise_cs PreviewDenoiseCS "${MDS_RAY_PT_PREVIEW_SHADER}")
+mds_ray_pt_spirv(ray_pt_preview_scale_cs PreviewScaleCS "${MDS_RAY_PT_PREVIEW_SHADER}" -DMDS_PREVIEW_SCALE=1)
+mds_ray_pt_spirv(ray_pt_preview_svgf_temporal_cs PreviewSvgfTemporalCS "${MDS_RAY_PT_PREVIEW_SVGF_SHADER}" -DMDS_SVGF_TEMPORAL=1)
+mds_ray_pt_spirv(ray_pt_preview_svgf_atrous_cs PreviewSvgfAtrousCS "${MDS_RAY_PT_PREVIEW_SVGF_SHADER}" -DMDS_SVGF_ATROUS_FIRST=1)
+mds_ray_pt_spirv(ray_pt_preview_svgf_resolve_cs PreviewSvgfResolveCS "${MDS_RAY_PT_PREVIEW_SVGF_SHADER}")
 mds_ray_pt_spirv(reference_compute_cs ReferenceCS "${reference_shader}")
 mds_ray_pt_spirv(ray_hiz_cs HiZCS "${PROJECT_SOURCE_DIR}/src/render/shaders/ray_hiz.hlsl")
 mds_ray_pt_spirv(reference_query_cs ReferenceCS "${reference_shader}" -DMDS_RAY_QUERY=1)
+
+if(NOT MDS_SHARC_SDK_ROOT STREQUAL "")
+    set(sharc_source "${PROJECT_SOURCE_DIR}/src/render/shaders/ray_pt_passes.hlsl")
+    mds_ray_pt_spirv(ray_pt_sharc_update_cs RayTracedPathTraceCS "${sharc_source}"
+        SHARC -DMDS_SHARC_UPDATE=1 -DMDS_RAY_QUERY=1)
+    mds_ray_pt_spirv(ray_pt_sharc_update_cs_compute RayTracedPathTraceCS "${sharc_source}"
+        SHARC -DMDS_SHARC_UPDATE=1)
+    mds_ray_pt_spirv(ray_pt_sharc_render_cs RayTracedPathTraceCS "${sharc_source}"
+        SHARC -DMDS_SHARC_QUERY=1 -DMDS_RAY_QUERY=1)
+    mds_ray_pt_spirv(ray_pt_sharc_render_cs_compute RayTracedPathTraceCS "${sharc_source}"
+        SHARC -DMDS_SHARC_QUERY=1)
+    mds_ray_pt_spirv(ray_pt_sharc_resolve_cs RayPTSharcResolveCS "${sharc_source}"
+        SHARC -DMDS_SHARC_RESOLVE=1)
+    mds_ray_pt_spirv(ray_pt_sharc_clear_cs RayPTSharcClearCS "${sharc_source}"
+        SHARC -DMDS_SHARC_RESOLVE=1)
+endif()
 
 set(MDS_RAY_SPIRV_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/ray_builtin_spirv.hpp")
 add_custom_command(OUTPUT "${MDS_RAY_SPIRV_HEADER}"

@@ -146,6 +146,7 @@ struct Resource {
     std::uint32_t generation = 1;
     bool alive = false, uploaded = false;
     std::uint64_t lastUse = 0;
+    std::uint64_t lastAsyncWrite = 0;
     BufferDesc description{};
     Buffer buffer;
     SnapshotBytes indices;
@@ -157,6 +158,7 @@ struct Resource {
     VkImageView view = VK_NULL_HANDLE;
     VkDeviceSize allocationBytes = 0;
     VkFormat format = VK_FORMAT_UNDEFINED;
+    VkImageUsageFlags imageUsage = 0;
     VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
     VkPipelineStageFlags2 stage = VK_PIPELINE_STAGE_2_NONE;
     VkAccessFlags2 access = VK_ACCESS_2_NONE;
@@ -320,6 +322,7 @@ public:
     std::string genericError;
     bool wireframeSupported = false, bresenhamSupported = false;
     bool rayQuerySupported = false;
+    bool shaderInt64AtomicsEnabled = false, shaderFloat16StorageEnabled = false;
     std::uint32_t asScratchAlignment = 256;
     PFN_vkGetBufferDeviceAddress vkGetBufferDeviceAddress = nullptr;
     PFN_vkGetAccelerationStructureBuildSizesKHR vkGetAccelerationStructureBuildSizesKHR = nullptr;

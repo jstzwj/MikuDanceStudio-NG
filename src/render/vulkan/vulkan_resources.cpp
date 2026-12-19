@@ -147,7 +147,9 @@ Handle VulkanDevice::CreateModelTexture(const ModelTextureData& data) {
     if (!AllocateImage(r.texture.width, r.texture.height,
                        data.srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM,
                        unsigned(data.levels.size()),
-                       VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, r))
+                       VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                           (data.srgb ? 0 : VK_IMAGE_USAGE_TRANSFER_SRC_BIT),
+                       r))
         return {};
     if (!UploadImage(r, data)) {
         if (pending)
@@ -169,9 +171,9 @@ Handle VulkanDevice::CreateTexture(TextureDesc d) {
         return {};
     Resource r;
     r.texture = d;
-    const VkImageUsageFlags usage =
-        VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
-        (d.storage ? (VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT) : 0);
+    const VkImageUsageFlags usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                                    VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                                    (d.storage ? VK_IMAGE_USAGE_STORAGE_BIT : 0);
     if (!AllocateImage(d.width, d.height, Format(d.format), 1, usage, r))
         return {};
     if (d.storage)
@@ -207,6 +209,8 @@ Handle VulkanDevice::CreateRenderTexture(const RenderTextureDesc& d) {
         usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
     if (d.access & unsigned(TextureAccess::CopySource))
         usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    if (d.format == TextureFormat::Rgba8 && d.samples == 1)
+        usage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     Resource r;
     r.texture = {d.width, d.height, d.format};
     r.uploaded = true;

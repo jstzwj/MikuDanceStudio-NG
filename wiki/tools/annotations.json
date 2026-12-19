@@ -21,7 +21,7 @@
       "帧内目标使用 `uint64_t` 身份，不能使用名称或原生句柄。",
       "平台窗口类型只出现在“窗口表面与交换链”，不进入场景层。",
       "矩阵为行主序、行向量乘法；投影使用 D3D 深度区间 `[0,1]`，后端负责显式转换。",
-      "本 wiki 只覆盖公开头文件；`rhi::detail` 内部实现和 `src/render/rhi_*.hpp` 私有类型不在此文档范围。"
+      "本 wiki 以公开头文件为主；显式列入“交互预览内部实现”的类型不属于公开 API，`detail` 命名空间不生成类型或函数条目。"
     ],
     "layers": [
       {
@@ -72,7 +72,14 @@
       ]
     },
     "rhi::Capabilities": {
-      "summary": "后端能力：着色器、compute、异步 compute、纹理渲染目标、设备丢失和纹理复制。"
+      "summary": "后端实际启用的能力：着色器、compute、异步 compute、纹理渲染目标、设备丢失、纹理复制、光线查询及可选着色器特性。",
+      "members": {
+        "shaderInt64Atomics": "已启用 64 位整数着色器运算及存储缓冲区 64 位整数原子操作。",
+        "shaderFloat16Storage": "已启用原生 16 位浮点着色器运算及 16 位存储缓冲区访问。"
+      },
+      "notes": [
+        "在启用可选 SHaRC SDK 的 Vulkan 构建中，两项可选着色器特性独立协商；缺少任意一项不影响设备创建。未启用时报告 false。"
+      ]
     },
     "rhi::CompletionState": {
       "summary": "`PollCompletion` 的返回状态：`Invalid`、`Pending`、`Complete` 或 `DeviceLost`。"
@@ -871,7 +878,12 @@
       "summary": "设备维度/数量上限与常量缓冲约束；0 表示未知或未实现，不保证显存充足。"
     },
     "graphics::GraphicsFeatures": {
-      "summary": "已实现的图形特性开关；`copyTexture` 只在后端实现精确纹理拷贝时为 true，不报告 API 理论能力。"
+      "summary": "当前图形上下文的特性开关；`copyTexture` 只在后端实现精确纹理拷贝时为 true，不报告 API 理论能力。",
+      "members": {
+        "shaderInt64Atomics": "实际设备已启用 64 位整数着色器运算及存储缓冲区 64 位整数原子操作。",
+        "shaderFloat16Storage": "实际设备已启用原生 16 位浮点着色器运算及 16 位存储缓冲区访问。"
+      },
+      "seeAlso": ["graphics::SystemInfo", "rhi::Capabilities"]
     },
     "graphics::GraphicsResult": {
       "summary": "执行/创建结果：success 加可读 reason；失败不产生半帧。"
@@ -1007,8 +1019,11 @@
     "rhi::SharedRgbaBuffer": {
       "summary": "已完成写入的不可变 RGBA8 显存快照。兼容设备通过共享句柄导入，提交端持有导入资源直到帧完成。"
     },
+    "rhi::ResidentRgbaTexture": {
+      "summary": "与提交端使用同一 RHI 设备的不可变 RGBA8 纹理快照。生产者完成写入后提供共享生命周期租约，确保帧、预备帧或进行中的拷贝持有引用期间纹理仍然有效且内容不变。"
+    },
     "rhi::FrameCopy": {
-      "summary": "将帧内不可变 RGBA8 纹理第 0 层或共享显存快照精确复制到同尺寸、单采样的 RGBA8 颜色目标。两种来源互斥，拷贝后目标视为已初始化。"
+      "summary": "将帧内 RGBA8 上传纹理、共享 GPU 缓冲区或同设备驻留 GPU 纹理精确复制到同尺寸、单采样的 RGBA8 颜色目标。三种来源互斥，拷贝后目标视为已初始化。"
     },
     "rhi::ComputeBinding": {
       "summary": "计算 dispatch 的 buffer 绑定：槽位与 RHI buffer 句柄。"
@@ -1289,6 +1304,40 @@
     "graphics::OfflineRenderGraphCompiler::Scope": {
       "summary": "OfflineRenderGraphCompiler 的 RAII 运行时激活作用域，在作用域内将离线编译器上下文绑定为当前活动的 GraphicsRuntime。"
     },
+    "ray::RayPTPreviewDenoiseGraphHandles": {
+      "summary": "路径追踪预览降噪节点的图内资源句柄：曝光和权重参数缓冲区以及独立的 RGBA8 输出。"
+    },
+    "ray::RayPTPreviewDenoiseResources": {
+      "summary": "管理路径追踪预览降噪程序、参数缓冲区和独立的 RGBA8 输出纹理。在资源所属的 GraphicsHost 处于绑定状态时创建、更新和释放。"
+    },
+    "ray::RayPTPreviewDenoisePass": {
+      "summary": "路径追踪预览的用户层计算节点：读取线性 RGBA16F 纹理，在显示空间进行 3×3 双边降噪，保留原线性累积。"
+    },
+    "ray::RayPTGuidePass": {
+      "summary": "交互路径追踪的中心射线计算节点，输出世界空间位置和法线并标记不适于历史复用的命中。"
+    },
+    "ray::RayPTPreviewSvgfSettings": {
+      "summary": "交互预览 SVGF 参数：历史长度上限、相对深度误差、法线点积阈值和时域混合的最小新帧权重。"
+    },
+    "ray::RayPTPreviewSvgfResources": {
+      "summary": "管理同设备的预览重投影历史、亮度矩及方差引导空间滤波的计算资源。只处理显示，不写回路径追踪累积。",
+      "notes": ["仅在图执行成功且帧未被取消时提交历史；场景、设备和尺寸不兼容时使历史失效。"]
+    },
+    "ray::RayPTPreviewScaleResources": {
+      "summary": "管理可复用的 RGBA8 最近邻缩放计算程序，不持有输入或输出纹理。"
+    },
+    "ray::RayPTPreviewScalePass": {
+      "summary": "用户层最近邻缩放节点，将 RGBA8 纹理的四个通道复制至调用方持有的独立 RGBA8 纹理；等尺寸时为逐像素复制。"
+    },
+    "rt::ResidentScheme3Preview": {
+      "summary": "在 Vulkan 呈现设备上保存 Scheme 3 累积、降噪资源和不可变 RGBA8 快照池。仅由设备所有者线程使用，在设备退出前释放。"
+    },
+    "rt::ResidentScheme3Preview::Result": {
+      "summary": "一次 GPU 预览推进的结果，包括持有不可变快照的共享租约以及当前累积样本数。"
+    },
+    "rt::ResidentPreviewDispatch": {
+      "summary": "调度同设备 GPU 工作的同步回调；场景烘焙和独立设备回退留在发起任务的线程。"
+    },
     "rhi::AccelerationStructureGeometry": {
       "summary": "光线追踪底层加速结构（BLAS）的三角形几何输入：对象空间 float3 顶点位置、可选 uint32 索引与不透明标记。"
     },
@@ -1335,6 +1384,15 @@
     }
   },
   "functions": {
+    "render::TraceSceneFrameResident": {
+      "summary": "优先在呈现设备上生成交互光追快照；不支持时沿用独立设备或 CPU 路径，保持同一帧描述。"
+    },
+    "ray::ImportRayPTPreviewDenoiseResources": {
+      "summary": "把预览降噪参数缓冲区与输出纹理导入当前 RenderGraph，保留调用方对实际资源的所有权。"
+    },
+    "ray::AddRayPTPreviewSvgfPasses": {
+      "summary": "向当前图添加预览的时域重投影和方差引导空间滤波，返回显示用 RGBA8 图内资源。"
+    },
     "rhi::BackendAvailable": {
       "summary": "查询当前进程能否创建某后端，不实际创建设备。"
     },

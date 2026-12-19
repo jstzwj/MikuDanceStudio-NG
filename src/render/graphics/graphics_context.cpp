@@ -78,12 +78,23 @@ std::unique_ptr<GraphicsContext> GraphicsContext::CreateCompilerOnly() {
     return context;
 }
 
+std::unique_ptr<GraphicsContext> GraphicsContext::BorrowCompute(rhi::Device& device,
+                                                                rhi::Backend backend) {
+    auto context = std::unique_ptr<GraphicsContext>(new GraphicsContext());
+    context->borrowedDevice_ = &device;
+    context->backendType_ = backend;
+    context->info_ = BuildSystemInfoSnapshot(device);
+    return context;
+}
+
 rhi::Device& GraphicsContext::Device() {
-    return windowMode_ ? *windowBackend_.device : *backend_.device;
+    return borrowedDevice_ ? *borrowedDevice_
+                           : (windowMode_ ? *windowBackend_.device : *backend_.device);
 }
 
 const rhi::Device& GraphicsContext::Device() const {
-    return windowMode_ ? *windowBackend_.device : *backend_.device;
+    return borrowedDevice_ ? *borrowedDevice_
+                           : (windowMode_ ? *windowBackend_.device : *backend_.device);
 }
 
 RenderTextureHandle GraphicsContext::CreateRenderTexture(const RenderTextureDesc& description,
@@ -288,6 +299,11 @@ ComputeTextureHandle GraphicsContext::CreateComputeTexture(const ComputeTextureD
     computeTextures_.emplace(result.value, handle);
     ++nextHandle_;
     return result;
+}
+
+rhi::Handle GraphicsContext::NativeComputeTexture(ComputeTextureHandle texture) const {
+    const auto found = computeTextures_.find(texture.value);
+    return found == computeTextures_.end() ? rhi::Handle{} : found->second;
 }
 
 AccelerationStructureHandle
@@ -737,6 +753,18 @@ void GraphicsContext::Destroy(ProgramHandle handle) {
 GraphicsContext::~GraphicsContext() {
     if (renderer_)
         renderer_->Detach();
+    // An owned device releases any remaining handle records at teardown. A
+    // borrowed device outlives this registry, so release even partial builds.
+    if (borrowedDevice_) {
+        for (const auto& entry : accelerationStructures_)
+            Device().Destroy(entry.second);
+        for (const auto& entry : computeTextures_)
+            Device().Destroy(entry.second);
+        for (const auto& entry : textureHandles_)
+            Device().Destroy(entry.second);
+        for (const auto& entry : buffers_)
+            Device().Destroy(entry.second.handle);
+    }
 }
 
 bool GraphicsContext::Submit(const FrameCommandStream& stream, rhi::CompletionToken& token,

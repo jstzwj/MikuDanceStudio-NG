@@ -16,20 +16,21 @@ using namespace mikudancestudio::rhi;
 // Deliberately delayed completion makes premature retirement observable.
 struct DelayedDevice final : Device {
     std::uint64_t identity = detail::NextDeviceIdentity(), epoch = 1, issued = 0, completed = 0;
-    unsigned uploads = 0, destroyed = 0, draws = 0;
+    unsigned uploads = 0, destroyed = 0, draws = 0, reservations = 0;
     bool frame = false, failUpload = false, failSignal = false, failDestroy = false,
-         removed = false, completeOnWait = false, failTarget = false;
+         removed = false, completeOnWait = false, failTarget = false, failCopy = false;
     unsigned width = 0, height = 0;
     std::set<unsigned> handles;
     std::map<unsigned, std::uint64_t> uses;
     std::map<unsigned, BufferDesc> descriptions;
     std::map<unsigned, std::vector<std::uint8_t>> contents;
     std::vector<CompletionToken> waits;
-    Handle lastVertices;
+    Handle lastVertices, lastCopy;
     Backend BackendType() const override { return Backend::Null; }
     Capabilities Features() const override {
         Capabilities caps{};
         caps.textureRenderTargets = true;
+        caps.copyTexture = true;
         return caps;
     }
     TextureFormatCapabilities FormatFeatures(TextureFormat format) const override {
@@ -50,6 +51,10 @@ struct DelayedDevice final : Device {
     ModelCapabilities ModelFeatures() const override {
         return {true, true, true, true, true, true, true, true, true, true, false, 512};
     }
+    bool ReserveFrameResources(std::uint32_t draws, std::uint64_t constantBytes) override {
+        ++reservations;
+        return Device::ReserveFrameResources(draws, constantBytes);
+    }
     bool wireframeSupported = false;
     RasterCapabilities RasterFeatures() const override { return {wireframeSupported}; }
     Handle CreateBuffer(BufferDesc desc, const void* data) override {
@@ -69,6 +74,13 @@ struct DelayedDevice final : Device {
         return CreateBuffer({}, nullptr);
     }
     bool UploadTexture(Handle, TexturePixels) override { return false; }
+    bool CopyTexture(Handle source, Handle destination) override {
+        if (!frame || !BindTexture(0, source) || !BindTexture(0, destination))
+            return false;
+        lastCopy = source;
+        uses[source.index] = uses[destination.index] = issued + 1;
+        return !failCopy;
+    }
     unsigned bufferWrites = 0;
     bool Upload(Handle h, std::size_t offset, const void* data, std::size_t size) override {
         if (failUpload || h.device != identity || !handles.count(h.index) ||
@@ -299,7 +311,48 @@ int VerifySimultaneousVersions() {
     CHECK(renderer.Collect() && gpu.handles.empty());
     return 0;
 }
+int VerifyResidentCopy() {
+    DelayedDevice gpu, foreign;
+    bool released = false;
+    SceneRenderer renderer(gpu);
+    PreparedModelFrame prepared;
+    RenderFrame frame;
+    frame.targets = {{1, {4, 2, TextureFormat::Rgba8, unsigned(TextureAccess::ColorAttachment)}}};
+    frame.passes.emplace_back().copy = FrameCopy{{}, 1};
+    auto& copy = *frame.passes.front().copy;
+    auto other = foreign.CreateTexture({4, 2});
+    copy.resident = std::make_shared<ResidentRgbaTexture>(ResidentRgbaTexture{other, 4, 2});
+    CHECK(renderer.Prepare(1, frame, prepared).reason == "resident_frame_copy_device_mismatch");
+    CHECK(!gpu.reservations && !gpu.uploads);
+    auto local = gpu.CreateTexture({4, 2});
+    copy.resident = std::shared_ptr<const ResidentRgbaTexture>(
+        new ResidentRgbaTexture{local, 4, 2}, [&](const ResidentRgbaTexture* snapshot) {
+            released = gpu.Destroy(snapshot->texture);
+            delete snapshot;
+        });
+    CHECK(renderer.Prepare(1, frame, prepared));
+    copy.resident.reset();
+    CHECK(!released);
+    CompletionToken token;
+    CHECK(renderer.Submit(prepared, token) && token);
+    CHECK(gpu.lastCopy.device == local.device && gpu.lastCopy.index == local.index &&
+          gpu.lastCopy.generation == local.generation);
+    // A failure can still have submitted a copy. Keep the source pinned until
+    // the latest completion, even after destroying the prepared frame.
+    gpu.failCopy = true;
+    CompletionToken failed;
+    CHECK(renderer.Submit(prepared, failed).reason == "copy_texture_failed" && failed);
+    prepared = {};
+    gpu.completed = token.value;
+    CHECK(renderer.Collect() && !released && gpu.handles.count(local.index));
+    gpu.completed = failed.value;
+    CHECK(renderer.Collect() && released && !gpu.handles.count(local.index));
+    CHECK(renderer.Unload(1) && gpu.handles.empty());
+    CHECK(foreign.Destroy(other));
+    return 0;
+}
 int main() {
+    CHECK(!VerifyResidentCopy());
     {
         DelayedDevice first, replacement;
         SceneRenderer renderer(first);

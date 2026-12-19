@@ -37,6 +37,8 @@ RHI_INCLUDE = ROOT / "src" / "render" / "rhi" / "include" / "mikudancestudio"
 
 
 def header_path(header: str) -> Path:
+    if header.startswith("src/"):
+        return ROOT / header
     private = RHI_INCLUDE / header
     return private if private.exists() else INCLUDE / header
 
@@ -125,6 +127,12 @@ GROUPS = [
         "description": "CommandBuffer / Graphics / SystemInfo / CommandBufferPool：应用层录制、调度、能力查询与命令缓冲区复用；RHI 类型不进入这一层。",
     },
     {
+        "id": "preview_internal",
+        "title": "交互预览内部实现",
+        "english": "Interactive preview internals",
+        "description": "应用内部的同设备预览接线，不属于公开 API；设备、借用上下文及帧租约有严格的线程和生命周期约束。",
+    },
+    {
         "id": "diagnostics",
         "title": "诊断与回放",
         "english": "Diagnostics & replay",
@@ -144,6 +152,10 @@ HEADER_GROUP = {
     "graphics_host.hpp": "graphics",
     "graphics_scene.hpp": "graphics",
     "graphics_frame_compiler.hpp": "graphics",
+    "ray_pt_preview_denoise.hpp": "graphics",
+    "ray_pt_preview_svgf.hpp": "graphics",
+    "src/render/graphics/borrowed_compute_host.hpp": "preview_internal",
+    "src/render/rt/rt_resident_preview.hpp": "preview_internal",
     "rhi_backend.hpp": "device",
     "rhi_swapchain.hpp": "surface",
     "rhi_surface.hpp": "surface",
@@ -306,6 +318,10 @@ HEADER_ORDER = [
     "graphics_host.hpp",
     "graphics_scene.hpp",
     "graphics_frame_compiler.hpp",
+    "ray_pt_preview_denoise.hpp",
+    "ray_pt_preview_svgf.hpp",
+    "src/render/graphics/borrowed_compute_host.hpp",
+    "src/render/rt/rt_resident_preview.hpp",
 ]
 
 KIND_LABELS = {

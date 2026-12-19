@@ -30,9 +30,11 @@ if(ray_dxil_compiler)
     mds_ray_dxil_flags(ray_rt_shadow_mask_cs RayTracedShadowMaskCS
         "${PROJECT_SOURCE_DIR}/src/render/shaders/ray_rt_passes.hlsl")
     mds_ray_dxil_flags(ray_pt_path_cs RayTracedPathTraceCS
-        "${PROJECT_SOURCE_DIR}/src/render/shaders/ray_pt_passes.hlsl")
+        "${PROJECT_SOURCE_DIR}/src/render/shaders/ray_pt_passes.hlsl" -DMDS_RAY_QUERY=1)
+    mds_ray_dxil_flags(ray_pt_guide_query_cs RayPTGuideCS
+        "${PROJECT_SOURCE_DIR}/src/render/shaders/ray_pt_passes.hlsl" -DMDS_RAY_QUERY=1)
     mds_ray_dxil_flags(ray_photon_query_cs RayPhotonCS
-        "${PROJECT_SOURCE_DIR}/src/render/shaders/ray_pt_passes.hlsl" -DMDS_PHOTON_PASS=1)
+        "${PROJECT_SOURCE_DIR}/src/render/shaders/ray_pt_passes.hlsl" -DMDS_PHOTON_PASS=1 -DMDS_RAY_QUERY=1)
 
     # Compute-BVH fallback for the same pass: plain HLSL embedded as text and
     # compiled to cs_5_0 by the RHI, so it runs without inline ray query.

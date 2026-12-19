@@ -147,11 +147,14 @@ struct RtRenderOptions {
     // Interactive preview quality: scheme 3 clamps fireflies and runs its
     // bilateral denoise before returning bytes (the legacy worker relied on SVG).
     bool previewDenoise = false;
-    // Interactive GPU preview only. Zero disables temporal reconstruction.
+    // Interactive GPU display history only; never contributes to the film's spp.
+    // Zero disables temporal reconstruction.
     std::uint32_t previewHistoryMax = 0;
     float previewDepthRel = .05f;
     float previewNormalDot = .9f;
     float previewAlphaMin = .05f;
+    // Optional Vulkan radiance cache for interactive scheme-3 preview only.
+    bool previewSharc = false;
 };
 
 // Optional linear output contains signed, unexposed linear sRGB radiance per
@@ -172,13 +175,13 @@ bool RenderRtSceneGpu(const RtScene&, const RtRenderOptions&, const rhi::Backend
                       const std::atomic_bool* cancelled = nullptr,
                       std::vector<Float3>* linear = nullptr);
 
-// Progressive scheme-3 preview state. Owns its graphics host and pass
-// resources; the scene is rebuilt automatically when its fingerprint changes,
-// otherwise samples accumulate across advances.
+// Progressive scheme-3 preview state. Owns its graphics host, uploaded scene
+// and film. Film samples accumulate until the scene or camera changes; an
+// enabled world-space radiance cache can survive camera-only moves.
 struct Scheme3Preview {
     struct State;
     std::shared_ptr<State> state;
-    // Samples accumulated in the current film; reset when resources rebuild.
+    // Samples accumulated for the current view.
     unsigned samples = 0;
 };
 
@@ -187,11 +190,20 @@ struct Scheme3Preview {
 bool CanRenderWithScheme3(const RtScene&, std::string* reason = nullptr);
 
 // Renders one preview advance. `newScene` may be null to continue accumulating
-// the previous scene. `restart` forces a resources rebuild (scene edits).
+// the previous scene with its existing film options. `restart` forces a
+// resources rebuild (scene edits or mode changes).
 bool AdvanceScheme3Preview(Scheme3Preview&, const RtScene* newScene, const RtRenderOptions&,
                            const rhi::BackendOptions&, std::vector<std::uint8_t>& rgba,
                            std::string& engine, std::string& reason,
                            const std::atomic_bool* cancelled = nullptr, bool restart = false);
+
+// Starts a new film using the cached scene. The caller must verify that scene
+// geometry, materials and lighting (apart from orbit rounding) are unchanged.
+// False means the caller needs a full scene, unless rendering was cancelled.
+bool AdvanceScheme3PreviewCamera(Scheme3Preview&, const RtCamera&, const Float3& sunDirection,
+                                 const RtRenderOptions&, const rhi::BackendOptions&,
+                                 std::vector<std::uint8_t>& rgba, std::string& engine,
+                                 std::string& reason, const std::atomic_bool* cancelled = nullptr);
 
 // Scheme-3 backend with the same contract. Scenes that need features the pass
 // does not implement yet are rejected with a scheme3_unsupported_* reason so
@@ -208,12 +220,16 @@ struct ReferencePreview {
     std::shared_ptr<CpuState> cpu;
     std::shared_ptr<GpuState> gpu;
     bool requestSharedFrame = false;
+    bool allowTemporalDenoise = true; // Off for synchronous capture or export.
     std::shared_ptr<const rhi::SharedRgbaBuffer> sharedFrame;
     unsigned samples = 0;
     // Scheme-3 preview state; populated when the bridge renders this preview.
     Scheme3Preview scheme3;
     // TraceSceneFrame keeps the initial film settings across refinements.
     RtRenderOptions frameOptions;
+    bool frameLegacyTemporal = false;
+    std::string settingsKey;   // Empty when sidecar dependencies cannot be verified.
+    bool rebuiltScene = false; // The last TraceSceneFrame advance used a full scene.
     // FP32 can represent every integer weight through 2^24.
     static constexpr unsigned MaxSamples = 1u << 24;
 };

@@ -1,7 +1,7 @@
 #include "mikudancestudio/cpu_math.hpp"
 #include "mikudancestudio/rhi_backend.hpp"
 #include "mikudancestudio/rt_scene.hpp"
-#include "mikudancestudio/scene_frame_producer.hpp"
+#include "rt_resident_preview.hpp"
 #include "mikudancestudio/ray_scene_frame.hpp"
 #include <algorithm>
 #include <atomic>
@@ -11,8 +11,11 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <iterator>
 #include <limits>
 #include <mutex>
+#include <sstream>
+#include <string_view>
 #include <unordered_map>
 
 namespace mikudancestudio::render {
@@ -186,6 +189,71 @@ rt::RtMaterial ReferenceMaterial(const SceneDrawItem& item) {
     }
     return out;
 }
+
+bool NextReferenceSetting(std::istream& stream, std::string& key, std::string& value) {
+    std::string line;
+    const auto trim = [](std::string& text) {
+        const auto first = text.find_first_not_of(" \t");
+        const auto last = text.find_last_not_of(" \t\r");
+        if (first == std::string::npos || last == std::string::npos || last < first)
+            text.clear();
+        else
+            text = text.substr(first, last - first + 1);
+    };
+    while (std::getline(stream, line)) {
+        const auto comment = line.find('#');
+        if (comment != std::string::npos)
+            line.resize(comment);
+        const auto eq = line.find('=');
+        if (eq == std::string::npos)
+            continue;
+        key = line.substr(0, eq);
+        value = line.substr(eq + 1);
+        trim(key);
+        trim(value);
+        return true;
+    }
+    return false;
+}
+
+std::filesystem::path ReferenceEnvPath(const std::filesystem::path& sidecar,
+                                       const std::string& value) {
+    std::filesystem::path path = value;
+    return path.is_relative() ? sidecar.parent_path() / path : path;
+}
+
+// Keep the same HDR invalidation rule as ReadEnvironment, without decoding or
+// copying the image. Include the sidecar bytes so material/lighting edits at
+// the same path also force a full rebuild.
+std::string ReferenceSettingsKey(const std::filesystem::path& sidecar) {
+    if (sidecar.empty())
+        return "default";
+    std::ifstream file(sidecar, std::ios::binary);
+    if (!file)
+        return {};
+    const std::string text((std::istreambuf_iterator<char>(file)),
+                           std::istreambuf_iterator<char>());
+    std::string stamp = sidecar.u8string();
+    stamp += '\0';
+    stamp += std::to_string(text.size()) + ':' + text;
+    std::istringstream stream(text);
+    std::string key, value;
+    while (NextReferenceSetting(stream, key, value)) {
+        if (key != "rt_env_map")
+            continue;
+        const auto path = ReferenceEnvPath(sidecar, value);
+        std::error_code error;
+        const auto modified = std::filesystem::last_write_time(path, error);
+        if (error)
+            return {};
+        const auto size = std::filesystem::file_size(path, error);
+        if (error)
+            return {};
+        const auto ticks = static_cast<unsigned long long>(modified.time_since_epoch().count());
+        stamp += ':' + std::to_string(ticks) + ':' + std::to_string(size);
+    }
+    return stamp;
+}
 } // namespace
 
 bool ReadReferenceSettings(const std::filesystem::path& sidecar, bool useStillCamera,
@@ -194,27 +262,8 @@ bool ReadReferenceSettings(const std::filesystem::path& sidecar, bool useStillCa
     float emissionScale = 0.0f;
     {
         std::ifstream stream(sidecar);
-        std::string line;
-        while (std::getline(stream, line)) {
-            const auto comment = line.find('#');
-            if (comment != std::string::npos)
-                line.resize(comment);
-            const auto eq = line.find('=');
-            if (eq == std::string::npos)
-                continue;
-            auto key = line.substr(0, eq);
-            auto value = line.substr(eq + 1);
-            auto trim = [](std::string& text) {
-                while (!text.empty() &&
-                       (text.back() == ' ' || text.back() == '\t' || text.back() == '\r'))
-                    text.pop_back();
-                std::size_t start = 0;
-                while (start < text.size() && (text[start] == ' ' || text[start] == '\t'))
-                    ++start;
-                text = text.substr(start);
-            };
-            trim(key);
-            trim(value);
+        std::string key, value;
+        while (NextReferenceSetting(stream, key, value)) {
             auto parseVec = [](const std::string& text, rt::Float3& out) {
                 float a = 0, b = 0, c = 0;
                 char extra = 0;
@@ -262,9 +311,7 @@ bool ReadReferenceSettings(const std::filesystem::path& sidecar, bool useStillCa
                     if (material.transmission > .5f)
                         material.abbeNumber = abbe;
             } else if (key == "rt_env_map") {
-                std::filesystem::path envPath = value;
-                if (envPath.is_relative())
-                    envPath = sidecar.parent_path() / envPath;
+                const auto envPath = ReferenceEnvPath(sidecar, value);
                 rt::RtEnvMap envMap;
                 std::string envReason;
                 if (ReadEnvironment(envPath, envMap, envReason)) {
@@ -285,23 +332,20 @@ bool ReadReferenceSettings(const std::filesystem::path& sidecar, bool useStillCa
     return true;
 }
 
-// Refresh the reference camera from the MMD view matrices. Geometry-only
-// callers pass undoOrbit to keep the environment fixed in PMM world space; a
-// camera-only preview update leaves the cached triangles and sky untouched.
-bool UpdateReferenceCamera(const SceneRenderList& list, rt::RtScene& scene,
-                           cpu_math::Matrix* undoOrbit, std::string& reason) {
-    cpu_math::Matrix orbit, cameraToWorld;
-    if (!cpu_math::Inverse(list.camera.world, orbit) ||
+// Refresh the reference camera from the MMD view matrices and undo the orbit
+// baked into the geometry and directional light.
+static bool UpdateReferenceCamera(const SceneRenderList& list, rt::RtCamera& camera,
+                                  cpu_math::Matrix& undoOrbit, std::string& reason) {
+    cpu_math::Matrix cameraToWorld;
+    if (!cpu_math::Inverse(list.camera.world, undoOrbit) ||
         !cpu_math::Inverse(cpu_math::Multiply(list.camera.world, list.camera.view),
                            cameraToWorld)) {
         reason = "invalid_reference_camera";
         return false;
     }
-    if (undoOrbit)
-        *undoOrbit = orbit;
-    scene.camera.eye = cpu_math::TransformPoint({0, 0, 0}, cameraToWorld);
-    scene.camera.target = cpu_math::TransformPoint({0, 0, 1}, cameraToWorld);
-    scene.camera.up = cpu_math::TransformDirection({0, 1, 0}, cameraToWorld);
+    camera.eye = cpu_math::TransformPoint({0, 0, 0}, cameraToWorld);
+    camera.target = cpu_math::TransformPoint({0, 0, 1}, cameraToWorld);
+    camera.up = cpu_math::TransformDirection({0, 1, 0}, cameraToWorld);
     const auto& projection = list.camera.projection;
     if (!std::isfinite(projection[5]) || projection[5] == 0) {
         reason = "invalid_reference_projection";
@@ -309,11 +353,17 @@ bool UpdateReferenceCamera(const SceneRenderList& list, rt::RtScene& scene,
     }
     const float halfHeight = 1.f / std::abs(projection[5]);
     if (projection[15] == 1.f)
-        scene.camera.orthographicHalfHeight = halfHeight;
+        camera.orthographicHalfHeight = halfHeight;
     else
-        scene.camera.fovYRadians = 2.f * std::atan(halfHeight);
+        camera.fovYRadians = 2.f * std::atan(halfHeight);
     reason.clear();
     return true;
+}
+
+static rt::Float3 ReferenceSunDirection(const SceneRenderList& list,
+                                        const cpu_math::Matrix& undoOrbit) {
+    const auto& direction = list.light.direction;
+    return cpu_math::TransformDirection({-direction[0], -direction[1], -direction[2]}, undoOrbit);
 }
 
 bool BuildReferenceScene(const SceneRenderList& list, const ray::RayConfig& config,
@@ -322,18 +372,16 @@ bool BuildReferenceScene(const SceneRenderList& list, const ray::RayConfig& conf
     // MMD folds its orbit/pivot into every object's world transform. Remove it
     // from geometry so the environment stays fixed in PMM world coordinates.
     cpu_math::Matrix undoOrbit;
-    if (!UpdateReferenceCamera(list, scene, &undoOrbit, reason))
+    if (!UpdateReferenceCamera(list, scene.camera, undoOrbit, reason))
         return false;
     scene.sky.zenith = config.skyZenithColor;
     scene.sky.horizon = config.skyHorizonColor;
     scene.sky.ground = config.skyGroundColor;
     scene.sky.intensity = config.iblIntensity;
     scene.sky.sunIntensity = list.light.enabled ? config.sunIntensity : 0.f;
-    for (int c = 0; c < 3; ++c) {
-        scene.sky.sunDirection[c] = -list.light.direction[c];
+    for (int c = 0; c < 3; ++c)
         scene.sky.sunColor[c] = config.sunColor[c] * list.light.color[c];
-    }
-    scene.sky.sunDirection = cpu_math::TransformDirection(scene.sky.sunDirection, undoOrbit);
+    scene.sky.sunDirection = ReferenceSunDirection(list, undoOrbit);
     for (const auto& light : config.lights) {
         if (!light.enabled || light.type != ray::RayLightType::Spot || light.intensity <= 0.f)
             continue;
@@ -424,12 +472,18 @@ bool BuildReferenceScene(const SceneRenderList& list, const ray::RayConfig& conf
     return true;
 }
 
-bool TraceSceneFrame(const SceneRenderList& list, const SceneDisplayOptions& display,
-                     const std::filesystem::path& project, ReferenceQuality quality,
-                     rhi::RenderFrame& result, std::string& reason,
-                     const rhi::BackendOptions& backend, bool transparent,
-                     const std::atomic_bool* cancelled, rt::ReferencePreview* preview, bool restart,
-                     bool cameraOnly, const std::function<bool(std::function<bool()>)>& submitGpu) {
+static bool TraceSceneFrameImpl(const SceneRenderList& list, const SceneDisplayOptions& display,
+                                const std::filesystem::path& project, ReferenceQuality quality,
+                                rhi::RenderFrame& result, std::string& reason,
+                                const rhi::BackendOptions& backend, bool transparent,
+                                const std::atomic_bool* cancelled, rt::ReferencePreview* preview,
+                                bool restart, bool cameraOnly,
+                                const std::function<bool(std::function<bool()>)>& submitGpu,
+                                const std::shared_ptr<rt::ReferencePreview>& residentOwner,
+                                const rt::ResidentPreviewDispatch& dispatchResident) {
+    reason.clear();
+    if (preview)
+        preview->rebuiltScene = false;
     rt::RtRenderOptions opts;
     const unsigned fullWidth = list.camera.width;
     const unsigned fullHeight = list.camera.height;
@@ -471,69 +525,121 @@ bool TraceSceneFrame(const SceneRenderList& list, const SceneDisplayOptions& dis
         reason = "reference-render-cancelled";
         return false;
     }
-    auto advance = [&](rt::RtScene* scene, bool camera = false) {
-        if (!gpu)
-            return rt::AdvanceCpuPreview(*preview, scene, opts, rgba, reason, cancelled);
-        auto dispatch = [&] {
-            // Scheme 3 is the default; scenes with features it does not
-            // implement yet (spot lights, dispersion, ...) fall back to the
-            // scheme-2 worker. MDS_RT_SCHEME3_PREVIEW=0 keeps the legacy path
-            // available for comparisons and as an escape hatch.
-            const char* scheme3Env = std::getenv("MDS_RT_SCHEME3_PREVIEW");
-            // Scheme 3 is the default ray tracer. The software-adapter and
-            // empty-traversal safeguards in the bridge keep it correct, and the
-            // legacy worker stays as the fallback for scenes it rejects. Opt out
-            // with MDS_RT_SCHEME3_PREVIEW=0.
-            const bool scheme3Enabled = !scheme3Env || std::string(scheme3Env) != "0";
-            // A camera-only update carries no triangles and belongs to the legacy worker.
-            if (scheme3Enabled && !camera) {
-                if (!preview) {
-                    if (scene && rt::CanRenderWithScheme3(*scene)) {
-                        std::string engine3;
-                        if (rt::RenderRtSceneScheme3(*scene, opts, backend, rgba, engine3, reason,
-                                                     cancelled)) {
-                            engine = engine3;
-                            return true;
-                        }
-                        reason.clear();
-                    }
-                } else if (scene && rt::CanRenderWithScheme3(*scene)) {
-                    if (rt::AdvanceScheme3Preview(preview->scheme3, scene, opts, backend, rgba,
-                                                  engine, reason, cancelled, restart)) {
-                        preview->samples = preview->scheme3.samples;
-                        return true;
-                    }
-                    reason.clear();
-                } else if (!scene && preview->scheme3.state && preview->scheme3.samples) {
-                    if (rt::AdvanceScheme3Preview(preview->scheme3, nullptr, opts, backend, rgba,
-                                                  engine, reason, cancelled, false)) {
-                        preview->samples = preview->scheme3.samples;
-                        return true;
-                    }
-                    reason.clear();
-                }
-            }
-            if (!preview)
-                return rt::RenderRtSceneGpu(*scene, opts, backend, rgba, engine, reason, cancelled);
-            // A legacy film must not resume a previous scene's scheme-3 history.
-            preview->scheme3.samples = 0;
-            return rt::AdvanceGpuPreview(*preview, scene, opts, backend, rgba, engine, reason,
-                                         cancelled, camera);
-        };
+    // Scheme 3 is the default, except for features it cannot render (e.g. spot
+    // lights or dispersion). MDS_RT_SCHEME3_PREVIEW=0 selects the legacy worker.
+    const char* scheme3Env = std::getenv("MDS_RT_SCHEME3_PREVIEW");
+    const bool scheme3Enabled = !scheme3Env || std::string_view(scheme3Env) != "0";
+    const auto cancelledNow = [&] {
+        if (!cancelled || !cancelled->load())
+            return false;
+        reason = "reference-render-cancelled";
+        return true;
+    };
+    const auto sharcDispatchFailed = [&] {
+        if (reason.rfind("scheme3_preview_sharc_dispatch_failed:", 0) != 0)
+            return false;
+        if (preview)
+            preview->samples = 0;
+        return true;
+    };
+    const auto onGpu = [&](auto&& dispatch) {
         return submitGpu ? submitGpu(dispatch) : dispatch();
     };
-    // A motion frame does not count toward the stationary integral. Rebuild
-    // the full transport catalogue on the first refinement after movement.
-    if (preview && !restart && preview->samples != 0 && preview->frameOptions.width == traceWidth &&
-        preview->frameOptions.height == traceHeight &&
-        preview->frameOptions.transparentBackground == transparent) {
-        // No scene or sidecar is loaded on a refinement. Keep the batch size,
-        // exposure and preview filters that started this film.
-        opts = preview->frameOptions;
-        if (!advance(nullptr))
+    const auto publishScheme3 = [&] {
+        preview->sharedFrame.reset();
+        preview->gpu.reset();
+        preview->samples = preview->scheme3.samples;
+        return true;
+    };
+    rt::ResidentScheme3Preview::Result resident;
+    bool legacyTemporal = false;
+    const auto legacyOptions = [&] {
+        auto legacy = opts;
+        if (!legacyTemporal)
+            legacy.previewHistoryMax = 0;
+        return legacy;
+    };
+    const auto tryResident = [&](const rt::RtScene* scene, const rt::RtCamera* camera,
+                                 const rt::Float3* sun) {
+        if (!scheme3Enabled || !dispatchResident || !residentOwner || cancelledNow())
             return false;
-    } else {
+        if (!dispatchResident([&](rt::ResidentScheme3Preview& devicePreview) {
+                return devicePreview.Advance(residentOwner, scene, camera, sun, opts, backend,
+                                             fullWidth, fullHeight, resident, engine, reason,
+                                             cancelled);
+            })) {
+            if (!cancelledNow() && !sharcDispatchFailed())
+                reason.clear();
+            return false;
+        }
+        preview->scheme3 = {};
+        preview->gpu.reset();
+        preview->sharedFrame.reset();
+        preview->samples = resident.samples;
+        return true;
+    };
+    auto advance = [&](rt::RtScene* scene) {
+        if (!gpu) {
+            preview->scheme3 = {};
+            preview->gpu.reset();
+            preview->sharedFrame.reset();
+            return rt::AdvanceCpuPreview(*preview, scene, opts, rgba, reason, cancelled);
+        }
+        if (dispatchResident && preview &&
+            (scene ? rt::CanRenderWithScheme3(*scene)
+                   : !preview->gpu && !preview->scheme3.samples) &&
+            tryResident(scene, nullptr, nullptr))
+            return true;
+        if (cancelledNow() || sharcDispatchFailed())
+            return false;
+        return onGpu([&] {
+            if (!preview) {
+                if (scheme3Enabled && rt::CanRenderWithScheme3(*scene) &&
+                    rt::RenderRtSceneScheme3(*scene, opts, backend, rgba, engine, reason,
+                                             cancelled))
+                    return true;
+                if (cancelledNow())
+                    return false;
+                reason.clear();
+                return rt::RenderRtSceneGpu(*scene, opts, backend, rgba, engine, reason, cancelled);
+            }
+            if (scheme3Enabled &&
+                (scene ? rt::CanRenderWithScheme3(*scene) : preview->scheme3.samples != 0) &&
+                rt::AdvanceScheme3Preview(preview->scheme3, scene, opts, backend, rgba, engine,
+                                          reason, cancelled, scene != nullptr))
+                return publishScheme3();
+            if (cancelledNow() || sharcDispatchFailed() || (!scene && !preview->gpu))
+                return false;
+            preview->scheme3 = {};
+            reason.clear();
+            return rt::AdvanceGpuPreview(*preview, scene, legacyOptions(), backend, rgba, engine,
+                                         reason, cancelled);
+        });
+    };
+    // A camera move starts a new film for that view. Interactive SVGF display
+    // history is separate and can survive the move when the scene is unchanged.
+    const bool canContinue = preview && !restart && !cameraOnly && preview->samples != 0 &&
+                             preview->frameOptions.width == traceWidth &&
+                             preview->frameOptions.height == traceHeight &&
+                             preview->frameOptions.transparentBackground == transparent;
+    bool continued = false;
+    if (canContinue) {
+        // Keep the batch size, exposure and preview filters that started this film.
+        const auto initial = opts;
+        opts = preview->frameOptions;
+        legacyTemporal = preview->frameLegacyTemporal;
+        continued = advance(nullptr);
+        if (!continued)
+            opts = initial;
+    }
+    if (!continued) {
+        if (cancelledNow() || sharcDispatchFailed())
+            return false;
         ray::RayConfig config;
+        // The viewport sets allowTemporalDenoise for asynchronous non-capture
+        // jobs; the user's SVGF configuration is applied separately below.
+        const bool interactiveGpuPreview = preview && preview->allowTemporalDenoise && gpu &&
+                                           !transparent && quality == ReferenceQuality::Preview;
         std::filesystem::path sidecar;
         auto explicitPath = display.rayConfigPath;
         if (explicitPath.empty())
@@ -555,37 +661,62 @@ bool TraceSceneFrame(const SceneRenderList& list, const SceneDisplayOptions& dis
                 ray::LoadRayConfigForScene(project, config, &sidecar);
         }
         unsigned samples = quality == ReferenceQuality::Preview ? previewSamples : 64;
+        opts.samples = samples;
+        opts.transparentBackground = transparent;
+        opts.exposure = config.exposure;
         opts.previewDenoise =
             quality == ReferenceQuality::Preview && !std::getenv("MDS_SCHEME3_NO_DENOISE");
-        if (preview && restart && gpu && !transparent && quality == ReferenceQuality::Preview &&
-            config.svgfEnabled) {
+        const char* sharcEnv = std::getenv("MDS_SCHEME3_SHARC");
+        opts.previewSharc = interactiveGpuPreview && sharcEnv && std::string_view(sharcEnv) == "1";
+        legacyTemporal = interactiveGpuPreview && config.svgfEnabled;
+        const bool scheme3Temporal = interactiveGpuPreview && scheme3Enabled &&
+                                     opts.previewDenoise &&
+                                     (!config.svgfEnabledSpecified || config.svgfEnabled);
+        if (scheme3Temporal || legacyTemporal) {
             opts.previewHistoryMax = config.svgfHistoryMax;
             opts.previewDepthRel = config.svgfDepthRel;
             opts.previewNormalDot = config.svgfNormalDot;
             opts.previewAlphaMin = config.svgfAlphaMin;
         }
+        const auto settingsKey = preview && gpu ? ReferenceSettingsKey(sidecar) : std::string{};
         bool advanced = false;
-        if (cameraOnly && preview && gpu && rt::CanAdvanceGpuPreviewCamera(*preview)) {
-            // Only the view matrices changed. Reuse the packed scene, its BVH
-            // and all textures; rewrite the camera rows and restart at sample 0.
-            rt::RtScene cameraScene;
+        if (cameraOnly && preview && gpu && !settingsKey.empty() &&
+            preview->settingsKey == settingsKey) {
+            rt::RtCamera camera;
             cpu_math::Matrix undoOrbit;
-            if (!UpdateReferenceCamera(list, cameraScene, &undoOrbit, reason))
+            if (!UpdateReferenceCamera(list, camera, undoOrbit, reason))
                 return false;
-            // The camera world also rotates the reference sun; the cached rows
-            // keep its intensity/colour, only the direction is refreshed below.
-            for (int c = 0; c < 3; ++c)
-                cameraScene.sky.sunDirection[c] = -list.light.direction[c];
-            cameraScene.sky.sunDirection =
-                cpu_math::TransformDirection(cameraScene.sky.sunDirection, undoOrbit);
-            opts.samples = samples;
-            opts.transparentBackground = transparent;
-            opts.exposure = config.exposure;
-            advanced = advance(&cameraScene, true);
-            if (!advanced && reason != "reference-camera-scene-missing")
+            const auto sun = ReferenceSunDirection(list, undoOrbit);
+            if (!preview->gpu && !preview->scheme3.samples && tryResident(nullptr, &camera, &sun)) {
+                advanced = true;
+            } else if (sharcDispatchFailed()) {
                 return false;
+            } else if (scheme3Enabled && preview->scheme3.samples) {
+                advanced = onGpu([&] {
+                    return rt::AdvanceScheme3PreviewCamera(preview->scheme3, camera, sun, opts,
+                                                           backend, rgba, engine, reason,
+                                                           cancelled) &&
+                           publishScheme3();
+                });
+            } else if (rt::CanAdvanceGpuPreviewCamera(*preview)) {
+                rt::RtScene cameraScene;
+                cameraScene.camera = camera;
+                cameraScene.sky.sunDirection = sun;
+                advanced = onGpu([&] {
+                    return rt::AdvanceGpuPreview(*preview, &cameraScene, legacyOptions(), backend,
+                                                 rgba, engine, reason, cancelled, true);
+                });
+                if (!advanced && reason != "reference-camera-scene-missing")
+                    return false;
+            }
         }
         if (!advanced) {
+            if (cancelledNow() || sharcDispatchFailed())
+                return false;
+            if (preview) {
+                preview->settingsKey.clear();
+                preview->samples = 0;
+            }
             rt::RtScene scene;
             if (!BuildReferenceScene(list, config, scene, reason) ||
                 !ReadReferenceSettings(sidecar, false, scene, reason,
@@ -595,20 +726,29 @@ bool TraceSceneFrame(const SceneRenderList& list, const SceneDisplayOptions& dis
                                            : nullptr))
                 return false;
             opts.samples = samples;
-            opts.transparentBackground = transparent;
-            opts.exposure = config.exposure;
             if (preview || gpu) {
                 advanced = advance(&scene);
             } else {
                 advanced = rt::RenderRtScene(scene, opts, rgba, reason, {}, cancelled);
             }
+            if (advanced && preview) {
+                preview->settingsKey = settingsKey;
+                preview->rebuiltScene = true;
+            }
         }
         if (!advanced)
             return false;
-        if (preview)
+        if (preview) {
             preview->frameOptions = opts; // Cache trace size, not the upscaled viewport size.
+            preview->frameLegacyTemporal = legacyTemporal;
+        }
     }
-    if (traceWidth != fullWidth || traceHeight != fullHeight) {
+    if (cancelledNow())
+        return false;
+    if (resident.image) {
+        opts.width = fullWidth;
+        opts.height = fullHeight;
+    } else if (traceWidth != fullWidth || traceHeight != fullHeight) {
         if (rgba.size() != std::size_t(traceWidth) * traceHeight * 4) {
             reason = "reference-preview-resolution-mismatch";
             return false;
@@ -644,7 +784,9 @@ bool TraceSceneFrame(const SceneRenderList& list, const SceneDisplayOptions& dis
     frame.targets.push_back(target);
     rhi::FramePass pass;
     pass.name = std::move(engine);
-    if (gpu && preview && preview->sharedFrame) {
+    if (resident.image) {
+        pass.copy = rhi::FrameCopy{{}, 1, {}, std::move(resident.image)};
+    } else if (gpu && preview && preview->sharedFrame) {
         pass.copy = rhi::FrameCopy{{}, 1, std::move(preview->sharedFrame)};
     } else {
         static std::atomic<std::uint64_t> version{1};
@@ -667,8 +809,31 @@ bool TraceSceneFrame(const SceneRenderList& list, const SceneDisplayOptions& dis
         return false;
     }
     result = std::move(frame);
+    reason.clear();
     return true;
 }
+bool TraceSceneFrameResident(const SceneRenderList& list, const SceneDisplayOptions& display,
+                             const std::filesystem::path& project, rhi::RenderFrame& result,
+                             std::string& reason, const rhi::BackendOptions& backend,
+                             const std::atomic_bool* cancelled,
+                             const std::shared_ptr<rt::ReferencePreview>& owner, bool restart,
+                             bool cameraOnly, const rt::ResidentPreviewDispatch& dispatch) {
+    return TraceSceneFrameImpl(list, display, project, ReferenceQuality::Preview, result, reason,
+                               backend, false, cancelled, owner.get(), restart, cameraOnly, {},
+                               owner, dispatch);
+}
+
+bool TraceSceneFrame(const SceneRenderList& list, const SceneDisplayOptions& display,
+                     const std::filesystem::path& project, ReferenceQuality quality,
+                     rhi::RenderFrame& result, std::string& reason,
+                     const rhi::BackendOptions& backend, bool transparent,
+                     const std::atomic_bool* cancelled, rt::ReferencePreview* preview, bool restart,
+                     bool cameraOnly, const std::function<bool(std::function<bool()>)>& submitGpu) {
+    return TraceSceneFrameImpl(list, display, project, quality, result, reason, backend,
+                               transparent, cancelled, preview, restart, cameraOnly, submitGpu, {},
+                               {});
+}
+
 bool TraceSceneFrame(const SceneRenderList& list, const SceneDisplayOptions& display,
                      const std::filesystem::path& project, ReferenceQuality quality,
                      rhi::RenderFrame& result, std::string& reason, bool transparent,

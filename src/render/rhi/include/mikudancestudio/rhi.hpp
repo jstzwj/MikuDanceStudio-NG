@@ -316,6 +316,10 @@ struct Capabilities {
     bool rayQuery = false;
     // Backend selected a CPU/software rasterizer & ray tracer (e.g. Lavapipe).
     bool softwareDevice = false;
+    // 64-bit integer shader operations and storage-buffer atomics are enabled.
+    bool shaderInt64Atomics = false;
+    // Native 16-bit float shader operations and 16-bit storage-buffer access are enabled.
+    bool shaderFloat16Storage = false;
 };
 struct RenderTargetLimits {
     // Zero means unknown/unsupported. Limits do not promise available memory.

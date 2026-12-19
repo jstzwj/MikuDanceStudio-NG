@@ -2,6 +2,7 @@
 #include "mikudancestudio/rhi_backend.hpp"
 #include "mikudancestudio/rhi_vulkan.hpp"
 #include "mikudancestudio/rhi_render_pass.hpp"
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <cstring>
@@ -78,6 +79,49 @@ int main(int argc, char** argv) {
                                       TextureAccess::CopySource};
     const auto color = d.CreateRenderTexture(description);
     CHECK(color);
+    {
+        auto small = description;
+        small.width = small.height = 2;
+        const auto destination = d.CreateRenderTexture(small);
+        TextureDesc storageDesc{2, 2};
+        storageDesc.storage = true;
+        const auto storage = d.CreateTexture(storageDesc);
+        auto srgb = texture;
+        srgb.srgb = true;
+        const auto encoded = d.CreateModelTexture(srgb);
+        CHECK(destination && storage && encoded);
+        CHECK(d.BeginFrame({}));
+        CHECK(!d.CopyTexture(storage, destination) && !d.CopyTexture(tex, color) &&
+              !d.CopyTexture(encoded, destination) && !d.CopyTexture(destination, destination));
+        CHECK(d.CopyTexture(tex, destination) && d.EndFrame());
+        AttachmentReadback copy;
+        CHECK(d.ReadRenderTexture(destination, copy) && copy.bytes == texture.levels[0].pixels);
+
+        const std::array<std::uint8_t, 16> pixels{1, 2,  3,  4,  5,  6,  7,  8,
+                                                  9, 10, 11, 12, 13, 14, 15, 16};
+        CHECK(d.UploadTexture(storage, {pixels.data(), 8, pixels.size()}));
+        CHECK(d.BeginFrame({}) && d.CopyTexture(storage, destination) && d.EndFrame());
+        CHECK(d.ReadRenderTexture(destination, copy) &&
+              std::equal(pixels.begin(), pixels.end(), copy.bytes.begin(), copy.bytes.end()));
+        const auto readbacks = QueryVulkanStats(d).readbacks;
+        std::array<std::uint8_t, 24> padded{};
+        CHECK(!d.ReadTexture(storage, padded.data(), 7, padded.size()) &&
+              QueryVulkanStats(d).readbacks == readbacks);
+        CHECK(d.ReadTexture(storage, padded.data(), 12, padded.size()) &&
+              QueryVulkanStats(d).readbacks == readbacks + 1);
+        CHECK(std::equal(pixels.begin(), pixels.begin() + 8, padded.begin()) &&
+              std::equal(pixels.begin() + 8, pixels.end(), padded.begin() + 12) && !padded[8] &&
+              !padded[11] && !padded[20] && !padded[23]);
+
+        const auto storageBuffer =
+            d.CreateBuffer({BufferUsage::Storage, pixels.size()}, pixels.data());
+        std::array<std::uint8_t, 16> bufferBytes{};
+        CHECK(storageBuffer &&
+              d.ReadBuffer(storageBuffer, bufferBytes.data(), bufferBytes.size()) &&
+              bufferBytes == pixels && QueryVulkanStats(d).readbacks == readbacks + 2);
+        for (auto handle : {destination, storage, encoded, storageBuffer})
+            CHECK(d.Destroy(handle));
+    }
     auto depthDescription = description;
     depthDescription.format = TextureFormat::DepthStencil;
     depthDescription.access = unsigned(TextureAccess::DepthStencilAttachment);

@@ -1,6 +1,6 @@
 # SVGF 降噪开发路线
 
-> 状态：2026-12-13，参考光追 GPU 运动预览已接入时域复用与单轮保边滤波。光栅管线和完整多尺度重建仍在规划中。
+> 状态：方案 3 的交互 GPU 路径追踪预览已接入时域重投影和两轮方差引导滤波。光栅管线不使用此实现。
 > 目标读者：实现者、评审者。
 > 适用范围：`ray::` 用户层渲染管线（Ray-MMD 19-pass 光栅管线）与 RT/PT 离屏管线。
 > 相关文档：[RenderGraph](docs/RENDER_GRAPH.md)、[RenderGraph 光线追踪](docs/RENDER_GRAPH_RAYTRACING.md)、
@@ -8,15 +8,28 @@
 
 ## 当前实现与使用
 
-在编辑器中选择 **RayTracing (GPU)**，在场景对应的 `.ray.txt` 中设置
-`svgf_enabled = true`，重新打开项目。全局默认关闭。
-`Example/RayTracing/03_cornell_box_mainlight.pmm` 的配置已启用。当前版本支持
-`svgf_history_max`、`svgf_alpha_min`、`svgf_depth_rel` 和 `svgf_normal_dot`，
-范围见 §6.4。将历史上限设为 1 可以单独观察同分辨率的空间滤波。
+在编辑器中选择 **RayTracing (GPU)**：支持方案 3 的不透明交互预览默认使用 SVGF。
+在场景的 `.ray.txt` 中设 `svgf_enabled = false` 可关闭时域滤波；环境变量
+`MDS_SCHEME3_NO_DENOISE=1` 同时关闭方案 3 的 SVGF 和备用双边滤波，便于 A/B 对照。
+可调参数为 `svgf_history_max`、`svgf_alpha_min`、`svgf_depth_rel`、`svgf_normal_dot`；
+历史上限设为 1 可单独查看空间滤波。
 
-### 参考光追的接入点
+Vulkan 方案 3 另有默认关闭的 [SHaRC 辐射度缓存](docs/SCHEME3_SHARC.md)，与 SVGF 显示降噪独立。
 
-编辑器的参考 GPU 预览走 `TraceSceneFrame` → `AdvanceGpuPreview` → `ReferenceCS`。
+### 方案 3：采样计数与显示历史是两回事
+
+- 相机移动会为新视角重置原始 film；HUD 仍只报真实的 `spp`。停稳时继续累积原始 film，
+  不把已经累积进去的样本再与旧画面混合一次。
+- 相机移动时，SVGF 用像素中心射线记录的世界位置、法线和材质/反照率特征重投影到上一帧，
+  排除越界、遮挡变化或特征不符的历史。随后用亮度矩估计方差，并以步长 1、2 做两轮
+  3×3 à-trous 保边滤波。玻璃、透明和强视角相关反射直接使用当前 film。
+- 几何、材质或光照改变时丢弃历史；不跟踪变形网格。Android Vulkan 驻留预览直接在 GPU 上
+  接入缩放和画面合成；同步捕获与离线导出不使用 SVGF 显示历史。
+
+### 旧版参考光追（方案 2）
+
+不支持方案 3 而回退至旧版 GPU 参考追踪时，只有显式设置 `svgf_enabled = true` 才启用旧实现。
+旧路径走 `TraceSceneFrame` → `AdvanceGpuPreview` → `ReferenceCS`。
 它已经持有跨帧的线性 film 缓冲，能直接在显示转换前处理 ACEScg 辐射度。
 §3 的 B2 约束针对另一条 RenderGraph RT 路线。当前方案复用已有 UAV，
 由 `reference_temporal.hlsli` 负责历史累积、方差估计和重建。
@@ -32,7 +45,7 @@
 - D3D12 相机更新只上传场景头和相机参数，将三个阶段与读回放在同一条命令列表。
   停稳后从 1 spp 启动全分辨率渐进累积。CPU、透明背景和离线输出走常规积分器。
 
-### 本机验证
+### 旧版参考光追的本机验证
 
 TITAN Xp、D3D12 Compute、主光源康奈尔盒，输出 808×606，内部 295×221。
 120 帧绕 Y 轴旋转，预热 10 帧后，单次 GPU 预览调用含读回平均 8.85 ms，
@@ -41,7 +54,7 @@ P95 12.53 ms。计时范围为已加载场景的相机更新，整窗呈现和�
 3.83，15×15 墙面区域平均标准差从 31.40 降到 4.92。帧差同时包含真实运动。
 本机图像和统计在 `out/evidence/ui-launch/rt-temporal/`。
 
-以下保留最初的分阶段规划及各路线的目标。
+以下保留最初的分阶段规划及各路线的目标；其中的默认策略、计划参数和资源规格不是方案 3 的实现说明。
 
 ## 0. TL;DR
 

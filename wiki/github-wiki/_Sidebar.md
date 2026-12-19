@@ -13,6 +13,7 @@
 [资产、图像与字节](assets)
 [平台后端](backend)
 [应用层图形接口](graphics)
+[交互预览内部实现](preview_internal)
 [诊断与回放](diagnostics)
 
 ---

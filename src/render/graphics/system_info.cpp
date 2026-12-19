@@ -141,6 +141,8 @@ SystemInfoSnapshot BuildSystemInfoSnapshot(const rhi::Device& device,
     snapshot.features.graphicsFence = false;
     snapshot.features.rayQuery = features.rayQuery;
     snapshot.features.softwareDevice = features.softwareDevice;
+    snapshot.features.shaderInt64Atomics = features.shaderInt64Atomics;
+    snapshot.features.shaderFloat16Storage = features.shaderFloat16Storage;
     snapshot.usesLoadStoreActions = true;
     snapshot.usesReversedZBuffer = false;
     snapshot.graphicsUvStartsAtTop = true;

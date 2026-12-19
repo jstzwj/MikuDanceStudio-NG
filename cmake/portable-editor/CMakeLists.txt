@@ -84,12 +84,28 @@ if(TARGET mikudancestudio_editor_core AND TARGET mikudancestudio_scene_render)
             mikudancestudio_rt_scene)
         add_test(NAME rt_scheme_ab COMMAND rt_scheme_ab_test)
         set_tests_properties(rt_scheme_ab PROPERTIES LABELS "gpu;rt;slow" TIMEOUT 600)
+        if(MIKUDANCESTUDIO_RHI_VULKAN AND NOT ANDROID)
+            # Exercise the native traversal and force Compute BVH on software Vulkan.
+            foreach(driver hardware software)
+                add_test(NAME rt_preview_resident_vulkan_${driver}
+                         COMMAND rt_scheme_ab_test --resident ${driver})
+                set_tests_properties(rt_preview_resident_vulkan_${driver} PROPERTIES
+                    LABELS "graphics;gpu;rt" SKIP_RETURN_CODE 77 TIMEOUT 180
+                    ENVIRONMENT "MDS_RENDER_PATH=raytracing-gpu;MDS_RT_SCHEME3_PREVIEW=1;MDS_RT_PREVIEW_SAMPLES=2;MDS_RAY_CONFIG=;MDS_SCHEME3_SHARC=0")
+            endforeach()
+        endif()
         add_test(NAME rt_preview_ab_scene
                  COMMAND rt_preview_ab "${MDS_SOURCE}/Example/RayTracing/03_cornell_box.pmm" 160 96)
         set_tests_properties(rt_preview_ab_scene PROPERTIES
             ENVIRONMENT "MDS_PREVIEW_AB_CHECK=1;MDS_PREVIEW_AB_ADVANCES=2"
             WORKING_DIRECTORY "${MDS_SOURCE}"
             LABELS "gpu;slow")
+        add_test(NAME rt_preview_camera_reuse
+                 COMMAND rt_preview_ab "${MDS_SOURCE}/Example/RayTracing/03_cornell_box.pmm" 160 96)
+        set_tests_properties(rt_preview_camera_reuse PROPERTIES
+            ENVIRONMENT "MDS_PREVIEW_AB_CAMERA_CHECK=${MDS_SOURCE}/Example/RayTracing/03_cornell_box_mainlight.ray.txt"
+            WORKING_DIRECTORY "${MDS_SOURCE}"
+            LABELS "gpu;rt" TIMEOUT 180)
         # P0 parity baseline: records the CPU-vs-scheme-3 gap, never fails on a
         # transport difference (exit 2 = a probe could not be rendered).
         add_test(NAME rt_parity_ab_baseline COMMAND rt_parity_ab)
@@ -130,6 +146,41 @@ if(BUILD_TESTING)
         set_tests_properties(rt_hdr_parity PROPERTIES LABELS "graphics;rt;HDR"
             SKIP_RETURN_CODE 77 RUN_SERIAL TRUE TIMEOUT 180)
     endif()
+    # Synthetic HDR film and guide UAVs exercise SVGF without requiring ray query.
+    if((WIN32 AND MIKUDANCESTUDIO_RHI_D3D12) OR MIKUDANCESTUDIO_RHI_VULKAN)
+        set(svgf_fixture "${MDS_SOURCE}/tests/shaders/rt_preview_svgf_fixture.hlsl")
+        set(svgf_fixture_hlsl "${CMAKE_CURRENT_BINARY_DIR}/rt_preview_svgf_fixture_hlsl.hpp")
+        add_custom_command(OUTPUT "${svgf_fixture_hlsl}"
+            COMMAND "${Python3_EXECUTABLE}" "${MDS_SOURCE}/tools/embed_hlsl.py"
+                --output "${svgf_fixture_hlsl}" "rt_preview_svgf_fixture=${svgf_fixture}"
+            DEPENDS "${svgf_fixture}" "${MDS_SOURCE}/tools/embed_hlsl.py" VERBATIM)
+        add_executable(rt_preview_svgf_test "${MDS_SOURCE}/tests/rt_preview_svgf_test.cpp"
+            "${svgf_fixture_hlsl}")
+        target_include_directories(rt_preview_svgf_test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+        target_link_libraries(rt_preview_svgf_test PRIVATE mikudancestudio_ray_scene_passes)
+        if(WIN32 AND MIKUDANCESTUDIO_RHI_D3D12)
+            add_test(NAME rt_preview_svgf COMMAND rt_preview_svgf_test dx12)
+            set_tests_properties(rt_preview_svgf PROPERTIES LABELS "graphics;gpu;rt"
+                SKIP_RETURN_CODE 77 TIMEOUT 60)
+        endif()
+        if(MIKUDANCESTUDIO_RHI_VULKAN)
+            set(svgf_fixture_spv "${CMAKE_CURRENT_BINARY_DIR}/rt_preview_svgf_fixture.spv")
+            set(svgf_fixture_spirv "${CMAKE_CURRENT_BINARY_DIR}/rt_preview_svgf_fixture_spirv.hpp")
+            add_custom_command(OUTPUT "${svgf_fixture_spirv}"
+                COMMAND "${MDS_DXC}" -spirv -fspv-target-env=vulkan1.3 -fvk-use-dx-layout
+                    -T cs_6_0 -E main -Ges -Gis -Fo "${svgf_fixture_spv}" "${svgf_fixture}"
+                COMMAND "${MDS_SPIRV_VAL}" --target-env vulkan1.3 --relax-block-layout "${svgf_fixture_spv}"
+                COMMAND "${Python3_EXECUTABLE}" "${MDS_SOURCE}/tools/embed_spirv.py"
+                    --output "${svgf_fixture_spirv}" "rt_preview_svgf_fixture=${svgf_fixture_spv}"
+                DEPENDS "${svgf_fixture}" "${MDS_SOURCE}/tools/embed_spirv.py"
+                BYPRODUCTS "${svgf_fixture_spv}" VERBATIM)
+            target_sources(rt_preview_svgf_test PRIVATE "${svgf_fixture_spirv}")
+            target_compile_definitions(rt_preview_svgf_test PRIVATE MDS_SVGF_FIXTURE_SPIRV=1)
+            add_test(NAME rt_preview_svgf_vulkan COMMAND rt_preview_svgf_test vulkan)
+            set_tests_properties(rt_preview_svgf_vulkan PROPERTIES LABELS "graphics;gpu;rt"
+                SKIP_RETURN_CODE 77 TIMEOUT 60)
+        endif()
+    endif()
     add_executable(rt_path_tracer_test "${MDS_SOURCE}/tests/rt_path_tracer_test.cpp")
     target_link_libraries(rt_path_tracer_test PRIVATE mikudancestudio_rt_scene)
     add_test(NAME rt_path_tracer COMMAND rt_path_tracer_test)
@@ -167,4 +218,3 @@ if(MDS_EDITOR_QT)
     include("${MDS_SOURCE}/cmake/QtEditor.cmake")
     mds_add_qt_editor()
 endif()
-

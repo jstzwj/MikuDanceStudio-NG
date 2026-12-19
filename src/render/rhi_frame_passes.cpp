@@ -166,16 +166,28 @@ ModelReplayResult ValidateRenderFrame(const RenderFrame& f) {
             if (p.generateMips || p.color || p.depthStencil || !p.colors.empty() ||
                 !p.sampled.empty() || !p.draws.empty())
                 return fail("invalid_frame_copy");
+            const auto& sourceKey = p.copy->source;
+            const auto& shared = p.copy->shared;
+            const auto& resident = p.copy->resident;
+            if (unsigned(sourceKey.id || sourceKey.version) + unsigned(bool(shared)) +
+                    unsigned(bool(resident)) !=
+                1)
+                return fail("invalid_frame_copy_source");
             unsigned width, height;
-            if (const auto& shared = p.copy->shared) {
-                if (p.copy->source.id || p.copy->source.version || !shared->native ||
-                    shared->backend == Backend::Null || !shared->width || !shared->height)
+            if (shared) {
+                if (!shared->native || shared->backend == Backend::Null || !shared->width ||
+                    !shared->height)
                     return fail("invalid_frame_copy_source");
                 width = shared->width;
                 height = shared->height;
+            } else if (resident) {
+                if (!resident->texture || !resident->width || !resident->height)
+                    return fail("invalid_frame_copy_source");
+                width = resident->width;
+                height = resident->height;
             } else {
-                const auto source = resources.find(p.copy->source);
-                if (source == resources.end() ||
+                const auto source = resources.find(sourceKey);
+                if (!sourceKey.id || !sourceKey.version || source == resources.end() ||
                     source->second->kind != ReplayResourceKind::Texture ||
                     source->second->texture.generateMips || source->second->texture.srgb ||
                     source->second->texture.levels.empty())

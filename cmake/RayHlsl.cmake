@@ -23,3 +23,16 @@ add_custom_command(OUTPUT "${MDS_RAY_HLSL_HEADER}"
         "ray_stage3_hlsl=${PROJECT_SOURCE_DIR}/src/render/shaders/ray_stage3.hlsl"
     DEPENDS "${PROJECT_SOURCE_DIR}/tools/embed_hlsl.py" "${MDS_RAY_HLSL_COMMON}"
         ${MDS_RAY_HLSL_SOURCES} VERBATIM)
+
+set(MDS_RAY_PT_PREVIEW_SHADER "${PROJECT_SOURCE_DIR}/src/render/shaders/ray_pt_preview_denoise.hlsl")
+set(MDS_RAY_PT_PREVIEW_SVGF_SHADER "${PROJECT_SOURCE_DIR}/src/render/shaders/ray_pt_preview_svgf.hlsl")
+set(MDS_RAY_PT_PREVIEW_HLSL_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/ray_pt_preview_hlsl.hpp")
+add_custom_command(OUTPUT "${MDS_RAY_PT_PREVIEW_HLSL_HEADER}"
+    COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/embed_hlsl.py"
+        --output "${MDS_RAY_PT_PREVIEW_HLSL_HEADER}"
+        --module-define "ray_pt_preview_scale=MDS_PREVIEW_SCALE"
+        "ray_pt_preview_denoise=${MDS_RAY_PT_PREVIEW_SHADER}"
+        "ray_pt_preview_scale=${MDS_RAY_PT_PREVIEW_SHADER}"
+        "ray_pt_preview_svgf=${MDS_RAY_PT_PREVIEW_SVGF_SHADER}"
+    DEPENDS "${PROJECT_SOURCE_DIR}/tools/embed_hlsl.py" "${MDS_RAY_PT_PREVIEW_SHADER}"
+        "${MDS_RAY_PT_PREVIEW_SVGF_SHADER}" VERBATIM)

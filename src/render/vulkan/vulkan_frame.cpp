@@ -736,9 +736,10 @@ bool VulkanDevice::CopySharedRgba(const SharedRgbaBuffer& source, Handle destina
     auto* d = Find(destination);
     const auto* target = passes.Description(destination);
     if (!sharedRgbaSupported || !Live() || !inFrame || rendering || passes.Active() || !d ||
-        !d->image || !target || source.backend != Backend::Vulkan || !source.native ||
-        deviceId != source.deviceId || target->format != TextureFormat::Rgba8 ||
-        target->samples != 1 || target->width != source.width || target->height != source.height)
+        !d->image || !(d->imageUsage & VK_IMAGE_USAGE_TRANSFER_DST_BIT) || !target ||
+        source.backend != Backend::Vulkan || !source.native || deviceId != source.deviceId ||
+        target->format != TextureFormat::Rgba8 || target->samples != 1 || target->mips != 1 ||
+        target->width != source.width || target->height != source.height)
         return false;
     auto& frame = frames[frameIndex];
     Buffer buffer;
@@ -766,10 +767,19 @@ bool VulkanDevice::CopyTexture(Handle source, Handle destination) {
     auto* s = Find(source);
     auto* d = Find(destination);
     const auto* target = passes.Description(destination);
+    const auto* sourceTarget = passes.Description(source);
     if (!Live() || !inFrame || rendering || passes.Active() || !s || !d || !s->image || !d->image ||
-        !s->uploaded || !target || passes.Description(source) || s == d || s->format != d->format ||
-        target->width != d->texture.width || target->height != d->texture.height)
+        !target || s == d || !(s->imageUsage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) ||
+        !(d->imageUsage & VK_IMAGE_USAGE_TRANSFER_DST_BIT) ||
+        (sourceTarget ? !passes.CanRead(source) : !s->uploaded) ||
+        s->layout == VK_IMAGE_LAYOUT_UNDEFINED || s->format != VK_FORMAT_R8G8B8A8_UNORM ||
+        d->format != s->format || target->samples != 1 || target->mips != 1 ||
+        target->width != s->texture.width || target->height != s->texture.height)
         return false;
+    // A storage snapshot may have been written on the separate compute queue.
+    // Producer completion alone is not a device-to-device memory dependency.
+    if (s->lastAsyncWrite > computeWait.value)
+        computeWait = {identity, s->lastAsyncWrite};
     const auto cmd = frames[frameIndex].commands;
     const auto sourceLayout = s->layout;
     const auto sourceStage = s->stage;
@@ -795,6 +805,7 @@ bool VulkanDevice::ReadBuffer(Handle handle, void* output, std::size_t bytes) {
         resource->description.usage != BufferUsage::Storage || !resource->buffer.mapped)
         return false;
     std::memcpy(output, resource->buffer.mapped, bytes);
+    ++stats.readbacks;
     return true;
 }
 
@@ -803,23 +814,26 @@ bool VulkanDevice::ReadTexture(Handle handle, void* output, std::size_t rowPitch
     auto* resource = Find(handle);
     const auto pixelBytes = resource ? std::size_t(TexturePixelBytes(resource->texture.format)) : 0;
     if (!resource || !resource->image || !resource->texture.storage || !output || !pixelBytes ||
-        !resource->texture.width || !resource->texture.height ||
-        rowPitch < std::size_t(resource->texture.width) * pixelBytes ||
-        rowPitch > SIZE_MAX / resource->texture.height ||
-        bytes < rowPitch * (resource->texture.height - 1) +
-                    std::size_t(resource->texture.width) * pixelBytes)
+        resource->layout == VK_IMAGE_LAYOUT_UNDEFINED || !resource->texture.width ||
+        !resource->texture.height || resource->texture.width > SIZE_MAX / pixelBytes)
         return false;
-    // With bufferRowLength = 0 the Vulkan copy is tightly packed, even when
-    // the caller requests a padded destination pitch.
-    const std::size_t rowBytes = std::size_t(resource->texture.width) * pixelBytes;
+    // VkBufferImageCopy uses tight rows; rowPitch describes the caller's buffer.
+    const std::size_t tightPitch = std::size_t(resource->texture.width) * pixelBytes;
+    const auto height = resource->texture.height;
+    if (rowPitch < tightPitch || rowPitch > SIZE_MAX / height ||
+        bytes < rowPitch * (height - 1) + tightPitch)
+        return false;
     Buffer staging;
-    if (!AllocateBuffer(rowBytes * resource->texture.height, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                        staging))
+    if (!AllocateBuffer(tightPitch * height, VK_BUFFER_USAGE_TRANSFER_DST_BIT, staging))
         return false;
     if (!BeginTransfer()) {
         Release(staging);
         return false;
     }
+    const auto previousIssued = issued;
+    const auto sourceLayout = resource->layout;
+    const auto sourceStage = resource->stage;
+    const auto sourceAccess = resource->access;
     Barrier(transfer, *resource, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_PIPELINE_STAGE_2_COPY_BIT,
             VK_ACCESS_2_TRANSFER_READ_BIT);
     VkBufferImageCopy copy{};
@@ -840,15 +854,19 @@ bool VulkanDevice::ReadTexture(Handle handle, void* output, std::size_t rowPitch
     dependency.bufferMemoryBarrierCount = 1;
     dependency.pBufferMemoryBarriers = &barrier;
     vkCmdPipelineBarrier2(transfer, &dependency);
-    if (!FinishTransfer()) {
-        Release(staging);
+    Barrier(transfer, *resource, sourceLayout, sourceStage, sourceAccess);
+    if (!FinishTransfer({identity, resource->lastAsyncWrite})) {
+        if (issued != previousIssued)
+            resource->lastUse = (std::max)(resource->lastUse, issued);
+        failedTransfers.push_back(staging);
         return false;
     }
-    for (unsigned y = 0; y < resource->texture.height; ++y)
+    for (unsigned y = 0; y < height; ++y)
         std::memcpy(static_cast<std::uint8_t*>(output) + std::size_t(y) * rowPitch,
-                    static_cast<const std::uint8_t*>(staging.mapped) + std::size_t(y) * rowBytes,
-                    rowBytes);
+                    static_cast<const std::uint8_t*>(staging.mapped) + std::size_t(y) * tightPitch,
+                    tightPitch);
     Release(staging);
+    ++stats.readbacks;
     return true;
 }
 

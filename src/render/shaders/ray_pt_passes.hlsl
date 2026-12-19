@@ -34,17 +34,22 @@ static const uint kMaterialStride = 7u;
 // Vulkan binding attribute is unknown; SPIR-V uses explicit bindings instead.
 #ifdef __spirv__
 #define BIND(n) [[vk::binding(n, 0)]]
+#define IMAGE_FORMAT(f) [[vk::image_format(f)]]
 #else
 #define BIND(n)
+#define IMAGE_FORMAT(f)
 #endif
 
 #ifdef MDS_RAY_QUERY
 BIND(11) RaytracingAccelerationStructure gTlas : register(t11);
 #endif
-BIND(1) RWTexture2D<float4> gOut : register(u1);
+BIND(1) IMAGE_FORMAT("rgba8") RWTexture2D<float4> gOut : register(u1);
 // Unexposed linear radiance (Rgba16Float) for HDR consumers and A/B parity.
 // Kept on u0: D3D11 exposes only eight UAV registers.
-BIND(0) RWTexture2D<float4> gOutLinear : register(u0);
+BIND(0) IMAGE_FORMAT("rgba16f") RWTexture2D<float4> gOutLinear : register(u0);
+// RayPTGuideCS is a separate dispatch; these outputs replace the film UAVs.
+BIND(0) IMAGE_FORMAT("rgba16f") RWTexture2D<float4> gGuidePosition : register(u0);
+BIND(1) IMAGE_FORMAT("rgba16f") RWTexture2D<float4> gGuideNormal : register(u1);
 
 BIND(2) cbuffer RayPTParams : register(b2) {
     float4 gCamEyeTan;      // xyz eye, w = tan(fovY * 0.5)
@@ -80,7 +85,63 @@ BIND(2) cbuffer RayPTParams : register(b2) {
     float4 gPhotonScale;   // x 1/photonCount, y splat scale, z/w unused
     float4 gPhotonFocus;   // xyz centre of the glass cluster, w radius (0 = none)
     float4 gCameraMisc;    // x orthographic half height (0 = perspective)
+#if defined(MDS_SHARC_UPDATE) || defined(MDS_SHARC_QUERY) || defined(MDS_SHARC_RESOLVE)
+    float4 gSharcAnchor;  // xyz: fixed grid anchor until the cache is invalidated
+    uint4 gSharcInfo;     // x cache frame, y update tile side, z capacity
+#endif
 };
+
+#if defined(MDS_SHARC_UPDATE) || defined(MDS_SHARC_QUERY) || defined(MDS_SHARC_RESOLVE)
+#define MDS_SHARC_ACTIVE 1
+#ifdef MDS_SHARC_UPDATE
+#define SHARC_UPDATE 1
+#endif
+#define SHARC_ENABLE_CACHE_RESAMPLING 0
+#define SHARC_BLEND_ADJACENT_LEVELS 0
+#define SHARC_SAMPLE_NUM_THRESHOLD 4
+#include "SharcCommon.h"
+
+BIND(16) RWStructuredBuffer<HashGridKey> gSharcKeys : register(u16);
+BIND(17) RWStructuredBuffer<SharcAccumulationData> gSharcAccumulation : register(u17);
+BIND(18) RWStructuredBuffer<SharcPackedData> gSharcResolved : register(u18);
+
+SharcParameters PreviewSharcParameters() {
+    SharcParameters p;
+    p.hashGridParameters.cameraPosition = gSharcAnchor.xyz;
+    p.hashGridParameters.logarithmBase = SHARC_GRID_LOGARITHM_BASE;
+    p.hashGridParameters.sceneScale = 64.0;
+    p.hashGridParameters.levelBias = 2.0;
+    p.hashGridData.capacity = gSharcInfo.z;
+    p.hashGridData.hashEntriesBuffer = gSharcKeys;
+    p.radianceScale = 512.0;
+    p.accumulationBuffer = gSharcAccumulation;
+    p.resolvedBuffer = gSharcResolved;
+    return p;
+}
+
+#ifdef MDS_SHARC_RESOLVE
+[numthreads(64, 1, 1)]
+void RayPTSharcClearCS(uint3 tid : SV_DispatchThreadID) {
+    if (tid.x >= gSharcInfo.z)
+        return;
+    gSharcKeys[tid.x] = HASH_GRID_INVALID_HASH_KEY;
+    gSharcAccumulation[tid.x] = SharcZeroAccumulationData();
+    gSharcResolved[tid.x] = SharcZeroPackedData();
+}
+
+[numthreads(64, 1, 1)]
+void RayPTSharcResolveCS(uint3 tid : SV_DispatchThreadID) {
+    SharcResolveParameters p;
+    p.cameraPositionPrev = gSharcAnchor.xyz;
+    p.accumulationFrameNum = 32u;
+    p.responsiveFrameNum = 0u;
+    p.staleFrameNumMax = 64u;
+    p.frameIndex = gSharcInfo.x;
+    SharcResolveEntry(tid.x, PreviewSharcParameters(), p);
+}
+#endif
+#endif
+
 BIND(10) StructuredBuffer<float4> gTriangleAlbedo : register(t10);
 BIND(12) StructuredBuffer<float4> gEnvironment : register(t12);
 // Emissive-triangle catalogue, 4 float4 per light: (p0, prefixArea), (p1, doubleSided),
@@ -561,6 +622,9 @@ RaySpec ShadowSegment(float3 position, float3 normal, float3 target) {
 struct Surface {
     float3 position;
     float3 normal; // interpolated, unflipped
+#ifdef MDS_SHARC_ACTIVE
+    float3 geometricNormal;
+#endif
     uint material;
     float t;
     float2 uv;
@@ -585,6 +649,11 @@ Surface MakeSurface(RaySpec ray, Hit hit) {
     if (dot(n, n) < 1e-12)
         n = cross(p1 - p0, p2 - p0);
     surface.normal = normalize(n);
+#ifdef MDS_SHARC_ACTIVE
+    const float3 geom = cross(p1 - p0, p2 - p0);
+    const float geomLength2 = dot(geom, geom);
+    surface.geometricNormal = geomLength2 > 1e-30 ? geom * rsqrt(geomLength2) : surface.normal;
+#endif
     surface.material = gTriMaterial[hit.primitive];
     surface.t = hit.t;
     surface.uv = uv0 * w + uv1 * hit.bary.x + uv2 * hit.bary.y;
@@ -658,6 +727,13 @@ float3 TracePath(RaySpec primaryRay, inout uint rng) {
     bool primary = true;
     const uint maxOpaque = gCounts.y;
     const uint maxTransparent = gCounts.z;
+#if defined(MDS_SHARC_UPDATE) || defined(MDS_SHARC_QUERY)
+    bool arrivedFromDiffuse = false;
+#endif
+#ifdef MDS_SHARC_UPDATE
+    bool cacheTargetFound = false;
+    SharcHitData cacheTarget = (SharcHitData)0;
+#endif
 
     [loop]
     for (uint step = 0; step < 64; ++step) {
@@ -791,6 +867,46 @@ float3 TracePath(RaySpec primaryRay, inout uint rng) {
         } else {
             if (opaqueBounces >= maxOpaque)
                 break;
+#if defined(MDS_SHARC_UPDATE) || defined(MDS_SHARC_QUERY)
+            // Train and query at the same bounce to keep the remaining depth
+            // budget identical. Keep primary, glossy and transmission transport
+            // exact, and don't merge short segments, alpha or emissive surfaces.
+            if (opaqueBounces == 1u) {
+                if (maxOpaque >= 3u && arrivedFromDiffuse && transparentBounces == 0u &&
+                    materialOpacity >= 1.0 && specularWeight <= 0.1 && all(emission <= 0.0)) {
+                    SharcParameters cache = PreviewSharcParameters();
+                    SharcHitData target;
+                    target.positionWorld = surface.position;
+                    target.normalWorld = dot(surface.geometricNormal, ray.Direction) < 0.0
+                                             ? surface.geometricNormal : -surface.geometricNormal;
+                    float voxelSize;
+                    HashGridCalculatePositionLogWithVoxelSize(target.positionWorld,
+                                                              cache.hashGridParameters, voxelSize);
+                    if (hit.t > voxelSize * 2.0) {
+#ifdef MDS_SHARC_UPDATE
+                        // Estimate outgoing radiance at this single vertex with
+                        // unit throughput. Commit once, after the full suffix,
+                        // rather than quantizing each weighted light term.
+                        cacheTarget = target;
+                        cacheTargetFound = true;
+                        throughput = 1.0;
+                        radiance = 0.0;
+#else
+                        float3 cached;
+                        if (SharcGetCachedRadiance(cache, target, cached, false) &&
+                            all(isfinite(cached))) {
+                            radiance += throughput * max(cached, 0.0);
+                            break;
+                        }
+#endif
+                    }
+                }
+#ifdef MDS_SHARC_UPDATE
+                if (!cacheTargetFound)
+                    break;
+#endif
+            }
+#endif
             // Reference mixture BSDF for NEE and for the continuation sample.
             PtBsdf bsdf = MakeBsdf(albedo, m0.w, m2.x, m2.w, m2.y, false);
             const PtFrame frame = MakeFrame(facing);
@@ -970,6 +1086,9 @@ float3 TracePath(RaySpec primaryRay, inout uint rng) {
             lastBsdfPdf = bsdfSample.pdf;
             if (bsdfSample.wi.z <= 0.0 || all(bsdfSample.weight <= 0.0))
                 break;
+#if defined(MDS_SHARC_UPDATE) || defined(MDS_SHARC_QUERY)
+            arrivedFromDiffuse = bsdfChoice >= bsdf.glossy;
+#endif
             throughput *= bsdfSample.weight;
             ray.Origin = surface.position + facing * 0.0015;
             ray.Direction = normalize(ToWorld(frame, bsdfSample.wi));
@@ -986,6 +1105,15 @@ float3 TracePath(RaySpec primaryRay, inout uint rng) {
         if (max(throughput.r, max(throughput.g, throughput.b)) > 1e6)
             break;
     }
+#ifdef MDS_SHARC_UPDATE
+    if (cacheTargetFound && all(isfinite(radiance))) {
+        SharcState state;
+        SharcInit(state);
+        // With at most 131072 paths/dispatch and scale 512, the cap
+        // also bounds the worst-case unsigned accumulation at a single key.
+        SharcUpdateHit(PreviewSharcParameters(), state, cacheTarget, clamp(radiance, 0.0, 16.0), 0.0);
+    }
+#endif
     const float maxRadiance = asfloat(gEnvInfo.w);
     if (maxRadiance > 0.0)
         radiance = min(radiance, float3(maxRadiance, maxRadiance, maxRadiance));
@@ -1195,10 +1323,38 @@ void RayPhotonCS(uint3 tid : SV_DispatchThreadID) {
 
 #endif // MDS_PHOTON_PASS
 
+RaySpec PixelCentreRay(uint2 pixel, uint2 extent, float3 forward, float3 right, float3 up,
+                       float aspect, float tanHalf, float orthoHalfHeight) {
+    const float2 uv = (float2(pixel) + 0.5) / float2(extent);
+    const float2 ndc = float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+    const float3 offset = right * (ndc.x * aspect) + up * ndc.y;
+    RaySpec ray;
+    ray.Origin = gCamEyeTan.xyz;
+    if (orthoHalfHeight > 0.0) {
+        ray.Origin += offset * orthoHalfHeight;
+        ray.Direction = forward;
+    } else {
+        ray.Direction = normalize(forward + offset * tanHalf);
+    }
+    ray.TMin = 0.001;
+    ray.TMax = 10000.0;
+    return ray;
+}
+
 [numthreads(8, 8, 1)]
 void RayTracedPathTraceCS(uint3 tid : SV_DispatchThreadID) {
     uint width = uint(gCamUpWidth.w);
     uint height = uint(gCamForwardHeight.w);
+#ifdef MDS_SHARC_UPDATE
+    const uint tileSide = gSharcInfo.y;
+    const uint2 basePixel = tid.xy * tileSide;
+    if (any(basePixel >= uint2(width, height)))
+        return;
+    uint updateRng = (tid.x * 1973u + tid.y * 9277u + (gSharcInfo.x + 101u) * 26699u) | 1u;
+    const uint2 tileExtent = min(tileSide, uint2(width, height) - basePixel);
+    const float2 offsetInTile = float2(Random01(updateRng), Random01(updateRng));
+    tid.xy = basePixel + min(uint2(offsetInTile * tileExtent), tileExtent - 1u);
+#endif
     if (tid.x >= width || tid.y >= height)
         return;
 
@@ -1210,11 +1366,19 @@ void RayTracedPathTraceCS(uint3 tid : SV_DispatchThreadID) {
     // Mirrors the CPU reference's orthographic branch: the ray origin slides on
     // the image plane by halfHeight and the direction stays `forward`.
     float orthoHalfHeight = max(0.0, gCameraMisc.x);
+#ifdef MDS_SHARC_UPDATE
+    const uint samples = 1u;
+#else
     uint samples = max(1u, gCounts.x);
+#endif
     float3 sum = 0.0;
 
     for (uint s = 0; s < samples; ++s) {
+#ifdef MDS_SHARC_UPDATE
+        uint rng = updateRng;
+#else
         uint rng = (tid.x * 1973u + tid.y * 9277u + (s + gCounts.w) * 26699u) | 1u;
+#endif
         // White-noise jitter. Owen-Sobol stratification of this dimension was
         // measured (see docs 7.12) and reverted: stratifying only the pixel while
         // the path dimensions stay white noise couples the two and biases
@@ -1236,6 +1400,7 @@ void RayTracedPathTraceCS(uint3 tid : SV_DispatchThreadID) {
         sum += TracePath(ray, rng);
     }
 
+#ifndef MDS_SHARC_UPDATE
     float3 linearRadiance = sum / float(samples);
     // Progressive preview: blend with the previous frame when w > 0. The seed
     // is bumped by the caller every advance, so samples stay independent.
@@ -1259,19 +1424,8 @@ void RayTracedPathTraceCS(uint3 tid : SV_DispatchThreadID) {
     // Transparent background: primary rays that escape see through the frame.
     float alpha = 1.0;
     if (gAtlasInfo.w != 0u) {
-        const float2 centreUv = (float2(tid.xy) + 0.5) / float2(float(width), float(height));
-        const float2 centreNdc = float2(centreUv.x * 2.0 - 1.0, 1.0 - centreUv.y * 2.0);
-        const float3 centreOffset = right * (centreNdc.x * aspect) + up * centreNdc.y;
-        RaySpec probe;
-        probe.Origin = gCamEyeTan.xyz;
-        if (orthoHalfHeight > 0.0) {
-            probe.Origin += centreOffset * orthoHalfHeight;
-            probe.Direction = forward;
-        } else {
-            probe.Direction = normalize(forward + centreOffset * tanHalf);
-        }
-        probe.TMin = 0.001;
-        probe.TMax = 10000.0;
+        const RaySpec probe = PixelCentreRay(tid.xy, uint2(width, height), forward, right, up,
+                                             aspect, tanHalf, orthoHalfHeight);
         if (!TraceClosest(probe).hit)
             alpha = 0.0;
     }
@@ -1287,5 +1441,56 @@ void RayTracedPathTraceCS(uint3 tid : SV_DispatchThreadID) {
                         1.055 * pow(displayColor, 1.0 / 2.4) - 0.055,
                         step(0.0031308, displayColor));
     gOut[tid.xy] = float4(saturate(displayColor), alpha);
+#endif
 }
 
+[numthreads(8, 8, 1)]
+void RayPTGuideCS(uint3 tid : SV_DispatchThreadID) {
+    const uint2 extent = uint2(gCamUpWidth.w, gCamForwardHeight.w);
+    if (any(tid.xy >= extent))
+        return;
+
+    const RaySpec ray = PixelCentreRay(tid.xy, extent, normalize(gCamForwardHeight.xyz),
+                                      normalize(gCamRightAspect.xyz), normalize(gCamUpWidth.xyz),
+                                      gCamRightAspect.w, gCamEyeTan.w, max(0.0, gCameraMisc.x));
+    // Both alphas encode a reusable surface (>0), miss (0), or unstable hit (-1).
+    if (!all(isfinite(ray.Origin)) || !all(isfinite(ray.Direction)) ||
+        !(dot(ray.Direction, ray.Direction) > 0.0)) {
+        gGuidePosition[tid.xy] = gGuideNormal[tid.xy] = float4(0.0, 0.0, 0.0, -1.0);
+        return;
+    }
+    const Hit hit = TraceClosest(ray);
+    float4 position = 0.0;
+    float4 normal = 0.0;
+    if (hit.hit) {
+        position.w = normal.w = -1.0;
+        const Surface surface = MakeSurface(ray, hit);
+        const uint material = surface.material * kMaterialStride;
+        const float smoothness = gMaterials[material + 0].w;
+        const float3 materialTransport = gMaterials[material + 2].xyz;
+        const float opacity = gMaterials[material + 4].x;
+        // Bypass stochastic coverage, glass and view-dependent specular transport.
+        const float diffuseFraction = (1.0 - saturate(materialTransport.x)) *
+                                      (1.0 - saturate(smoothness));
+        const bool stable = all(isfinite(float4(smoothness, materialTransport))) &&
+                            opacity == 1.0 && materialTransport.z <= 0.5 &&
+                            diffuseFraction >= 0.25;
+        // Keep half-float overflow or degenerate geometry out of the history.
+        const float normalLen2 = dot(surface.normal, surface.normal);
+        if (stable && all(abs(surface.position) <= 65504.0) &&
+            normalLen2 >= 0.5 && normalLen2 <= 1.5) {
+            // Use the film's tinted, wrapped albedo for material-edge detection.
+            const float3 albedo = MaterialAlbedo(surface.material, surface.uv, hit.primitive);
+            if (all(isfinite(albedo))) {
+                const uint3 color = uint3(round(sqrt(saturate(albedo)) * 31.0));
+                const uint signature = color.r | (color.g << 5u) | (color.b << 10u) |
+                                       ((surface.material & 127u) << 15u);
+                // Positive integers through 2048 are exact in the two FP16 lanes.
+                position = float4(surface.position, float(1u + (signature & 2047u)));
+                normal = float4(surface.normal, float(1u + (signature >> 11u)));
+            }
+        }
+    }
+    gGuidePosition[tid.xy] = position;
+    gGuideNormal[tid.xy] = normal;
+}

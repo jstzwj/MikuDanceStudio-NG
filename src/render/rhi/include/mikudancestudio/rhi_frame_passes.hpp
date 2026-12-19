@@ -22,12 +22,21 @@ struct FrameAttachment {
     std::uint8_t clearStencil = 0;
     std::uint64_t resolve = 0;
 };
-// Exactly one source: an immutable level-zero RGBA8 upload in this frame,
-// or a completed GPU snapshot from a compatible device.
+// Completed, immutable level-zero RGBA8 snapshot on the submitting Device.
+// The producer supplies a shared lifetime lease that keeps the texture alive
+// and unchanged until all referencing frames, prepared frames and in-flight
+// copies release it. The producer must complete writes before publishing it.
+struct ResidentRgbaTexture {
+    Handle texture;
+    unsigned width = 0, height = 0;
+};
+// Exactly one source: a frame-local RGBA8 upload, a shared GPU buffer from
+// a compatible device, or a resident GPU texture on the very same Device.
 struct FrameCopy {
     ReplayResourceKey source;
     std::uint64_t destination = 0;
     std::shared_ptr<const SharedRgbaBuffer> shared{};
+    std::shared_ptr<const ResidentRgbaTexture> resident{};
 };
 struct FramePass {
     std::string name;

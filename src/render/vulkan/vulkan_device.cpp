@@ -85,7 +85,9 @@ Capabilities VulkanDevice::Features() const {
             true,
             asyncComputeSupported,
             rayQuerySupported,
-            properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU};
+            properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU,
+            shaderInt64AtomicsEnabled,
+            shaderFloat16StorageEnabled};
 }
 
 RenderTargetLimits VulkanDevice::TargetLimits() const {
@@ -338,6 +340,7 @@ bool VulkanDevice::AllocateImage(unsigned w, unsigned h, VkFormat format, unsign
         return false;
     out.format = format;
     out.mips = mips;
+    out.imageUsage = usage;
     VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     info.imageType = VK_IMAGE_TYPE_2D;
     info.format = format;
@@ -852,6 +855,27 @@ bool VulkanDevice::Initialize(unsigned w, unsigned h, VulkanDriver driver, Vulka
     device.queueCreateInfoCount = queueInfoCount;
     device.pQueueCreateInfos = queueInfos;
     device.pEnabledFeatures = &features;
+#if defined(MDS_VULKAN_SHARC_FEATURES) && MDS_VULKAN_SHARC_FEATURES
+    // These core features are optional and independent of inline ray query.
+    // Enable each complete pair; missing features do not affect device selection.
+    VkPhysicalDeviceVulkan11Features f11{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};
+    VkPhysicalDeviceVulkan11Features shaderProbe11{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};
+    VkPhysicalDeviceVulkan12Features shaderProbe12{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+    VkPhysicalDeviceFeatures2 probe{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+    probe.pNext = &shaderProbe11;
+    shaderProbe11.pNext = &shaderProbe12;
+    vkGetPhysicalDeviceFeatures2(physical, &probe);
+    features.shaderInt64 = f12.shaderBufferInt64Atomics =
+        probe.features.shaderInt64 && shaderProbe12.shaderBufferInt64Atomics;
+    f12.shaderFloat16 = f11.storageBuffer16BitAccess =
+        shaderProbe12.shaderFloat16 && shaderProbe11.storageBuffer16BitAccess;
+    if (f11.storageBuffer16BitAccess) {
+        f11.pNext = &f12;
+        device.pNext = &f11;
+    }
+#endif
     unsigned deviceExtensionCount = 0;
     if (!Check(vkEnumerateDeviceExtensionProperties(physical, nullptr, &deviceExtensionCount,
                                                     nullptr)))
@@ -951,6 +975,10 @@ bool VulkanDevice::Initialize(unsigned w, unsigned h, VulkanDriver driver, Vulka
     reason = "device_creation_failed";
     if (!Check(vkCreateDevice(physical, &device, nullptr, &native)))
         return false;
+#if defined(MDS_VULKAN_SHARC_FEATURES) && MDS_VULKAN_SHARC_FEATURES
+    shaderInt64AtomicsEnabled = f12.shaderBufferInt64Atomics != VK_FALSE;
+    shaderFloat16StorageEnabled = f12.shaderFloat16 != VK_FALSE;
+#endif
 #define LOAD_DEVICE(name)                                                                          \
     vk##name = reinterpret_cast<PFN_vk##name>(vkGetDeviceProcAddr(native, "vk" #name));            \
     if (!vk##name) {                                                                               \

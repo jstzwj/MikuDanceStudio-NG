@@ -4,7 +4,7 @@
 
 这是 MikuDanceStudio NG 的 RHI（渲染硬件接口）公开 API 参考。站点按模块列出所有公开类型、成员、函数和典型调用方式；数据由 `include/mikudancestudio/rhi*.hpp` 自动提取，并由维护者补充中文摘要与调用示例。
 
-当前收录 **323** 个公开类型（另有 6 个嵌套类型）、**1570** 个成员、**393** 个枚举值、**154** 个自由函数。
+当前收录 **333** 个公开类型（另有 7 个嵌套类型）、**1628** 个成员、**393** 个枚举值、**157** 个自由函数。
 
 ## 快速开始
 
@@ -47,14 +47,15 @@ renderer.Unload(1);
 | [设备与能力](device) | Device & capabilities | 15 |
 | [资源描述](resources) | Resource descriptions | 28 |
 | [光栅与绘制](raster) | Raster state & draws | 14 |
-| [帧图与渲染通道](frame) | Frame graph & passes | 21 |
+| [帧图与渲染通道](frame) | Frame graph & passes | 22 |
 | [材质与模型管线](material) | Materials & model pipeline | 30 |
 | [着色器程序](shader) | Shader programs | 28 |
 | [场景提交与预览](scene) | Scene submission & preview | 22 |
 | [窗口表面与交换链](surface) | Surfaces & swapchain | 15 |
 | [资产、图像与字节](assets) | Assets, images & bytes | 11 |
 | [平台后端](backend) | Platform backends | 25 |
-| [应用层图形接口](graphics) | Graphics API | 110 |
+| [应用层图形接口](graphics) | Graphics API | 117 |
+| [交互预览内部实现](preview_internal) | Interactive preview internals | 2 |
 | [诊断与回放](diagnostics) | Diagnostics & replay | 4 |
 
 ## 阅读建议
@@ -73,7 +74,7 @@ renderer.Unload(1);
 - 帧内目标使用 `uint64_t` 身份，不能使用名称或原生句柄。
 - 平台窗口类型只出现在“窗口表面与交换链”，不进入场景层。
 - 矩阵为行主序、行向量乘法；投影使用 D3D 深度区间 `[0,1]`，后端负责显式转换。
-- 本 wiki 只覆盖公开头文件；`rhi::detail` 内部实现和 `src/render/rhi_*.hpp` 私有类型不在此文档范围。
+- 本 wiki 以公开头文件为主；显式列入“交互预览内部实现”的类型不属于公开 API，`detail` 命名空间不生成类型或函数条目。
 
 ## 维护
 

@@ -45,6 +45,7 @@ struct PreparedPass {
     Handle generateMips;
     Handle copySource, copyDestination;
     std::shared_ptr<const SharedRgbaBuffer> shared;
+    std::shared_ptr<const ResidentRgbaTexture> resident;
     bool copy = false;
     std::size_t firstDraw = 0, draws = 0;
 };
@@ -89,6 +90,10 @@ struct SceneRenderer::Impl {
         std::uint64_t scene = 0, resource = 0;
         BufferDesc buffer;
     };
+    struct ResidentCopyUse {
+        std::shared_ptr<const ResidentRgbaTexture> lease;
+        CompletionToken completion;
+    };
     Device* device;
     const std::uint64_t owner = detail::NextDeviceIdentity();
     std::uint64_t generation = 0;
@@ -96,6 +101,7 @@ struct SceneRenderer::Impl {
     std::map<std::uint64_t, Scene> scenes;
     std::vector<Retired> retired;
     std::vector<Retired> spare;
+    std::vector<ResidentCopyUse> residentCopies;
     SceneRendererStats stats;
     explicit Impl(Device& d) : device(&d) {}
     void Retire(Entry& e, std::uint64_t scene = 0) {
@@ -210,6 +216,9 @@ struct SceneRenderer::Impl {
         for (const auto& r : retired)
             if (r.completion && !device->WaitCompletion(r.completion, timeout))
                 return false;
+        for (const auto& r : residentCopies)
+            if (!device->WaitCompletion(r.completion, timeout))
+                return false;
         return true;
     }
 };
@@ -265,8 +274,14 @@ ModelReplayResult SceneRenderer::PrepareImpl(std::uint64_t id, const ModelReplay
     if (!impl->device)
         return {false, 0, 0, "device_not_bound"};
     auto& d = *impl->device;
-    if (d.Status().state != DeviceState::Ready)
+    const auto initialStatus = d.Status();
+    if (initialStatus.state != DeviceState::Ready)
         return {false, 0, 0, "device_not_ready"};
+    if (frame)
+        for (const auto& pass : frame->passes)
+            if (pass.copy && pass.copy->resident &&
+                pass.copy->resident->texture.device != initialStatus.identity)
+                return {false, 0, 0, "resident_frame_copy_device_mismatch"};
     const auto caps = d.ModelFeatures();
     if (!caps.supported ||
         (output == FrameOutput::Offscreen ? !caps.offscreen : !caps.presentation))
@@ -556,7 +571,10 @@ ModelReplayResult SceneRenderer::PrepareImpl(std::uint64_t id, const ModelReplay
             if (p.copy) {
                 pass.copy = true;
                 pass.shared = p.copy->shared;
-                if (!pass.shared)
+                pass.resident = p.copy->resident;
+                if (pass.resident)
+                    pass.copySource = pass.resident->texture;
+                else if (!pass.shared)
                     pass.copySource = scene.resources.at(p.copy->source).handle;
                 pass.copyDestination = scene.targets.at(p.copy->destination).handle;
                 data->passes.push_back(std::move(pass));
@@ -616,6 +634,7 @@ ModelReplayResult SceneRenderer::Submit(const PreparedModelFrame& frame,
     Collect();
     if (!d.BeginFrame(f->clear))
         return {false, 0, 0, "begin_frame_failed"};
+    const auto firstCopyUse = impl->residentCopies.size();
     ModelReplayResult result{true, 0, 0, "submitted"};
     for (auto& entry : scene->second.targets) {
         auto& t = entry.second;
@@ -668,6 +687,9 @@ ModelReplayResult SceneRenderer::Submit(const PreparedModelFrame& frame,
     } else
         for (const auto& pass : f->passes) {
             if (pass.copy) {
+                // Even a backend reporting failure may have recorded work.
+                if (pass.resident)
+                    impl->residentCopies.push_back({pass.resident, {}});
                 const bool copied = pass.shared
                                         ? d.CopySharedRgba(*pass.shared, pass.copyDestination)
                                         : d.CopyTexture(pass.copySource, pass.copyDestination);
@@ -708,6 +730,8 @@ ModelReplayResult SceneRenderer::Submit(const PreparedModelFrame& frame,
         result.reason = "end_frame_failed";
     }
     completion = d.SignalCompletion();
+    for (auto i = firstCopyUse; i < impl->residentCopies.size(); ++i)
+        impl->residentCopies[i].completion = completion;
     if (!completion) {
         impl->unknownWork = true;
         result.success = false;
@@ -731,6 +755,17 @@ bool SceneRenderer::Collect() {
         return false;
     bool ok = true;
     auto& entries = impl->retired;
+    auto& residentCopies = impl->residentCopies;
+    residentCopies.erase(std::remove_if(residentCopies.begin(), residentCopies.end(),
+                                        [&](const auto& copy) {
+                                            const auto state =
+                                                impl->device->PollCompletion(copy.completion);
+                                            if (state == CompletionState::Invalid ||
+                                                state == CompletionState::DeviceLost)
+                                                ok = false;
+                                            return state == CompletionState::Complete;
+                                        }),
+                         residentCopies.end());
     impl->stats.peakRetiringResources =
         (std::max)(impl->stats.peakRetiringResources, entries.size());
     CompletionToken recent;
@@ -791,6 +826,7 @@ bool SceneRenderer::Detach(std::uint32_t timeout) {
         return true;
     if (!impl->Drain(timeout))
         return false;
+    impl->residentCopies.clear();
     bool released = true;
     for (auto& s : impl->scenes) {
         ++s.second.generation;

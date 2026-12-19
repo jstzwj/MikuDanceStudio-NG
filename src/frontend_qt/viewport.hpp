@@ -70,6 +70,13 @@ public:
     std::function<bool(unsigned, int, bool)> physicsDrag;
     std::uint64_t Submissions() const;
     unsigned ReferenceSamples() const { return referenceSamples_; }
+    unsigned PresentedReferenceSamples() const { return presentedReferenceSamples_; }
+    const std::string& ReferenceEngine() const { return presentedReferenceEngine_; }
+    bool ReferenceResident() const { return presentedReferenceResident_; }
+    // Current Vulkan presentation-device counters sampled after viewport draws;
+    // these exclude an independent legacy worker's staging reads.
+    std::uint64_t PreviewDeviceReadbacks() const;
+    std::uint64_t PreviewDevicePresentations() const;
     std::uint64_t FrameBuilds() const { return frameBuilds_; }
     rhi::PreviewState PresentationState() const;
     const std::string& EffectReport() const {
@@ -153,8 +160,13 @@ private:
         rhi::RenderFrame frame;
         std::string error;
         unsigned samples = 0;
+        bool rebuiltScene = false;
     };
     unsigned referenceSamples_ = 0;
+    unsigned presentedReferenceSamples_ = 0;
+    std::string presentedReferenceEngine_;
+    bool presentedReferenceResident_ = false;
+    bool referenceAllowsResident_ = false;
     std::string referenceRayConfig_;
     rhi::RenderFrame referenceFrame_; // Completed film before viewport composition.
     bool sharedReferenceEnabled_ = true;
@@ -168,6 +180,7 @@ private:
     bool referencePlaying_ = false;
     std::shared_ptr<rt::ReferencePreview> referencePreview_;
     std::shared_ptr<const render::SceneRenderList> previewPose_;
+    std::shared_ptr<const render::SceneRenderList> previewScenePose_;
     std::uint64_t previewPoseUpdates_ = 0;
     bool PrepareReference(const render::SceneRenderSettings&, std::string&, bool queueReference);
     bool profileFrame_ = false;

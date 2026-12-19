@@ -57,7 +57,8 @@ std::shared_ptr<GraphicsRuntime> ResolveRuntimeForFence(std::uint64_t runtimeId)
 
 } // namespace
 
-GraphicsRuntime::GraphicsRuntime() : id(g_nextRuntimeId.fetch_add(1, std::memory_order_relaxed)) {}
+GraphicsRuntime::GraphicsRuntime() : id(g_nextRuntimeId.fetch_add(1, std::memory_order_relaxed)) {
+}
 
 GraphicsRuntime::~GraphicsRuntime() {
     UnregisterRuntime(id);
@@ -140,6 +141,14 @@ std::shared_ptr<GraphicsRuntime> CreateWindowRuntime(const rhi::SwapchainDesc& d
 std::shared_ptr<GraphicsRuntime> CreateCompilerRuntime() {
     auto runtime = std::make_shared<GraphicsRuntime>();
     runtime->context = GraphicsContext::CreateCompilerOnly();
+    RegisterRuntime(runtime);
+    return runtime;
+}
+
+std::shared_ptr<GraphicsRuntime> CreateBorrowedComputeRuntime(rhi::Device& device,
+                                                              GraphicsDeviceType type) {
+    auto runtime = std::make_shared<GraphicsRuntime>();
+    runtime->context = GraphicsContext::BorrowCompute(device, MapBackend(type));
     RegisterRuntime(runtime);
     return runtime;
 }

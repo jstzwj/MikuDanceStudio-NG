@@ -12,15 +12,14 @@ namespace mikudancestudio::graphics::detail {
 
 class GraphicsContext {
 public:
-    static std::unique_ptr<GraphicsContext> CreateOffscreen(rhi::Backend backend,
-                                                            std::uint32_t width,
-                                                            std::uint32_t height,
-                                                            std::string& reason,
-                                                            bool softwareDriver = false);
+    static std::unique_ptr<GraphicsContext>
+    CreateOffscreen(rhi::Backend backend, std::uint32_t width, std::uint32_t height,
+                    std::string& reason, bool softwareDriver = false);
     static std::unique_ptr<GraphicsContext> CreateWindow(const rhi::SwapchainDesc& description,
                                                          const rhi::BackendOptions& options,
                                                          std::string& reason);
     static std::unique_ptr<GraphicsContext> CreateCompilerOnly();
+    static std::unique_ptr<GraphicsContext> BorrowCompute(rhi::Device&, rhi::Backend);
     ~GraphicsContext();
     GraphicsContext(const GraphicsContext&) = delete;
     GraphicsContext& operator=(const GraphicsContext&) = delete;
@@ -51,12 +50,12 @@ public:
                                               std::string& reason);
     ComputeTextureHandle CreateComputeTexture(const ComputeTextureDesc& description,
                                               std::string& reason);
+    rhi::Handle NativeComputeTexture(ComputeTextureHandle) const;
     AccelerationStructureHandle
     CreateBottomLevelAS(const AccelerationStructureTriangleGeometry* geometries, std::size_t count,
                         std::string& reason);
-    AccelerationStructureHandle
-    CreateTopLevelAS(const AccelerationStructureInstance* instances, std::size_t count,
-                     std::string& reason);
+    AccelerationStructureHandle CreateTopLevelAS(const AccelerationStructureInstance* instances,
+                                                 std::size_t count, std::string& reason);
     bool ReadComputeTexture(ComputeTextureHandle texture, void* output, std::size_t rowPitch,
                             std::size_t bytes, std::string& reason);
     GraphicsBufferHandle CreateBuffer(const BufferDesc& description, ByteView bytes,
@@ -108,6 +107,7 @@ private:
 
     rhi::Backend backendType_ = rhi::Backend::Null;
     rhi::OffscreenBackendDevice backend_;
+    rhi::Device* borrowedDevice_ = nullptr;
     rhi::BackendDevice windowBackend_;
     rhi::SwapchainDesc windowDescription_;
     bool windowMode_ = false;

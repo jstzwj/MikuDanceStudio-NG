@@ -2,6 +2,7 @@
 #include "mikudancestudio/export_job.hpp"
 #include <QApplication>
 #include <QElapsedTimer>
+#include <QThread>
 #include <cstdio>
 #include <stdexcept>
 
@@ -12,12 +13,70 @@ int main(int argc, char** argv) try {
     if (argc != 3)
         return 2;
     editor::EditorSession session;
+    std::string asyncError;
     qt::Viewport viewport(session, std::filesystem::u8path(argv[1]));
     std::string reason;
     auto require = [&](bool ok, const char* label) {
         if (!ok)
             throw std::runtime_error(std::string(label) + " " + reason);
     };
+    if (qEnvironmentVariableIsSet("MDS_TEST_REFERENCE_RESIDENT_PRESENT")) {
+        const auto platform = QGuiApplication::platformName();
+#ifdef _WIN32
+        require(platform == "windows", "Vulkan presentation test requires native Qt windows");
+        // A mapped Win32 surface without drawing over the desktop or taking input.
+        viewport.setFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus |
+                          Qt::WindowTransparentForInput);
+        viewport.setOpacity(0);
+#else
+        require(qEnvironmentVariable("MDS_QT_ISOLATED_DISPLAY") == "1" &&
+                    (platform == "xcb" || platform.startsWith("wayland")),
+                "Vulkan presentation test requires an isolated native display");
+#endif
+        require(session.Open(std::filesystem::u8path(argv[2]), reason), "open presentation scene");
+        session.SetRenderPath(SceneRenderPath::RayTracingGpu);
+        auto options = viewport.Options();
+        options.backend = rhi::Backend::Vulkan;
+        viewport.SetOptions(options);
+        viewport.resize(96, 64);
+        viewport.changed = [&](bool ok, const std::string& error) {
+            if (!ok)
+                asyncError = error;
+        };
+        viewport.show();
+        QElapsedTimer timer;
+        timer.start();
+        unsigned firstSamples = 0;
+        const bool expectResident = !qEnvironmentVariableIsSet("MDS_SCHEME3_NO_RESIDENT");
+        do {
+            app.processEvents();
+            reason = asyncError;
+            require(reason.empty() && viewport.QueueFrame(reason), "queue native preview");
+            if (viewport.PreviewDevicePresentations() && viewport.PresentedReferenceSamples()) {
+                const auto& engine = viewport.ReferenceEngine();
+                require(viewport.isExposed() && viewport.BackendType() == int(rhi::Backend::Vulkan),
+                        "preview reached native Vulkan surface");
+                require(engine.find("scheme3 ") != std::string::npos &&
+                            viewport.ReferenceResident() == expectResident,
+                        "expected Scheme 3 presentation mode");
+                if (expectResident)
+                    require(viewport.PreviewDeviceReadbacks() == 0, "resident preview readback");
+                if (!firstSamples)
+                    firstSamples = viewport.PresentedReferenceSamples();
+                if (viewport.PresentedReferenceSamples() > firstSamples) {
+                    std::printf(
+                        "%s: %u -> %u spp, %llu presents, %llu presentation-device reads\n",
+                        engine.c_str(), firstSamples, viewport.PresentedReferenceSamples(),
+                        static_cast<unsigned long long>(viewport.PreviewDevicePresentations()),
+                        static_cast<unsigned long long>(viewport.PreviewDeviceReadbacks()));
+                    return 0;
+                }
+            }
+            QThread::msleep(5);
+        } while (timer.elapsed() < 30'000);
+        reason = viewport.isExposed() ? viewport.PresentationReason() : "surface not exposed";
+        require(false, "timed out waiting for native Vulkan presentation and refinement");
+    }
     if (qEnvironmentVariableIsSet("MDS_TEST_REFERENCE_BENCH")) {
         require(session.Open(std::filesystem::u8path(argv[2]), reason), "open benchmark scene");
         session.SetRenderPath(SceneRenderPath::RayTracingGpu);
@@ -118,22 +177,34 @@ int main(int argc, char** argv) try {
             "switch to fixed");
     require(first == trace(), "repeat after switching back");
     if (qEnvironmentVariableIsSet("MDS_TEST_REFERENCE_GPU")) {
+        if (qEnvironmentVariable("MDS_TEST_REFERENCE_GPU") == "vulkan") {
+            auto options = viewport.Options();
+            options.backend = rhi::Backend::Vulkan;
+            viewport.SetOptions(options);
+        }
         const auto cpuStill = exported().convertToFormat(QImage::Format_RGBA8888);
         const auto gpu = trace(SceneRenderPath::RayTracingGpu);
-        auto gpuAt65 = gpu;
+        // Legacy starts with a single sample; Scheme 3 starts with a full batch.
+        const bool scheme3 =
+            viewport.PreparedFrame().passes.front().name.find("scheme3 ") != std::string::npos;
+        const unsigned initialSamples = scheme3 ? 4 : 1;
+        require(viewport.ReferenceSamples() == initialSamples, "first GPU preview batch");
+        auto gpuAbove64 = gpu;
         for (int i = 0; i < 16; ++i)
-            gpuAt65 = trace(SceneRenderPath::RayTracingGpu);
-        require(viewport.ReferenceSamples() == 65 && gpuAt65 != gpu,
+            gpuAbove64 = trace(SceneRenderPath::RayTracingGpu);
+        require(viewport.ReferenceSamples() == initialSamples + 64 && gpuAbove64 != gpu,
                 "stationary GPU preview refines past 64");
-        auto gpuAt257 = gpuAt65;
+        auto gpuAbove256 = gpuAbove64;
         for (int i = 0; i < 48; ++i)
-            gpuAt257 = trace(SceneRenderPath::RayTracingGpu);
-        require(viewport.ReferenceSamples() == 257 && gpuAt257 != gpuAt65,
+            gpuAbove256 = trace(SceneRenderPath::RayTracingGpu);
+        require(viewport.ReferenceSamples() == initialSamples + 256 && gpuAbove256 != gpuAbove64,
                 "GPU refinement continues");
-        auto reference = gpuAt257;
+        auto reference = gpuAbove256;
         for (int i = 0; i < 192; ++i)
             reference = trace(SceneRenderPath::RayTracingGpu);
-        require(viewport.ReferenceSamples() == 1025, "uninterrupted stationary refinement");
+        const auto referenceSamples = initialSamples + 1024;
+        require(viewport.ReferenceSamples() == referenceSamples,
+                "uninterrupted stationary refinement");
         auto meanError = [&](const std::vector<std::uint8_t>& image) {
             double error = 0;
             for (size_t i = 0; i < image.size(); ++i)
@@ -141,11 +212,12 @@ int main(int argc, char** argv) try {
                     error += std::abs(int(image[i]) - reference[i]);
             return error / (image.size() / 4 * 3);
         };
-        const auto firstError = meanError(gpu), error65 = meanError(gpuAt65),
-                   error257 = meanError(gpuAt257);
-        std::printf("Cornell RGB MAE against 1025 spp, at 1 / 65 / 257 spp: %.3f / %.3f / %.3f\n",
-                    firstError, error65, error257);
-        require(firstError > error65 && error65 > error257, "static scene noise decreases");
+        const auto firstError = meanError(gpu), error64 = meanError(gpuAbove64),
+                   error256 = meanError(gpuAbove256);
+        std::printf("Cornell RGB MAE against %u spp, at %u / %u / %u spp: %.3f / %.3f / %.3f\n",
+                    referenceSamples, initialSamples, initialSamples + 64, initialSamples + 256,
+                    firstError, error64, error256);
+        require(firstError > error64 && error64 > error256, "static scene noise decreases");
         const auto gpuStill = exported().convertToFormat(QImage::Format_RGBA8888);
         require(gpu != empty && !gpuStill.isNull() && cpuStill.size() == gpuStill.size(),
                 "GPU model preview and still");
@@ -175,7 +247,8 @@ int main(int argc, char** argv) try {
                 "GPU sequence export");
         setInformation(true);
         trace(SceneRenderPath::RayTracingGpu);
-        require(viewport.ReferenceSamples() == 1029, "GPU FPS overlay preserves sampling history");
+        require(viewport.ReferenceSamples() == referenceSamples + 4,
+                "GPU FPS overlay preserves sampling history");
         setInformation(false);
         require(first == trace(), "CPU reference after GPU");
         require(session.Play(reason), "play static scene");

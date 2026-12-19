@@ -1,4 +1,4 @@
-#include "mikudancestudio/graphics_host.hpp"
+#include "borrowed_compute_host.hpp"
 #include "mikudancestudio/graphics/command_buffer.hpp"
 #include "mikudancestudio/graphics/graphics.hpp"
 #include "mikudancestudio/rhi_vulkan.hpp"
@@ -83,10 +83,25 @@ struct HostAccess {
     static std::shared_ptr<GraphicsRuntime> Runtime(GraphicsHost& host) {
         return host.impl_ ? host.impl_->runtime : std::shared_ptr<GraphicsRuntime>{};
     }
+    static std::unique_ptr<GraphicsHost> Borrow(rhi::Device& device, GraphicsDeviceType type) {
+        auto impl = std::make_unique<GraphicsHost::Impl>();
+        impl->deviceType = type;
+        impl->runtime = CreateBorrowedComputeRuntime(device, type);
+        return std::unique_ptr<GraphicsHost>(new GraphicsHost(std::move(impl)));
+    }
 };
 
 std::shared_ptr<GraphicsRuntime> HostRuntime(GraphicsHost& host) {
     return HostAccess::Runtime(host);
+}
+
+std::unique_ptr<GraphicsHost> BorrowComputeHost(rhi::Device& device, GraphicsDeviceType type) {
+    return HostAccess::Borrow(device, type);
+}
+
+rhi::Handle NativeComputeTexture(GraphicsHost& host, ComputeTextureHandle texture) {
+    auto runtime = HostRuntime(host);
+    return runtime->context->NativeComputeTexture(texture);
 }
 } // namespace detail
 

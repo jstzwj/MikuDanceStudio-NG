@@ -20,6 +20,13 @@
 #include "mikudancestudio/graphics/system_info.hpp"
 #include "mikudancestudio/rt_scene.hpp"
 
+#ifdef MIKUDANCESTUDIO_RHI_VULKAN
+#include "../src/render/rt/rt_resident_preview.hpp"
+#include "mikudancestudio/rhi_scene_renderer.hpp"
+#include "mikudancestudio/rhi_vulkan.hpp"
+#include "rhi_test_platform.hpp"
+#endif
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -27,6 +34,7 @@
 #include <cstdlib>
 #include <limits>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <vector>
 
@@ -255,10 +263,384 @@ int Fail(const char* message, const std::string& detail = {}) {
     return 1;
 }
 
+int RunResident(std::string_view mode) {
+#ifdef MIKUDANCESTUDIO_RHI_VULKAN
+    constexpr unsigned width = 48, height = 32;
+    rhi::BackendOptions backend;
+    backend.backend = rhi::Backend::Vulkan;
+    ConfigureVulkanTest(backend, std::string(mode));
+    auto output = rhi::CreateOffscreenBackendDevice(width, height, backend);
+    if (!output) {
+        // Native VkResult; the RHI does not expose the Vulkan headers to its consumers.
+        constexpr auto incompatibleDriver = -9; // VK_ERROR_INCOMPATIBLE_DRIVER (no usable ICD).
+        if (output.reason == "vulkan_loader_unavailable" ||
+            (output.reason == "instance_creation_failed" &&
+             output.nativeError == incompatibleDriver) ||
+            output.reason == "physical_device_unavailable" ||
+            output.reason.rfind("software_device_unavailable:", 0) == 0 ||
+            output.reason.rfind("vulkan_1_3_features_unavailable:", 0) == 0) {
+            std::printf("SKIP: resident preview requires an offscreen Vulkan adapter (%s)\n",
+                        output.reason.c_str());
+            return 77;
+        }
+        return Fail("resident preview could not create Vulkan device", output.reason);
+    }
+    auto& device = *output.device;
+    const auto features = device.Features();
+    if (features.softwareDevice != (backend.driver == rhi::BackendDriver::Software))
+        return Fail("resident preview Vulkan driver did not match the requested driver");
+
+    render::SceneRenderList list;
+    list.camera.width = width;
+    list.camera.height = height;
+    // Identity orthographic camera: leave the sky visible around a red emissive triangle.
+    const std::array<float, 24> vertices{
+        -.8f, -.8f, 2.f, 0.f, 0.f, -1.f, 0.f, 0.f, // Bottom left.
+        0.f,  .8f,  2.f, 0.f, 0.f, -1.f, .5f, 1.f, // Top.
+        .8f,  -.8f, 2.f, 0.f, 0.f, -1.f, 1.f, 0.f, // Bottom right.
+    };
+    const std::array<std::uint16_t, 3> indices{0, 1, 2};
+    auto vertex = std::make_shared<rhi::ModelReplayResource>();
+    vertex->bytes = rhi::SnapshotBytes::CopySealed(vertices.data(), sizeof vertices);
+    auto index = std::make_shared<rhi::ModelReplayResource>();
+    index->kind = rhi::ReplayResourceKind::Indices;
+    index->bytes = rhi::SnapshotBytes::CopySealed(indices.data(), sizeof indices);
+    auto& draw = list.draws.emplace_back();
+    draw.sceneObject = 257; // Accessory convention enables authored emissive RGB.
+    draw.vertices = std::move(vertex);
+    draw.indices = std::move(index);
+    draw.indexCount = 3;
+    draw.material.emissive = {4.f, 0.f, 0.f};
+
+    SceneDisplayOptions display;
+    display.renderPath = SceneRenderPath::RayTracingGpu;
+    const char* sharcOption = std::getenv("MDS_SCHEME3_SHARC");
+    const bool sharc = sharcOption && std::string_view(sharcOption) == "1";
+    auto owner = std::make_shared<rt::ReferencePreview>();
+    owner->allowTemporalDenoise = sharc;
+    rt::ResidentScheme3Preview preview(device);
+    rhi::SceneRenderer renderer(device);
+    const auto initialReadbacks = rhi::QueryVulkanStats(device).readbacks;
+    // The first two SHaRC frames warm the cache; the third uses its query shader.
+    std::vector<rhi::RenderFrame> frames(sharc ? 3 : 2);
+    unsigned previousSamples = 0;
+    for (std::size_t i = 0; i < frames.size(); ++i) {
+        auto& frame = frames[i];
+        std::string reason, residentFailure;
+        const rt::ResidentPreviewDispatch dispatch = [&](const auto& run) {
+            const bool ok = run(preview);
+            if (!ok)
+                residentFailure = reason; // Production may clear the error before fallback.
+            return ok;
+        };
+        if (!render::TraceSceneFrameResident(list, display, {}, frame, reason, backend, nullptr,
+                                             owner, i == 0, false, dispatch))
+            return Fail("resident scene-frame trace failed", reason + " " + residentFailure);
+        if (!frame.resources.empty() || frame.passes.size() != 1 || !frame.passes[0].copy)
+            return Fail("resident preview did not produce a copy-only frame", residentFailure);
+        const auto& pass = frame.passes[0];
+        const auto& copy = *pass.copy;
+        if (!copy.resident || copy.shared || copy.source.id || copy.source.version ||
+            !frame.finalColor || copy.destination != frame.finalColor)
+            return Fail("resident preview fell back to a CPU or shared-buffer image",
+                        pass.name + " " + residentFailure);
+        const bool rayQuery = features.rayQuery && !features.softwareDevice;
+        const char* traversal = rayQuery ? "scheme3 ray-query" : "scheme3 compute-bvh";
+        if (pass.name.find(traversal) == std::string::npos ||
+            pass.name.find(", resident)") == std::string::npos)
+            return Fail("unexpected resident preview traversal", pass.name);
+        const char* sharcPhase = i < 2 ? ", SHaRC warmup, resident)" : ", SHaRC, resident)";
+        if (sharc && pass.name.find(sharcPhase) == std::string::npos)
+            return Fail("opt-in resident SHaRC preview did not reach expected warmup/query phase",
+                        pass.name);
+        if (copy.resident->width != width || copy.resident->height != height ||
+            !copy.resident->texture || copy.resident->texture.device != device.Status().identity)
+            return Fail("resident source is not a full-size texture on the renderer device");
+        if (owner->samples <= previousSamples)
+            return Fail("resident preview did not accumulate progressive samples");
+        previousSamples = owner->samples;
+        for (std::size_t j = 0; j < i; ++j) {
+            const auto first = frames[j].passes[0].copy->resident->texture;
+            const auto next = copy.resident->texture;
+            if (first.index == next.index && first.generation == next.generation)
+                return Fail("resident preview overwrote a leased source texture");
+        }
+
+        const auto beforeCopy = rhi::QueryVulkanStats(device);
+        const auto beforeTextureUploads = renderer.Stats().textureUploads;
+        rhi::PreparedModelFrame prepared;
+        rhi::CompletionToken token;
+        auto result = renderer.Prepare(i + 1, frame, prepared);
+        if (result)
+            result = renderer.Submit(prepared, token);
+        if (!result)
+            return Fail("same-device resident copy failed", result.reason);
+        const auto afterCopy = rhi::QueryVulkanStats(device);
+        if (afterCopy.readbacks != initialReadbacks)
+            return Fail("resident tracing or copying performed a GPU readback");
+        if (afterCopy.resourceUploads != beforeCopy.resourceUploads ||
+            renderer.Stats().textureUploads != beforeTextureUploads)
+            return Fail("SceneRenderer uploaded a resident preview image");
+    }
+
+    // Only now do diagnostics read the GPU. Keep the snapshots and their target namespaces
+    // alive across advances, so equality also catches writes to an already-published frame.
+    for (std::size_t i = 0; i < frames.size(); ++i) {
+        const auto& frame = frames[i];
+        rhi::AttachmentReadback pixels;
+        if (!renderer.ReadTarget(i + 1, frame.finalColor, pixels) ||
+            pixels.description.width != width || pixels.description.height != height ||
+            pixels.description.format != rhi::TextureFormat::Rgba8 ||
+            pixels.bytes.size() != width * height * 4)
+            return Fail("resident copy target readback has the wrong dimensions or format");
+        const auto& source = frame.passes[0].copy->resident;
+        std::vector<std::uint8_t> rgba(pixels.bytes.size());
+        if (!device.ReadTexture(source->texture, rgba.data(), width * 4, rgba.size()) ||
+            rgba != pixels.bytes)
+            return Fail("resident image and renderer target are not byte-identical");
+        const auto center = ((height / 2) * width + width / 2) * 4;
+        const auto describePixel = [&](std::size_t offset) {
+            return std::to_string(rgba[offset]) + "," + std::to_string(rgba[offset + 1]) + "," +
+                   std::to_string(rgba[offset + 2]) + "," + std::to_string(rgba[offset + 3]);
+        };
+        if (rgba[center] <= (std::max)(rgba[center + 1], rgba[center + 2]) + 32 ||
+            rgba[1] <= rgba[center + 1] + 32 || rgba[center + 3] != 255 || rgba[3] != 255)
+            return Fail("resident preview did not render the opaque red triangle against sky",
+                        output.adapter + ": center=" + describePixel(center) +
+                            "; corner=" + describePixel(0));
+    }
+    if (rhi::QueryVulkanStats(device).readbacks != initialReadbacks + 2 * frames.size())
+        return Fail("Vulkan readback telemetry did not count the diagnostic reads");
+    std::printf("%s: %s (%u samples, no preview readback or upload)\n", output.adapter.c_str(),
+                frames.back().passes[0].name.c_str(), owner->samples);
+    return 0;
+#else
+    (void)mode;
+    std::printf("SKIP: resident preview regression requires Vulkan support\n");
+    return 77;
+#endif
+}
+
 rhi::BackendOptions BridgeBackend() {
     rhi::BackendOptions backend;
     backend.backend = rhi::Backend::D3D12;
+    backend.driver = rhi::BackendDriver::Software;
     return backend;
+}
+
+bool CheckSharcQueries(std::string& reason) {
+    using namespace ray;
+    constexpr unsigned side = 128;
+    auto host =
+        GraphicsHost::CreateOffscreenSoftware(side, side, GraphicsDeviceType::Vulkan, reason);
+    if (!host)
+        return false;
+    GraphicsHost::BindScope binding(*host);
+    RayPTMesh mesh;
+    const auto quad = [&](float x0, float y0, float x1, float y1, float z, bool front) {
+        const auto first = std::uint32_t(mesh.positions.size() / 3);
+        mesh.positions.insert(mesh.positions.end(), {x0, y0, z, x1, y0, z, x1, y1, z, x0, y1, z});
+        for (int i = 0; i < 4; ++i) {
+            mesh.normals.insert(mesh.normals.end(), {0.0f, 0.0f, front ? 1.0f : -1.0f});
+            mesh.uvs.insert(mesh.uvs.end(), {0.0f, 0.0f});
+        }
+        if (front)
+            mesh.indices.insert(mesh.indices.end(),
+                                {first, first + 1, first + 2, first, first + 2, first + 3});
+        else
+            mesh.indices.insert(mesh.indices.end(),
+                                {first, first + 2, first + 1, first, first + 3, first + 2});
+        mesh.triangleMaterial.insert(mesh.triangleMaterial.end(), {0, 0});
+    };
+    // Look through the opening at the back plate. Diffuse bounces then often
+    // reach the front plate, yielding nearby training and query hits.
+    quad(-7, -7, 7, 7, 3, false);
+    quad(-7, -7, -0.55f, 7, 0, true);
+    quad(0.55f, -7, 7, 7, 0, true);
+    quad(-0.55f, -7, 0.55f, -0.55f, 0, true);
+    quad(-0.55f, 0.55f, 0.55f, 7, 0, true);
+    RayPTMaterial material;
+    material.albedo = {0.94f, 0.85f, 0.7f};
+    RayPTSpotLight spot;
+    spot.position = {0.7f, 1.1f, 1.8f};
+    spot.direction = {0, 0, -1};
+    spot.color = {1.0f, 0.7f, 0.28f};
+    spot.intensity = 16.0f;
+    spot.innerConeCos = 0.89f;
+    spot.outerConeCos = 0.5f;
+    spot.castShadow = false;
+    RayPTCamera camera;
+    camera.eye = {0, 0, -11};
+    camera.target = {0, 0, 3};
+    camera.orthographicHalfHeight = 0.5f;
+    RayPTSky sky;
+    sky.intensity = 0.7f;
+    RayPTOptions options;
+    options.seed = 133;
+    options.samplesPerPixel = 1;
+    options.maxOpaqueBounces = 6;
+    options.photonSamplesPerPixel = 0;
+
+    for (const auto traversal : {RayPTTraversal::ComputeBvh, RayPTTraversal::RayQuery}) {
+        if (traversal == RayPTTraversal::RayQuery && !host->Info().features.rayQuery)
+            continue;
+        RayPTSceneResources resources;
+        resources.SetSpotLights({spot});
+        if (!resources.Build(mesh, {material}, side, side, reason, traversal) ||
+            !resources.EnablePreviewSharc(reason))
+            return false;
+        if (resources.UsesRayQuery() != (traversal == RayPTTraversal::RayQuery)) {
+            reason = "unexpected SHaRC test traversal";
+            return false;
+        }
+        const auto dispatch = [&](bool clear, bool train, bool render) {
+            RenderGraph graph;
+            if (!resources.UpdateParams(camera, sky, {}, options, reason) || !graph.Begin(reason))
+                return false;
+            const auto handles = ImportRayPTResources(graph, resources, false, true);
+            if (clear)
+                graph.AddPass<RayPTSharcPass>("clear", resources, handles, RayPTSharcStage::Clear);
+            if (train) {
+                graph.AddPass<RayPTSharcPass>("update", resources, handles,
+                                              RayPTSharcStage::Update);
+                graph.AddPass<RayPTSharcPass>("resolve", resources, handles,
+                                              RayPTSharcStage::Resolve);
+            }
+            if (render)
+                graph.AddPass<RayTracedPathTracePass>("film", resources, handles);
+            CommandBuffer commands;
+            RenderTextureHandle target;
+            GraphicsFence fence;
+            if (!graph.End(reason) || !graph.Compile(commands, target, reason) ||
+                !host->SubmitCommandBuffer(commands, &fence, reason))
+                return false;
+            if (!fence.Wait(60000)) {
+                reason = "SHaRC test fence wait failed";
+                return false;
+            }
+            if (train)
+                resources.CommitPreviewSharc();
+            return true;
+        };
+        for (int i = 0; i < 8; ++i)
+            if (!dispatch(i == 0, true, false))
+                return false;
+        // Compare the same query shader with the same seed and cache age.
+        // Clearing the buffers is the only difference in the second render.
+        std::vector<float> warm, empty;
+        if (!dispatch(false, false, true) || !resources.ReadOutputLinear(warm, reason) ||
+            !dispatch(true, false, true) || !resources.ReadOutputLinear(empty, reason))
+            return false;
+        if (warm.size() != empty.size() || warm.empty()) {
+            reason = "invalid SHaRC test film size";
+            return false;
+        }
+        bool changed = false;
+        for (std::size_t i = 0; i < warm.size(); ++i) {
+            if (!std::isfinite(warm[i]) || !std::isfinite(empty[i])) {
+                reason = "non-finite SHaRC test film";
+                return false;
+            }
+            changed |= std::abs(warm[i] - empty[i]) > 1e-4f;
+        }
+        if (!changed) {
+            reason = "warmed and empty SHaRC caches produced identical film";
+            return false;
+        }
+    }
+    return true;
+}
+
+// Vulkan-only test. The active mode requires an SDK-enabled build and a
+// capable software ICD; the fallback mode expects unsupported hardware.
+int RunSharc(bool expectFallback) {
+    rt::RtRenderOptions options;
+    options.width = 128;
+    options.height = 96;
+    options.samples = 1;
+    options.maxOpaqueBounces = 8;
+    options.seed = 7;
+    rt::RtScene scene = MakeScheme2Scene(BuildCornell(), options.width, options.height);
+    // A nonzero sun allows the camera API to exercise lighting invalidation.
+    scene.sky.sunIntensity = 0.25f;
+    rhi::BackendOptions backend;
+    backend.backend = rhi::Backend::Vulkan;
+    backend.driver = expectFallback ? rhi::BackendDriver::Hardware : rhi::BackendDriver::Software;
+
+    rt::RtRenderOptions requested = options;
+    requested.previewSharc = true;
+    rt::RtRenderOptions continuation;
+    continuation.width = options.width;
+    continuation.height = options.height;
+    rt::Scheme3Preview baseline, cached;
+    std::vector<std::uint8_t> baselineFrame, cachedFrame;
+    std::string baselineEngine, cachedEngine, reason;
+    const auto warmup = [&] { return cachedEngine.find(", SHaRC warmup") != std::string::npos; };
+    const auto active = [&] { return cachedEngine.find(", SHaRC)") != std::string::npos; };
+    for (unsigned i = 0; i < (expectFallback ? 2u : 3u); ++i) {
+        const auto* newScene = i == 0 ? &scene : nullptr;
+        if (!rt::AdvanceScheme3Preview(baseline, newScene, i == 0 ? options : continuation, backend,
+                                       baselineFrame, baselineEngine, reason) ||
+            !rt::AdvanceScheme3Preview(cached, newScene, i == 0 ? requested : continuation, backend,
+                                       cachedFrame, cachedEngine, reason))
+            return Fail("SHaRC Vulkan preview failed", reason);
+        if (cached.samples != (i + 1) * options.samples)
+            return Fail("SHaRC update paths contributed to film sample count");
+        if (expectFallback) {
+            if (!reason.empty() || cachedFrame != baselineFrame ||
+                cachedEngine.find(", SHaRC unavailable") == std::string::npos)
+                return Fail("expected SHaRC to fall back without changing Vulkan preview",
+                            cachedEngine);
+        } else if (i < 2) {
+            if (!warmup() || cachedFrame != baselineFrame)
+                return Fail("SHaRC warmup must keep the uncached camera path", cachedEngine);
+        } else if (!active())
+            return Fail("SHaRC Vulkan cache did not activate", cachedEngine);
+    }
+    if (expectFallback) {
+        std::printf("rt_scheme_ab_test: SHaRC Vulkan fallback passed\n");
+        return 0;
+    }
+    auto camera = scene.camera;
+    camera.eye[0] += 0.1f;
+    if (rt::AdvanceScheme3PreviewCamera(cached, camera, scene.sky.sunDirection, options, backend,
+                                        cachedFrame, cachedEngine, reason) ||
+        reason != "scheme3_preview_scene_required")
+        return Fail("SHaRC mode change must require a new scene", reason);
+    if (!rt::AdvanceScheme3PreviewCamera(cached, camera, scene.sky.sunDirection, requested, backend,
+                                         cachedFrame, cachedEngine, reason) ||
+        !active() || cached.samples != options.samples)
+        return Fail("SHaRC camera move must reset the film but keep the cache",
+                    reason + cachedEngine);
+
+    scene.sky.sunDirection = {-0.7f, 0.4f, 0.5f};
+    if (!rt::AdvanceScheme3PreviewCamera(cached, camera, scene.sky.sunDirection, requested, backend,
+                                         cachedFrame, cachedEngine, reason) ||
+        !warmup() || cached.samples != options.samples)
+        return Fail("SHaRC sun change must invalidate the cache", reason + cachedEngine);
+    if (!rt::AdvanceScheme3Preview(cached, &scene, requested, backend, cachedFrame, cachedEngine,
+                                   reason, nullptr, true) ||
+        !warmup() || cached.samples != options.samples)
+        return Fail("SHaRC restart must invalidate the cache", reason + cachedEngine);
+
+    std::vector<rt::Float3> baselineLinear, requestedLinear;
+    if (!rt::RenderRtSceneScheme3(scene, options, backend, baselineFrame, baselineEngine, reason,
+                                  nullptr, &baselineLinear) ||
+        !rt::RenderRtSceneScheme3(scene, requested, backend, cachedFrame, cachedEngine, reason,
+                                  nullptr, &requestedLinear) ||
+        cachedFrame != baselineFrame || requestedLinear != baselineLinear ||
+        cachedEngine != baselineEngine)
+        return Fail("SHaRC flag changed offline output on a compatible device", reason);
+    requested.transparentBackground = true;
+    if (!rt::AdvanceScheme3Preview(cached, &scene, requested, backend, cachedFrame, cachedEngine,
+                                   reason) ||
+        cachedEngine.find("SHaRC") != std::string::npos)
+        return Fail("SHaRC did not bypass transparent preview", reason + cachedEngine);
+    if (!CheckSharcQueries(reason))
+        return Fail("SHaRC Vulkan cache query probe failed", reason);
+    std::printf(
+        "rt_scheme_ab_test: SHaRC Vulkan lifecycle, cache queries, and offline isolation passed\n");
+    return 0;
 }
 
 int Run() {
@@ -683,11 +1065,35 @@ int Run() {
     rt::RtRenderOptions previewOptions = options2;
     previewOptions.samples = 8;
     previewOptions.exposure = exposure3;
+    // The viewport continuation carries dimensions, not the scene's options.
+    rt::RtRenderOptions continuation;
+    continuation.width = previewOptions.width;
+    continuation.height = previewOptions.height;
+    rt::RtRenderOptions sharcRequested = previewOptions;
+    sharcRequested.previewSharc = true;
+    rt::Scheme3Preview sharcFallback;
+    std::vector<std::uint8_t> fallbackFrame;
+    std::string fallbackEngine;
     for (int advance = 0; advance < 4; ++advance) {
-        if (!rt::AdvanceScheme3Preview(preview, advance == 0 ? &scene2 : nullptr, previewOptions,
-                                       backend, previewFrame, previewEngine, reason, nullptr,
-                                       advance == 0))
+        const bool first = advance == 0;
+        if (!rt::AdvanceScheme3Preview(preview, first ? &scene2 : nullptr,
+                                       first ? previewOptions : continuation, backend, previewFrame,
+                                       previewEngine, reason, nullptr, first))
             return Fail("scheme 3 preview advance failed", reason);
+        if (preview.samples != unsigned(advance + 1) * previewOptions.samples)
+            return Fail("scheme 3 preview changed its sample batch during refinement");
+        if (previewEngine.find("SHaRC") != std::string::npos)
+            return Fail("scheme 3 preview must default to SHaRC off", previewEngine);
+        if (advance < 2) {
+            if (!rt::AdvanceScheme3Preview(sharcFallback, first ? &scene2 : nullptr,
+                                           first ? sharcRequested : continuation, backend,
+                                           fallbackFrame, fallbackEngine, reason))
+                return Fail("SHaRC request broke preview on D3D12", reason);
+            if (!reason.empty() || sharcFallback.samples != preview.samples ||
+                fallbackFrame != previewFrame ||
+                fallbackEngine.find(", SHaRC unavailable") == std::string::npos)
+                return Fail("SHaRC fallback did not retain baseline preview", fallbackEngine);
+        }
     }
     const double previewMean = Measure(previewFrame, width, height).overall;
     std::printf("preview bridge: engine=%s mean=%.1f\n", previewEngine.c_str(), previewMean);
@@ -990,8 +1396,15 @@ int Run() {
 
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
     try {
+        if (argc >= 2 && std::string_view(argv[1]) == "--resident")
+            return RunResident(argc >= 3 ? argv[2] : "hardware");
+        if (const char* sharc = std::getenv("MDS_TEST_SCHEME3_SHARC")) {
+            const std::string mode(sharc);
+            if (mode == "1" || mode == "fallback")
+                return RunSharc(mode == "fallback");
+        }
         return Run();
     } catch (const std::exception& error) {
         std::printf("rt_scheme_ab_test FAILED: %s\n", error.what());

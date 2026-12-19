@@ -83,6 +83,7 @@ std::shared_ptr<GraphicsRuntime> CreateWindowRuntime(const rhi::SwapchainDesc& d
                                                      const rhi::BackendOptions& options,
                                                      std::string& reason);
 std::shared_ptr<GraphicsRuntime> CreateCompilerRuntime();
+std::shared_ptr<GraphicsRuntime> CreateBorrowedComputeRuntime(rhi::Device&, GraphicsDeviceType);
 
 // Internal accessor implemented in graphics_host.cpp.
 std::shared_ptr<GraphicsRuntime> HostRuntime(GraphicsHost& host);
