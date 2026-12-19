@@ -105,6 +105,12 @@ Float3 SampleEnvMap(const RtEnvMap& env, const Float3& d) {
     return Lerp(Lerp(c00, c10, tx), Lerp(c01, c11, tx), ty);
 }
 
+Float3 ProceduralSky(const RtSky& sky, float up) {
+    const Float3 color = up >= 0.f ? Lerp(sky.horizon, sky.zenith, std::pow(Saturate(up), .55f))
+                                   : Lerp(sky.horizon, sky.ground, std::pow(Saturate(-up), .45f));
+    return Mul(color, sky.intensity);
+}
+
 Float3 SampleSky(const RtScene& scene, const Float3& direction) {
     const RtSky& sky = scene.sky;
     const Float3 d = Normalize(direction);
@@ -113,12 +119,9 @@ Float3 SampleSky(const RtScene& scene, const Float3& direction) {
         Float3 env = SampleEnvMap(scene.environments[std::size_t(sky.environmentTexture)], d);
         return Mul(env, sky.intensity);
     }
-    const float up = d[1];
-    Float3 color = up >= 0.0f ? Lerp(sky.horizon, sky.zenith, std::pow(Saturate(up), 0.55f))
-                              : Lerp(sky.horizon, sky.ground, std::pow(Saturate(-up), 0.45f));
     // Directional sun light is handled by next-event estimation in the path
     // tracer, so the sky itself stays a pure gradient (no double counting).
-    return Mul(color, sky.intensity);
+    return ProceduralSky(sky, d[1]);
 }
 
 std::uint32_t HashPixel(std::uint32_t x, std::uint32_t y, std::uint32_t sample,
@@ -694,6 +697,37 @@ bool RenderBatch(const RtScene& scene, const PreparedScene& prepared,
 }
 
 } // namespace
+
+void RenderProceduralSky(const RtCamera& camera, const RtSky& sky, unsigned width, unsigned height,
+                         float aspect, float exposure, std::vector<std::uint8_t>& rgba) {
+    const auto basis = MakeCamera(camera, width, height);
+    const auto sun = Normalize(sky.sunDirection);
+    const float halfSine = std::sin(.5f * std::clamp(sky.sunAngularRadius, 0.f, kPi));
+    const float sunWidth = 2.f * halfSine * halfSine;
+    const bool showSun = sunWidth > 1.e-9f && sky.sunIntensity > 0.f;
+    const auto disc =
+        showSun ? Mul(sky.sunColor, sky.sunIntensity / (2.f * kPi * sunWidth)) : Float3{};
+    rgba.resize(std::size_t(width) * height * 4);
+    for (unsigned y = 0; y < height; ++y) {
+        const float dy = (1.f - 2.f * (float(y) + .5f) / float(height)) * basis.tanHalfFovY;
+        const auto row = Add(basis.forward, Mul(basis.up, dy));
+        for (unsigned x = 0; x < width; ++x) {
+            const float dx =
+                (2.f * (float(x) + .5f) / float(width) - 1.f) * aspect * basis.tanHalfFovY;
+            const auto dir = camera.orthographicHalfHeight > 0.f
+                                 ? basis.forward
+                                 : Normalize(Add(row, Mul(basis.right, dx)));
+            auto light = ProceduralSky(sky, dir[1]);
+            if (showSun && Dot(dir, sun) >= 1.f - sunWidth)
+                light = Add(light, disc);
+            const auto color = ACESFilmic(Mul(light, exposure));
+            auto* pixel = rgba.data() + (std::size_t(y) * width + x) * 4;
+            for (unsigned c = 0; c < 3; ++c)
+                pixel[c] = LinearToSrgbByte(color[c]);
+            pixel[3] = 255;
+        }
+    }
+}
 
 bool RenderRtScene(const RtScene& scene, const RtRenderOptions& options,
                    std::vector<std::uint8_t>& outRgba, std::string& reason,

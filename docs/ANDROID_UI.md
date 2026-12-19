@@ -117,6 +117,15 @@ Both layouts follow Android's light or dark appearance at startup and when
 interpolation graph in place. The system theme does not change the scene
 background, lighting or exported colors.
 
+In the GPU ray-tracing editor, a new scene with no models, accessories, project
+background, effects or Ray settings displays the default environment directly.
+Orbiting the camera changes the view of the sky. The report labels this frame
+`RayTracing (analytic sky)` with **zero** reference samples; it is not a GPU
+trace awaiting refinement. When opening a PMM with geometry, including the bundled
+sphere example, the first frame of the new scene is the GPU tracer's result.
+The editor does not draw a temporary raster version while waiting for it.
+Captures and exports do not use the empty-editor shortcut.
+
 One finger orbits the camera in camera mode; two fingers pan and pinch to zoom.
 Bone selection and axis tools continue through their existing command paths.
 Cancel, focus loss and geometry changes retire the touch gesture.

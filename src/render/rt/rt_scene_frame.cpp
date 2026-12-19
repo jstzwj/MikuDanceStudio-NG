@@ -472,6 +472,136 @@ bool BuildReferenceScene(const SceneRenderList& list, const ray::RayConfig& conf
     return true;
 }
 
+bool CanUseDefaultReferenceSky(const SceneDisplayOptions& display,
+                               const std::filesystem::path& project) {
+    const char* explicitConfig = std::getenv("MDS_RAY_CONFIG");
+    const char* scheme3 = std::getenv("MDS_RT_SCHEME3_PREVIEW");
+    if (ray::ResolveSceneRenderPath(display) != SceneRenderPath::RayTracingGpu ||
+        !display.rayConfigPath.empty() || (explicitConfig && *explicitConfig) ||
+        std::getenv("MDS_SCHEME3_CLAMP") || std::getenv("MDS_SCHEME3_FORCE_CLAMP") ||
+        (scheme3 && std::string_view(scheme3) == "0"))
+        return false;
+
+    // Check presence, not successful parsing: a malformed/unreadable sidecar
+    // belongs to the normal path too. Cover both TraceSceneFrame's explicit
+    // replacement spelling and all LoadRayConfigForScene fallback locations.
+    const auto absent = [](const std::filesystem::path& path) {
+        std::error_code ec;
+        return !std::filesystem::exists(path, ec) && !ec;
+    };
+    if (!project.empty()) {
+        auto replaced = project;
+        auto appended = project;
+        if (!absent(replaced.replace_extension(".ray.txt")) || !absent(appended += ".ray.txt") ||
+            (project.has_parent_path() && !absent(project.parent_path() / "ray.txt")))
+            return false;
+    }
+    return absent("ray.txt");
+}
+
+// Both preview paths publish viewport-sized RGBA8. Use the same nearest
+// sampling as the reference film, without redoing any work on duplicated rows.
+static bool ScaleReferenceFilm(std::vector<std::uint8_t>& rgba, unsigned w, unsigned h,
+                               unsigned fullWidth, unsigned fullHeight) {
+    if (rgba.size() != std::size_t(w) * h * 4)
+        return false;
+    if (w == fullWidth && h == fullHeight)
+        return true;
+    std::vector<std::uint8_t> scaled(std::size_t(fullWidth) * fullHeight * 4);
+    std::vector<unsigned> sourceX(fullWidth);
+    for (unsigned x = 0; x < fullWidth; ++x)
+        sourceX[x] = unsigned(std::uint64_t(x) * w / fullWidth);
+    const auto pitch = std::size_t(fullWidth) * 4;
+    unsigned previous = h;
+    for (unsigned y = 0; y < fullHeight; ++y) {
+        const auto sy = unsigned(std::uint64_t(y) * h / fullHeight);
+        auto* row = scaled.data() + pitch * y;
+        if (sy == previous) {
+            std::memcpy(row, row - pitch, pitch);
+        } else {
+            const auto* src = rgba.data() + std::size_t(sy) * w * 4;
+            for (unsigned x = 0; x < fullWidth; ++x)
+                std::memcpy(row + std::size_t(x) * 4, src + std::size_t(sourceX[x]) * 4, 4);
+        }
+        previous = sy;
+    }
+    rgba.swap(scaled);
+    return true;
+}
+
+static bool PublishReferenceFrame(const SceneRenderList& list, unsigned width, unsigned height,
+                                  std::string engine, rhi::FrameCopy copy,
+                                  std::vector<std::uint8_t> rgba, rhi::RenderFrame& out,
+                                  std::string& reason) {
+    rhi::RenderFrame frame;
+    frame.source = list.source;
+    frame.finalColor = 1;
+    rhi::FrameTarget target;
+    target.id = 1;
+    target.description = {width, height, rhi::TextureFormat::Rgba8,
+                          rhi::TextureAccess::ColorAttachment | rhi::TextureAccess::CopySource |
+                              rhi::TextureAccess::Sampled};
+    frame.targets.push_back(target);
+    if (!copy.shared && !copy.resident) {
+        static std::atomic<std::uint64_t> version{1};
+        rhi::ModelReplayResource upload;
+        upload.key = {0x9100000000000001ull, version.fetch_add(1, std::memory_order_relaxed)};
+        upload.kind = rhi::ReplayResourceKind::Texture;
+        rhi::RgbaImage image;
+        image.width = width;
+        image.height = height;
+        image.pixels = std::move(rgba);
+        image.pixels.Seal();
+        upload.texture.levels.push_back(std::move(image));
+        copy.source = upload.key;
+        frame.resources.push_back(std::move(upload));
+    }
+    rhi::FramePass pass;
+    pass.name = std::move(engine);
+    copy.destination = frame.finalColor;
+    pass.copy = std::move(copy);
+    frame.passes.push_back(std::move(pass));
+    const auto valid = rhi::ValidateRenderFrame(frame);
+    if (!valid) {
+        reason = valid.reason;
+        return false;
+    }
+    out = std::move(frame);
+    reason.clear();
+    return true;
+}
+
+bool TryBuildEmptyReferencePreview(const SceneRenderList& list, const SceneDisplayOptions& display,
+                                   const std::filesystem::path& project, rhi::RenderFrame& out,
+                                   unsigned previewWidth, unsigned previewHeight) {
+    const auto width = list.camera.width, height = list.camera.height;
+    if (!list.draws.empty() || !list.groundGrid.lineDraws.empty() ||
+        !list.groundGrid.resources.empty() || !width || !height || width > 16384 ||
+        height > 16384 || (!previewWidth != !previewHeight) || previewWidth > 16384 ||
+        previewHeight > 16384 || !CanUseDefaultReferenceSky(display, project))
+        return false;
+    const ray::RayConfig config;
+    rt::RtScene scene;
+    std::string reason;
+    if (!BuildReferenceScene(list, config, scene, reason))
+        return false;
+    // Empty scenes need no BVH, shader compilation, denoising or progressive
+    // film. Bound the transcendental work on the input grid, not the size of
+    // the output copy. Orthographic primary rays all have the same direction.
+    const unsigned filmW = previewWidth ? previewWidth : width;
+    const unsigned filmH = previewHeight ? previewHeight : height;
+    const auto divisor = (std::max)({384u, filmW, filmH});
+    const bool ortho = scene.camera.orthographicHalfHeight > 0.f;
+    const unsigned w = ortho ? 1u : (std::max)(1u, filmW * 384u / divisor);
+    const unsigned h = ortho ? 1u : (std::max)(1u, filmH * 384u / divisor);
+    std::vector<std::uint8_t> rgba;
+    rt::RenderProceduralSky(scene.camera, scene.sky, w, h, float(filmW) / float(filmH),
+                            config.exposure, rgba);
+    return ScaleReferenceFilm(rgba, w, h, width, height) &&
+           PublishReferenceFrame(list, width, height, "RayTracing (analytic sky)", {},
+                                 std::move(rgba), out, reason);
+}
+
 static bool TraceSceneFrameImpl(const SceneRenderList& list, const SceneDisplayOptions& display,
                                 const std::filesystem::path& project, ReferenceQuality quality,
                                 rhi::RenderFrame& result, std::string& reason,
@@ -757,72 +887,20 @@ static bool TraceSceneFrameImpl(const SceneRenderList& list, const SceneDisplayO
     }
     if (cancelledNow())
         return false;
+    rhi::FrameCopy copy{};
     if (resident.image) {
-        opts.width = fullWidth;
-        opts.height = fullHeight;
-    } else if (traceWidth != fullWidth || traceHeight != fullHeight) {
-        if (rgba.size() != std::size_t(traceWidth) * traceHeight * 4) {
+        copy.resident = std::move(resident.image);
+    } else {
+        if ((traceWidth != fullWidth || traceHeight != fullHeight) &&
+            !ScaleReferenceFilm(rgba, traceWidth, traceHeight, fullWidth, fullHeight)) {
             reason = "reference-preview-resolution-mismatch";
             return false;
         }
-        // Nearest-neighbour is intentional for the interactive film: the
-        // denoiser and progressive accumulation still operate at trace size.
-        std::vector<std::uint8_t> scaled(std::size_t(fullWidth) * fullHeight * 4);
-        for (unsigned y = 0; y < fullHeight; ++y) {
-            const unsigned sy = (std::min)(traceHeight - 1, unsigned(y * traceHeight / fullHeight));
-            for (unsigned x = 0; x < fullWidth; ++x) {
-                const unsigned sx =
-                    (std::min)(traceWidth - 1, unsigned(x * traceWidth / fullWidth));
-                const auto* src = &rgba[(std::size_t(sy) * traceWidth + sx) * 4];
-                auto* dst = &scaled[(std::size_t(y) * fullWidth + x) * 4];
-                dst[0] = src[0];
-                dst[1] = src[1];
-                dst[2] = src[2];
-                dst[3] = src[3];
-            }
-        }
-        rgba.swap(scaled);
-        opts.width = fullWidth;
-        opts.height = fullHeight;
+        if (gpu && preview && preview->sharedFrame)
+            copy.shared = std::move(preview->sharedFrame);
     }
-    rhi::RenderFrame frame;
-    frame.source = list.source;
-    frame.finalColor = 1;
-    rhi::FrameTarget target;
-    target.id = 1;
-    target.description = {opts.width, opts.height, rhi::TextureFormat::Rgba8,
-                          rhi::TextureAccess::ColorAttachment | rhi::TextureAccess::CopySource |
-                              rhi::TextureAccess::Sampled};
-    frame.targets.push_back(target);
-    rhi::FramePass pass;
-    pass.name = std::move(engine);
-    if (resident.image) {
-        pass.copy = rhi::FrameCopy{{}, 1, {}, std::move(resident.image)};
-    } else if (gpu && preview && preview->sharedFrame) {
-        pass.copy = rhi::FrameCopy{{}, 1, std::move(preview->sharedFrame)};
-    } else {
-        static std::atomic<std::uint64_t> version{1};
-        rhi::ModelReplayResource upload;
-        upload.key = {0x9100000000000001ull, version.fetch_add(1, std::memory_order_relaxed)};
-        upload.kind = rhi::ReplayResourceKind::Texture;
-        rhi::RgbaImage image;
-        image.width = opts.width;
-        image.height = opts.height;
-        image.pixels = std::move(rgba);
-        image.pixels.Seal();
-        upload.texture.levels.push_back(std::move(image));
-        pass.copy = rhi::FrameCopy{upload.key, 1};
-        frame.resources.push_back(std::move(upload));
-    }
-    frame.passes.push_back(std::move(pass));
-    const auto valid = rhi::ValidateRenderFrame(frame);
-    if (!valid) {
-        reason = valid.reason;
-        return false;
-    }
-    result = std::move(frame);
-    reason.clear();
-    return true;
+    return PublishReferenceFrame(list, fullWidth, fullHeight, std::move(engine), std::move(copy),
+                                 std::move(rgba), result, reason);
 }
 bool TraceSceneFrameResident(const SceneRenderList& list, const SceneDisplayOptions& display,
                              const std::filesystem::path& project, rhi::RenderFrame& result,

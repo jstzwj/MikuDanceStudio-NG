@@ -197,7 +197,7 @@ def visible_control(output, name, node):
         time.sleep(.4)
 
 
-def launch(driver, observe=False):
+def launch(driver, observe=False, wake=True):
     adb('shell', 'am', 'force-stop', PACKAGE)
     if observe:
         adb('shell', 'rm', '-f', REPORT)
@@ -206,6 +206,8 @@ def launch(driver, observe=False):
                            (' --android-ui-report ' + REPORT if observe else ''))
     adb('shell', 'am', 'start', '-W', '-n', ACTIVITY, '--es', 'applicationArguments', arguments,
         capture_output=True)
+    if not wake:
+        return  # Cold-start regression: only the actual File > Example taps may wake the view.
     time.sleep(2)
     # The editor's idle frame gate may sleep after its initial frame on a cold
     # process; ordinary viewport touches wake it without editing the scene.
@@ -428,6 +430,80 @@ def touch_controls(output):
     capture(output, 'editor')
 
 
+def rt_first_frame(output, driver):
+    """Open a PMM from the empty sky without presenting an intermediate raster scene."""
+    from PIL import Image, ImageChops, ImageFilter, ImageStat
+
+    def image(box, name):
+        capture(output, name)
+        with Image.open(output / (name + '.png')) as screen:
+            x, y, r, b = box
+            assert 0 <= x < r <= screen.width and 0 <= y < b <= screen.height, box
+            view = screen.crop(box).convert('L')
+        # Interior only: an overlaid corner gizmo or FPS text must not count.
+        w, h = view.size
+        return view.crop((w//6, h//4, 5*w//6, 9*h//10)).resize((96, 64), Image.Resampling.BOX)
+
+    def distance(a, b):
+        return ImageStat.Stat(ImageChops.difference(a, b)).rms[0]
+
+    def sky_presented(s):
+        return (s['activePath'] == 3 and s['referenceEngine'] == 'RayTracing (analytic sky)' and
+                s['submissions'] > 0 and s['referenceSamples'] == 0 and not s['referenceResident'])
+
+    def opened(s, revision):
+        return (s['revision'] > revision and s['renderPath'] == 3 and s['viewportExposed']
+                and not (s['popup'] or s['modal'] or s['presentationBlocked'] or s['error']))
+
+    global RENDER_PATH
+    RENDER_PATH = 'raytracing-gpu'
+    launch(driver, observe=True, wake=False)
+    menu = label('en', 'menu.file')
+    editor = wait_tree(output, 'gpu-editor', menu)
+    box = bounds(find(editor, 'Scene viewport'))
+    initial = wait_state(lambda s: s['viewportExposed'] and not s['error'] and sky_presented(s))
+    empty = image(box, 'gpu-empty')
+    # Compare broad horizontal bands, not isolated HUD or cursor pixels.
+    top = ImageStat.Stat(empty.crop((0, 0, 96, 16))).median[0]
+    bottom = ImageStat.Stat(empty.crop((0, 48, 96, 64))).median[0]
+    assert min(top, bottom) > 16 and abs(top - bottom) > 2, (top, bottom)
+    tap(find(editor, menu))
+    example = label('en', 'file.example')
+    item = find(wait_tree(output, 'gpu-menu', example), example)
+    start = time.monotonic()
+    tap(item)
+    while True:
+        assert time.monotonic() - start < 90, 'No GPU-traced example within 90s'
+        try:
+            state = json.loads(text('shell', 'cat', REPORT))
+        except json.JSONDecodeError:
+            continue  # Report may be concurrently being rewritten.
+        if not opened(state, initial['revision']):
+            time.sleep(.1)
+            continue
+        assert state['activePath'] != 1, 'PMM briefly switched the viewport to legacy raster'
+        if not (state['activePath'] == 3 and state['referenceSamples'] > 0 and
+                state['referenceEngine'].startswith('RayTracing (GPU,')):
+            time.sleep(.1)
+            continue
+        # The checker-textured accessories have contrast throughout the viewport.
+        view = image(box, 'example-first')
+        if (distance(view, empty) > 10 and ImageStat.Stat(view).stddev[0] > 8 and
+                distance(view, view.filter(ImageFilter.BoxBlur(2))) > 4):
+            elapsed = time.monotonic() - start
+            assert elapsed <= 90, f'GPU example frame took {elapsed:.2f}s'
+            break
+
+    tap(find(wait_tree(output, 'gpu-example-editor', menu), menu))
+    new = label('en', 'file.new')
+    tap(find(wait_tree(output, 'gpu-new-menu', new), new))
+    wait_state(lambda s: opened(s, state['revision']) and sky_presented(s))
+    returned = image(box, 'gpu-new-empty')
+    assert distance(returned, empty) < 3, 'New did not restore the cold-start sky'
+    return {'first': {'path': 'gpu', 'seconds': elapsed}, 'gpuSeconds': elapsed,
+            'engine': state['referenceEngine']}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, default=Path('out/android-ui'))
@@ -439,6 +515,7 @@ def main():
     parser.add_argument('--phone', action='store_true')
     parser.add_argument('--media-project', action='store_true')
     parser.add_argument('--phone-only', action='store_true', help='Local focused rerun; full Release gate also tests tablet')
+    parser.add_argument('--rt-first-frame', action='store_true', help='Only test the empty sky and direct GPU presentation of the example on an owned tablet emulator')
     args = parser.parse_args()
     global RENDER_PATH
     RENDER_PATH = args.render_path or ''
@@ -484,6 +561,10 @@ def main():
             os.environ['MDS_ANDROID_UI_OBSERVER'] = '1'
             hierarchy(args.output, 'observer-ready', ime_only=True)
         result = {}
+        if args.rt_first_frame:
+            result['rtFirstFrame'] = rt_first_frame(args.output, args.driver)
+            (args.output / 'ui.json').write_text(json.dumps(result, indent=2) + '\n')
+            return
         if not args.phone_only:
             print('Tablet: real menu, preferences and button touches', flush=True)
             adb('shell', 'am', 'force-stop', PACKAGE)

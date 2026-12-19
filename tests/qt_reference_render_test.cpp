@@ -2,11 +2,99 @@
 #include "mikudancestudio/export_job.hpp"
 #include <QApplication>
 #include <QElapsedTimer>
+#include <QFile>
+#include <QTemporaryDir>
 #include <QThread>
+#include <cmath>
 #include <cstdio>
 #include <stdexcept>
 
 using namespace mikudancestudio;
+
+namespace {
+// Resolve the image actually copied into the film, not a HUD atlas or an
+// unrelated texture upload. No readback from the presentation device.
+const rhi::RgbaImage& SkyImage(const rhi::RenderFrame& frame) {
+    if (frame.passes.empty() || !frame.passes.front().copy ||
+        frame.passes.front().copy->destination != frame.finalColor)
+        throw std::runtime_error("empty preview has no copy to final color");
+    const auto key = frame.passes.front().copy->source;
+    for (const auto& resource : frame.resources) {
+        if (resource.key.id != key.id || resource.key.version != key.version ||
+            resource.texture.levels.empty())
+            continue;
+        const auto& image = resource.texture.levels.front();
+        if (!image.width || !image.height ||
+            image.pixels.size() != 4ull * image.width * image.height)
+            break;
+        for (std::size_t i = 3; i < image.pixels.size(); i += 4)
+            if (image.pixels[i] != 255)
+                throw std::runtime_error("empty sky is not opaque");
+        return image;
+    }
+    throw std::runtime_error("empty preview has no valid RGBA film upload");
+}
+
+void CheckEmptySkyBuilder() {
+    render::SceneRenderList list;
+    list.camera.width = 96;
+    list.camera.height = 64;
+    // LH perspective, vertical FOV 90 degrees, near 1 and far 100.
+    list.camera.projection = {2.f / 3, 0, 0,          0, 0, 1, 0,           0,
+                              0,       0, 100.f / 99, 1, 0, 0, -100.f / 99, 0};
+    list.light.enabled = false;
+    SceneDisplayOptions display;
+    display.renderPath = SceneRenderPath::RayTracingGpu;
+    rhi::RenderFrame film;
+    if (!render::TryBuildEmptyReferencePreview(list, display, {}, film, 24, 16))
+        throw std::runtime_error("default empty GPU preview not handled");
+    const auto& image = SkyImage(film);
+    if (!rhi::ValidateRenderFrame(film) || image.width != 96 || image.height != 64 ||
+        film.passes.size() != 1)
+        throw std::runtime_error("empty sky must fill viewport without a baked HUD");
+    const auto* top = image.pixels.data() + 4 * (image.width / 2);
+    const auto* horizon = top + 4 * (image.height / 2) * image.width;
+    const auto* bottom = top + 4 * (image.height - 1) * image.width;
+    if (top[2] <= top[0] || horizon[0] <= top[0] || horizon[0] <= bottom[0])
+        throw std::runtime_error("expected blue sky, brighter horizon and darker ground");
+
+    // Every miss must leave the caller's previous frame usable.
+    const auto source = film.passes.front().copy->source;
+    const auto rejected = [&] {
+        if (render::TryBuildEmptyReferencePreview(list, display, {}, film) || film.passes.empty() ||
+            !film.passes.front().copy || film.passes.front().copy->source.id != source.id ||
+            film.passes.front().copy->source.version != source.version)
+            throw std::runtime_error("ineligible sky shortcut replaced prior frame");
+    };
+    list.draws.emplace_back().indexCount = 3;
+    rejected();
+    list.draws.clear();
+    list.groundGrid.lineDraws.emplace_back();
+    rejected();
+    list.groundGrid.lineDraws.clear();
+    display.rayConfigPath = "custom.ray.txt";
+    rejected();
+    display.rayConfigPath.clear();
+    display.renderPath = SceneRenderPath::RayTracing;
+    rejected();
+
+    display.renderPath = SceneRenderPath::RayTracingGpu;
+    QTemporaryDir dir;
+    if (!dir.isValid())
+        throw std::runtime_error("cannot make sidecar test directory");
+    const auto project = std::filesystem::u8path(dir.filePath("empty.pmm").toUtf8().constData());
+    for (const auto* name : {"empty.ray.txt", "empty.pmm.ray.txt", "ray.txt"}) {
+        QFile sidecar(dir.filePath(name));
+        if (!sidecar.open(QIODevice::WriteOnly) || sidecar.write("exposure = 2\n") < 0)
+            throw std::runtime_error("cannot write test sidecar");
+        sidecar.close();
+        if (render::CanUseDefaultReferenceSky(display, project))
+            throw std::runtime_error(std::string("new sidecar did not invalidate sky: ") + name);
+        if (!sidecar.remove() || !render::CanUseDefaultReferenceSky(display, project))
+            throw std::runtime_error(std::string("sky still ineligible after removing ") + name);
+    }
+}
+} // namespace
 
 int main(int argc, char** argv) try {
     QApplication app(argc, argv);
@@ -20,7 +108,8 @@ int main(int argc, char** argv) try {
         if (!ok)
             throw std::runtime_error(std::string(label) + " " + reason);
     };
-    if (qEnvironmentVariableIsSet("MDS_TEST_REFERENCE_RESIDENT_PRESENT")) {
+    const bool emptyPresent = qEnvironmentVariableIsSet("MDS_TEST_REFERENCE_EMPTY_PRESENT");
+    if (emptyPresent || qEnvironmentVariableIsSet("MDS_TEST_REFERENCE_RESIDENT_PRESENT")) {
         const auto platform = QGuiApplication::platformName();
 #ifdef _WIN32
         require(platform == "windows", "Vulkan presentation test requires native Qt windows");
@@ -33,7 +122,6 @@ int main(int argc, char** argv) try {
                     (platform == "xcb" || platform.startsWith("wayland")),
                 "Vulkan presentation test requires an isolated native display");
 #endif
-        require(session.Open(std::filesystem::u8path(argv[2]), reason), "open presentation scene");
         session.SetRenderPath(SceneRenderPath::RayTracingGpu);
         auto options = viewport.Options();
         options.backend = rhi::Backend::Vulkan;
@@ -43,16 +131,104 @@ int main(int argc, char** argv) try {
             if (!ok)
                 asyncError = error;
         };
-        viewport.show();
         QElapsedTimer timer;
-        timer.start();
+        if (emptyPresent) {
+            viewport.show();
+            const auto present = [&] {
+                const auto before = viewport.PreviewDevicePresentations();
+                timer.restart();
+                do {
+                    app.processEvents();
+                    reason = asyncError;
+                    require(reason.empty() && viewport.QueueFrame(reason),
+                            "queue native empty sky");
+                    if (viewport.PreviewDevicePresentations() > before)
+                        break;
+                    QThread::msleep(5);
+                } while (timer.elapsed() < 30'000);
+                require(viewport.PreviewDevicePresentations() > before && viewport.Submissions() &&
+                            viewport.isExposed() &&
+                            viewport.BackendType() == int(rhi::Backend::Vulkan),
+                        "empty sky reached Vulkan surface");
+                require(viewport.ActivePath() == SceneRenderPath::RayTracingGpu &&
+                            viewport.ReferenceEngine() == "RayTracing (analytic sky)" &&
+                            !viewport.ReferenceSamples() && !viewport.PresentedReferenceSamples() &&
+                            !viewport.ReferenceResident() && !viewport.PreviewDeviceReadbacks(),
+                        "empty GPU sky is not a traced sample");
+                const auto& frame = viewport.PreparedFrame();
+                require(frame.passes.size() == 2 && frame.passes.back().color &&
+                            frame.passes.back().color->target == frame.finalColor &&
+                            frame.passes.back().color->load == rhi::AttachmentLoad::Load &&
+                            !frame.passes.back().draws.empty(),
+                        "empty sky keeps viewport HUD as a separate pass");
+                return SkyImage(frame);
+            };
+            const auto initial = present();
+            require(viewport.PrepareFrame(initial.width, initial.height, reason) &&
+                        viewport.ReferenceSamples() > 0 &&
+                        viewport.PreparedFrame().passes.front().name.find("RayTracing (GPU,") == 0,
+                    "synchronous empty GPU preparation still traces");
+            require(viewport.Render(reason, true) && viewport.PresentedReferenceSamples() > 0 &&
+                        viewport.ReferenceEngine().find("RayTracing (GPU,") == 0,
+                    "hidden acceptance still presents a traced frame");
+            auto camera = session.Runtime().Session()->Pose().camera;
+            camera.rotation[0] += .65f;
+            require(session.SetCamera(camera, reason), "pitch empty scene camera");
+            const auto moved = present();
+            require(initial.width == moved.width && initial.height == moved.height,
+                    "orbit preserves film extent");
+            std::size_t changed = 0;
+            for (std::size_t i = 0; i < moved.pixels.size(); i += 4)
+                changed += std::abs(int(initial.pixels[i]) - int(moved.pixels[i])) > 2;
+            require(changed > moved.pixels.size() / 16, "orbit changes sky across the viewport");
+            std::printf("Empty sky %ux%u: %zu changed pixels after pitch, %llu presents, %u spp\n",
+                        moved.width, moved.height, changed,
+                        static_cast<unsigned long long>(viewport.PreviewDevicePresentations()),
+                        viewport.PresentedReferenceSamples());
+        }
+        const auto baseline = viewport.PreviewDevicePresentations();
+        std::uint64_t firstPresent = 0;
         unsigned firstSamples = 0;
+        bool firstTraced = false;
+        // Observe at frame boundaries as well as after event dispatch: a nested render must
+        // not hide a provisional raster present behind a subsequent traced frame.
+        const auto observe = [&] {
+            const auto n = viewport.PreviewDevicePresentations();
+            if (firstPresent || n <= baseline)
+                return;
+            firstPresent = n;
+            firstSamples = viewport.PresentedReferenceSamples();
+            const auto& passes = viewport.PreparedFrame().passes;
+            const auto& engine = viewport.ReferenceEngine();
+            firstTraced = viewport.ActivePath() == SceneRenderPath::RayTracingGpu &&
+                          engine.find("RayTracing (GPU,") == 0 && !passes.empty() &&
+                          passes.front().name == engine && firstSamples > 0;
+            std::printf("First geometry frame (%s): present %llu -> %llu, %s, %u spp\n",
+                        emptyPresent ? "after analytic sky" : "cold open",
+                        static_cast<unsigned long long>(baseline),
+                        static_cast<unsigned long long>(n), engine.c_str(), firstSamples);
+        };
+        viewport.presentationBlocked = [&] {
+            observe();
+            return false;
+        };
+        require(session.Open(std::filesystem::u8path(argv[2]), reason), "open presentation scene");
+        require(!session.Assets().models.empty() || !session.Assets().accessories.empty(),
+                "presentation fixture has geometry");
+        session.SetRenderPath(SceneRenderPath::RayTracingGpu);
+        if (!emptyPresent)
+            viewport.show();
         const bool expectResident = !qEnvironmentVariableIsSet("MDS_SCHEME3_NO_RESIDENT");
+        timer.start();
         do {
             app.processEvents();
+            observe();
             reason = asyncError;
             require(reason.empty() && viewport.QueueFrame(reason), "queue native preview");
-            if (viewport.PreviewDevicePresentations() && viewport.PresentedReferenceSamples()) {
+            observe();
+            if (firstPresent) {
+                require(firstPresent == baseline + 1 && firstTraced,
+                        "first geometry presentation must be GPU traced, with no raster prelude");
                 const auto& engine = viewport.ReferenceEngine();
                 require(viewport.isExposed() && viewport.BackendType() == int(rhi::Backend::Vulkan),
                         "preview reached native Vulkan surface");
@@ -61,14 +237,13 @@ int main(int argc, char** argv) try {
                         "expected Scheme 3 presentation mode");
                 if (expectResident)
                     require(viewport.PreviewDeviceReadbacks() == 0, "resident preview readback");
-                if (!firstSamples)
-                    firstSamples = viewport.PresentedReferenceSamples();
                 if (viewport.PresentedReferenceSamples() > firstSamples) {
                     std::printf(
                         "%s: %u -> %u spp, %llu presents, %llu presentation-device reads\n",
                         engine.c_str(), firstSamples, viewport.PresentedReferenceSamples(),
                         static_cast<unsigned long long>(viewport.PreviewDevicePresentations()),
                         static_cast<unsigned long long>(viewport.PreviewDeviceReadbacks()));
+                    viewport.presentationBlocked = {};
                     return 0;
                 }
             }
@@ -93,6 +268,7 @@ int main(int argc, char** argv) try {
         }
         return 0;
     }
+    CheckEmptySkyBuilder();
     auto setInformation = [&](bool enabled) {
         require(session.Edit(
                     "information",

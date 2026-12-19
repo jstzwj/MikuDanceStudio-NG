@@ -157,6 +157,11 @@ struct RtRenderOptions {
     bool previewSharc = false;
 };
 
+// Evaluate only opaque primary misses in a procedural sky, without allocating
+// traversal or film history. The caller chooses the sampling grid and aspect.
+void RenderProceduralSky(const RtCamera&, const RtSky&, unsigned width, unsigned height,
+                         float aspect, float exposure, std::vector<std::uint8_t>& rgba);
+
 // Optional linear output contains signed, unexposed linear sRGB radiance per
 // camera sample (premultiplied by coverage for a transparent background). The
 // integrator converts its ACEScg film back to this API space. RGBA8 is

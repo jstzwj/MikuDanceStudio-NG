@@ -398,6 +398,7 @@ void Viewport::ResetReference() {
             });
     previewPose_.reset();
     previewScenePose_.reset();
+    analyticSky_ = false;
     referenceSamples_ = 0;
     presentedReferenceEngine_.clear();
     presentedReferenceSamples_ = 0;
@@ -879,7 +880,9 @@ bool Viewport::PrepareScene(unsigned w, unsigned h, std::string& reason,
             job->assets.video = {};
             producer_.Swap(job->producer);
             loadedAssets_ = false;
-            assetJob_ = pipeline_->trace.Post(
+            // CPU preparation owns its snapshot and needs no trace device. Don't
+            // queue the new project behind a cancelled trace of the old one.
+            assetJob_ = pipeline_->render.Post(
                 [job = std::move(job),
                  resources = render::SceneFrameProducer::Resources(session_.Runtime()),
                  builtins = builtins_]() mutable {
@@ -944,7 +947,7 @@ bool Viewport::PrepareScene(unsigned w, unsigned h, std::string& reason,
                                    render::SceneEditorOverlay::Content::ViewportHud);
         });
     }
-    if (referencePreview_) {
+    if (referencePreview_ || analyticSky_) {
         frameCached_ = false;
         ResetReference();
     }
@@ -1210,6 +1213,57 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
     const unsigned traceHeight = unsigned(traceExtent.height());
     const auto frameTime = session_.Runtime().Session()->Pose().frame;
     const auto path = ray::ResolveSceneRenderPath(settings.display);
+    const auto& runtime = session_.Runtime();
+    const auto extract = [&](render::SceneRenderList& list) {
+        return pipeline_->render.Call(
+            [&] { return producer_.ExtractScene(runtime, settings, list, reason, false); });
+    };
+    const auto& assets = session_.Assets();
+    const auto& doc = session_.Document();
+    // With no geometry every primary ray sees the environment. Draw that image
+    // directly rather than starting an empty BVH or a progressive trace. Check
+    // asset slots, not just this frame's draw list (hidden models are not empty).
+    if (queueReference && path == SceneRenderPath::RayTracingGpu && !doc.view.captureMode &&
+        doc.models.empty() && doc.accessories.empty() && assets.models.empty() &&
+        assets.accessories.empty() && assets.modelPaths.empty() && assets.accessoryPaths.empty() &&
+        !assets.picture && assets.picturePath.empty() && !doc.picture.enabled &&
+        assets.videoPath.empty() && !doc.avi.enabled && session_.Effects().assignments.empty() &&
+        settings.display.rayConfigPath.empty()) {
+        render::SceneRenderList pose;
+        if (!extract(pose))
+            return false;
+        if (analyticSky_ && frameCached_ && referenceProject_ == session_.Path() &&
+            referenceRevision_ == session_.Revision() &&
+            referenceAppearance_ == session_.AppearanceRevision() &&
+            referenceTraceExtent_ == traceExtent && SameReferencePose(*previewPose_, pose) &&
+            render::CanUseDefaultReferenceSky(settings.display, session_.Path())) {
+            referenceFrame_.source = pose.source;
+            reason.clear();
+            return true;
+        }
+        rhi::RenderFrame sky;
+        if (render::TryBuildEmptyReferencePreview(pose, settings.display, session_.Path(), sky,
+                                                  traceWidth, traceHeight)) {
+            if (referencePreview_)
+                ResetReference();
+            analyticSky_ = true;
+            referenceProject_ = session_.Path();
+            referenceRevision_ = session_.Revision();
+            referenceAppearance_ = session_.AppearanceRevision();
+            referenceTraceExtent_ = traceExtent;
+            previewPose_ = std::make_shared<render::SceneRenderList>(std::move(pose));
+            referenceFrame_ = std::move(sky);
+            activePath_ = path;
+            frameCached_ = true;
+            ++frameBuilds_;
+            reason.clear();
+            return true;
+        }
+    }
+    if (analyticSky_) {
+        ResetReference();
+        frameCached_ = false;
+    }
     const bool allowTemporalDenoise = queueReference && !session_.Document().view.captureMode;
     bool allowResident = false;
 #ifdef MIKUDANCESTUDIO_RHI_VULKAN
@@ -1232,16 +1286,12 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
                          referenceRevision_ == session_.Revision() &&
                          referenceAppearance_ == session_.AppearanceRevision() &&
                          referencePlaying_ == session_.Playing();
-    const auto& runtime = session_.Runtime();
-    const auto extract = [&](render::SceneRenderList& list) {
-        return pipeline_->render.Call(
-            [&] { return producer_.ExtractScene(runtime, settings, list, reason, false); });
-    };
     if (referenceJob_.valid()) {
         const bool draggingSameView =
             path == SceneRenderPath::RayTracingGpu && referencePath_ == path &&
-            (pressed_ || sceneDragMode_ || headerDragOperation_) && referenceExtent_ == extent &&
-            referenceTraceExtent_ == traceExtent && referenceProject_ == session_.Path() &&
+            (pressed_ || touchNavigation_ || sceneDragMode_ || headerDragOperation_) &&
+            referenceExtent_ == extent && referenceTraceExtent_ == traceExtent &&
+            referenceProject_ == session_.Path() &&
             referenceAppearance_ == session_.AppearanceRevision() &&
             referencePlaying_ == session_.Playing() && cachedModel_ == session_.Selected().model;
         const bool sameTime = previewPose_ && previewPose_->source.frame == frameTime;
@@ -1647,6 +1697,7 @@ bool Viewport::event(QEvent* event) {
                 CancelInput();
             }
             touchNavigation_ = true;
+            MarkCameraInteraction();
             touchCenter_ = center;
             touchSpan_ = span;
             touch->accept();
@@ -1947,7 +1998,8 @@ void Viewport::MarkCameraInteraction() {
     cameraInteractionUntil_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(1000);
 }
 bool Viewport::CameraInteracting() const {
-    return pressed_ || std::chrono::steady_clock::now() < cameraInteractionUntil_;
+    return pressed_ || touchNavigation_ ||
+           std::chrono::steady_clock::now() < cameraInteractionUntil_;
 }
 void Viewport::wheelEvent(QWheelEvent* e) {
     if (zoom) {

@@ -29,6 +29,15 @@ enum class ReferenceQuality {
     Preview,
     Export
 };
+// Also check on cache hits: an explicit or newly created local ray config must
+// not be masked by an already completed sky preview.
+bool CanUseDefaultReferenceSky(const SceneDisplayOptions&, const std::filesystem::path& project);
+// Interactive, opaque GPU-RT preview only. The host must exclude capture,
+// project assets and backplates; false leaves the output untouched. The copy
+// always fits the viewport; the optional document trace extent sets its aspect.
+bool TryBuildEmptyReferencePreview(const SceneRenderList&, const SceneDisplayOptions&,
+                                   const std::filesystem::path& project, rhi::RenderFrame& out,
+                                   unsigned previewWidth = 0, unsigned previewHeight = 0);
 bool TraceSceneFrame(const SceneRenderList&, const SceneDisplayOptions&,
                      const std::filesystem::path& project, ReferenceQuality, rhi::RenderFrame&,
                      std::string&, bool transparent = false,

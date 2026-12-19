@@ -166,6 +166,7 @@ private:
     unsigned presentedReferenceSamples_ = 0;
     std::string presentedReferenceEngine_;
     bool presentedReferenceResident_ = false;
+    bool analyticSky_ = false; // referenceFrame_ contains an environment image, not a trace sample.
     bool referenceAllowsResident_ = false;
     std::string referenceRayConfig_;
     rhi::RenderFrame referenceFrame_; // Completed film before viewport composition.
