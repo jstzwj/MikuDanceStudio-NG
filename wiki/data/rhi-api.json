@@ -6205,9 +6205,9 @@
       "template": ""
     },
     {
-      "call": "auto result = TraceSceneFrameResident(sceneRenderList, sceneDisplayOptions, path, renderFrame, string, backendOptions, flag, referencePreview, restart, cameraOnly, residentPreviewDispatch);",
+      "call": "auto result = TraceSceneFrameResident(sceneRenderList, sceneDisplayOptions, path, renderFrame, string, backendOptions, flag, referencePreview, restart, cameraOnly, residentPreviewDispatch, previewWidth, previewHeight);",
       "cat": "function",
-      "declaration": "bool TraceSceneFrameResident(const SceneRenderList&, const SceneDisplayOptions&, const std::filesystem::path&, rhi::RenderFrame&, std::string&, const rhi::BackendOptions&, const std::atomic_bool*, const std::shared_ptr<rt::ReferencePreview>&, bool restart, bool cameraOnly, const rt::ResidentPreviewDispatch&)",
+      "declaration": "bool TraceSceneFrameResident(const SceneRenderList&, const SceneDisplayOptions&, const std::filesystem::path&, rhi::RenderFrame&, std::string&, const rhi::BackendOptions&, const std::atomic_bool*, const std::shared_ptr<rt::ReferencePreview>&, bool restart, bool cameraOnly, const rt::ResidentPreviewDispatch&, // Document renderWidth/renderHeight; zero keeps the // viewport-derived bounded fallback. unsigned previewWidth = 0, unsigned previewHeight = 0)",
       "diagnostic": false,
       "doc": "",
       "examples": [],
@@ -6277,11 +6277,21 @@
           "default": "",
           "name": "",
           "type": "const rt::ResidentPreviewDispatch&"
+        },
+        {
+          "default": "0",
+          "name": "previewWidth",
+          "type": "unsigned"
+        },
+        {
+          "default": "0",
+          "name": "previewHeight",
+          "type": "unsigned"
         }
       ],
       "returnType": "bool",
       "seeAlso": [],
-      "signature": "bool TraceSceneFrameResident(const SceneRenderList&, const SceneDisplayOptions&, const std::filesystem::path&, rhi::RenderFrame&, std::string&, const rhi::BackendOptions&, const std::atomic_bool*, const std::shared_ptr<rt::ReferencePreview>&, bool restart, bool cameraOnly, const rt::ResidentPreviewDispatch&)",
+      "signature": "bool TraceSceneFrameResident(const SceneRenderList&, const SceneDisplayOptions&, const std::filesystem::path&, rhi::RenderFrame&, std::string&, const rhi::BackendOptions&, const std::atomic_bool*, const std::shared_ptr<rt::ReferencePreview>&, bool restart, bool cameraOnly, const rt::ResidentPreviewDispatch&, // Document renderWidth/renderHeight; zero keeps the // viewport-derived bounded fallback. unsigned previewWidth = 0, unsigned previewHeight = 0)",
       "slug": "fn-render-tracesceneframeresident",
       "sourceUrl": "https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rt/rt_resident_preview.hpp#L41",
       "summary": "优先在呈现设备上生成交互光追快照；不支持时沿用独立设备或 CPU 路径，保持同一帧描述。",

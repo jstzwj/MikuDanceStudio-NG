@@ -145,7 +145,7 @@ using ResidentPreviewDispatch = std::function<bool(const std::function<bool(Resi
 优先在呈现设备上生成交互光追快照；不支持时沿用独立设备或 CPU 路径，保持同一帧描述。
 
 ```cpp
-bool TraceSceneFrameResident(const SceneRenderList&, const SceneDisplayOptions&, const std::filesystem::path&, rhi::RenderFrame&, std::string&, const rhi::BackendOptions&, const std::atomic_bool*, const std::shared_ptr<rt::ReferencePreview>&, bool restart, bool cameraOnly, const rt::ResidentPreviewDispatch&)
+bool TraceSceneFrameResident(const SceneRenderList&, const SceneDisplayOptions&, const std::filesystem::path&, rhi::RenderFrame&, std::string&, const rhi::BackendOptions&, const std::atomic_bool*, const std::shared_ptr<rt::ReferencePreview>&, bool restart, bool cameraOnly, const rt::ResidentPreviewDispatch&, // Document renderWidth/renderHeight; zero keeps the // viewport-derived bounded fallback. unsigned previewWidth = 0, unsigned previewHeight = 0)
 ```
 
 | 参数 | 类型 | 默认值 |
@@ -161,11 +161,13 @@ bool TraceSceneFrameResident(const SceneRenderList&, const SceneDisplayOptions&,
 | `restart` | `bool` | - |
 | `cameraOnly` | `bool` | - |
 | `-` | `const rt::ResidentPreviewDispatch&` | - |
+| `previewWidth` | `unsigned` | `0` |
+| `previewHeight` | `unsigned` | `0` |
 
 返回：`bool`
 
 ```cpp
-auto result = TraceSceneFrameResident(sceneRenderList, sceneDisplayOptions, path, renderFrame, string, backendOptions, flag, referencePreview, restart, cameraOnly, residentPreviewDispatch);
+auto result = TraceSceneFrameResident(sceneRenderList, sceneDisplayOptions, path, renderFrame, string, backendOptions, flag, referencePreview, restart, cameraOnly, residentPreviewDispatch, previewWidth, previewHeight);
 ```
 
 来源：[`src/render/rt/rt_resident_preview.hpp:41`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rt/rt_resident_preview.hpp#L41)

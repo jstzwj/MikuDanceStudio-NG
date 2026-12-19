@@ -480,7 +480,8 @@ static bool TraceSceneFrameImpl(const SceneRenderList& list, const SceneDisplayO
                                 bool restart, bool cameraOnly,
                                 const std::function<bool(std::function<bool()>)>& submitGpu,
                                 const std::shared_ptr<rt::ReferencePreview>& residentOwner,
-                                const rt::ResidentPreviewDispatch& dispatchResident) {
+                                const rt::ResidentPreviewDispatch& dispatchResident,
+                                unsigned previewWidth, unsigned previewHeight) {
     reason.clear();
     if (preview)
         preview->rebuiltScene = false;
@@ -489,10 +490,16 @@ static bool TraceSceneFrameImpl(const SceneRenderList& list, const SceneDisplayO
     const unsigned fullHeight = list.camera.height;
     unsigned traceWidth = fullWidth;
     unsigned traceHeight = fullHeight;
-    // Phone-class CPUs/GPUs cannot trace a full tablet/phone viewport at the
-    // desktop preview sample count before the viewport appears frozen. The
-    // interactive preview is deliberately bounded and can be tuned from the
-    // command line; exports keep the requested resolution and sample count.
+    // The interactive host traces at the document's output size (renderWidth/
+    // renderHeight) and scales the finished film to the viewport. Tools and
+    // tests that do not pass that size keep the bounded viewport-derived
+    // preview; exports always render at their requested resolution.
+    const bool documentPreview =
+        quality == ReferenceQuality::Preview && previewWidth && previewHeight;
+    if (documentPreview) {
+        traceWidth = previewWidth;
+        traceHeight = previewHeight;
+    }
     unsigned previewEdge = 640;
     unsigned previewSamples = 4;
 #ifdef __ANDROID__
@@ -509,12 +516,17 @@ static bool TraceSceneFrameImpl(const SceneRenderList& list, const SceneDisplayO
             return fallback;
         return unsigned(parsed);
     };
+    const char* previewEdgeValue = std::getenv("MDS_RT_PREVIEW_EDGE");
+    const bool explicitPreviewEdge = previewEdgeValue && *previewEdgeValue;
     previewEdge = envUnsigned("MDS_RT_PREVIEW_EDGE", previewEdge, 160, 4096);
     previewSamples = envUnsigned("MDS_RT_PREVIEW_SAMPLES", previewSamples, 1, 64);
-    if (quality == ReferenceQuality::Preview && (std::max(fullWidth, fullHeight) > previewEdge)) {
-        const double scale = double(previewEdge) / double((std::max)(fullWidth, fullHeight));
-        traceWidth = (std::max)(1u, unsigned(double(fullWidth) * scale));
-        traceHeight = (std::max)(1u, unsigned(double(fullHeight) * scale));
+    // An explicit preview edge still works as a tuning override for the
+    // document-sized film; without it the output size is not capped.
+    if (quality == ReferenceQuality::Preview && (!documentPreview || explicitPreviewEdge) &&
+        (std::max(traceWidth, traceHeight) > previewEdge)) {
+        const double scale = double(previewEdge) / double((std::max)(traceWidth, traceHeight));
+        traceWidth = (std::max)(1u, unsigned(double(traceWidth) * scale));
+        traceHeight = (std::max)(1u, unsigned(double(traceHeight) * scale));
     }
     opts.width = traceWidth;
     opts.height = traceHeight;
@@ -817,10 +829,11 @@ bool TraceSceneFrameResident(const SceneRenderList& list, const SceneDisplayOpti
                              std::string& reason, const rhi::BackendOptions& backend,
                              const std::atomic_bool* cancelled,
                              const std::shared_ptr<rt::ReferencePreview>& owner, bool restart,
-                             bool cameraOnly, const rt::ResidentPreviewDispatch& dispatch) {
+                             bool cameraOnly, const rt::ResidentPreviewDispatch& dispatch,
+                             unsigned previewWidth, unsigned previewHeight) {
     return TraceSceneFrameImpl(list, display, project, ReferenceQuality::Preview, result, reason,
                                backend, false, cancelled, owner.get(), restart, cameraOnly, {},
-                               owner, dispatch);
+                               owner, dispatch, previewWidth, previewHeight);
 }
 
 bool TraceSceneFrame(const SceneRenderList& list, const SceneDisplayOptions& display,
@@ -828,10 +841,11 @@ bool TraceSceneFrame(const SceneRenderList& list, const SceneDisplayOptions& dis
                      rhi::RenderFrame& result, std::string& reason,
                      const rhi::BackendOptions& backend, bool transparent,
                      const std::atomic_bool* cancelled, rt::ReferencePreview* preview, bool restart,
-                     bool cameraOnly, const std::function<bool(std::function<bool()>)>& submitGpu) {
+                     bool cameraOnly, const std::function<bool(std::function<bool()>)>& submitGpu,
+                     unsigned previewWidth, unsigned previewHeight) {
     return TraceSceneFrameImpl(list, display, project, quality, result, reason, backend,
                                transparent, cancelled, preview, restart, cameraOnly, submitGpu, {},
-                               {});
+                               {}, previewWidth, previewHeight);
 }
 
 bool TraceSceneFrame(const SceneRenderList& list, const SceneDisplayOptions& display,

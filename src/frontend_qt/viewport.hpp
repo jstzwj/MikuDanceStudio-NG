@@ -175,6 +175,7 @@ private:
     std::shared_ptr<std::atomic_bool> referenceCancel_;
     std::filesystem::path referenceProject_;
     QSize referenceExtent_;
+    QSize referenceTraceExtent_;
     std::uint64_t referenceRevision_ = 0, referenceAppearance_ = 0;
     SceneRenderPath referencePath_ = SceneRenderPath::RayTracing;
     bool referencePlaying_ = false;

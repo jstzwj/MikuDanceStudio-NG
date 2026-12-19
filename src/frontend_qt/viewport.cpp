@@ -1198,6 +1198,16 @@ static bool SameReferencePose(const render::SceneRenderList& a, const render::Sc
 bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std::string& reason,
                                 bool queueReference) {
     const QSize extent(int(settings.width), int(settings.height));
+    // The path-traced preview follows the document's output size. The finished
+    // film is scaled to the viewport when presented; exports keep using the
+    // export dialog's own width/height.
+    QSize traceExtent(0, 0);
+    const auto& output = session_.Document().envelope.settings;
+    if (output.renderWidth > 0 && output.renderHeight > 0 && output.renderWidth <= 16384 &&
+        output.renderHeight <= 16384)
+        traceExtent = QSize(int(output.renderWidth), int(output.renderHeight));
+    const unsigned traceWidth = unsigned(traceExtent.width());
+    const unsigned traceHeight = unsigned(traceExtent.height());
     const auto frameTime = session_.Runtime().Session()->Pose().frame;
     const auto path = ray::ResolveSceneRenderPath(settings.display);
     const bool allowTemporalDenoise = queueReference && !session_.Document().view.captureMode;
@@ -1216,6 +1226,7 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
         ResetReference();
     const bool compatible = referencePreview_ && referencePath_ == path &&
                             referenceProject_ == session_.Path() && referenceExtent_ == extent &&
+                            referenceTraceExtent_ == traceExtent &&
                             referenceRayConfig_ == settings.display.rayConfigPath;
     const bool current = compatible && cachedModel_ == session_.Selected().model &&
                          referenceRevision_ == session_.Revision() &&
@@ -1230,7 +1241,7 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
         const bool draggingSameView =
             path == SceneRenderPath::RayTracingGpu && referencePath_ == path &&
             (pressed_ || sceneDragMode_ || headerDragOperation_) && referenceExtent_ == extent &&
-            referenceProject_ == session_.Path() &&
+            referenceTraceExtent_ == traceExtent && referenceProject_ == session_.Path() &&
             referenceAppearance_ == session_.AppearanceRevision() &&
             referencePlaying_ == session_.Playing() && cachedModel_ == session_.Selected().model;
         const bool sameTime = previewPose_ && previewPose_->source.frame == frameTime;
@@ -1327,17 +1338,25 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
     referenceProject_ = session_.Path();
     cachedModel_ = session_.Selected().model;
     referenceExtent_ = extent;
+    referenceTraceExtent_ = traceExtent;
     referencePath_ = path;
     referenceRevision_ = session_.Revision();
     referenceAppearance_ = session_.AppearanceRevision();
     referencePlaying_ = session_.Playing();
     referenceAllowsResident_ = allowResident;
 #ifdef __ANDROID__
-    // The Android preview traces at a reduced resolution and scales the
+    // The Android preview traces at the document resolution and scales the
     // film into an immutable image on the presentation device when supported.
     referencePreview_->requestSharedFrame = false;
 #else
-    referencePreview_->requestSharedFrame = queueReference && sharedReferenceEnabled_;
+    // A shared GPU frame is only usable unscaled: its dimensions are the trace
+    // resolution, not the viewport's. Fall back to the portable upload path
+    // whenever the interactive film is resized for presentation.
+    const bool unscaledDocumentPreview = traceExtent.width() > 0 && traceExtent == extent &&
+                                         !qEnvironmentVariableIsSet("MDS_RT_PREVIEW_EDGE");
+    referencePreview_->requestSharedFrame =
+        queueReference && sharedReferenceEnabled_ &&
+        (traceExtent.width() > 0 ? unscaledDocumentPreview : true);
 #endif
     frameCached_ = false;
     auto backend = options_;
@@ -1362,7 +1381,7 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
 #endif
     auto render = [pose, display = settings.display, project = session_.Path(), backend,
                    preview = referencePreview_, restart, cameraOnly, cancel = referenceCancel_,
-                   dispatch = std::move(dispatch)] {
+                   dispatch = std::move(dispatch), traceWidth, traceHeight] {
         ReferenceResult result;
         if (cancel->load())
             return result;
@@ -1370,11 +1389,12 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
             const bool ok =
                 dispatch ? render::TraceSceneFrameResident(*pose, display, project, result.frame,
                                                            result.error, backend, cancel.get(),
-                                                           preview, restart, cameraOnly, dispatch)
-                         : render::TraceSceneFrame(*pose, display, project,
-                                                   render::ReferenceQuality::Preview, result.frame,
-                                                   result.error, backend, false, cancel.get(),
-                                                   preview.get(), restart, cameraOnly);
+                                                           preview, restart, cameraOnly, dispatch,
+                                                           traceWidth, traceHeight)
+                         : render::TraceSceneFrame(
+                               *pose, display, project, render::ReferenceQuality::Preview,
+                               result.frame, result.error, backend, false, cancel.get(),
+                               preview.get(), restart, cameraOnly, {}, traceWidth, traceHeight);
             if (!ok && result.error.empty())
                 result.error = "reference-render-failed";
             result.samples = preview->samples;

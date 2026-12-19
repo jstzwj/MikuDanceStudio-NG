@@ -40,7 +40,10 @@ bool TraceSceneFrame(const SceneRenderList&, const SceneDisplayOptions&,
                      rt::ReferencePreview* preview = nullptr, bool restart = true,
                      bool cameraOnly = false,
                      // Synchronous dispatch to the host's device owner, when present.
-                     const std::function<bool(std::function<bool()>)>& submitGpu = {});
+                     const std::function<bool(std::function<bool()>)>& submitGpu = {},
+                     // Interactive preview trace size, normally the document's
+                     // renderWidth/renderHeight. Zero keeps the bounded fallback.
+                     unsigned previewWidth = 0, unsigned previewHeight = 0);
 
 struct SceneRenderSources {
     std::map<std::uint8_t, std::filesystem::path> models, accessories;

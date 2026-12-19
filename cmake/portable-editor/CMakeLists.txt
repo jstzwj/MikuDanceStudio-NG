@@ -208,6 +208,11 @@ if(BUILD_TESTING)
     target_link_libraries(rt_shading_normal_test PRIVATE mikudancestudio_rt_scene)
     add_test(NAME rt_shading_normal COMMAND rt_shading_normal_test)
     set_tests_properties(rt_shading_normal PROPERTIES LABELS "cpu;rt" TIMEOUT 180)
+    # Document-sized interactive path-tracing film, scaled to the viewport.
+    add_executable(rt_preview_resolution_test "${MDS_SOURCE}/tests/rt_preview_resolution_test.cpp")
+    target_link_libraries(rt_preview_resolution_test PRIVATE mikudancestudio_scene_render)
+    add_test(NAME rt_preview_resolution COMMAND rt_preview_resolution_test)
+    set_tests_properties(rt_preview_resolution PROPERTIES LABELS "cpu;rt" TIMEOUT 120)
     # Camera sample sequence: digital nets, per-pixel decorrelation, determinism.
     add_executable(rt_sampler_test "${MDS_SOURCE}/tests/rt_sampler_test.cpp")
     add_test(NAME rt_sampler COMMAND rt_sampler_test)

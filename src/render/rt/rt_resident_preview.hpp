@@ -42,6 +42,9 @@ bool TraceSceneFrameResident(const SceneRenderList&, const SceneDisplayOptions&,
                              const std::filesystem::path&, rhi::RenderFrame&, std::string&,
                              const rhi::BackendOptions&, const std::atomic_bool*,
                              const std::shared_ptr<rt::ReferencePreview>&, bool restart,
-                             bool cameraOnly, const rt::ResidentPreviewDispatch&);
+                             bool cameraOnly, const rt::ResidentPreviewDispatch&,
+                             // Document renderWidth/renderHeight; zero keeps the
+                             // viewport-derived bounded fallback.
+                             unsigned previewWidth = 0, unsigned previewHeight = 0);
 
 } // namespace mikudancestudio::render
