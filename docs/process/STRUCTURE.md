@@ -167,11 +167,12 @@ MikuDanceStudio-NG/
 │  ├─ mmd_manifest.xml
 │  ├─ mmd_manifest_x64.xml
 │  └─ version.rc.in
-├─ scripts/  (28 个文件)
+├─ scripts/  (30 个文件)
 │  ├─ build_android_windows.ps1
 │  ├─ check_build_paths.py
 │  ├─ check_dir_docs.py
 │  ├─ check_md_links.py
+│  ├─ check_relative_includes.py
 │  ├─ check_rhi_boundary.py
 │  ├─ compare_gui_exports.py
 │  ├─ compare_mme_render.py
@@ -179,8 +180,7 @@ MikuDanceStudio-NG/
 │  ├─ compare_scene_save.py
 │  ├─ dialog_rc.py
 │  ├─ editor_dialogs.py
-│  ├─ editor_menu.py
-│  └─ … 还有 16 个文件
+│  └─ … 还有 18 个文件
 ├─ src/  (545 个文件，16 个子目录)
 │  ├─ app/  (31 个文件)
 │  ├─ cli/  (7 个文件)
