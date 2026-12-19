@@ -1,9 +1,9 @@
 name: Structure
 
 # Guards the repository layout itself: every CMake path, markdown link,
-# per-directory note and generated index must still match the tree. These
-# checks are cheap (stdlib only) and catch a move that forgot a reference
-# before the build jobs spend 40 minutes finding it.
+# relative include, per-directory note and generated index must still match the
+# tree. These checks are cheap (stdlib only) and catch a move that forgot a
+# reference before the build jobs spend 40 minutes finding it.
 
 on:
   push:
@@ -23,19 +23,5 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: CMake path references
-        run: python3 scripts/check_build_paths.py --root .
-      - name: Markdown links
-        run: python3 scripts/check_md_links.py
-      - name: Relative includes
-        run: python3 scripts/check_relative_includes.py
-      - name: Directory map and per-directory notes
-        run: python3 scripts/check_dir_docs.py
-      - name: Docs index is current
-        run: python3 scripts/gen_docs_index.py --check
-      - name: Directory tree is current
-        run: python3 scripts/gen_directory_tree.py --check
-      - name: Source size table is current
-        run: python3 scripts/source_size_report.py --check
-      - name: RHI layering
-        run: python3 scripts/check_rhi_boundary.py
+      - name: Layout checks
+        run: bash scripts/run_layout_checks.sh

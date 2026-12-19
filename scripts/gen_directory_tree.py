@@ -31,6 +31,14 @@ def tracked_files() -> list[str]:
     return [p.decode("utf-8") for p in raw.split(b"\0") if p]
 
 
+def untracked_files() -> list[str]:
+    raw = subprocess.run(
+        ["git", "ls-files", "--others", "--exclude-standard", "-z"],
+        cwd=ROOT, capture_output=True, check=True,
+    ).stdout
+    return [p.decode("utf-8") for p in raw.split(b"\0") if p]
+
+
 def build_index() -> tuple[dict[str, list[str]], dict[str, set[str]]]:
     """Map every directory to its direct files and subdirectories."""
     files: dict[str, list[str]] = {}
@@ -114,6 +122,12 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
+    pending = untracked_files()
+    if pending:
+        # The tree is built from the index, so a file that is not added yet is
+        # missing from it and the committed document will be stale on CI.
+        print(f"note: {len(pending)} untracked file(s) are not in the tree yet "
+              f"(e.g. {pending[0]}); run this again after `git add`")
     text = DOC.read_text(encoding="utf-8")
     if START not in text or END not in text:
         print(f"FAIL: markers not found in {DOC}")

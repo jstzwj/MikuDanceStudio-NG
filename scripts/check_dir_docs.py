@@ -130,14 +130,16 @@ def main() -> int:
         cwd=root, capture_output=True, text=True,
     )
     if index.returncode != 0:
-        problems.append("docs/README.md index is stale (run scripts/gen_docs_index.py)")
+        detail = (index.stdout + index.stderr).strip().replace("\n", " ")[:400]
+        problems.append(f"docs index check failed: {detail}")
 
     tree = subprocess.run(
         [sys.executable, str(root / "scripts" / "gen_directory_tree.py"), "--check"],
         cwd=root, capture_output=True, text=True,
     )
     if tree.returncode != 0:
-        problems.append("docs/process/STRUCTURE.md tree is stale (run scripts/gen_directory_tree.py)")
+        detail = (tree.stdout + tree.stderr).strip().replace("\n", " ")[:400]
+        problems.append(f"directory tree check failed: {detail}")
 
     if problems:
         print(f"{len(problems)} problem(s):")
