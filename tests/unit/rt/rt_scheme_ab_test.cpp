@@ -21,7 +21,7 @@
 #include "mikudancestudio/rt_scene.hpp"
 
 #ifdef MIKUDANCESTUDIO_RHI_VULKAN
-#include "../src/render/rt/rt_resident_preview.hpp"
+#include "../../../src/render/rt/rt_resident_preview.hpp"
 #include "mikudancestudio/rhi_scene_renderer.hpp"
 #include "mikudancestudio/rhi_vulkan.hpp"
 #include "rhi_test_platform.hpp"

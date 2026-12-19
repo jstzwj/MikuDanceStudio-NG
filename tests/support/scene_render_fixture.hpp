@@ -3,7 +3,7 @@
 #define NOMINMAX
 #include "scene_fixture.hpp"
 #include "original_physics_module.hpp"
-#include "../src/render/model_materials.hpp"
+#include "../../src/render/model_materials.hpp"
 
 #include <algorithm>
 #include <array>

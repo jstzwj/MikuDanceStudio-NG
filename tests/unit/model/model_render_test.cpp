@@ -2,7 +2,7 @@
 #include "mikudancestudio/mmd_app.hpp"
 #include "mikudancestudio/model.hpp"
 #include "mikudancestudio/ported_funcs.hpp"
-#include "../src/render/model_materials.hpp"
+#include "../../../src/render/model_materials.hpp"
 
 #include <array>
 #include <cmath>

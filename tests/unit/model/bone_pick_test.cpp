@@ -1,5 +1,5 @@
 #include "mikudancestudio/model.hpp"
-#include "../src/app/bone_selection.hpp"
+#include "../../../src/app/bone_selection.hpp"
 #include <cstdio>
 #include <memory>
 

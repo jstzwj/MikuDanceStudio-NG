@@ -13,8 +13,7 @@ struct Message {
 };
 static std::vector<Message> messages;
 static bool englishUiMode = true;
-static int WINAPI CaptureMessageBox(HWND owner, LPCSTR text, LPCSTR title, UINT flags)
-{
+static int WINAPI CaptureMessageBox(HWND owner, LPCSTR text, LPCSTR title, UINT flags) {
     messages.push_back({owner, text, title, flags});
     return IDOK;
 }
@@ -23,27 +22,29 @@ static int WINAPI CaptureMessageBox(HWND owner, LPCSTR text, LPCSTR title, UINT 
 #define MmeIsEnglishUiMode TestEnglishUiMode
 #define MmeDxErrDescription TestDxErrDescription
 #define g_mainWindow testMainWindow
-#include "../third_party/mmeffect/src/mmeffect/pass_planner.cpp"
-#include "../third_party/mmeffect/src/mmeffect/mme_log.cpp"
+#include "../../../third_party/mmeffect/src/mmeffect/pass_planner.cpp"
+#include "../../../third_party/mmeffect/src/mmeffect/mme_log.cpp"
 #undef MessageBoxA
 
 namespace mme {
 HWND g_mainWindow = reinterpret_cast<HWND>(static_cast<UINT_PTR>(123));
-bool MmeIsEnglishUiMode() { return englishUiMode; }
-const char* MmeDxErrDescription(unsigned long) { return "test failure"; }
+bool MmeIsEnglishUiMode() {
+    return englishUiMode;
+}
+const char* MmeDxErrDescription(unsigned long) {
+    return "test failure";
+}
 }
 
 static int failures = 0;
-static void Check(bool condition, const char* label)
-{
+static void Check(bool condition, const char* label) {
     if (!condition) {
         std::fprintf(stderr, "FAIL: %s\n", label);
         ++failures;
     }
 }
 
-int main()
-{
+int main() {
     using namespace mme;
     const unsigned long first = 0x8876086C;
     const unsigned long second = 0x80004005;
@@ -71,10 +72,11 @@ int main()
           "post-effect failures share the existing message gate");
     for (const Message& message : messages) {
         Check(message.owner == g_mainWindow && message.title == "MikuMikuEffect" &&
-              message.flags == MB_ICONERROR, "modal metadata preserved");
+                  message.flags == MB_ICONERROR,
+              "modal metadata preserved");
     }
     Check(messages.front().text ==
-          "Failed to process post effect:\nDirectX Error: test failure [8876086C]\n",
+              "Failed to process post effect:\nDirectX Error: test failure [8876086C]\n",
           "complete localized message is the dedup key");
     const std::string history = MmeGetLogDialogText();
     size_t count = 0;
@@ -85,13 +87,10 @@ int main()
     // Byte fixture read directly from the original MMEffect.dll RVA 0xB5958.
     // Keep the ANSI payload independent of the test machine's code page.
     const unsigned char japanesePrefix[] = {
-        0x83, 0x7c, 0x83, 0x58, 0x83, 0x67, 0x83, 0x47,
-        0x83, 0x74, 0x83, 0x46, 0x83, 0x4e, 0x83, 0x67,
-        0x8f, 0x88, 0x97, 0x9d, 0x92, 0x86, 0x82, 0xc9,
-        0x83, 0x47, 0x83, 0x89, 0x81, 0x5b, 0x82, 0xaa,
-        0x94, 0xad, 0x90, 0xb6, 0x82, 0xb5, 0x82, 0xdc,
-        0x82, 0xb5, 0x82, 0xbd, 0x3a, 0x0a
-    };
+        0x83, 0x7c, 0x83, 0x58, 0x83, 0x67, 0x83, 0x47, 0x83, 0x74, 0x83, 0x46,
+        0x83, 0x4e, 0x83, 0x67, 0x8f, 0x88, 0x97, 0x9d, 0x92, 0x86, 0x82, 0xc9,
+        0x83, 0x47, 0x83, 0x89, 0x81, 0x5b, 0x82, 0xaa, 0x94, 0xad, 0x90, 0xb6,
+        0x82, 0xb5, 0x82, 0xdc, 0x82, 0xb5, 0x82, 0xbd, 0x3a, 0x0a};
     std::string expectedJapanese(reinterpret_cast<const char*>(japanesePrefix),
                                  sizeof(japanesePrefix));
     expectedJapanese += "DirectX Error: test failure [8876086C]\n";

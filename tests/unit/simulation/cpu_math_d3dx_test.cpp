@@ -2,7 +2,7 @@
 #include "mikudancestudio/cpu_math.hpp"
 #include "mikudancestudio/d3dx_api.hpp"
 #include "mikudancestudio/render_model_inputs.hpp"
-#include "../src/render/rhi/rhi_model_constants.hpp"
+#include "../../../src/render/rhi/rhi_model_constants.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>

@@ -1,5 +1,5 @@
 // Exercise the production PMX worker, including its architecture-specific tail.
-#include "../src/model/model_skinning.cpp"
+#include "../../../src/model/model_skinning.cpp"
 #include <omp.h>
 #include <float.h>
 #include <memory>

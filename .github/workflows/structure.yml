@@ -27,6 +27,8 @@ jobs:
         run: python3 scripts/check_build_paths.py --root .
       - name: Markdown links
         run: python3 scripts/check_md_links.py
+      - name: Relative includes
+        run: python3 scripts/check_relative_includes.py
       - name: Directory map and per-directory notes
         run: python3 scripts/check_dir_docs.py
       - name: Docs index is current

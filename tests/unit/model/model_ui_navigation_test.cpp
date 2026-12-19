@@ -2,7 +2,7 @@
 #include "mikudancestudio/model.hpp"
 #include "mikudancestudio/panel_controls.hpp"
 #include "mikudancestudio/ported_funcs.hpp"
-#include "../src/app/bone_selection.hpp"
+#include "../../../src/app/bone_selection.hpp"
 
 #include <array>
 #include <cstdio>

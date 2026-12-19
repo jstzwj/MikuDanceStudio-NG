@@ -1,5 +1,5 @@
 // Exercise the production worker without exposing a test-only product API.
-#include "../src/model/model_skinning.cpp"
+#include "../../../src/model/model_skinning.cpp"
 #include <omp.h>
 #include <memory>
 #include <vector>

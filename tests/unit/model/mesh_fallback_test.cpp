@@ -3,9 +3,15 @@
 #include <windows.h>
 #include <cstdio>
 #include <cstdlib>
-#include "../src/render/mme/mesh_subset.hpp"
+#include "../../../src/render/mme/mesh_subset.hpp"
 
-#define CHECK(e) do { if (!(e)) { std::fprintf(stderr, "%d: %s\n", __LINE__, #e); std::exit(1); } } while (0)
+#define CHECK(e)                                                                                   \
+    do {                                                                                           \
+        if (!(e)) {                                                                                \
+            std::fprintf(stderr, "%d: %s\n", __LINE__, #e);                                        \
+            std::exit(1);                                                                          \
+        }                                                                                          \
+    } while (0)
 
 struct Mesh {
     DWORD options = 1, stride = 32, attribute = 0;
@@ -13,18 +19,29 @@ struct Mesh {
     HRESULT result = S_OK;
     DWORD GetOptions() const { return options; }
     DWORD GetNumBytesPerVertex() const { return stride; }
-    HRESULT DrawSubset(DWORD value) { ++calls; attribute = value; return result; }
+    HRESULT DrawSubset(DWORD value) {
+        ++calls;
+        attribute = value;
+        return result;
+    }
 };
 struct Device {
     D3DCAPS9 caps{};
     unsigned calls = 0;
     HRESULT result = S_OK;
-    HRESULT GetDeviceCaps(D3DCAPS9* value) { ++calls; *value = caps; return result; }
+    HRESULT GetDeviceCaps(D3DCAPS9* value) {
+        ++calls;
+        *value = caps;
+        return result;
+    }
 };
 template <typename Desc> struct Buffer {
     Desc desc{};
     HRESULT result = S_OK;
-    HRESULT GetDesc(Desc* value) { *value = desc; return result; }
+    HRESULT GetDesc(Desc* value) {
+        *value = desc;
+        return result;
+    }
 };
 
 int main() {
@@ -38,9 +55,11 @@ int main() {
     device.caps.MaxPrimitiveCount = 100;
     unsigned indexedCalls = 0;
     auto draw = [&] {
-        return mikudancestudio::mme::DrawMeshSubsetWithFallback(
-            mesh, device, vertices, indices, 17,
-            [&] { ++indexedCalls; return S_FALSE; });
+        return mikudancestudio::mme::DrawMeshSubsetWithFallback(mesh, device, vertices, indices, 17,
+                                                                [&] {
+                                                                    ++indexedCalls;
+                                                                    return S_FALSE;
+                                                                });
     };
     // Equality is deliberately allowed (the reference compares capacity,
     // not capacity - 1). Ordinary MME interception must remain selected.

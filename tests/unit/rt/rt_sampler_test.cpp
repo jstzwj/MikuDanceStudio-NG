@@ -7,7 +7,7 @@
 // only on (pixel, absolute sample index, seed) so a progressive film that
 // appends samples reproduces the earlier ones exactly.
 
-#include "../src/render/shaders/reference_sampler.hlsli"
+#include "../../../src/render/shaders/reference_sampler.hlsli"
 
 #include <cmath>
 #include <cstdio>

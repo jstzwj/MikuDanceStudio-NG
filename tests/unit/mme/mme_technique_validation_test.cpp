@@ -1,7 +1,7 @@
 // CPU-only selection/load regression. The compiled source is a cache fixture;
 // no COM method, device, window, or shader compiler is used.
-#include "../third_party/mmeffect/src/mmeffect/effect_engine.cpp"
-#include "../third_party/mmeffect/src/mmeffect/emm_manager.cpp"
+#include "../../../third_party/mmeffect/src/mmeffect/effect_engine.cpp"
+#include "../../../third_party/mmeffect/src/mmeffect/emm_manager.cpp"
 #include "sas_exec.h"
 
 #include <cstdio>
@@ -16,7 +16,7 @@ static int WINAPI CaptureMessageBox(HWND, LPCSTR text, LPCSTR, UINT) {
     return IDOK;
 }
 #define MessageBoxA CaptureMessageBox
-#include "../third_party/mmeffect/src/mmeffect/mme_log.cpp"
+#include "../../../third_party/mmeffect/src/mmeffect/mme_log.cpp"
 #undef MessageBoxA
 
 namespace {

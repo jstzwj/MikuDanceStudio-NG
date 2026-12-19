@@ -12,4 +12,4 @@
 #define OnEndScene OracleOnEndScene
 #define OnLostDevice OracleOnLostDevice
 #define OnResetDevice OracleOnResetDevice
-#include "../third_party/mmeffect/src/mme_host.cpp"
+#include "../../third_party/mmeffect/src/mme_host.cpp"

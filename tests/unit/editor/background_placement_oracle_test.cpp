@@ -1,6 +1,6 @@
 #include "scene_render_fixture.hpp"
 #include "mikudancestudio/background_placement.hpp"
-#include "../src/render/background_quad.hpp"
+#include "../../../src/render/background_quad.hpp"
 
 int wmain(int argc, wchar_t** argv) try {
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);

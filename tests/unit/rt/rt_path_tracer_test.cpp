@@ -17,7 +17,7 @@ using namespace mikudancestudio::rt;
 namespace {
 
 using SpectralVector = Float3;
-#include "../src/render/shaders/acescg.hlsli"
+#include "../../../src/render/shaders/acescg.hlsli"
 
 int Fail(int line, const char* what) {
     std::printf("rt_path_tracer_test FAILED at line %d: %s\n", line, what);

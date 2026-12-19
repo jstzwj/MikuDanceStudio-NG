@@ -4,7 +4,7 @@
 #include "mme_globals.h"
 #include "model_data.h"
 #include "mme_dlg.h"
-#include "../third_party/mmeffect/src/mmhack/mmhack_state.h"
+#include "../../../third_party/mmeffect/src/mmhack/mmhack_state.h"
 
 #include "mikudancestudio/globals.hpp"
 #include "mikudancestudio/mmd_app.hpp"

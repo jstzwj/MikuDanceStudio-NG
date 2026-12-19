@@ -1,4 +1,4 @@
-#include "../third_party/mmeffect/include/mme_legacy_api.h"
+#include "../../../third_party/mmeffect/include/mme_legacy_api.h"
 #include <cstdio>
 #include <fstream>
 #include <iterator>

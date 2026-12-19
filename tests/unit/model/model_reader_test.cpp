@@ -1,6 +1,6 @@
 #include "mikudancestudio/model_reader.hpp"
 #include "model_reader_fixture.hpp"
-#include "../src/model/legacy_model_references.hpp"
+#include "../../../src/model/legacy_model_references.hpp"
 #include <cstdlib>
 using namespace mikudancestudio::format;
 using model_reader_fixture::Bytes;

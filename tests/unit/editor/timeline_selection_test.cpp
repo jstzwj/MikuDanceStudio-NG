@@ -1,6 +1,6 @@
 #include "mikudancestudio/mmd_app.hpp"
 #include "mikudancestudio/model.hpp"
-#include "../src/window/timeline_selection.hpp"
+#include "../../../src/window/timeline_selection.hpp"
 
 #include <algorithm>
 #include <cstdio>

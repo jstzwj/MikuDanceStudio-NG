@@ -1,7 +1,7 @@
 #include "mikudancestudio/render_model_inputs.hpp"
 #include "mikudancestudio/render_model_geometry.hpp"
 #include "mikudancestudio/rhi_scene_renderer.hpp"
-#include "../src/render/rhi/rhi_model_constants.hpp"
+#include "../../../src/render/rhi/rhi_model_constants.hpp"
 #include <cmath>
 #include <cstdio>
 using namespace mikudancestudio;

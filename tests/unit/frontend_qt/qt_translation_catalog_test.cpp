@@ -1,5 +1,5 @@
 #include "language.hpp"
-#include "../translations/messages.hpp"
+#include "../../../translations/messages.hpp"
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>

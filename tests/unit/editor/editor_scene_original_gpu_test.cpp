@@ -7,7 +7,7 @@
 #include "self_shadow_compare.hpp"
 #include "d3d9_device_fixture.hpp"
 #include "original_accessory_fixture.hpp"
-#include "../src/render/background_quad.hpp"
+#include "../../../src/render/background_quad.hpp"
 #include "native_dx9ex_fixture.hpp"
 #include <functional>
 
@@ -329,8 +329,7 @@ int wmain(int argc, wchar_t** argv) try {
             if (!output.empty()) {
                 std::filesystem::create_directories(output);
                 const auto name = std::string(pmx ? "pmx" : "pmd") +
-                                  (translucent ? "-alpha" : "-opaque") +
-                                  (pmx ? ".pmx" : ".pmd");
+                                  (translucent ? "-alpha" : "-opaque") + (pmx ? ".pmx" : ".pmd");
                 std::filesystem::copy_file(path, output / name,
                                            std::filesystem::copy_options::overwrite_existing);
             }

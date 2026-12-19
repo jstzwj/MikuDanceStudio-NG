@@ -3,7 +3,7 @@
 #include "mikudancestudio/mmd_app.hpp"
 #include "mikudancestudio/model.hpp"
 #include "mikudancestudio/d3d_wrapper.hpp"
-#include "../src/app/pump_input.hpp"
+#include "../../../src/app/pump_input.hpp"
 
 #include <cstdio>
 #include <cstring>

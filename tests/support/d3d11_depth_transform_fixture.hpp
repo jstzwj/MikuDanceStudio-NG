@@ -11,7 +11,7 @@
 #include "mikudancestudio/rhi_d3d9_replay_conversion.hpp"
 #include "mikudancestudio/rhi_model_shader_constants.hpp"
 #include "rhi_model_shaders.hpp"
-#include "../src/render/rhi/rhi_model_constants.hpp"
+#include "../../src/render/rhi/rhi_model_constants.hpp"
 #include "d3d11_w_candidate_shader.hpp"
 #include "d3d11_lighting_candidate_shader.hpp"
 #include "d3d11_normal_candidate_shader.hpp"

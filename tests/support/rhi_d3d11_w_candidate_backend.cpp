@@ -20,7 +20,7 @@ const std::string diagnosticModelSource = normal_shader_diagnostic::Source(
 }
 #define modelVertexSource diagnosticModelSource.c_str()
 #define MDS_RHI_TEST_W_CANDIDATE 1
-#include "../src/render/rhi/rhi_d3d11.cpp"
+#include "../../src/render/rhi/rhi_d3d11.cpp"
 
 namespace mikudancestudio::rhi {
 D3D11Bundle CreateD3D11WCandidateDevice(const SwapchainDesc& desc, D3D11Driver driver,

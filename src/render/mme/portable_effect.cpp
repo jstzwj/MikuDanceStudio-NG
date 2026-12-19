@@ -5,7 +5,7 @@
 #include "mme_standard_api.h"
 #include "mikudancestudio/d3dx_api.hpp"
 #include "mikudancestudio/rhi_post_process.hpp"
-#include "../rhi_model_constants.hpp"
+#include "../rhi/rhi_model_constants.hpp"
 #include "mikudancestudio/rhi_shared_targets.hpp"
 #include <d3dcompiler.h>
 #include <d3d11shader.h>

@@ -1,5 +1,5 @@
 #pragma once
-#include "../src/render/rhi/rhi_model_constants.hpp"
+#include "../../src/render/rhi/rhi_model_constants.hpp"
 #include <map>
 // Observe the unchanged measured VS and floating point PS stages. Native PS
 // observations are labelled separately from untouched fixed-function output.

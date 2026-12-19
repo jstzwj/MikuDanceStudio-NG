@@ -1,5 +1,5 @@
 #include "mme_runtime_test_support.hpp"
-#include "../src/render/mme/preshader.hpp"
+#include "../../../src/render/mme/preshader.hpp"
 
 using namespace mme_test;
 int main() try {

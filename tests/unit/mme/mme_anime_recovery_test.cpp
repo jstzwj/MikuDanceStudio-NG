@@ -1,17 +1,19 @@
 // Exercise the real SetFrame and device-loss/reset walks. Only the virtual
 // texture allocator is replaced, so allocation attempts are observable without
 // depending on GPU allocation failure or dereferencing a lost texture.
-#include "../third_party/mmeffect/src/mmeffect/anime_texture.cpp"
+#include "../../../third_party/mmeffect/src/mmeffect/anime_texture.cpp"
 #include <cstdio>
 
 namespace {
 int failures = 0;
 void Check(bool condition, const char* message) {
-    if (!condition) { std::fprintf(stderr, "%s\n", message); ++failures; }
+    if (!condition) {
+        std::fprintf(stderr, "%s\n", message);
+        ++failures;
+    }
 }
 
-template<class Animation>
-class AllocationProbe final : public Animation {
+template <class Animation> class AllocationProbe final : public Animation {
 public:
     AllocationProbe() : Animation(nullptr, "") {
         this->frameCount = 2;
@@ -27,8 +29,7 @@ public:
     HRESULT result = E_OUTOFMEMORY;
 };
 
-template<class Animation>
-void CheckRecovery() {
+template <class Animation> void CheckRecovery() {
     AllocationProbe<Animation> animation;
     mme::AnimeEntry entry;
     entry.object = &animation;
@@ -52,8 +53,7 @@ void CheckRecovery() {
     Check(animation.allocations == 1, "frame updates retried failed reset");
 
     animation.result = S_OK;
-    Check(mme::MmeAnimeOnDeviceReset(&set) == S_OK,
-          "explicit reset retry failed");
+    Check(mme::MmeAnimeOnDeviceReset(&set) == S_OK, "explicit reset retry failed");
     Check(animation.allocations == 2, "explicit retry did not allocate once");
     Check(animation.CurrentFrame() == -1, "reset did not invalidate selected frame");
     animation.SetFrame(0.0);

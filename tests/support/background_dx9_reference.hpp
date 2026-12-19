@@ -3,7 +3,7 @@
 #include "mikudancestudio/background_placement.hpp"
 #include "mikudancestudio/pmm_format.hpp"
 #include "mikudancestudio/rhi_render_pass.hpp"
-#include "../src/render/background_quad.hpp"
+#include "../../src/render/background_quad.hpp"
 #include <d3dx9.h>
 #include <wrl/client.h>
 #include <stdexcept>
