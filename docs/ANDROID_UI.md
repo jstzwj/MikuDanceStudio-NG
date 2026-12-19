@@ -133,6 +133,8 @@ gesture is active, the GPU ray-tracing preview treats it as a camera drag: a
 completed in-flight sample is still presented when the camera has just moved,
 and refinement batches wait until the finger is lifted. Without this the drag
 cancelled every pending trace and the viewport stayed frozen until release.
+Lifting the last finger also ends the mouse/wheel interaction grace period,
+so refinement starts on the next frame instead of idling one extra second.
 
 Android's Qt accessibility bridge starts from the focused native window. The
 embedded viewport returns its containing editor's root; its QWidget container

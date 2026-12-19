@@ -1673,6 +1673,11 @@ bool Viewport::event(QEvent* event) {
             touchNavigation_ = false;
             touchSpan_ = 0;
             if (handled) {
+                // The one-finger orbit is over. The mouse/wheel grace period
+                // bridges separate moves while a drag is still in progress; a
+                // completed touch gesture must not keep refinement idle for a
+                // second after the finger is lifted.
+                cameraInteractionUntil_ = {};
                 touch->accept();
                 return true;
             }
