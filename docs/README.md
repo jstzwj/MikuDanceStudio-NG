@@ -55,9 +55,9 @@
 - [M1_PORTABLE_CORE](architecture/M1_PORTABLE_CORE.md)
 - [PHASE4_MODERN_EXECUTION](architecture/PHASE4_MODERN_EXECUTION.md)
 - [QT_UI_ALIGNMENT](architecture/QT_UI_ALIGNMENT.md)
-- [RENDER_GRAPH](architecture/RENDER_GRAPH.md)
 - [RENDERING_API_ENCAPSULATION](architecture/RENDERING_API_ENCAPSULATION.md)
 - [RENDERING_API_TEST_PLAN](architecture/RENDERING_API_TEST_PLAN.md)
+- [RENDER_GRAPH](architecture/RENDER_GRAPH.md)
 - [RHI_ARCHITECTURE](architecture/RHI_ARCHITECTURE.md)
 - [RHI_COMPUTE_BACKFILL_PLAN](architecture/RHI_COMPUTE_BACKFILL_PLAN.md)
 - [RHI_DESIGN_OVERVIEW](architecture/RHI_DESIGN_OVERVIEW.md)
@@ -200,7 +200,6 @@
 - [CROSS_PLATFORM_P4](platforms/CROSS_PLATFORM_P4.md)
 - [CROSS_PLATFORM_P5](platforms/CROSS_PLATFORM_P5.md)
 - [CROSS_PLATFORM_P6](platforms/CROSS_PLATFORM_P6.md)
-- [cross_platform_plan](platforms/cross_platform_plan.md)
 - [LINUX_VULKAN_BLACK_VIEWPORT](platforms/LINUX_VULKAN_BLACK_VIEWPORT.md)
 - [METAL_BACKEND](platforms/METAL_BACKEND.md)
 - [P4_ACCEPTANCE_STATUS](platforms/P4_ACCEPTANCE_STATUS.md)
@@ -215,6 +214,7 @@
 - [P4_POSITION_TRANSPORT](platforms/P4_POSITION_TRANSPORT.md)
 - [P4_SHOWN_UI_QUALIFICATION](platforms/P4_SHOWN_UI_QUALIFICATION.md)
 - [P4_VISUAL_COMPOSITE](platforms/P4_VISUAL_COMPOSITE.md)
+- [cross_platform_plan](platforms/cross_platform_plan.md)
 
 ### porting/ (8)
 

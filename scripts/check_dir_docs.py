@@ -35,6 +35,7 @@ PATHLIKE = re.compile(r"^[A-Za-z0-9_./{}-]+$")
 
 
 def map_dirs(agents: Path) -> list[str]:
+    """Every backticked directory listed in the AGENTS.md map table."""
     dirs: list[str] = []
     inside = False
     for line in agents.read_text(encoding="utf-8").splitlines():
@@ -43,12 +44,14 @@ def map_dirs(agents: Path) -> list[str]:
             continue
         if inside and line.startswith("## "):
             break
-        if inside:
-            for match in MAP_ROW.finditer(line):
-                cell = match.group(1)
-                # A row may cover several directories: `a/` `b/`.
-                for token in cell.split("` `"):
-                    dirs.append(token.strip().strip("`").strip())
+        if inside and line.startswith("|"):
+            # A row may cover several directories: `a/` `b/` `c/`.
+            cells = line.split("|")[1:2]
+            for cell in cells:
+                for token in INLINE_CODE.findall(cell):
+                    token = token.strip()
+                    if token.endswith("/") or "/" in token:
+                        dirs.append(token)
     return dirs
 
 

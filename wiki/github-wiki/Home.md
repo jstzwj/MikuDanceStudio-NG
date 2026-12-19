@@ -52,7 +52,7 @@ renderer.Unload(1);
 | [着色器程序](shader) | Shader programs | 28 |
 | [场景提交与预览](scene) | Scene submission & preview | 22 |
 | [窗口表面与交换链](surface) | Surfaces & swapchain | 15 |
-| [资产、图像与字节](../../assets) | Assets, images & bytes | 11 |
+| [资产、图像与字节](assets) | Assets, images & bytes | 11 |
 | [平台后端](backend) | Platform backends | 25 |
 | [应用层图形接口](graphics) | Graphics API | 117 |
 | [交互预览内部实现](preview_internal) | Interactive preview internals | 2 |

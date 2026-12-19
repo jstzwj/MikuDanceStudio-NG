@@ -71,10 +71,11 @@ def main():
         # turn a move-only commit into a mass reformat of untouched code.
         candidates.update(ROOT / name for name in staged_content_changes())
     elif args.changed:
-        for command in (["git", "diff", "--name-only", "--diff-filter=ACMR", "-z", args.changed, "--"],
-                        ["git", "ls-files", "--others", "--exclude-standard", "-z"]):
-            candidates.update(ROOT / name for name in subprocess.check_output(
-                command, cwd=ROOT).decode("utf-8").split("\0") if name)
+        candidates.update(ROOT / name for name in content_changes_since(args.changed))
+        untracked = subprocess.check_output(
+            ["git", "ls-files", "--others", "--exclude-standard", "-z"], cwd=ROOT
+        )
+        candidates.update(ROOT / name for name in untracked.decode("utf-8").split("\0") if name)
     else:
         for entry in args.paths or SOURCE_DIRS:
             path = (ROOT / entry).resolve()
@@ -120,8 +121,18 @@ def main():
 
 def staged_content_changes() -> list[str]:
     """Staged paths that actually changed content (renames with no edit excluded)."""
+    return _content_changes(["--cached"])
+
+
+def content_changes_since(revision: str) -> list[str]:
+    """Paths changed since ``revision`` whose content actually differs."""
+    return _content_changes([revision])
+
+
+def _content_changes(extra: list[str]) -> list[str]:
+    """Paths whose content changed; pure renames and mode changes are excluded."""
     raw = subprocess.check_output(
-        ["git", "diff", "--cached", "--numstat", "-z", "-M", "--diff-filter=ACMRT", "--"], cwd=ROOT
+        ["git", "diff", *extra, "--numstat", "-z", "-M", "--diff-filter=ACMRT", "--"], cwd=ROOT
     ).decode("utf-8")
     parts = raw.split("\0")
     changed: list[str] = []

@@ -26,19 +26,21 @@ ORDER = ["architecture", "rhi", "mme", "ray", "platforms", "porting", "process",
 
 def doc_groups() -> dict[str, list[Path]]:
     groups: dict[str, list[Path]] = {}
-    for path in sorted(DOCS.glob("*.md")):
+    # Sort plain strings: Path ordering is case-insensitive on Windows and
+    # byte-ordered on POSIX, which made the generated index platform-dependent.
+    for path in sorted(DOCS.glob("*.md"), key=lambda p: p.name):
         if path.name == "README.md":
             continue
         groups.setdefault("", []).append(path)
-    for folder in sorted(p for p in DOCS.iterdir() if p.is_dir()):
-        files = sorted(folder.glob("*.md"))
+    for folder in sorted((p for p in DOCS.iterdir() if p.is_dir()), key=lambda p: p.name):
+        files = sorted(folder.glob("*.md"), key=lambda p: p.name)
         if files:
             groups[folder.name] = files
     ordered: dict[str, list[Path]] = {}
     for name in ORDER:
         if name in groups:
             ordered[name] = groups.pop(name)
-    for name in sorted(groups):
+    for name in sorted(groups, key=str):
         ordered[name] = groups[name]
     return ordered
 
