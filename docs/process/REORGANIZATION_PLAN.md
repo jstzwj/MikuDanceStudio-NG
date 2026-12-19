@@ -585,3 +585,55 @@ W0 完成后：静态路径检查 415 条全部解析，离线 configure 通过�
 验证：离线 configure 通过；`check_build_paths` 1,614 条全解析；`check_md_links` 1,160 条全解析；
 `py_compile` 181 个 Python 文件无语法错误；30 个改写过的脚本 `--help` 冒烟通过
 （`qualify_ray_scene.py` 仅因本机缺 Pillow 失败，与本次改动无关）。
+
+### 12.7 W4 变更清单（src 归位）——**范围已收窄，需要你确认后续**
+
+| 动作 | 内容 |
+|---|---|
+| `src/render/rhi_*` → `src/render/rhi/` | 32 个文件（`rhi_*.cpp`、私有 `rhi_*.hpp`、`rhi_metal.mm`）。渲染根从 72 个文件降到 40 个 |
+| `src/tools/` → `src/cli/` | 7 个 CLI 入口，彻底消除两个 `tools/` 的重名 |
+| `src/platform/vulkan_surface.cpp` → `src/render/vulkan/` | 它是 Vulkan WSI 实现，不属于通用平台层 |
+| 引用同步 | 28 个文件（CMake 源清单、文档、测试、脚本） |
+| 附带 | 6 个测试夹具被重新格式化：它们引用了被移动的私有头，必须改 include；本身不符合 `.clang-format`，而 `--check --staged` 会拒绝被触碰的文件 |
+
+**为什么没有把渲染根剩下的 40 个文件也搬走：**
+
+剩下的文件**没有无歧义的归属**。`frame_scene.cpp`、`scene_frame*.cpp`、`scene_passes.cpp` 与
+`src/render/graphics/`（RenderGraph 系统层）职责交叉；`model_*.cpp`、`editor_*.cpp`、
+`overlay_*.cpp`、`stereo_nvapi.cpp` 等按 `src/AGENTS.md` 的 RenderGraph 分层约束，属于
+"用户层/应用层"实现，搬到哪里取决于**先决定 pass 与 feature 的边界**。那是架构决策，
+不是目录整理；强行搬会制造新的、更难理解的中间层。
+
+同样保留的还有：
+
+- `src/features/`（`audio_pose_helpers.cpp`、`dialog_helpers.cpp`）：760/609 行，名字叫 features/dialog
+  但内容是骨骼物理、四元数、历史平均等混合逻辑，**先要拆函数，而不是拆目录**。
+- `src/platform/tool_process.cpp`：跨平台子进程封装，`platform/` 对它是准确的名字。
+- `src/math/`：`cpu_math.cpp` 是独立 target，且 `src/math/mmd_compat/` 是独立子项目，
+  合并进 `core/` 反而割裂。
+
+**建议的后续（需要你拍板，不属于本次整理）：**
+
+1. 先按 `src/AGENTS.md` 的分层约定，把渲染根的文件归类为"系统层/用户层/应用层"三张清单；
+2. 再据此把用户层实现搬进 `src/render/scene_passes/` 或应用层的既有目录；
+3. `src/features/` 的两个文件先做函数级拆分，再决定各自去留。
+
+---
+
+## 13. 最终状态（对照 §9 验收标准）
+
+| # | 验收项 | 结果 |
+|---|---|---|
+| 1 | `git status` 干净；每波一个提交，重命名被识别为 rename | 5 个提交（W0–W4），`design/` 是并行工作流，未触碰 |
+| 2 | 基线 configure + 全量构建 + `ctest` | **configure 通过**（3.4 秒，44 个 cmake 文件 / 1,619 条路径）；全量构建与 `ctest` 需要 GPU、DX9/DX11 设备与外部素材，本机未执行 |
+| 3 | `format_sources.py --check --staged` | 通过（纯重命名已被排除，见 §12.6） |
+| 4 | `gen_rhi_docs.py --check --strict` | 未执行（本次未改公开 RHI 头）；`check_rhi_boundary.py` 通过 |
+| 5 | markdown 相对链接全部可解析 | 通过，1,160 条 |
+| 6 | `check_dir_docs.py` | 通过（目录地图 17 行 / 8 个 L2 文件 / 路径存在性 / 索引新鲜度） |
+| 7 | 根目录 ≤ 13 个文件；`tests/` ≤ 20；`docs/` ≤ 5 | 根目录 **13 个文件**（全部为元信息）；`tests/` **1 个**（`AGENTS.md`）；`docs/` **1 个**（`README.md`） |
+| 8 | `AGENTS.md` 中的仓库内路径全部存在 | 通过 |
+| 9 | `out/` 只剩 `build/dist/evidence` | **未执行**：并行工作流仍在使用 `out/`，等你确认 |
+
+整理后的规模：跟踪文件 2,651 个；根目录 36 个条目（23 目录 + 13 文件）；
+`tests/` 615 个文件分到 17 个目录；`tools/` 118 个文件分到 6 个目录；
+`docs/` 170 篇分到 7 个主题目录；`src/render` 根从 72 个文件降到 40 个。
