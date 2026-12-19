@@ -10,6 +10,13 @@ import hashlib
 import json
 from pathlib import Path
 
+import sys
+
+# Regrouped: the modules this script imports live in sibling folders.
+_ROOT = Path(__file__).resolve().parents[2]
+for _shared in ("tools/build",):
+    sys.path.insert(0, str(_ROOT / _shared))
+
 from hidden_dialog_resource import create_hidden_dialog, hidden_input_guard
 
 REFERENCE_SHA256 = "07516fd3bf1e6b1339836b6773a156f61bdd6f848eeb621fdda012375df313a1"

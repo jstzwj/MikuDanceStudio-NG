@@ -12,10 +12,10 @@ on:
       - 'CMakeLists.txt'
       - 'cmake/**'
       - 'tests/mmd_math*'
-      - 'tests/bullet_allocation_test.cpp'
-      - 'tests/bullet_simulation_test.cpp'
+      - 'tests/unit/physics/bullet_allocation_test.cpp'
+      - 'tests/unit/physics/bullet_simulation_test.cpp'
       - 'tests/physics_tolerance*'
-      - 'tests/physics_trajectory_test.cpp'
+      - 'tests/unit/physics/physics_trajectory_test.cpp'
   push:
     branches: [main]
     paths:
@@ -28,10 +28,10 @@ on:
       - 'CMakeLists.txt'
       - 'cmake/**'
       - 'tests/mmd_math*'
-      - 'tests/bullet_allocation_test.cpp'
-      - 'tests/bullet_simulation_test.cpp'
+      - 'tests/unit/physics/bullet_allocation_test.cpp'
+      - 'tests/unit/physics/bullet_simulation_test.cpp'
       - 'tests/physics_tolerance*'
-      - 'tests/physics_trajectory_test.cpp'
+      - 'tests/unit/physics/physics_trajectory_test.cpp'
   workflow_dispatch:
 
 permissions:

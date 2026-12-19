@@ -66,10 +66,10 @@ def main():
     if args.staged:
         if not args.check:
             parser.error("--staged requires --check")
-        names = subprocess.check_output(
-            ["git", "diff", "--cached", "--name-only", "--diff-filter=ACMRT", "-z", "--"], cwd=ROOT
-        )
-        candidates.update(ROOT / name for name in names.decode("utf-8").split("\0") if name)
+        # Only files whose *content* changed are formatted here. A pure rename
+        # (0 added, 0 deleted) keeps its existing bytes, so re-checking it would
+        # turn a move-only commit into a mass reformat of untouched code.
+        candidates.update(ROOT / name for name in staged_content_changes())
     elif args.changed:
         for command in (["git", "diff", "--name-only", "--diff-filter=ACMR", "-z", args.changed, "--"],
                         ["git", "ls-files", "--others", "--exclude-standard", "-z"]):
@@ -116,6 +116,35 @@ def main():
         action = "Checked" if args.check else "Formatted"
         print(f"{action} {len(files)} C/C++ source files.")
     return result
+
+
+def staged_content_changes() -> list[str]:
+    """Staged paths that actually changed content (renames with no edit excluded)."""
+    raw = subprocess.check_output(
+        ["git", "diff", "--cached", "--numstat", "-z", "-M", "--diff-filter=ACMRT", "--"], cwd=ROOT
+    ).decode("utf-8")
+    parts = raw.split("\0")
+    changed: list[str] = []
+    index = 0
+    while index < len(parts):
+        entry = parts[index]
+        if not entry:
+            index += 1
+            continue
+        added, deleted, path = entry.split("\t", 2)
+        if path == "":
+            # Rename/copy entry: the old and new paths follow in their own fields.
+            name = parts[index + 2]
+            index += 3
+        else:
+            name = path
+            index += 1
+        if added == "-" or deleted == "-":
+            changed.append(name)
+            continue
+        if int(added) or int(deleted):
+            changed.append(name)
+    return changed
 
 
 if __name__ == "__main__":

@@ -173,7 +173,7 @@ jobs:
         run: |
           $program = if ($IsWindows) { 'out/build/qt_native_audio_test.exe' } else { 'out/build/qt_native_audio_test' }
           $nativeSeconds = if ($IsLinux) { '120' } else { '3' }
-          $nativeArgs = @('tests/test_native_audio.py','--test',$program,'--seconds',$nativeSeconds,'--report','out/native-stream-audio.json')
+          $nativeArgs = @('tests/scripts/test_native_audio.py','--test',$program,'--seconds',$nativeSeconds,'--report','out/native-stream-audio.json')
           if (!$IsLinux) { $nativeArgs += '--allow-unavailable' }
           python @nativeArgs
           exit $LASTEXITCODE
@@ -197,9 +197,9 @@ jobs:
         run: |
           cmake --build out/build --target dist --parallel 3
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tests/test_editor_distribution.py --dist out/dist --background --report out/media-distribution.json
+          python tests/scripts/test_editor_distribution.py --dist out/dist --background --report out/media-distribution.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tests/check_export_media.py --deployed-prefix out/media-distribution
+          python tests/scripts/check_export_media.py --deployed-prefix out/media-distribution
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@v4
         if: always()

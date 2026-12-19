@@ -9,7 +9,7 @@ application renderer.
 
 ## Independent inputs and boundaries
 
-`tests/independent_xy_fixture.hpp` constructs twelve fixed world/view/projection
+`tests/support/independent_xy_fixture.hpp` constructs twelve fixed world/view/projection
 sets and three triangle shapes per set. The matrices exercise identity, dyadic
 affine transforms, dense rotations/shears, separate world/view transforms,
 nonuniform scale, near-unit coefficients, off-axis and narrow perspective,

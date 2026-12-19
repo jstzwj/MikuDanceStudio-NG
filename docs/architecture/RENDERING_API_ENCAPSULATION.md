@@ -1300,7 +1300,7 @@ M6t 边界：
 
 - `GraphicsSceneDesc.scenePath` 可选 PMM；`GraphicsScene::Load` 用 `SceneSession::Load` + resolver，把调用方 `modelPath` 的模型字节按 PMM 槽位注入，再 `SceneRuntime::Load`。
 - `FrameCount()` 读取 PMM `timeline.lastRegisteredFrame`；`Seek` 走真实 PMM 相机/骨骼时间轴。
-- 新增 `graphics_api_pmm`：用 `tests/cpu_import_fixture.py` 生成 `v2.pmm` + `triangle.pmx`，经公共 `GraphicsScene → GraphicsHost` 提交/回读，128×128 得到 65,536 字节。
+- 新增 `graphics_api_pmm`：用 `tests/scripts/cpu_import_fixture.py` 生成 `v2.pmm` + `triangle.pmx`，经公共 `GraphicsScene → GraphicsHost` 提交/回读，128×128 得到 65,536 字节。
 - 为 PMM 测试复制 `toon*.png` 与 `accessory_helper.png` 到临时资产目录，避免污染仓库资源。
 
 验证：26 个 graphics CTest，25 通过、1 个窗口测试 skip。

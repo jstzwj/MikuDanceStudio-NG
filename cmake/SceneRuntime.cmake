@@ -63,11 +63,11 @@ function(mds_add_scene_runtime physics_target)
     if(BUILD_TESTING)
         # Explicit local-asset runner. Public CI uses generated redistributable
         # fixtures; no private model path or bytes are embedded in the project.
-        add_executable(scene_runtime_real_test "${mds_root}/tests/scene_runtime_real_test.cpp")
+        add_executable(scene_runtime_real_test "${mds_root}/tests/unit/scene/scene_runtime_real_test.cpp")
         target_link_libraries(scene_runtime_real_test PRIVATE mikudancestudio_scene_runtime)
-        add_executable(scene_runtime_test "${mds_root}/tests/scene_runtime_test.cpp")
+        add_executable(scene_runtime_test "${mds_root}/tests/unit/scene/scene_runtime_test.cpp")
         target_link_libraries(scene_runtime_test PRIVATE mikudancestudio_scene_runtime)
-        add_test(NAME scene_runtime COMMAND ${Python3_EXECUTABLE} "${mds_root}/tests/test_runtime_cpu_scene.py" --test $<TARGET_FILE:scene_runtime_test>)
+        add_test(NAME scene_runtime COMMAND ${Python3_EXECUTABLE} "${mds_root}/tests/scripts/test_runtime_cpu_scene.py" --test $<TARGET_FILE:scene_runtime_test>)
         set_tests_properties(scene_runtime PROPERTIES LABELS "headless;portable;p2" TIMEOUT 120)
         add_test(NAME scene_runtime_cli COMMAND ${Python3_EXECUTABLE} "${mds_root}/tools/analyze/check_scene_runtime.py"
             --program $<TARGET_FILE:mds_cpu_scene_cli> --output "${CMAKE_CURRENT_BINARY_DIR}/p2")

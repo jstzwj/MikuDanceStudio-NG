@@ -5,8 +5,14 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+
+# Regrouped: the modules this script imports live in sibling folders.
+_ROOT = Path(__file__).resolve().parents[2]
+for _shared in ("scripts",):
+    sys.path.insert(0, str(_ROOT / _shared))
+
 import cpu_import_fixture
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts'))
 import editor_dialogs
 
 parser = argparse.ArgumentParser()

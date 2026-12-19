@@ -283,10 +283,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           out/build/qt_editor_font_test.exe res/assets
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tests/test_runtime_cpu_scene.py --passes out/build/qt_presentation_test.exe --assets res/assets
+          python tests/scripts/test_runtime_cpu_scene.py --passes out/build/qt_presentation_test.exe --assets res/assets
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:MDS_GPU_BACKEND = 'd3d12'
-          python tests/test_runtime_cpu_scene.py --passes out/build/qt_presentation_test.exe --assets res/assets
+          python tests/scripts/test_runtime_cpu_scene.py --passes out/build/qt_presentation_test.exe --assets res/assets
       - name: Hidden control observers only
         if: env.MDS_OBSERVERS_ONLY == 'true'
         run: ctest --test-dir out/build -C Release -R '^(qt_control_style|qt_control_text|qt_list_content|qt_edit_content|qt_multiline_paint)$' --output-on-failure --output-junit p4.xml
@@ -299,7 +299,7 @@ jobs:
         run: out/build/qt_multiline_active_test.exe out/build/multiline-active
       - name: Native silent audio clock
         if: ${{ success() && env.MDS_IME_ONLY != 'true' && env.MDS_OBSERVERS_ONLY != 'true' }}
-        run: python tests/test_native_audio.py --test out/build/qt_native_audio_test.exe --report out/build/native-audio.json --allow-unavailable
+        run: python tests/scripts/test_native_audio.py --test out/build/qt_native_audio_test.exe --report out/build/native-audio.json --allow-unavailable
       - name: Outside-client multiline drag and complex text qualification
         if: ${{ success() && inputs.ui_shown }}
         timeout-minutes: 4
@@ -378,12 +378,12 @@ jobs:
           Start-Process "$env:WINDIR/System32/ctfmon.exe" -WindowStyle Hidden
           cmake --build out/build --config Release --target qt_system_ime_test native_ime_shutdown_test --parallel 3
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python tests/test_native_system_ime.py --test out/build/qt_system_ime_test.exe --report out/build/system-ime-ms-ime.json
+          python tests/scripts/test_native_system_ime.py --test out/build/qt_system_ime_test.exe --report out/build/system-ime-ms-ime.json
           $editorExit = $LASTEXITCODE
           # Run the editor first: a failed reference teardown can leave the
           # shared OS broker blocked and invalidate a following editor scenario.
           # The reference never turns an editor failure into a passing result.
-          python tests/test_native_ime_shutdown.py --test out/build/native_ime_shutdown_test.exe --report out/build/system-ime-native-reference.json
+          python tests/scripts/test_native_ime_shutdown.py --test out/build/native_ime_shutdown_test.exe --report out/build/system-ime-native-reference.json
           $referenceExit = $LASTEXITCODE
           Get-Process ctfmon,imebroker,TextInputHost -ErrorAction SilentlyContinue | Select-Object Id,ProcessName,SessionId,Path | ConvertTo-Json | Set-Content out/build/system-ime-processes.json -Encoding UTF8
           Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-15)} -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'imebroker|imjp|ctfmon' } | Select-Object TimeCreated,Id,ProviderName,Message | ConvertTo-Json | Set-Content out/build/system-ime-events.json -Encoding UTF8
@@ -412,7 +412,7 @@ jobs:
             [ -f "$archive" ] || continue
             media=()
             if [ "$MDS_RELEASE_MEDIA" = true ]; then media=(--release-media); fi
-            python tests/test_editor_distribution.py --archive "$archive" --report out/distribution-check.json "${media[@]}"
+            python tests/scripts/test_editor_distribution.py --archive "$archive" --report out/distribution-check.json "${media[@]}"
           done
       - uses: actions/upload-artifact@v4
         if: ${{ success() && env.MDS_IME_ONLY != 'true' && env.MDS_OBSERVERS_ONLY != 'true' }}
@@ -544,7 +544,7 @@ jobs:
           MDS_GPU_DRIVER: software
           MDS_QT_ISOLATED_DISPLAY: '1'
         run: |
-          xvfb-run -a env QT_QPA_PLATFORM=xcb python tests/test_runtime_cpu_scene.py --passes out/build/qt_presentation_test --assets res/assets
+          xvfb-run -a env QT_QPA_PLATFORM=xcb python tests/scripts/test_runtime_cpu_scene.py --passes out/build/qt_presentation_test --assets res/assets
           export XDG_RUNTIME_DIR="$(mktemp -d)"
           chmod 700 "$XDG_RUNTIME_DIR"
           weston --backend=headless-backend.so --use-pixman --socket=mds-p4 --width=1024 --height=768 --idle-time=0 >out/build/weston.log 2>&1 &
@@ -552,7 +552,7 @@ jobs:
           trap 'kill "$compositor"; rm -rf "$XDG_RUNTIME_DIR"' EXIT
           for attempt in $(seq 1 50); do test -S "$XDG_RUNTIME_DIR/mds-p4" && break; sleep 0.1; done
           export WAYLAND_DISPLAY=mds-p4 QT_QPA_PLATFORM=wayland
-          python tests/test_runtime_cpu_scene.py --passes out/build/qt_presentation_test --assets res/assets
+          python tests/scripts/test_runtime_cpu_scene.py --passes out/build/qt_presentation_test --assets res/assets
       - name: Actual shown portable controls and menus
         if: ${{ success() && inputs.ui_shown }}
         timeout-minutes: 4
@@ -561,7 +561,7 @@ jobs:
           MDS_GPU_DRIVER: software
         run: |
           cmake --build out/build --target qt_shown_ui_test --parallel 3
-          xvfb-run -a env QT_QPA_PLATFORM=xcb python tests/test_shown_ui.py --test out/build/qt_shown_ui_test --assets res/assets --output out/build/shown-ui
+          xvfb-run -a env QT_QPA_PLATFORM=xcb python tests/scripts/test_shown_ui.py --test out/build/qt_shown_ui_test --assets res/assets --output out/build/shown-ui
       - name: Qualify original composite capture and retain numerical diagnostics
         if: ${{ success() && inputs.native_reference }}
         env:
@@ -574,8 +574,8 @@ jobs:
         run: |
           sudo apt-get install -y ibus ibus-libpinyin ibus-anthy dbus-x11 xdotool
           cmake --build out/build --target qt_system_ime_test --parallel 3
-          xvfb-run -a dbus-run-session -- python tests/test_system_ime.py --test out/build/qt_system_ime_test --report out/build/system-ime.json
-          xvfb-run -a dbus-run-session -- python tests/test_system_ime.py --test out/build/qt_system_ime_test --engine anthy --report out/build/system-ime-anthy.json
+          xvfb-run -a dbus-run-session -- python tests/scripts/test_system_ime.py --test out/build/qt_system_ime_test --report out/build/system-ime.json
+          xvfb-run -a dbus-run-session -- python tests/scripts/test_system_ime.py --test out/build/qt_system_ime_test --engine anthy --report out/build/system-ime-anthy.json
       - name: Native PulseAudio silent clock
         if: ${{ success() && !inputs.ui_only }}
         run: |
@@ -587,8 +587,8 @@ jobs:
           pactl load-module module-null-sink sink_name=mds_acceptance rate=48000 channels=2 norewinds=1
           pactl set-default-sink mds_acceptance
           smoke_status=0
-          python tests/test_native_audio.py --test out/build/qt_native_audio_test --seconds 3 --report out/build/native-audio-smoke.json || smoke_status=$?
-          python tests/test_native_audio.py --test out/build/qt_native_audio_test --report out/build/native-audio.json
+          python tests/scripts/test_native_audio.py --test out/build/qt_native_audio_test --seconds 3 --report out/build/native-audio-smoke.json || smoke_status=$?
+          python tests/scripts/test_native_audio.py --test out/build/qt_native_audio_test --report out/build/native-audio.json
           test "$smoke_status" -eq 0
       - uses: ./.github/actions/release-decoder
         if: env.MDS_RELEASE_MEDIA == 'true'
@@ -601,7 +601,7 @@ jobs:
             [ -f "$archive" ] || continue
             media=()
             if [ "$MDS_RELEASE_MEDIA" = true ]; then media=(--release-media); fi
-            python tests/test_editor_distribution.py --archive "$archive" --report out/distribution-check.json "${media[@]}"
+            python tests/scripts/test_editor_distribution.py --archive "$archive" --report out/distribution-check.json "${media[@]}"
           done
       - uses: actions/upload-artifact@v4
         if: ${{ success() && !inputs.ui_only }}
@@ -739,14 +739,14 @@ jobs:
           fi
           cmake --build out/build --parallel 3
           ctest --test-dir out/build -L 'p4|p5' --output-on-failure --output-junit p4.xml
-          MDS_QT_ISOLATED_DISPLAY=1 MDS_GPU_BACKEND=metal python tests/test_runtime_cpu_scene.py --passes out/build/qt_presentation_test --assets res/assets
+          MDS_QT_ISOLATED_DISPLAY=1 MDS_GPU_BACKEND=metal python tests/scripts/test_runtime_cpu_scene.py --passes out/build/qt_presentation_test --assets res/assets
           MDS_QT_ISOLATED_DISPLAY=1 out/build/qt_metal_present_test
           MDS_QT_ISOLATED_DISPLAY=1 QT_SCALE_FACTOR=2 out/build/qt_metal_present_test
-          MDS_QT_ISOLATED_DISPLAY=1 QT_SCALE_FACTOR=2 MDS_GPU_BACKEND=metal python tests/test_runtime_cpu_scene.py --passes out/build/qt_presentation_test --assets res/assets
+          MDS_QT_ISOLATED_DISPLAY=1 QT_SCALE_FACTOR=2 MDS_GPU_BACKEND=metal python tests/scripts/test_runtime_cpu_scene.py --passes out/build/qt_presentation_test --assets res/assets
           # MoltenVK currently trips an MTLDebugDevice lifetime assertion. Keep
           # native Metal API validation above; run the existing Vulkan checks
           # and cross-backend menu transaction in their own process below.
-          MTL_DEBUG_LAYER=0 MDS_QT_ISOLATED_DISPLAY=1 MDS_QT_TEST_BACKEND_SWITCH=1 python tests/test_runtime_cpu_scene.py --passes out/build/qt_presentation_test --assets res/assets
+          MTL_DEBUG_LAYER=0 MDS_QT_ISOLATED_DISPLAY=1 MDS_QT_TEST_BACKEND_SWITCH=1 python tests/scripts/test_runtime_cpu_scene.py --passes out/build/qt_presentation_test --assets res/assets
       - name: Qualify original composite capture and retain numerical diagnostics
         if: ${{ success() && inputs.native_reference }}
         env:
@@ -758,7 +758,7 @@ jobs:
           MDS_QT_ISOLATED_DISPLAY: '1'
         run: |
           cmake --build out/build --target qt_system_ime_test --parallel 3
-          python tests/test_native_system_ime.py --test out/build/qt_system_ime_test --report out/build/system-ime-kotoeri.json
+          python tests/scripts/test_native_system_ime.py --test out/build/qt_system_ime_test --report out/build/system-ime-kotoeri.json
       - name: Actual shown portable controls and menus
         if: ${{ success() && inputs.ui_shown }}
         timeout-minutes: 4
@@ -767,10 +767,10 @@ jobs:
           MDS_QT_ISOLATED_DISPLAY: '1'
         run: |
           cmake --build out/build --target qt_shown_ui_test --parallel 3
-          python tests/test_shown_ui.py --test out/build/qt_shown_ui_test --assets res/assets --output out/build/shown-ui
+          python tests/scripts/test_shown_ui.py --test out/build/qt_shown_ui_test --assets res/assets --output out/build/shown-ui
       - name: Native CoreAudio silent clock
         if: ${{ success() && !inputs.ui_only }}
-        run: python tests/test_native_audio.py --test out/build/qt_native_audio_test --report out/build/native-audio.json --allow-unavailable
+        run: python tests/scripts/test_native_audio.py --test out/build/qt_native_audio_test --report out/build/native-audio.json --allow-unavailable
       - uses: ./.github/actions/release-decoder
         if: env.MDS_RELEASE_MEDIA == 'true'
       - name: Deploy and validate relocated package
@@ -782,7 +782,7 @@ jobs:
             [ -f "$archive" ] || continue
             media=()
             if [ "$MDS_RELEASE_MEDIA" = true ]; then media=(--release-media); fi
-            python tests/test_editor_distribution.py --archive "$archive" --report out/distribution-check.json "${media[@]}"
+            python tests/scripts/test_editor_distribution.py --archive "$archive" --report out/distribution-check.json "${media[@]}"
           done
       - name: Qualify symbols for the pinned macOS package
         if: inputs.platform == 'macos' && inputs.macos_candidate_source != ''
@@ -825,7 +825,7 @@ jobs:
         run: |
           cmake -S cmake/portable-editor -B out/build -DMIKUDANCESTUDIO_RHI_VULKAN=OFF
           cmake --build out/build --target dist --parallel 3
-          python tests/test_editor_distribution.py --dist out/dist --report out/build/metal-only-distribution.json
+          python tests/scripts/test_editor_distribution.py --dist out/dist --report out/build/metal-only-distribution.json
           test ! -f out/dist/MikuDanceStudioNG.app/Contents/Frameworks/libMoltenVK.dylib
       - uses: actions/cache/save@v4
         if: always() && github.event_name != 'pull_request' && steps.objects.outputs.cache-hit != 'true'

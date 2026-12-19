@@ -33,7 +33,7 @@ selection vertices (20 bytes) and HUD vertices (28 bytes).
 
 ## Generated tests
 
-`tests/ground_replay_fixture.hpp` generates redistributable grid lines and a
+`tests/support/ground_replay_fixture.hpp` generates redistributable grid lines and a
 plane, with no PMM, model or font asset dependency. It exercises indexed and
 nonindexed lines and triangles, nonzero starts, out-of-range sentinels outside
 the requested range, texture and topology transitions, depth occlusion,

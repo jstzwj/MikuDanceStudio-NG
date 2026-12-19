@@ -6,7 +6,7 @@
 
 ## 预设输入
 
-`tests/model_specular_scope_fixture.hpp` 直接生成三角形、法线、材质和灯光。矩阵及法线在任何测量前固定，没有根据原生结果选取或调整系数。
+`tests/support/model_specular_scope_fixture.hpp` 直接生成三角形、法线、材质和灯光。矩阵及法线在任何测量前固定，没有根据原生结果选取或调整系数。
 
 | 组 | world | view | 用途 |
 |---|---|---|---|

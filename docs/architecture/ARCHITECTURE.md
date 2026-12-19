@@ -48,7 +48,7 @@ D3DX 的共享声明位于 `third_party/mmeffect/include/d3dx9.h`，宿主封装
 - 八类时间轴选区各自持有数量和原生指针，收集新选区、松开鼠标和退出使用共同的释放路径，不依赖全局旁表。原版七类选区的释放次序保留，并补上重力数组释放。
 - `SceneLight` 是完整的 `D3DLIGHT9`；`LightColor()` 直接返回它的 `Ambient.rgb`，供渲染与 PMM 共用。`ResetSceneLight` 供窗口初始化、工程重置和灯光重置按钮调用；矩阵及 PMM 灯光方向各有独立存储。
 
-灯光重置和选区范围分别维护，避免状态存储相互覆盖。原版用列、行及各自加一保存单元格范围，移植中曾将命中类型乘记录长度及截断的关键帧地址写入此处，现已修正。初始化、实例隔离、完整灯光默认值和释放见 [运行时状态回归](../../tests/app_runtime_state_test.cpp)；Shift 与选区替换、各模型轨道清理见 [选区回归](../../tests/timeline_selection_test.cpp)。
+灯光重置和选区范围分别维护，避免状态存储相互覆盖。原版用列、行及各自加一保存单元格范围，移植中曾将命中类型乘记录长度及截断的关键帧地址写入此处，现已修正。初始化、实例隔离、完整灯光默认值和释放见 [运行时状态回归](../../tests/unit/app/app_runtime_state_test.cpp)；Shift 与选区替换、各模型轨道清理见 [选区回归](../../tests/unit/editor/timeline_selection_test.cpp)。
 
 `MMEffect` 是静态库，宿主在设备、绘制、场景和文件边界调用桥接接口。历史 `mmhack` 目录名不意味着需要恢复代理 DLL、IAT patch 或虚表注入。
 

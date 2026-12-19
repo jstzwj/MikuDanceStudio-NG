@@ -60,7 +60,7 @@ mds_rhi_preview.exe dx12 scene.pmm --reselect 1 model.pmd --model-slot 1
 
 ## 验收
 
-`tests/cpu_import_fixture.py` 生成项目原创三角形、BMP、PMD、PMX 及 v1/v2 PMM；
+`tests/scripts/cpu_import_fixture.py` 生成项目原创三角形、BMP、PMD、PMX 及 v1/v2 PMM；
 没有外部素材，也没有因素材缺席而跳过的成功项。`rhi_independent_*` CTest
 分别运行 DX11/DX12、硬件/WARP，覆盖：
 

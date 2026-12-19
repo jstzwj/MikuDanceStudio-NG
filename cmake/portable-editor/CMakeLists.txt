@@ -6,6 +6,7 @@ get_filename_component(MDS_SOURCE "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
 # M7 private RHI includes for internal targets only.
 include_directories("${MDS_SOURCE}/src/render/rhi/include")
 include_directories("${MDS_SOURCE}/src/render/rhi/include/mikudancestudio")
+include_directories("${MDS_SOURCE}/tests/support")
 set(MIKUDANCESTUDIO_FORMATS_ONLY ON)
 set(MIKUDANCESTUDIO_RHI_D3D9 OFF)
 if(ANDROID)
@@ -30,8 +31,8 @@ mds_add_editor_core()
 add_executable(mds_open_bench "${MDS_SOURCE}/tools/programs/editor_open_bench.cpp")
 target_link_libraries(mds_open_bench PRIVATE mikudancestudio_editor_core)
 if(BUILD_TESTING AND TARGET mikudancestudio_scene_render)
-    add_executable(mme_ray_scene_test EXCLUDE_FROM_ALL "${MDS_SOURCE}/tests/mme_ray_scene_test.cpp"
-        "${MDS_SOURCE}/tests/ray_material_probe.cpp")
+    add_executable(mme_ray_scene_test EXCLUDE_FROM_ALL "${MDS_SOURCE}/tests/unit/mme/mme_ray_scene_test.cpp"
+        "${MDS_SOURCE}/tests/support/ray_material_probe.cpp")
     target_link_libraries(mme_ray_scene_test PRIVATE mikudancestudio_editor_core mikudancestudio_scene_render)
 endif()
 
@@ -80,7 +81,7 @@ if(TARGET mikudancestudio_editor_core AND TARGET mikudancestudio_scene_render)
     target_compile_definitions(rt_parity_ab_rgb PRIVATE
         MDS_PARITY_SPECTRAL_MODE=MDS_RT_RGB)
     if(BUILD_TESTING)
-        add_executable(rt_scheme_ab_test "${MDS_SOURCE}/tests/rt_scheme_ab_test.cpp")
+        add_executable(rt_scheme_ab_test "${MDS_SOURCE}/tests/unit/rt/rt_scheme_ab_test.cpp")
         target_link_libraries(rt_scheme_ab_test PRIVATE mikudancestudio_editor_core
             mikudancestudio_scene_render mikudancestudio_ray_scene_passes
             mikudancestudio_rt_scene)
@@ -149,7 +150,7 @@ if(TARGET mikudancestudio_editor_core AND TARGET mikudancestudio_scene_render)
     endif()
 endif()
 if(BUILD_TESTING)
-    add_executable(rt_gpu_reference_test "${MDS_SOURCE}/tests/rt_gpu_reference_test.cpp")
+    add_executable(rt_gpu_reference_test "${MDS_SOURCE}/tests/unit/rt/rt_gpu_reference_test.cpp")
     target_link_libraries(rt_gpu_reference_test PRIVATE mikudancestudio_rt_scene mikudancestudio_ray_scene_passes)
     target_compile_definitions(rt_gpu_reference_test PRIVATE
         $<$<STREQUAL:${MDS_RT_SPECTRAL_MODE},RGB>:MDS_EXPECT_RGB>
@@ -167,13 +168,13 @@ if(BUILD_TESTING)
     endif()
     # Synthetic HDR film and guide UAVs exercise SVGF without requiring ray query.
     if((WIN32 AND MIKUDANCESTUDIO_RHI_D3D12) OR MIKUDANCESTUDIO_RHI_VULKAN)
-        set(svgf_fixture "${MDS_SOURCE}/tests/shaders/rt_preview_svgf_fixture.hlsl")
+        set(svgf_fixture "${MDS_SOURCE}/tests/data/shaders/rt_preview_svgf_fixture.hlsl")
         set(svgf_fixture_hlsl "${CMAKE_CURRENT_BINARY_DIR}/rt_preview_svgf_fixture_hlsl.hpp")
         add_custom_command(OUTPUT "${svgf_fixture_hlsl}"
             COMMAND "${Python3_EXECUTABLE}" "${MDS_SOURCE}/tools/build/embed_hlsl.py"
                 --output "${svgf_fixture_hlsl}" "rt_preview_svgf_fixture=${svgf_fixture}"
             DEPENDS "${svgf_fixture}" "${MDS_SOURCE}/tools/build/embed_hlsl.py" VERBATIM)
-        add_executable(rt_preview_svgf_test "${MDS_SOURCE}/tests/rt_preview_svgf_test.cpp"
+        add_executable(rt_preview_svgf_test "${MDS_SOURCE}/tests/unit/rt/rt_preview_svgf_test.cpp"
             "${svgf_fixture_hlsl}")
         target_include_directories(rt_preview_svgf_test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
         target_link_libraries(rt_preview_svgf_test PRIVATE mikudancestudio_ray_scene_passes)
@@ -200,21 +201,21 @@ if(BUILD_TESTING)
                 SKIP_RETURN_CODE 77 TIMEOUT 60)
         endif()
     endif()
-    add_executable(rt_path_tracer_test "${MDS_SOURCE}/tests/rt_path_tracer_test.cpp")
+    add_executable(rt_path_tracer_test "${MDS_SOURCE}/tests/unit/rt/rt_path_tracer_test.cpp")
     target_link_libraries(rt_path_tracer_test PRIVATE mikudancestudio_rt_scene)
     add_test(NAME rt_path_tracer COMMAND rt_path_tracer_test)
     set_tests_properties(rt_path_tracer PROPERTIES LABELS "cpu;rt" TIMEOUT 180)
-    add_executable(rt_shading_normal_test "${MDS_SOURCE}/tests/rt_shading_normal_test.cpp")
+    add_executable(rt_shading_normal_test "${MDS_SOURCE}/tests/unit/rt/rt_shading_normal_test.cpp")
     target_link_libraries(rt_shading_normal_test PRIVATE mikudancestudio_rt_scene)
     add_test(NAME rt_shading_normal COMMAND rt_shading_normal_test)
     set_tests_properties(rt_shading_normal PROPERTIES LABELS "cpu;rt" TIMEOUT 180)
     # Document-sized interactive path-tracing film, scaled to the viewport.
-    add_executable(rt_preview_resolution_test "${MDS_SOURCE}/tests/rt_preview_resolution_test.cpp")
+    add_executable(rt_preview_resolution_test "${MDS_SOURCE}/tests/unit/rt/rt_preview_resolution_test.cpp")
     target_link_libraries(rt_preview_resolution_test PRIVATE mikudancestudio_scene_render)
     add_test(NAME rt_preview_resolution COMMAND rt_preview_resolution_test)
     set_tests_properties(rt_preview_resolution PROPERTIES LABELS "cpu;rt" TIMEOUT 120)
     # Camera sample sequence: digital nets, per-pixel decorrelation, determinism.
-    add_executable(rt_sampler_test "${MDS_SOURCE}/tests/rt_sampler_test.cpp")
+    add_executable(rt_sampler_test "${MDS_SOURCE}/tests/unit/rt/rt_sampler_test.cpp")
     add_test(NAME rt_sampler COMMAND rt_sampler_test)
     set_tests_properties(rt_sampler PROPERTIES LABELS "cpu;rt" TIMEOUT 60)
     if(WIN32 AND TARGET mds_rt_render)
@@ -229,7 +230,7 @@ if(BUILD_TESTING)
     endif()
     if(TARGET mikudancestudio_graphics AND TARGET mikudancestudio_ray_scene_passes)
         add_executable(graphics_pm_rt_path_test
-            "${MDS_SOURCE}/tests/graphics_pm_rt_path_test.cpp")
+            "${MDS_SOURCE}/tests/unit/graphics/graphics_pm_rt_path_test.cpp")
         target_link_libraries(graphics_pm_rt_path_test PRIVATE mikudancestudio_graphics
             mikudancestudio_ray_scene_passes mikudancestudio_rhi
             mikudancestudio_rt_scene)

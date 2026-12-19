@@ -17,7 +17,7 @@
 两个批次使用完全相同的四顶点、六索引网格，世界矩阵分别取捕获值。
 目标 1920×1080，视口 `(565,25,1032,774)`，深度范围 `[0,1]`。
 
-测试 `tests/accessory_depth_threshold_fixture.hpp` 提供两种入口：
+测试 `tests/support/accessory_depth_threshold_fixture.hpp` 提供两种入口：
 
 - `--accessory-depth-thresholds`：六个坐标、两个批次、原始矩阵变换与相同裁剪空间顶点，共 24 次独立深度阈值测量；再测第 65／66 次绘制后的完整前序历史，共 12 次测量。
 - `--accessory-alpha-depth-controls`：仅改变第 65 次绘制的 Alpha 测试参考值，扫描关闭测试及参考值 0、1、2、3；另用中间深度标尺验证深度写入后果。

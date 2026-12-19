@@ -6,6 +6,9 @@ project(MikuDanceStudio VERSION "${MDS_VERSION}" LANGUAGES CXX)
 # must not receive this include directory through any target interface.
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/src/render/rhi/include)
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/src/render/rhi/include/mikudancestudio)
+# Test fixtures and oracles live in one support directory; test sources in
+# tests/unit/<subsystem>/ include them by bare name.
+include_directories(${CMAKE_CURRENT_SOURCE_DIR}/tests/support)
 include(cmake/Formatting.cmake)
 configure_file(cmake/version.hpp.in generated/mikudancestudio/version.hpp @ONLY)
 configure_file(res/version.rc.in generated/version.rc @ONLY)
@@ -413,10 +416,10 @@ include(cmake/SceneRuntime.cmake)
 mds_add_scene_runtime(mikudancestudio_physics)
 
 if(BUILD_TESTING)
-    add_executable(physics_world_state_test tests/physics_world_state_test.cpp)
+    add_executable(physics_world_state_test tests/unit/physics/physics_world_state_test.cpp)
     target_link_libraries(physics_world_state_test PRIVATE mikudancestudio_physics)
     add_test(NAME physics_world_state COMMAND physics_world_state_test)
-    add_executable(cpu_scene_simulation_test tests/cpu_scene_simulation_test.cpp)
+    add_executable(cpu_scene_simulation_test tests/unit/simulation/cpu_scene_simulation_test.cpp)
     target_link_libraries(cpu_scene_simulation_test PRIVATE mikudancestudio_physics)
     add_test(NAME cpu_scene_simulation COMMAND cpu_scene_simulation_test)
 endif()
@@ -777,14 +780,14 @@ endif()
 # Resource IDs are distinct from the host. Icon child IDs are explicit too.
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 if(BUILD_TESTING)
-    add_test(NAME cpu_live_evidence COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cpu_live_evidence.py)
+    add_test(NAME cpu_live_evidence COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/scripts/test_cpu_live_evidence.py)
     if(TARGET mds_rhi_preview)
         foreach(api dx11 dx12 vulkan)
             if((api STREQUAL "dx11" AND MIKUDANCESTUDIO_RHI_D3D11) OR
                (api STREQUAL "dx12" AND MIKUDANCESTUDIO_RHI_D3D12) OR
                (api STREQUAL "vulkan" AND MIKUDANCESTUDIO_RHI_VULKAN))
                 add_test(NAME rhi_hidden_cpu_presentation_${api}
-                    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_hidden_cpu_presentation.py
+                    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/scripts/test_hidden_cpu_presentation.py
                     --preview $<TARGET_FILE:mds_rhi_preview> --api ${api})
                 set_tests_properties(rhi_hidden_cpu_presentation_${api} PROPERTIES TIMEOUT 180 LABELS "hidden;presentation;cpu-import")
             endif()
@@ -794,7 +797,7 @@ if(BUILD_TESTING)
                (api STREQUAL "dx12" AND MIKUDANCESTUDIO_RHI_D3D12))
                 foreach(driver hardware warp)
                     add_test(NAME rhi_independent_${api}_${driver}
-                        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_independent_rhi.py
+                        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/scripts/test_independent_rhi.py
                         --preview $<TARGET_FILE:mds_rhi_preview>
                         --application $<TARGET_FILE:MikuDanceStudio> --api ${api} --driver ${driver})
                     set_tests_properties(rhi_independent_${api}_${driver} PROPERTIES
@@ -824,8 +827,8 @@ if(BUILD_TESTING)
 endif()
 
 if(WIN32 AND NOT MIKUDANCESTUDIO_FORMATS_ONLY AND BUILD_TESTING)
-    add_executable(scene_runtime_native_test tests/scene_runtime_native_test.cpp)
+    add_executable(scene_runtime_native_test tests/unit/scene/scene_runtime_native_test.cpp)
     target_link_libraries(scene_runtime_native_test PRIVATE mikudancestudio_scene_runtime mikudancestudio_core MMEffect dsound)
-    add_test(NAME scene_runtime_native COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_runtime_cpu_scene.py --test $<TARGET_FILE:scene_runtime_native_test>)
+    add_test(NAME scene_runtime_native COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/scripts/test_runtime_cpu_scene.py --test $<TARGET_FILE:scene_runtime_native_test>)
     set_tests_properties(scene_runtime_native PROPERTIES LABELS "cpu_no_windows;p2" TIMEOUT 180)
 endif()

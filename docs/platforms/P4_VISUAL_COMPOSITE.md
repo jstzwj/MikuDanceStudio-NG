@@ -25,7 +25,7 @@ for bit. Raw D24S8 prefixes now show that the coplanar y=0.1 grid/shadow can dif
 by one or two depth units and change stencil acceptance. This explains a subset
 of the observed image differences; it is not a general backend equivalence claim.
 
-`tests/composite_visual_compare.hpp` makes this review repeatable for complete
+`tests/support/composite_visual_compare.hpp` makes this review repeatable for complete
 editor composites. It compares both black and white background compositions, so
 Alpha is exercised instead of being dropped. Both backgrounds must satisfy:
 

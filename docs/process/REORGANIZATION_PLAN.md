@@ -339,8 +339,8 @@ MikuDanceStudio-NG/
 需同步引用：`requirements` 4 处（`.github/workflows/android.yml`×2、`portable-editor.yml`、`scripts/format_sources.py`、`docs/{DISTRIBUTION,FORMATTING}.md`）；
 实际同步了 19 个文件（`git grep` 全量核对，详见 §12.2）——除 4 篇文档外，还包括
 `cmake/QtEditor.cmake`、`cmake/portable-editor/CMakeLists.txt`（4 处 `add_test` 用它作场景输入）、
-`src/render/scene_passes/ray/ray_config.cpp`（注释）、`tests/ray_support_policy_test.cpp`、
-`tests/test_android_distribution.py`（用 `adb push examples/RayTracing`）。
+`src/render/scene_passes/ray/ray_config.cpp`（注释）、`tests/unit/rt/ray_support_policy_test.cpp`、
+`tests/scripts/test_android_distribution.py`（用 `adb push examples/RayTracing`）。
 
 验证：`git status` 干净 + 基线 configure 结果不变。
 
@@ -371,7 +371,19 @@ MikuDanceStudio-NG/
 
 ### W3 — `tests/` 重组（中-高风险，**必须一次到位**）
 
-按文件名前缀分组（前缀覆盖 419 个测试中的约 400 个）：
+**已完成**，实际结果见 §12.6。与原计划的差异：
+
+- 分组收敛为 **13 个 `unit/<subsystem>/`**（没有 `unit/render/*` 二级层次）：io 33、model 37、
+  scene 15、simulation 6、physics 10、editor 70、frontend_qt 47、rhi 53、graphics 74、mme 43、
+  rt 19、app 11、math 1。
+- `fixtures/` 与 `support/` 合并为单一 **`tests/support/`**（150 个）：夹具、oracle、harness
+  `.cpp`、`.mm`、`.in` 模板全在一处，靠 CMake 的 include 目录解析裸 `#include`，
+  因此 `#include` 一行都不用改。
+- 没有 `integration/` `gpu/` `oracle/` 三个跨模块目录：这类测试按被测子系统归入 `unit/*/`，
+  再用 CTest 的 `LABELS` 区分，避免"一个测试两处归属"。
+- `tests/{shaders,reference,android_ime}` 并入 `tests/data/`。
+
+下面是原始计划（保留作为决策记录）：
 
 | 组 | 前缀及数量 |
 |---|---|
@@ -399,6 +411,8 @@ MikuDanceStudio-NG/
 | 文档 | `tests/AGENTS.md`（L2 之一）：四组职责、fixture 与 oracle 的区别、新增测试的落点 |
 
 验证：configure + 构建全部 `*_test` 目标 + `ctest`。
+
+> 实操补充：`ctest` 全量需要 GPU/外部素材，本机只做了 configure 级验证（见 §12.6）。
 
 ### W4 — `src/` 归位（高风险）
 
@@ -547,3 +561,27 @@ W0 完成后：静态路径检查 415 条全部解析，离线 configure 通过�
 | 新增脚本 | `scripts/check_build_paths.py`（CMake 字面路径）、`scripts/check_md_links.py` + `md_link_allowlist.txt`、`scripts/check_dir_docs.py`（目录地图 / L2 章节 / 路径存在性）、`scripts/gen_docs_index.py`、`scripts/source_size_report.py` |
 | 文档 | `docs/README.md` 上半部分保留人工精选表，下半部分改为生成索引（229 行，177 条链接） |
 | 结果 | `check_md_links` 1,135 条链接全解析；`check_dir_docs` 无问题；`check_build_paths` 415 条全解析；离线 configure 3.3 秒通过 |
+
+### 12.6 W2 / W3 变更清单（tools 与 tests 重组）
+
+| 类别 | W2（tools） | W3（tests） |
+|---|---|---|
+| 移动 | 117 个文件 → `tools/{build 21,release 5,capture 13,analyze 70,programs 8,archive 1}` | 616 个文件 → `tests/unit/<13 组>` 419、`tests/support` 150、`tests/scripts` 47；`tests/{shaders,reference,android_ime}` → `tests/data/` |
+| 引用同步 | 66 个文件（CMake、7 个 workflow、脚本、60+ 文档） | 66 个文件（CMake、workflow、文档） |
+| include 策略 | — | 新增 `include_directories(.../tests/support)`（根 + 6 个入口项目），`#include` 一行未改 |
+| 结构修正 | `tools/README.md` 从 UTF-16LE 转 UTF-8 | `check_build_paths` 现在会校验所有 `CMakeLists.txt`（此前因后缀过滤把 9 个入口项目全部跳过） |
+
+**W2/W3 暴露出的、只有运行才会发现的 bug（已全部修复）：**
+
+| # | 问题 | 发现方式 | 修复 |
+|---|---|---|---|
+| 1 | `cmake/portable-editor` 与 7 个入口项目用 `${MDS_SOURCE}/tools/x.cpp` 拼路径，文本替换因正则前瞻把 `/tools/` 当成已处理而漏改 | configure 报 `No SOURCES given to target: rt_parity_ab_rgb` | 重新扫描并允许 `/` 前缀；`check_build_paths` 增加 `${VAR}/...` 解析 |
+| 2 | `check_build_paths.py` 的 `cmake_files()` 先按后缀过滤再判断文件名，导致**所有 `CMakeLists.txt`（含 831 行的根文件）从未被扫描** | 故意破坏一条路径做负向测试时未报警 | 修正过滤顺序，覆盖 44 个文件 / 1,614 条路径 |
+| 3 | `cpu-simulation-tests` 与 `MmeTests` 用 `foreach` 变量拼源路径，移动后路径失效且静态检查看不到 | configure 报 `No SOURCES` | 改为字面路径；在 `cmake/AGENTS.md`、`tests/AGENTS.md` 写明禁令 |
+| 4 | **30 个脚本**用 `Path(__file__).resolve().parents[1]` 定位仓库根，被移动深一层后指向 `tools/` 或 `tests/` | 静态扫描 `parents[N]` | 统一改为 `parents[2]`（`strcheck2.py` 的 `dirname` 链同样加一层） |
+| 5 | **35 处跨目录 import**（原先 `tools/` 是平铺的，脚本之间 `import` 兄弟模块；分组后彼此不在同一目录） | `--help` 冒烟测试报 `ModuleNotFoundError` | 每个受影响脚本插入显式 `sys.path` 引导块，写明它依赖的兄弟目录 |
+| 6 | `tools/build/build_android_test_ime.py` 的 `parents[1]` 在 W2 后已指向 `tools/`（W2 提交里是坏的） | 同 #4 的扫描 | 随 #4 一起修好，并在 W3 提交中记录 |
+
+验证：离线 configure 通过；`check_build_paths` 1,614 条全解析；`check_md_links` 1,160 条全解析；
+`py_compile` 181 个 Python 文件无语法错误；30 个改写过的脚本 `--help` 冒烟通过
+（`qualify_ray_scene.py` 仅因本机缺 Pillow 失败，与本次改动无关）。

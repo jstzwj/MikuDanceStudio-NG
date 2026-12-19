@@ -44,7 +44,7 @@ stale, so the numbers cannot silently drift again.
 | 行数 | 文件 |
 |---:|---|
 | 3,704 | `src/render/rhi_d3d12.cpp` |
-| 3,630 | `tests/editor_auxiliary_oracle_test.cpp` |
+| 3,630 | `tests/unit/editor/editor_auxiliary_oracle_test.cpp` |
 | 2,732 | `src/io/pmm_load_v2.cpp` |
 | 2,657 | `src/render/rhi_d3d11.cpp` |
 | 2,553 | `src/editor/editor_session.cpp` |

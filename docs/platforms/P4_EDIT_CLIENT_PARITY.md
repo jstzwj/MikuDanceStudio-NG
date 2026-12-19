@@ -46,7 +46,7 @@ original executable, verifies SHA-256
 `07516fd3bf1e6b1339836b6773a156f61bdd6f848eeb621fdda012375df313a1`,
 and never runs its entrypoint.
 
-`tests/reference/original-edit-layouts.json` freezes the private observer's 230
+`tests/data/reference/original-edit-layouts.json` freezes the private observer's 230
 single-line controls across 38 English/Japanese templates at 96 DPI. It records
 post-creation styles, outer/client dimensions, client offset, `EM_GETRECT` and
 `EM_GETMARGINS`. Both public and private paths must match this independent data.

@@ -3,7 +3,13 @@ from pathlib import Path
 import sys
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
+
+# Regrouped: the modules this script imports live in sibling folders.
+_ROOT = Path(__file__).resolve().parents[2]
+for _shared in ("tools/analyze",):
+    sys.path.insert(0, str(_ROOT / _shared))
+
 from audit_model_runtime import check_binary_dependencies
 
 

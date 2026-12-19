@@ -7,6 +7,12 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
+
+# Regrouped: the modules this script imports live in sibling folders.
+_ROOT = Path(__file__).resolve().parents[1]
+for _shared in ("tools/release",):
+    sys.path.insert(0, str(_ROOT / _shared))
+
 from release_contract import SYSTEMS, digest, version, verify_packages
 
 

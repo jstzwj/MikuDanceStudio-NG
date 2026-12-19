@@ -4,7 +4,7 @@
 
 ## 输入和观测范围
 
-`tests/model_specular_stages_fixture.hpp` 增加 `--model-specular-stages`。从 x86 第 5 帧、第 23 次绘制归档选取三角形 1362，通过原有共享 measured VS 的 stream output 取得相机坐标、有效法线、未经归一化的相机空间灯光、视线、半角向量和点积。DX9 原生高光参考继续使用循环首顶点的平面着色控制。
+`tests/support/model_specular_stages_fixture.hpp` 增加 `--model-specular-stages`。从 x86 第 5 帧、第 23 次绘制归档选取三角形 1362，通过原有共享 measured VS 的 stream output 取得相机坐标、有效法线、未经归一化的相机空间灯光、视线、半角向量和点积。DX9 原生高光参考继续使用循环首顶点的平面着色控制。
 
 独立几何使用程序生成的三角形，世界／视图矩阵为单位矩阵；将 Z 增加 4，使局部视线和法线形成正点积，投影固定到可见深度。这样各段 `log2` 有有限输入，能够验证未被零值钳制隐藏的高光运算。留出几何再改变法线和原材质指数。相机坐标、法线、灯光、固定视线、固定半角向量与点积／指数以相同 float32 字节送入两个显式顶点着色器。
 

@@ -12,7 +12,7 @@ def main():
     parser.add_argument('--sdk', type=Path, required=True)
     parser.add_argument('--output', type=Path, default=Path('out/android-test-ime'))
     args = parser.parse_args()
-    source = Path(__file__).resolve().parents[1] / 'tests/android_ime'
+    source = Path(__file__).resolve().parents[2] / 'tests/android_ime'
     args.output.mkdir(parents=True, exist_ok=True)
     sdk = args.sdk.resolve()
     tools = sdk / 'build-tools/35.0.0'

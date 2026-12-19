@@ -243,7 +243,7 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -no-snapshot -gpu swiftshader -feature Vulkan -noaudio -no-boot-anim -camera-back none
           # The action runs each script line in a new shell; keep this one command.
-          script: python tests/test_android_distribution.py --apk out/releases/*-android-universal.apk --output out/android-tests
+          script: python tests/scripts/test_android_distribution.py --apk out/releases/*-android-universal.apk --output out/android-tests
       - uses: actions/upload-artifact@v4
         if: success() && (inputs.release_tag || inputs.candidate)
         with:

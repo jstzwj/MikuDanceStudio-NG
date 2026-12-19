@@ -67,7 +67,7 @@ jobs:
       - name: X11 presentation in an isolated virtual display
         run: |
           xvfb-run -a out/p3/portable_presentation_test xcb-software
-          xvfb-run -a env MDS_P3_PRESENTATION_ARGUMENT=xcb-software python tests/test_runtime_cpu_scene.py --passes out/p3/portable_presentation_test --assets res/assets
+          xvfb-run -a env MDS_P3_PRESENTATION_ARGUMENT=xcb-software python tests/scripts/test_runtime_cpu_scene.py --passes out/p3/portable_presentation_test --assets res/assets
           xvfb-run -a out/p3/portable_presentation_test benchmark-xcb-software out/p3/p3-performance-xcb.json
       - name: Wayland presentation in an isolated compositor
         run: |
@@ -79,7 +79,7 @@ jobs:
           for attempt in $(seq 1 50); do test -S "$XDG_RUNTIME_DIR/mds-p3" && break; sleep 0.1; done
           export WAYLAND_DISPLAY=mds-p3
           out/p3/portable_presentation_test wayland-software
-          MDS_P3_PRESENTATION_ARGUMENT=wayland-software python tests/test_runtime_cpu_scene.py --passes out/p3/portable_presentation_test --assets res/assets
+          MDS_P3_PRESENTATION_ARGUMENT=wayland-software python tests/scripts/test_runtime_cpu_scene.py --passes out/p3/portable_presentation_test --assets res/assets
           out/p3/portable_presentation_test benchmark-wayland-software out/p3/p3-performance-wayland.json
       - uses: actions/upload-artifact@v4
         if: always()

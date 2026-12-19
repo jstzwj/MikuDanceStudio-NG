@@ -20,7 +20,7 @@ def main():
     parser.add_argument("--program", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
-    expected_path = Path(__file__).resolve().parents[1] / "tests/data/portable_baseline_v1.json"
+    expected_path = Path(__file__).resolve().parents[2] / "tests/data/portable_baseline_v1.json"
     expected = json.loads(expected_path.read_text(encoding="utf-8"))
     actual = capture(args.program.resolve(), args.output.resolve())
     profile = actual["numeric"]["profile"]

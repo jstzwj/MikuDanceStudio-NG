@@ -41,7 +41,7 @@
 
 ## 诊断路径与完整性
 
-新增 `tests/accessory_alpha_sampling_fixture.hpp`，入口：
+新增 `tests/support/accessory_alpha_sampling_fixture.hpp`，入口：
 
 ```powershell
 build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe `

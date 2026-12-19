@@ -98,7 +98,7 @@ mutter 会给主窗口套一层更大的重父框架；按 PID + `WM_CLASS=MikuD
 
 PMM v2 的模型记录保存**完整的骨骼名和形态名列表**，载入时
 `SceneRuntime::MapNames` 要求这些名字与 PMX 资源里的骨骼/形态**逐项、唯一、数量
-一致**。用 `tests/cpu_import_fixture.py` 那类只写 `M`/`F` 名字的合成 PMM 去打开
+一致**。用 `tests/scripts/cpu_import_fixture.py` 那类只写 `M`/`F` 名字的合成 PMM 去打开
 真实 PMX，会得到：
 
 ```text

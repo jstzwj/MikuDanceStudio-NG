@@ -11,7 +11,7 @@ do not cover other drivers, MSAA, or general scene history.
 
 ## Implementation boundary
 
-`tests/d3d11_w_candidate_shader.hpp` inserts a diagnostic b1 constant buffer
+`tests/support/d3d11_w_candidate_shader.hpp` inserts a diagnostic b1 constant buffer
 and W override into the generated production VS source. CPU code constructs
 `(world * view) * projection` with sequential float32 matrix arithmetic. Each
 W product and addition is computed in double in the shader, then converted
@@ -34,7 +34,7 @@ Neither changes native DX9 matrices, geometry, material, lights or states.
 Policy 2 is a separate diagnostic; its broader transform change is not inferred
 from the preceding W-only experiment.
 
-`tests/rhi_d3d11_w_candidate_backend.cpp` compiles a separate adapter copy only
+`tests/support/rhi_d3d11_w_candidate_backend.cpp` compiles a separate adapter copy only
 inside `rhi_d3d9_replay_conversion_test`. Its factory and replay symbols are
 distinct from the production factory. The two conditional hooks in the adapter
 are absent from ordinary compilation. There is no application activation switch.

@@ -6,7 +6,7 @@
 
 ## 测量方法和门禁
 
-入口为 `--model-batch23-spec-origin`，诊断实现位于 `tests/model_specular_origin_fixture.hpp`。保存批次缩减为三角形 1362，原索引 `8049,8064,7452`，保持矩阵、法线、材质和灯光；关闭深度、模板、混合及 Alpha 测试，单独观察高光。诊断 PS 保留原有语义链接，输出 `COLOR1` 到 float32 目标。
+入口为 `--model-batch23-spec-origin`，诊断实现位于 `tests/support/model_specular_origin_fixture.hpp`。保存批次缩减为三角形 1362，原索引 `8049,8064,7452`，保持矩阵、法线、材质和灯光；关闭深度、模板、混合及 Alpha 测试，单独观察高光。诊断 PS 保留原有语义链接，输出 `COLOR1` 到 float32 目标。
 
 DX11 通过 stream output 直接读取共享 measured VS 的 `COLOR1`，没有将高光重新编码进 UV 或漫反射。DX9 固定功能顶点处理没有对应的寄存器捕获接口，因此采用两种可观测输出，并要求它们通过原图重现门禁：
 

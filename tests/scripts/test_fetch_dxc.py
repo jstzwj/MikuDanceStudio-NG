@@ -7,7 +7,13 @@ import unittest
 from unittest.mock import patch
 import urllib.error
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
+
+# Regrouped: the modules this script imports live in sibling folders.
+_ROOT = Path(__file__).resolve().parents[2]
+for _shared in ("tools/build",):
+    sys.path.insert(0, str(_ROOT / _shared))
+
 import fetch_dxc
 
 

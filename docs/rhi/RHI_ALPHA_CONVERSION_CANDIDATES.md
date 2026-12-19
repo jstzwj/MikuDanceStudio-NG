@@ -77,7 +77,7 @@ byte = clamp(round_to_nearest_even(a12 * 255), 0, 255)
 
 ## 独立几何的 x64／x86 实测
 
-新增 `tests/alpha_conversion_independent_fixture.hpp`，完全不加载 PMM：
+新增 `tests/support/alpha_conversion_independent_fixture.hpp`，完全不加载 PMM：
 
 - 几何 0：程序生成的三角形，单位矩阵，64×64 视口。
 - 几何 1：程序生成的双三角形四边形，偏移视口 `(17,11,80,96)`，

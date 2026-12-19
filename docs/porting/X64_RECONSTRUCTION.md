@@ -33,7 +33,7 @@ Bullet 2.75 的第三方源码保持为用户提供的 `bullet-2.75.zip` 原始 
 
 纯上游构建的默认物理回归验证两次全新 600 帧轨迹逐位自洽，以及停止、跳帧、模式切换、模型与 PMM 重载的生命周期。普通原版对照按每个刚体和骨骼的世界姿态验收，默认位置欧氏距离不超过 `0.01` 模型单位、最短旋转角不超过 `0.1°`，支持命令行配置。历史 `2e-5` 原始浮点字段比较改为诊断指标，状态标记、非有限值和重复运行的一致性检查继续保留。历史 MMD 轨迹前缀和内核摘要保留原值，通过 `MIKUDANCESTUDIO_STRICT_PHYSICS_PARITY=ON` 注册为额外诊断；不将这些摘要改写成新实现输出。初始阈值不是视觉等价证明，真实模型也未全部满足该阈值。
 
-[数学回归](../../tests/mmd_math_test.cpp) 的 [golden 数据](../../tests/mmd_math_golden.hpp) 来自旧实现，不能用替换后的实现重新生成。x87 三角函数近似可能随 CPU 变化；相关用例使用[冻结的旧实现](../../tests/mmd_math_x87_reference.cpp)在当前 CPU、相同精度及舍入模式下生成对照值，历史汇编仅编译进 x86 测试程序。
+[数学回归](../../tests/unit/math/mmd_math_test.cpp) 的 [golden 数据](../../tests/support/mmd_math_golden.hpp) 来自旧实现，不能用替换后的实现重新生成。x87 三角函数近似可能随 CPU 变化；相关用例使用[冻结的旧实现](../../tests/support/mmd_math_x87_reference.cpp)在当前 CPU、相同精度及舍入模式下生成对照值，历史汇编仅编译进 x86 测试程序。
 
 ## 运行时类型和兼容边界
 
@@ -183,7 +183,7 @@ UI 操作与刷新分别遵循两架构的以下规则：
 | 模型／骨骼下拉框 | 模型展示序号映射到真实槽位；目标骨骼列表保留类型 `<7` 或 `==8` 的无符号筛选，再通过 boneIds 映射；根／地面使用 -1／-2 |
 | 绑定预览与应用 | 预览用目标 matInit，应用用 matExtra，这一原版差异必须保留；保持平移、相乘、求逆、骨骼位置变换与转四元数的顺序。应用后仅选中并注册目标骨骼，再刷新与设置应用标记 |
 
-新增 [model_ui_edit_test](../../tests/model_ui_edit_test.cpp)，使用隐藏 Win32 控件、真实 D3DX、曲线重绘、鼠标入口、数值提交、关键帧注册及撤销实现，仅将最终时间轴 `PanelPaint` 替换为计数观察点。覆盖两类曲线的首／末槽、通道、控制点、边界、非插值字段及按钮状态；三类模型选区拖动；多骨骼快照／撤销；四类表情行及日英名称；三轴位置／旋转提交和备份姿态；最后一个模型槽位、展示顺序、筛选后的骨骼序号，以及根／地面／跨模型绑定。绑定位置预期由独立的有理数矩阵计算取得，使用 0.00002 的容差容纳 D3DX 求逆的舍入；读数舍入使用分架构的具体文本预期，另检查恰好等于 float 归零阈值及万向节修正中的 π 舍入边界。
+新增 [model_ui_edit_test](../../tests/unit/model/model_ui_edit_test.cpp)，使用隐藏 Win32 控件、真实 D3DX、曲线重绘、鼠标入口、数值提交、关键帧注册及撤销实现，仅将最终时间轴 `PanelPaint` 替换为计数观察点。覆盖两类曲线的首／末槽、通道、控制点、边界、非插值字段及按钮状态；三类模型选区拖动；多骨骼快照／撤销；四类表情行及日英名称；三轴位置／旋转提交和备份姿态；最后一个模型槽位、展示顺序、筛选后的骨骼序号，以及根／地面／跨模型绑定。绑定位置预期由独立的有理数矩阵计算取得，使用 0.00002 的容差容纳 D3DX 求逆的舍入；读数舍入使用分架构的具体文本预期，另检查恰好等于 float 归零阈值及万向节修正中的 π 舍入边界。
 
 完整构建、全量测试和隔离负向验证的实际结果见 [移植状态](PORTING_STATUS.md#最近验证)。这些检查不包含完整原版 GUI／逐像素图像对照，不构成全程序严格等价证明。
 
@@ -204,9 +204,9 @@ UI 操作与刷新分别遵循两架构的以下规则：
 | 附件父模型／骨骼与读数 | 模型槽位转换为 comboSelIndex 后比较下拉框选中项；修正直接比较槽位、导致重复重建骨骼列表的问题，地面父级的展示序号为 0。保留 `<7`／`==8` 骨骼类型筛选和按原始名称定位父骨骼；修正 x64 旋转读数遗漏 divss／mulss 舍入，x86 保留 double 算序 |
 | 滚动与绘制后的状态发布 | 保留模型／附件独立滚动位置、页大小、基于上次发布位置的 thumb delta，以及先下限后上限的 clamp 顺序；只有根行时仍可能得到 -1，未擅自改写原版边界。附件列表两架构均扫描 255 个槽位，按 order 排列 |
 
-新增 [model_ui_navigation_test](../../tests/model_ui_navigation_test.cpp)，使用真实隐藏窗口、滚动条、下拉框和编辑框，调用生产查询、列表重建、附件刷新及滚动入口，仅以观察点替换文字输出和最终 `PanelPaint`。覆盖根骨骼、显示／表情分组、折叠与展开、滚动前后正负行映射、200 行边界、完整下标比较、前后导航、自动滚动消息、附件排序、最后槽位和父模型展示序号。
+新增 [model_ui_navigation_test](../../tests/unit/model/model_ui_navigation_test.cpp)，使用真实隐藏窗口、滚动条、下拉框和编辑框，调用生产查询、列表重建、附件刷新及滚动入口，仅以观察点替换文字输出和最终 `PanelPaint`。覆盖根骨骼、显示／表情分组、折叠与展开、滚动前后正负行映射、200 行边界、完整下标比较、前后导航、自动滚动消息、附件排序、最后槽位和父模型展示序号。
 
-扩展 [model_ui_edit_test](../../tests/model_ui_edit_test.cpp)，以真实 D3DX 验证三轴清零后的四元数、双 π 系数与分架构舍入，检查清零前的多骨骼撤销快照、pose edit 标记、无选中项刷新，以及双击跳帧时的旧帧号、快照、编辑标记清理、末槽 seek 和播放门禁。两架构的角度读数使用分别给定的边界文本预期，旋转清零的输入弧度位模式按原版逻辑顺序独立计算。
+扩展 [model_ui_edit_test](../../tests/unit/model/model_ui_edit_test.cpp)，以真实 D3DX 验证三轴清零后的四元数、双 π 系数与分架构舍入，检查清零前的多骨骼撤销快照、pose edit 标记、无选中项刷新，以及双击跳帧时的旧帧号、快照、编辑标记清理、末槽 seek 和播放门禁。两架构的角度读数使用分别给定的边界文本预期，旋转清零的输入弧度位模式按原版逻辑顺序独立计算。
 
 完整构建、全量测试与隔离负向验证的实际结果见 [移植状态](PORTING_STATUS.md#最近验证)。本轮没有执行完整原版 GUI 操作录制或逐像素对照，结论限于所列路径和回归场景。
 
@@ -227,7 +227,7 @@ UI 操作与刷新分别遵循两架构的以下规则：
 
 移动及旋转保留 `bonePhysicsState` 姿态待提交标记和物理备份姿态的分工；撤销在按下时捕获初始姿态，持续拖动不追加，松开不额外生成记录。多选旋转中，其他已选根绕活动骨骼的世界位置转动，已选后代继承父变换。原版 x64 单精度算序及 x86 的宽精度中间值、float 写回点分别保留，包括环形旋转的 wrap 常量、视口比例及正交系数。
 
-新增 [model_viewport_test](../../tests/model_viewport_test.cpp)，直接调用生产拖动、局部轴、按下／松开、撤销、场景变换与操作轴入口，使用真实 D3DX，仅以设备观察点记录 world matrix、深度清理及灯光设置。覆盖选中父子／独立根、局部与世界转换、物理编辑器状态隔离、yaw、固定轴、备份姿态保留、透视／正交移动比例、PMX／PMD 局部轴、一次拖动一个撤销记录，以及三种相机参照模式下轴锚点不受缩放影响。扩展 [bone_pick_test](../../tests/bone_pick_test.cpp) 的框选与活动骨骼规则，扩展 [model_ui_navigation_test](../../tests/model_ui_navigation_test.cpp) 的真实刷新入口与清除状态时机。
+新增 [model_viewport_test](../../tests/unit/model/model_viewport_test.cpp)，直接调用生产拖动、局部轴、按下／松开、撤销、场景变换与操作轴入口，使用真实 D3DX，仅以设备观察点记录 world matrix、深度清理及灯光设置。覆盖选中父子／独立根、局部与世界转换、物理编辑器状态隔离、yaw、固定轴、备份姿态保留、透视／正交移动比例、PMX／PMD 局部轴、一次拖动一个撤销记录，以及三种相机参照模式下轴锚点不受缩放影响。扩展 [bone_pick_test](../../tests/unit/model/bone_pick_test.cpp) 的框选与活动骨骼规则，扩展 [model_ui_navigation_test](../../tests/unit/model/model_ui_navigation_test.cpp) 的真实刷新入口与清除状态时机。
 
 另在受控测试环境中运行原版 x64 的骨骼拖动逻辑，D3DX 四元数相乘／向量归一化使用原生 `d3dx9_43`，三角函数使用原生 UCRT `sinf/cosf/atan2f`。12 种拖动模式 × 两种坐标模式 × 三种精度状态 × 两种投影，共 144 组非零输入；包含非平凡 matInit／matWorld、选中父子和独立根，原版与生产实现的姿态及编辑标记逐位相同，最大差值为 0。对照覆盖原版 PMX 局部轴辅助逻辑，未覆盖原版 CRT 数学实现或原版 x86 拖动路径。
 
@@ -254,9 +254,9 @@ MME 内部的已占用槽位查询直接返回 `ModelRecord*`，材质、骨骼�
 | 描边、阴影与效果 | 描边用辅助顶点；投影与阴影贴图读取不同 PMX 标记；阴影门控读取 `edgeColor[3]`，保留特殊 alpha、PMX Toon／Sphere／附加 UV 和效果 pass 的执行顺序 |
 | 颜色、模型排序与投影 | 颜色写入每个 16 字节辅助顶点的 diffuse；帧绘制按顺序扫描真实槽位并发布／清除当前对象，骨骼标记沿用 rest/tail 与骨骼、场景、相机矩阵的组合 |
 
-新增 [model_effect_query_test](../../tests/model_effect_query_test.cpp) 使用生产导出查询和真实 D3DX，覆盖稀疏槽位与两架构最后槽位、材质记录步长及原版边界、骨骼／表情查询、父骨骼矩阵和当前对象／材质。新增 [model_render_test](../../tests/model_render_test.cpp) 调用生产材质、描边和固定帧入口，仅在 D3D 设备／效果／缓冲 COM 边界记录调用；检查五种 FVF、索引累计、透明与加法混合、Toon／Sphere 分支、阴影筛选、颜色和排序，并检查相应状态恢复。
+新增 [model_effect_query_test](../../tests/unit/model/model_effect_query_test.cpp) 使用生产导出查询和真实 D3DX，覆盖稀疏槽位与两架构最后槽位、材质记录步长及原版边界、骨骼／表情查询、父骨骼矩阵和当前对象／材质。新增 [model_render_test](../../tests/unit/model/model_render_test.cpp) 调用生产材质、描边和固定帧入口，仅在 D3D 设备／效果／缓冲 COM 边界记录调用；检查五种 FVF、索引累计、透明与加法混合、Toon／Sphere 分支、阴影筛选、颜色和排序，并检查相应状态恢复。
 
-新增 [model_render_gpu_test](../../tests/model_render_gpu_test.cpp) 创建真实 D3D9 HAL 设备，通过生产绘制入口提交五种顶点布局，回读中心像素验证红色主体及绿色辅助几何；另读取实际 sprite 顶点缓冲，检查骨骼／PMX tail 的屏幕坐标、操作中心及旋转 HUD 四边形在两个变换下的位置一致。测试在设备不可用时报告跳过，本轮两架构均实际通过。完整构建、CTest、格式及隔离负向验证的实际结果见 [移植状态](PORTING_STATUS.md#最近验证)。
+新增 [model_render_gpu_test](../../tests/unit/model/model_render_gpu_test.cpp) 创建真实 D3D9 HAL 设备，通过生产绘制入口提交五种顶点布局，回读中心像素验证红色主体及绿色辅助几何；另读取实际 sprite 顶点缓冲，检查骨骼／PMX tail 的屏幕坐标、操作中心及旋转 HUD 四边形在两个变换下的位置一致。测试在设备不可用时报告跳过，本轮两架构均实际通过。完整构建、CTest、格式及隔离负向验证的实际结果见 [移植状态](PORTING_STATUS.md#最近验证)。
 
 在隔离副本分别引入按原始槽位解释查询序号、当前材质恒为零、遗漏索引累计、错误附加 UV 步长、错误 Sphere 坐标源和把阴影 alpha 门控换成 edgeSize，两架构共 12 次均以用例失败检出；两个夹具分别链接当前实现的 4 次对照均通过。这些是测试检错能力验证，不表示本轮前存在这六类错误。
 
@@ -281,7 +281,7 @@ PMM v2 工作区的 `displayCount`／`displaysMatch` 实际对应文件中的骨
 
 磁盘字节数保持独立于运行时结构大小：PMM 骨骼记录 v1 为 57、v2 为 58 字节，运行时 `BoneKey` 为 60；显示记录按 IK 和选择器数量写出标志和引用，不包含运行时指针。VMD 保留 15／20 字节名称、64 字节骨骼插值冗余、相机插值转置及打包记录宽度。没有用整个运行时对象的 `sizeof` 替代这些格式长度，外部导出声明未改动。
 
-新增 [model_file_io_test](../../tests/model_file_io_test.cpp)，调用生产 PMM 模型块写入和 v1/v2 骨骼读取、VMD 模型／相机文件写入及模型文件导入、VPD 保存／加载、VSQ SMF 导入，使用真实文件、注册器、撤销和 D3DX，仅观察最终绘制／求值边界。独立构造预期字节流，检查 PMM 整个模型块和 VMD 记录段、两架构最后模型槽位及稀疏池最后一个位置；另检查 VMD 插值／相对帧／IK 回读、PMD／PMX 固定轴门控、VPD 原始刚体状态位和重名／未匹配记录的撤销行为，以及 VSQ 五种元音（含 e=A+I）。
+新增 [model_file_io_test](../../tests/unit/model/model_file_io_test.cpp)，调用生产 PMM 模型块写入和 v1/v2 骨骼读取、VMD 模型／相机文件写入及模型文件导入、VPD 保存／加载、VSQ SMF 导入，使用真实文件、注册器、撤销和 D3DX，仅观察最终绘制／求值边界。独立构造预期字节流，检查 PMM 整个模型块和 VMD 记录段、两架构最后模型槽位及稀疏池最后一个位置；另检查 VMD 插值／相对帧／IK 回读、PMD／PMX 固定轴门控、VPD 原始刚体状态位和重名／未匹配记录的撤销行为，以及 VSQ 五种元音（含 e=A+I）。
 
 修复前的 VPD 用例在两架构均复现刚体状态和固定轴差异。隔离副本分别恢复输入轴重建、任意非零刚体状态门控，或引入漏扫最后骨骼槽位、选择器磁盘宽度错误，两架构共 8 次均以用例失败检出；两架构相同夹具链接当前实现的对照均通过。后两种人为错误只用于确认测试检错能力，不表示本轮前存在这两种错误。
 
@@ -305,7 +305,7 @@ PMM v2 工作区的 `displayCount`／`displaysMatch` 实际对应文件中的骨
 
 生命周期保持原版的几个重要细节：`ModelInitMorphSlots` 停止该模型的录制并重置历史和标定，但不释放已有采样或清零计数；模型切换保留各模型自己的录制状态；重新开始录制时替换旧缓冲并把计数清零；停止录制不再追加样本；注册遇到池耗尽时提前返回并保留采样。两项明确的内存安全差异为：卸载失败的 SDK 后清空回调，避免悬空函数指针；最终销毁模型时释放原版析构遗漏的中断采样。另外，空槽搜索先检查容量边界，避免读取池末尾之外的数据。这些差异不作为原版全部行为等价的声明。
 
-新增 [kinect_tracking_test](../../tests/kinect_tracking_test.cpp) 调用生产采样、姿态、注册与释放路径，覆盖相邻采样、WXYZ 转换、IK 首匹配／禁用／缺失、版本相关腕／肩、原位与后继覆盖、撤销回绕／标记、容量末尾、池耗尽、模型切换及停止流程。扩展 [skeleton_tracking_test](../../tests/skeleton_tracking_test.cpp) 固定倒数舍入的位模式。[openni_loader_test](../../tests/openni_loader_test.cpp) 加载软件 DLL 夹具，以真实 `GetProcAddress` 检查七个修饰导出及 bool、关节、纹理输出 ABI，并验证缺失 DLL／导出、版本拒绝、初始化失败及三个受支持版本的开始／停止状态。消息框由测试线程的钩子关闭。
+新增 [kinect_tracking_test](../../tests/unit/app/kinect_tracking_test.cpp) 调用生产采样、姿态、注册与释放路径，覆盖相邻采样、WXYZ 转换、IK 首匹配／禁用／缺失、版本相关腕／肩、原位与后继覆盖、撤销回绕／标记、容量末尾、池耗尽、模型切换及停止流程。扩展 [skeleton_tracking_test](../../tests/unit/app/skeleton_tracking_test.cpp) 固定倒数舍入的位模式。[openni_loader_test](../../tests/unit/app/openni_loader_test.cpp) 加载软件 DLL 夹具，以真实 `GetProcAddress` 检查七个修饰导出及 bool、关节、纹理输出 ABI，并验证缺失 DLL／导出、版本拒绝、初始化失败及三个受支持版本的开始／停止状态。消息框由测试线程的钩子关闭。
 
 清理 `model.hpp` 中 23 个无人使用的字节访问助手及两个追踪偏移常量。`ModelBytes`、`Mdl` 仍被其他 UI 和 PMD 保存路径调用，本轮保留；不能把此次 Kinect 路径贯通解释为整个仓库已经没有字节视图。
 
@@ -331,7 +331,7 @@ PMD 原有两份写入实现：菜单调用 `enhance_model_io.cpp` 中的 `SaveE
 | PMD CPU 索引写入 | 原版均按四字节步长读取 CPU 索引、只写低两字节 |
 | PMD 表情及后续字段 | 基础表情写原始顶点编号，后续表情写基础表情中的条目序号；保留未匹配时省略编号的原版路径，以及有／无表情显示组时不同的下标修正 |
 
-新增 [pmd_save_test](../../tests/pmd_save_test.cpp)，独立构造固定宽度的预期字节流，检查顶点覆盖、索引步长、材质纹理／Sphere 路径、非恒等表情重映射、英文名称、显示组、Toon、刚体和约束的顺序及长度。夹具分别设置 PMD／PMX 格式标记、有／无表情显示组；这些是完整字段的序列化夹具，不代表真实 PMX 模型已可完整转换为 PMD。扩展 [model_ui_edit_test](../../tests/model_ui_edit_test.cpp)，通过生产命令入口检查最后一个稀疏模型槽位、三个关键帧池的末尾清理、注册后的绘制、注册范围通知、清零前的撤销快照，以及模型切换后校准、描边对话框和撤销按钮的同步。沿用真实键盘输入顺序回归。
+新增 [pmd_save_test](../../tests/unit/io/pmd_save_test.cpp)，独立构造固定宽度的预期字节流，检查顶点覆盖、索引步长、材质纹理／Sphere 路径、非恒等表情重映射、英文名称、显示组、Toon、刚体和约束的顺序及长度。夹具分别设置 PMD／PMX 格式标记、有／无表情显示组；这些是完整字段的序列化夹具，不代表真实 PMX 模型已可完整转换为 PMD。扩展 [model_ui_edit_test](../../tests/unit/model/model_ui_edit_test.cpp)，通过生产命令入口检查最后一个稀疏模型槽位、三个关键帧池的末尾清理、注册后的绘制、注册范围通知、清零前的撤销快照，以及模型切换后校准、描边对话框和撤销按钮的同步。沿用真实键盘输入顺序回归。
 
 两架构完整构建与全量 CTest 通过；隔离副本分别注入索引步长、表情重映射、校准值及姿态标记来源错误，共 8 次均以断言失败检出，4 个当前实现对照均通过。具体数量与时间见 [移植状态](PORTING_STATUS.md#最近验证)。本轮通过兼容性规则核对与端口回归确认上述路径，未执行原版 PMD 写入模块动态 A/B、完整 PMM GUI 往返或真实模型图像对照。
 
@@ -339,7 +339,7 @@ PMD 原有两份写入实现：菜单调用 `enhance_model_io.cpp` 中的 `SaveE
 
 ## 2026-10-25：行为对照第一批：编辑／撤销重做／保存／重载
 
-新增 [scene_roundtrip_test](../../tests/scene_roundtrip_test.cpp)，独立生成带两根骨骼、一个表情的 PMD、三角形 X 附件和 PMM v1 磁盘夹具，通过真实 Win32 控件、D3D9、D3DX 和 Bullet 调用生产流程，没有替换加载、保存、seek 或面板绘制实现。模型占用槽位 0／7，附件占用槽位 3，两种模型顺序分别设置，验证槽位与界面序号不混用。
+新增 [scene_roundtrip_test](../../tests/unit/scene/scene_roundtrip_test.cpp)，独立生成带两根骨骼、一个表情的 PMD、三角形 X 附件和 PMM v1 磁盘夹具，通过真实 Win32 控件、D3D9、D3DX 和 Bullet 调用生产流程，没有替换加载、保存、seek 或面板绘制实现。模型占用槽位 0／7，附件占用槽位 3，两种模型顺序分别设置，验证槽位与界面序号不混用。
 
 | 闭环 | 已验证内容 |
 |---|---|
@@ -387,7 +387,7 @@ python scripts/compare_scene_save.py 'C:/path/to/MikuMikuDanceE_v932x64/MikuMiku
 
 ## 2026-10-26：行为对照第二批：PMM 交叉加载与复杂 PMX／IK
 
-扩展 [scene_roundtrip_test](../../tests/scene_roundtrip_test.cpp) 和 [compare_scene_save.py](../../scripts/compare_scene_save.py)，新增 [scene_cross_load.py](../../scripts/scene_cross_load.py)。先由端口生成 PMM，再执行原版 PMM v2 加载器及实际模型解析器；端口随后加载原版直接保存和加载后重存的两代文件，求值并再次保存。原版加载后使用新分配的模型／骨骼／关键帧，固定帧比较会重新读取这些指针，避免沿用输入转储中的旧对象。
+扩展 [scene_roundtrip_test](../../tests/unit/scene/scene_roundtrip_test.cpp) 和 [compare_scene_save.py](../../scripts/compare_scene_save.py)，新增 [scene_cross_load.py](../../scripts/scene_cross_load.py)。先由端口生成 PMM，再执行原版 PMM v2 加载器及实际模型解析器；端口随后加载原版直接保存和加载后重存的两代文件，求值并再次保存。原版加载后使用新分配的模型／骨骼／关键帧，固定帧比较会重新读取这些指针，避免沿用输入转储中的旧对象。
 
 | 路径 | 实际结果 |
 |---|---|
@@ -419,11 +419,11 @@ python scripts/compare_scene_save.py 'C:/path/to/MikuMikuDanceE_v932x64/MikuMiku
 
 ## 2026-10-26：行为对照第三批，PMX 长期物理与重置
 
-新增 [physics_trajectory_test](../../tests/physics_trajectory_test.cpp)，复用 [场景夹具](../../tests/scene_fixture.hpp)。自动回归独立写入带两节腿部 IK、球／胶囊／盒刚体、碰撞组、动态／运动学／混合模式和弹簧 6DoF 关节的 PMX。另使用本机 Sour Miku 的 `miku.pmx`：331 根骨骼、164 个刚体、216 个关节，SHA-256 `4542728612d1055186dc500bfc897cf458ce5530a87bb2c84de1dfeffeb6e5fa`。不分发原版 EXE 或该模型。
+新增 [physics_trajectory_test](../../tests/unit/physics/physics_trajectory_test.cpp)，复用 [场景夹具](../../tests/support/scene_fixture.hpp)。自动回归独立写入带两节腿部 IK、球／胶囊／盒刚体、碰撞组、动态／运动学／混合模式和弹簧 6DoF 关节的 PMX。另使用本机 Sour Miku 的 `miku.pmx`：331 根骨骼、164 个刚体、216 个关节，SHA-256 `4542728612d1055186dc500bfc897cf458ce5530a87bb2c84de1dfeffeb6e5fa`。不分发原版 EXE 或该模型。
 
 根骨骼与两节腿部 IK 控制骨骼包含 0／60／120 帧移动轨道。先关闭物理核对姿态，再以相同初态、归一化重力、固定 `1/60` 时间步运行 600 帧，覆盖物理关闭、始终模拟、追踪模式、跳帧重置及追踪拖动的额外一步。采样包含刚体世界／插值变换、四组速度、力／力矩及惯性张量，骨骼世界／局部矩阵及物理备份，关节相对变换、线性／角度限位违反量及原版过伸长指标。从新加载的模型重复整段轨迹，要求端口结果逐值相等。
 
-[原生对照模块](../../tests/original_physics_module.hpp) 校验基准 EXE 的 SHA-256，激活 VC90 manifest，映射代码并解析 IAT，不运行 EXE 入口。原版 PMX 解析器、场景构造／释放、姿态求值、Bullet 碰撞和求解器均执行原版逻辑，分配和释放使用自身 CRT。缺少 VCOMP90 时以 VCOMP140 提供其导入的 OpenMP 入口，并设置单线程。VC90 6DoF 对象的帧、马达和 UID 布局仅在对照夹具中使用经过核验的视图，生产代码继续使用具名成员。
+[原生对照模块](../../tests/support/original_physics_module.hpp) 校验基准 EXE 的 SHA-256，激活 VC90 manifest，映射代码并解析 IAT，不运行 EXE 入口。原版 PMX 解析器、场景构造／释放、姿态求值、Bullet 碰撞和求解器均执行原版逻辑，分配和释放使用自身 CRT。缺少 VCOMP90 时以 VCOMP140 提供其导入的 OpenMP 入口，并设置单线程。VC90 6DoF 对象的帧、马达和 UID 布局仅在对照夹具中使用经过核验的视图，生产代码继续使用具名成员。
 
 | 核验内容 | 修正／验证范围 |
 |---|---|
@@ -464,7 +464,7 @@ $model = 'C:/path/to/miku.pmx'
 
 图形会话恢复后，实际使用 NVIDIA TITAN Xp 的 D3D9 HAL 设备，重新运行两架构的 13 项既有渲染相关回归，全部通过，无跳过。覆盖主体／描边像素、PMD／PMX 的五种附加 UV 步长、骨骼标记与操作轴投影、物理辅助网格 Reset，以及 MME 的 shader message、缓冲通道、分配图、快照缓存和 ray 场景。
 
-新增 [scene_render_gpu_test](../../tests/scene_render_gpu_test.cpp)，通过生产加载、姿态及蒙皮入口绘制图像，再从真实 GPU 渲染目标读回像素。默认生成 PMD；本机扩展输入仍为前述 Sour Miku PMX，139,692 个顶点、25 个材质、331 根骨骼。测试拒绝 NULLREF／CPU 缓冲回退，不将空渲染判为通过。共享 Toon 使用仓库已有 PNG，模型纹理由各自加载器解析和缓存。
+新增 [scene_render_gpu_test](../../tests/unit/scene/scene_render_gpu_test.cpp)，通过生产加载、姿态及蒙皮入口绘制图像，再从真实 GPU 渲染目标读回像素。默认生成 PMD；本机扩展输入仍为前述 Sour Miku PMX，139,692 个顶点、25 个材质、331 根骨骼。测试拒绝 NULLREF／CPU 缓冲回退，不将空渲染判为通过。共享 Toon 使用仓库已有 PNG，模型纹理由各自加载器解析和缓存。
 
 原版对照覆盖蒙皮、固定功能材质及描边绘制，分别核对模型、WORLD、相机位置、FOV、自阴影标志、灯光方向、11 个 Toon 纹理及投影阴影标志。原版模型独立分配、加载和求值，使用自身纹理缓存及 CRT；两边共用同一台设备和相同的变换、灯光与固定功能状态前置设置。
 
@@ -489,7 +489,7 @@ $model = 'C:/path/to/miku.pmx'
 
 ## 2026-10-26：自阴影、附件颜色与设备恢复
 
-新增 [scene_effect_gpu](../../tests/scene_effect_gpu_test.cpp)，与固定功能图像测试共用 [渲染夹具](../../tests/scene_render_fixture.hpp)。使用真实 D3D9 HAL、原版相同的共享 Toon 纹理和独立编译的标准效果对象；指定原版 EXE 时，先逐字节核对资源 117／118 与仓库 SM2／SM3 效果源码，再分别执行原版和端口的阴影、整场景绘制入口。原版模型、场景和效果资源独立分配，共享设备与相同输入。附件复用同一份经生产加载器构造的记录、材质和网格，绘制游标在每次提交结束后复位；这里对照附件的绘制行为，不是独立对照两边的附件解析器。
+新增 [scene_effect_gpu](../../tests/unit/scene/scene_effect_gpu_test.cpp)，与固定功能图像测试共用 [渲染夹具](../../tests/support/scene_render_fixture.hpp)。使用真实 D3D9 HAL、原版相同的共享 Toon 纹理和独立编译的标准效果对象；指定原版 EXE 时，先逐字节核对资源 117／118 与仓库 SM2／SM3 效果源码，再分别执行原版和端口的阴影、整场景绘制入口。原版模型、场景和效果资源独立分配，共享设备与相同输入。附件复用同一份经生产加载器构造的记录、材质和网格，绘制游标在每次提交结束后复位；这里对照附件的绘制行为，不是独立对照两边的附件解析器。
 
 SM2、SM3 各覆盖两种自阴影模式、朝向正负 Z 的极端光照，以及地面网格／投影阴影、模型透明材质、在模型前后绘制的两个附件，合计 10 组场景。另以关闭模型和地面的独立图像确认附件实际产生像素。阴影比较使用直接读回的 R32F 浮点位值，PNG 仅作预览；历史 `hdrTexture` 字段在此路径保存阴影深度，并非浮点彩色 HDR 画面。每组同时检查重复绘制的最终像素、阴影和光照矩阵；原版对照要求三者逐位相等。
 
@@ -523,7 +523,7 @@ ctest --test-dir build-x86/build -C Release -R 'scene_effect_gpu|model_render' -
 
 ## 2026-10-26：原版 MMEffect 效果图像对照
 
-新增 [scene_mme_gpu](../../tests/scene_mme_gpu_test.cpp) 与 [对照脚本](../../scripts/compare_mme_render.py)。原版基准实际执行上表 SHA-256 对应的 MMEffect v0.37 x64 English DLL：映射 PE、解析系统依赖和宿主导入，再执行 DLL 自带的 CRT／DllMain 初始化与清理。EMM 通过原版的完整解析及分配流程加载，不跨运行库传递 STL 对象，也不改写原版效果算法。设备通知、对象注册、场景和绘制回调均通过同一份生产宿主代码转发；测试包装仅选择原版或静态端口的引擎回调。
+新增 [scene_mme_gpu](../../tests/unit/scene/scene_mme_gpu_test.cpp) 与 [对照脚本](../../scripts/compare_mme_render.py)。原版基准实际执行上表 SHA-256 对应的 MMEffect v0.37 x64 English DLL：映射 PE、解析系统依赖和宿主导入，再执行 DLL 自带的 CRT／DllMain 初始化与清理。EMM 通过原版的完整解析及分配流程加载，不跨运行库传递 STL 对象，也不改写原版效果算法。设备通知、对象注册、场景和绘制回调均通过同一份生产宿主代码转发；测试包装仅选择原版或静态端口的引擎回调。
 
 这里的 MMD 场景绘制及 MMD／MMHack 查询来自端口。边界适配将宿主对象 ID 统一转换为原版 MMHack 所用的零扩展 32 位值，查询实际对象时再映射回宿主 ID。此前独立验证过的原版 MMD 绘制结果可支持这些输入，但本批不等于启动完整原版 MMD＋MMHack GUI 的端到端验证。该边界不能省略。
 
@@ -620,7 +620,7 @@ python scripts/compare_mme_render.py @both --model-effect "$ray/Main/main.fx" --
 | PMX 描边在每次乘法后提前存为 float | 仅 x86 扩张尾部保留独立的 x87 运算，遵循当前工作线程精度；收缩复用现有兼容助手。x64 保留原有单精度算序 |
 | `Place.w` 沿用矩阵运算结果，x86 可得到 `0x3F7FFFFF` | 提交参数前显式赋 `place[3] = 1.0f`；检查实际效果参数和逐次绘制读取的常量 |
 
-修复前，四线程真实 PMX 主体缓冲相等，但非零描边下有 2,540 个描边坐标分量不同。修复后，Sour Miku PMX（139,692 顶点、25 材质、331 骨骼）的两视角 × 描边倍率 0／1／2，在一个和四个线程下主体、描边缓冲均逐字节相等。新增 [pmx_outline](../../tests/pmx_outline_test.cpp)，以 4,100 个顶点覆盖扩张、收缩及抵消输入；x86 显式覆盖 24／53 位精度并恢复每个线程控制字，x64 验证其单精度结果。临时恢复提前 float 舍入后，该回归在 `0xBB1B6019`／`0xBB1B6018` 处检出失败；记录为本机 `out/pmx-outline-negative.json`。
+修复前，四线程真实 PMX 主体缓冲相等，但非零描边下有 2,540 个描边坐标分量不同。修复后，Sour Miku PMX（139,692 顶点、25 材质、331 骨骼）的两视角 × 描边倍率 0／1／2，在一个和四个线程下主体、描边缓冲均逐字节相等。新增 [pmx_outline](../../tests/unit/io/pmx_outline_test.cpp)，以 4,100 个顶点覆盖扩张、收缩及抵消输入；x86 显式覆盖 24／53 位精度并恢复每个线程控制字，x64 验证其单精度结果。临时恢复提前 float 舍入后，该回归在 `0xBB1B6019`／`0xBB1B6018` 处检出失败；记录为本机 `out/pmx-outline-negative.json`。
 
 ### 77／2,460 像素的原版架构差异
 
@@ -702,7 +702,7 @@ $engine = 'C:/path/to/MMEffect.dll'
 
 ## 2026-10-26：真实附件包装器与原版绘制链路
 
-本轮将上一节由端口提供的绘制行为进一步替换为原版模块。[`native_scene_render_test`](../../tests/native_scene_render_test.cpp) 在同一真实 HAL 设备上执行原版 MMD 的模型加载、姿态求值、蒙皮、主体、描边、地面阴影、自阴影和附件绘制，再通过原版 MMHack、MMEffect，与端口的相同输入比较。原版公开查询绑定到正在绘制的原版应用状态，绘制期间不再由适配器注入当前对象、pass 或重复次数。窗口、设备和场景输入仍由测试装配；这不是完整原版 GUI 主循环。
+本轮将上一节由端口提供的绘制行为进一步替换为原版模块。[`native_scene_render_test`](../../tests/unit/app/native_scene_render_test.cpp) 在同一真实 HAL 设备上执行原版 MMD 的模型加载、姿态求值、蒙皮、主体、描边、地面阴影、自阴影和附件绘制，再通过原版 MMHack、MMEffect，与端口的相同输入比较。原版公开查询绑定到正在绘制的原版应用状态，绘制期间不再由适配器注入当前对象、pass 或重复次数。窗口、设备和场景输入仍由测试装配；这不是完整原版 GUI 主循环。
 
 ### 真实网格与场景
 
@@ -791,7 +791,7 @@ CMake 的可选 `MDS_NATIVE_PMX_FILE`、`MDS_NATIVE_RAY_DIR` 将本地真实输�
 
 x86 描边的连续三次乘法和加法使用 double 表达式保留 x87 中间值，最终才存为 float；倍率计算使用 volatile float 保留乘模型倍率前的存储。两个 double 常量的位模式分别为 `0x3F0797CC40000000`、`0x3FE3333340000000`，对应 float 常量的精确提升。此前距离常量的十进制 double 字面量会得到 `0x3F0797CC40000001`；新增边界输入检出了该差异，测试参照按精确值固定。编译产物也核查了常量与 float 存储位置。
 
-[mmd_math](../../tests/mmd_math_test.cpp) 保留既有 32 项回归，新增两项运算与独立测试专用指令参照逐位比较。每项使用 100,000 组输入，覆盖 24／53／64 位精度 × 四种舍入模式，共 2,400,000 次比较；包含正负零、非规格化数、最大有限值、相邻 float 以及中间 float 存储溢出。测试汇编不链接进应用。独立临时构建分别移除必要存储、强制每次乘法提前存为 float，两个错误版本均被回归检出，正确版本通过；本机记录为 `out/outline-negative/report.json`。
+[mmd_math](../../tests/unit/math/mmd_math_test.cpp) 保留既有 32 项回归，新增两项运算与独立测试专用指令参照逐位比较。每项使用 100,000 组输入，覆盖 24／53／64 位精度 × 四种舍入模式，共 2,400,000 次比较；包含正负零、非规格化数、最大有限值、相邻 float 以及中间 float 存储溢出。测试汇编不链接进应用。独立临时构建分别移除必要存储、强制每次乘法提前存为 float，两个错误版本均被回归检出，正确版本通过；本机记录为 `out/outline-negative/report.json`。
 
 不能仅凭全局 `/arch:IA32` 或 `/fp` 开关删除这些表达式边界。Conan 仍使用项目原有 C++14 Bullet 配置，应用仍为 C++17 并使用既有 `/Zc:alignedNew-`；本轮曾临时以 C++17 重建依赖，出现退出堆损坏，因此恢复原配置后重新验证，不将该构建结果作为发布依据。
 

@@ -10,6 +10,13 @@ import time
 import urllib.error
 import urllib.request
 import zipfile
+import sys
+
+# Regrouped: the modules this script imports live in sibling folders.
+_ROOT = Path(__file__).resolve().parents[2]
+for _shared in ("tools/release",):
+    sys.path.insert(0, str(_ROOT / _shared))
+
 from release_contract import binary_arch
 
 VERSION = "v1.8.2505.1"

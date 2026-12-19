@@ -125,11 +125,11 @@ jobs:
           foreach ($api in $apis) {
             $env:MDS_GPU_BACKEND = $api
             if ($IsLinux) {
-              xvfb-run -a env QT_QPA_PLATFORM=xcb python tests/test_runtime_cpu_scene.py --passes out/build/qt_mme_present_test --assets res/assets
+              xvfb-run -a env QT_QPA_PLATFORM=xcb python tests/scripts/test_runtime_cpu_scene.py --passes out/build/qt_mme_present_test --assets res/assets
             } else {
               $env:QT_QPA_PLATFORM = if ($IsWindows) { 'windows' } else { 'cocoa' }
               $program = if ($IsWindows) { 'out/build/qt_mme_present_test.exe' } else { 'out/build/qt_mme_present_test' }
-              python tests/test_runtime_cpu_scene.py --passes $program --assets res/assets
+              python tests/scripts/test_runtime_cpu_scene.py --passes $program --assets res/assets
             }
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
@@ -138,7 +138,7 @@ jobs:
         run: |
           cmake --build out/build --target dist --parallel 3
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tests/test_editor_distribution.py --dist out/dist --mme --report out/mme-distribution.json
+          python tests/scripts/test_editor_distribution.py --dist out/dist --mme --report out/mme-distribution.json
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@v4
         if: always()

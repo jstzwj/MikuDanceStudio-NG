@@ -3,6 +3,13 @@ import argparse
 import os
 from pathlib import Path
 import subprocess
+import sys
+
+# Regrouped: the modules this script imports live in sibling folders.
+_ROOT = Path(__file__).resolve().parents[2]
+for _shared in ("tools/analyze",):
+    sys.path.insert(0, str(_ROOT / _shared))
+
 from analyze_rhi_real_batch import analyze
 
 

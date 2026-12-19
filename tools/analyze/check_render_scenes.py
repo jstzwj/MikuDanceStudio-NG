@@ -8,7 +8,13 @@ import struct
 import subprocess
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests"))
+
+# Regrouped: the modules this script imports live in sibling folders.
+_ROOT = Path(__file__).resolve().parents[2]
+for _shared in ("tests/scripts",):
+    sys.path.insert(0, str(_ROOT / _shared))
+
 import cpu_import_fixture as fixture
 
 def main():

@@ -102,7 +102,7 @@ Windows、Linux 可移植资源／场景测试均为 11/11，证据为
 
 ## 第 65／66 次绘制的深度历史定位
 
-`tests/accessory_alpha_history_fixture.hpp` 的 `--accessory-alpha-history`
+`tests/support/accessory_alpha_history_fixture.hpp` 的 `--accessory-alpha-history`
 入口使用保存的真实数据，等量改变两套 API 的状态，每组重复三次。
 `exports/cpu-accessory-alpha-isolation-{x64,x86}/trace.csv` 表明：
 单独绘制第 66 批次不复现；关闭其深度测试消除差异；

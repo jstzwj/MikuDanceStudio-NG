@@ -24,7 +24,7 @@ capture remains explicitly `BLOCKED`; it cannot become a ready stream by
 omitting unsupported commands. This is an extension of the existing private
 native text/byte diagnostic, not a durable portable scene serialization.
 
-`tests/scene_prefix_fixture.hpp` independently rebuilds the portable stream
+`tests/support/scene_prefix_fixture.hpp` independently rebuilds the portable stream
 from these snapshots. It validates the whole stream before replaying any
 prefix. Every boundary starts from the recorded clear and replays prior draws,
 including depth/stencil/blend history; no intermediate image replaces that

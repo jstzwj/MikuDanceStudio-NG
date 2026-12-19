@@ -146,7 +146,7 @@ P6 再清理。
 - 方案 3：`src/render/rt/rt_scheme3.cpp`、`src/render/shaders/ray_pt_passes.hlsl`、
   `src/render/scene_passes/ray/ray_pt_pass.cpp`、`include/mikudancestudio/ray_pt_passes.hpp`。
 - 旧 GPU worker：`src/render/rt/rt_gpu.cpp`、`src/render/shaders/reference_pt.hlsl`。
-- 测试与工具：`tests/rt_scheme_ab_test.cpp`、`tests/rt_gpu_reference_test.cpp`、
+- 测试与工具：`tests/unit/rt/rt_scheme_ab_test.cpp`、`tests/unit/rt/rt_gpu_reference_test.cpp`、
   `tools/programs/rt_parity_ab.cpp`（`rt_parity_ab` 与 CPU-RGB 变体 `rt_parity_ab_rgb`；CTest
   `rt_parity_ab_baseline`、`rt_parity_ab_gate`）。
 

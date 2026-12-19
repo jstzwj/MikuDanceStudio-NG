@@ -13,7 +13,7 @@
 
 工作树有 46 项改动全部未提交（其中与本次对齐相关的新文件：`src/render/rt/rt_scheme3.cpp`、
 `tools/programs/rt_parity_ab.cpp`、`tools/programs/rt_preview_ab.cpp`、`tools/programs/scheme3_cornell.cpp`、
-`tests/rt_scheme_ab_test.cpp`、`src/render/scene_passes/ray/ray_scene_bvh.hpp`、两份 `docs/SCHEME3_*`）。
+`tests/unit/rt/rt_scheme_ab_test.cpp`、`src/render/scene_passes/ray/ray_scene_bvh.hpp`、两份 `docs/SCHEME3_*`）。
 
 ```console
 # 1) 格式检查（本机缺 clang-format 21.1.8，需先安装，见 docs/FORMATTING.md）
@@ -139,7 +139,7 @@ foreach ($s in 32,64,128,256) { out/build/rt_parity_ab --probe glossy --samples 
 ## T5　P6 收口清理（1 周）
 
 1. 删除/迁出方案 2 残留：`src/render/rt/rt_gpu.cpp`、`src/render/shaders/reference_pt.hlsl`、
-   `tests/rt_gpu_reference_test.cpp`。删前先把仍被使用的 `DispatchHiZ` 抽到独立文件。
+   `tests/unit/rt/rt_gpu_reference_test.cpp`。删前先把仍被使用的 `DispatchHiZ` 抽到独立文件。
 2. 修正 `docs/architecture/RHI_COMPUTE_BACKFILL_PLAN.md` 里“S6 已完成 / 方案 2 已删除”的表述——工作树里它
    还在编译，文档必须与代码一致。
 3. 更新三份 RT 文档的支持矩阵（`RAY_TRACING_PATH_TRACER.md`、`RENDER_GRAPH_RAYTRACING.md`、

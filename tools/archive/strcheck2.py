@@ -38,7 +38,7 @@ import struct
 import sys
 
 DEFAULT_EXE = r"C:\Users\jstzw\Documents\github\OpenMMD\MikuMikuDanceE_v932x64\MikuMikuDance.exe"
-DEFAULT_REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DEFAULT_REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 SOURCE_EXT = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inc", ".inl", ".rc", ".def"}
 

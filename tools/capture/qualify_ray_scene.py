@@ -11,13 +11,19 @@ import tempfile
 import unicodedata
 from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 
+
+# Regrouped: the modules this script imports live in sibling folders.
+_ROOT = Path(__file__).resolve().parents[2]
+for _shared in ("tools/analyze",):
+    sys.path.insert(0, str(_ROOT / _shared))
+
 from compare_ray_frames import SIZE, capture, compare
 
 
 VIEWS = ("front", "orbit")
 STAGES = ("off", "on", "off-again")
 READBACKS = {"final.rgba": SIZE[0] * SIZE[1] * 4, "light-specular.rgba16f": SIZE[0] * SIZE[1] * 8}
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def digest(path):

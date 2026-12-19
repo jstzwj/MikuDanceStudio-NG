@@ -17,7 +17,7 @@ Visibility/history controls are removed: depth, stencil, blending and alpha test
 are disabled and culling is disabled. Geometry, world/view/projection matrices,
 normals, material and lights otherwise retain their archived values.
 
-`tests/accessory_color_fixture.hpp` performs these checks on NVIDIA TITAN Xp,
+`tests/support/accessory_color_fixture.hpp` performs these checks on NVIDIA TITAN Xp,
 DX9 HAL hardware vertex processing and DX11 Hardware, single sampling:
 
 1. Stream output captures actual DX11 clip positions and diffuse vertex colors

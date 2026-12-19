@@ -135,7 +135,7 @@ application path. Other scenes, hardware and MSAA are outside this measurement.
 
 ## Evidence and reproduction
 
-`tests/model_color_isolation_fixture.hpp` is invoked by the existing replay
+`tests/support/model_color_isolation_fixture.hpp` is invoked by the existing replay
 conversion executable. `tools/analyze/analyze_model_color_isolation.py` independently
 checks reference images, full-image metrics and hashes, all focus bytes, both
 branches of the range tree, source indices/vertices, compact geometry, saved

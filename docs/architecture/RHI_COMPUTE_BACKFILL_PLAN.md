@@ -95,9 +95,9 @@ rhi_d3d11.cpp / rhi_d3d12.cpp / rhi_metal.mm / vulkan/*    原生 API 仅限此�
 
 | 测试 | 覆盖 | 文件 |
 |---|---|---|
-| `rhi_compute_contract` | 仅 Null 后端 | [rhi_compute_contract_test.cpp](../../tests/rhi_compute_contract_test.cpp) |
-| `graphics_compute` | 仅 Vulkan（依赖 SPIR-V fixture） | [graphics_compute_test.cpp](../../tests/graphics_compute_test.cpp) |
-| `rt_gpu_reference` | Vulkan / D3D11 / D3D12（方案 2 自有执行器） | [rt_gpu_reference_test.cpp](../../tests/rt_gpu_reference_test.cpp) |
+| `rhi_compute_contract` | 仅 Null 后端 | [rhi_compute_contract_test.cpp](../../tests/unit/rhi/rhi_compute_contract_test.cpp) |
+| `graphics_compute` | 仅 Vulkan（依赖 SPIR-V fixture） | [graphics_compute_test.cpp](../../tests/unit/graphics/graphics_compute_test.cpp) |
+| `rt_gpu_reference` | Vulkan / D3D11 / D3D12（方案 2 自有执行器） | [rt_gpu_reference_test.cpp](../../tests/unit/rt/rt_gpu_reference_test.cpp) |
 
 ---
 
@@ -364,7 +364,7 @@ rhi_d3d11.cpp / rhi_d3d12.cpp / rhi_metal.mm / vulkan/*    原生 API 仅限此�
 1. 公开类型：`rhi::ShaderModule::dxil`、`graphics::ComputeProgramDesc::dxil` 透传；
    `ShaderBinding::readOnly`（rhi 与 graphics 两端）作为 DXIL 的命名空间提示，因为
    DXIL 没有 `D3DReflect`。D3D11 明确拒绝 DXIL（`compute_dxil_not_supported`）。
-   契约测试新增 DXIL 步骤：构建期用 dxc 把 `tests/shaders/dxil_contract.hlsl` 编成
+   契约测试新增 DXIL 步骤：构建期用 dxc 把 `tests/data/shaders/dxil_contract.hlsl` 编成
    `cs_6_0` 夹具，D3D12 上真实执行“读 t0、写 u1、常量 b2”并回读校验，D3D11 上断言
    `compute_dxil_not_supported`。
    同一夹具也接入 `graphics_compute`：D3D12 上用公开的
@@ -453,7 +453,7 @@ rhi_d3d11.cpp / rhi_d3d12.cpp / rhi_metal.mm / vulkan/*    原生 API 仅限此�
 - 公开头 `include/mikudancestudio/ray_pt_passes.hpp`（`RayPTSceneResources` /
   `RayTracedPathTracePass`）
 - 实现 `src/render/scene_passes/ray/ray_pt_pass.cpp`
-- 唯一测试 `tests/graphics_pm_rt_path_test.cpp`
+- 唯一测试 `tests/unit/graphics/graphics_pm_rt_path_test.cpp`
 - 文档 `examples/RayTracing/README.md`
 
 | 选项 | 影响 | 成本 |
@@ -486,7 +486,7 @@ rhi_d3d11.cpp / rhi_d3d12.cpp / rhi_metal.mm / vulkan/*    原生 API 仅限此�
 - 已知限制：D3D12 的同步 compute 有 60 s 提交等待（`compute_dispatch_timeout`），
   在 WARP 上 640×480×16spp 约 40 s 已接近上限，更大 dispatch 需分块或异步队列。
 
-**A/B 契约测试**：`tests/rt_scheme_ab_test.cpp`（CTest `rt_scheme_ab`，约 40 s）
+**A/B 契约测试**：`tests/unit/rt/rt_scheme_ab_test.cpp`（CTest `rt_scheme_ab`，约 40 s）
 
 - 同一 Cornell 场景分别走方案 2（`RenderRtSceneGpu`，D3D12 compute）与方案 3
   （强制 `ComputeBvh`，D3D12 RenderGraph pass）；
@@ -1076,7 +1076,7 @@ rhi_d3d11.cpp / rhi_d3d12.cpp / rhi_metal.mm / vulkan/*    原生 API 仅限此�
   `reference_compute_cs` / `reference_query_cs` 变体。
 - `DispatchHiZ`（Qt 视口 RT 遮挡裁剪用）抽到独立的 `src/render/rt/rt_hiz.cpp`，
   只保留 Hi-Z 计算所需的设备与管线代码，行为不变。
-- `tests/rt_gpu_reference_test.cpp` 退役；`rt_scheme_ab` / `rt_preview_ab` 不再依赖旧 worker。
+- `tests/unit/rt/rt_gpu_reference_test.cpp` 退役；`rt_scheme_ab` / `rt_preview_ab` 不再依赖旧 worker。
 - 全量增量构建通过；`rt_preview_ab_scene` 通过；`rt_scheme_ab` 通过（58 s，
   CPU 基线 overall 76.4 / scheme3 73.8，MAD 19.4）。
 - 环境性失败（与本次改动无关）：`rhi_mrt_hdr_dx12-debug` 在 Basic Render Driver 上
@@ -1286,8 +1286,8 @@ python scripts/check_rhi_boundary.py --check
 | 方案 2 原生执行器 | `src/render/rt/rt_gpu.cpp:11-24`、`:420-870` |
 | 方案 2 产物交付 | `src/render/rt/rt_scene_frame.cpp:482-505` |
 | 方案 2 预览线程 | `src/frontend_qt/viewport.cpp:783-812` |
-| 既有 compute 测试 | `tests/rhi_compute_contract_test.cpp`、`tests/graphics_compute_test.cpp` |
-| 像素断言 | `tests/rt_gpu_reference_test.cpp:55-56`、`:65-66`、`:788` |
+| 既有 compute 测试 | `tests/unit/rhi/rhi_compute_contract_test.cpp`、`tests/unit/graphics/graphics_compute_test.cpp` |
+| 像素断言 | `tests/unit/rt/rt_gpu_reference_test.cpp:55-56`、`:65-66`、`:788` |
 | 路线图缺口 | `docs/PHASE4_MODERN_EXECUTION.md:41` |
 
 ## 附录 B：术语

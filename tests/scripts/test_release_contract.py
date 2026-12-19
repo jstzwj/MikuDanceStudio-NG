@@ -8,7 +8,13 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
+
+# Regrouped: the modules this script imports live in sibling folders.
+_ROOT = Path(__file__).resolve().parents[2]
+for _shared in ("tools/release",):
+    sys.path.insert(0, str(_ROOT / _shared))
+
 from release_contract import EXECUTABLES, binary_arch, digest, inspect_archive, stem, verify_packages, version
 from release_symbols import desktop_symbols
 

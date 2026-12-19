@@ -13,7 +13,7 @@ DX9's native clipped vertices or emulate a driver's clipping precision.
 
 ## Shared geometry and clipping controls
 
-`tests/explicit_clip_geometry.hpp` clips lines and polygons in homogeneous
+`tests/support/explicit_clip_geometry.hpp` clips lines and polygons in homogeneous
 coordinates. Plane order is fixed:
 
 1. `X + limitX * W >= 0`

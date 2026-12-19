@@ -47,7 +47,7 @@ CPU 独立入口和 Conan 使用同一份 Bullet 包装。两者都启用 C++17�
 
 ## 3. 数值与公开文件基线
 
-`tests/portable_baseline.cpp` 复用已有模型样本生成器、生产文件读写和轨道求值实现，输出生成 PMD／PMX／VMD／VPD。固定长度与 SHA-256 存放在 `tests/data/portable_baseline_v1.json`，VMD 包含原始 CP932 名称字节。每次执行都与同一份版本化基线比较，并再次生成检查稳定性，不从当次输出重新定义“期望值”。
+`tests/support/portable_baseline.cpp` 复用已有模型样本生成器、生产文件读写和轨道求值实现，输出生成 PMD／PMX／VMD／VPD。固定长度与 SHA-256 存放在 `tests/data/portable_baseline_v1.json`，VMD 包含原始 CP932 名称字节。每次执行都与同一份版本化基线比较，并再次生成检查稳定性，不从当次输出重新定义“期望值”。
 
 浮点检查沿用现有轨道回归中的舍入与负零要求：
 

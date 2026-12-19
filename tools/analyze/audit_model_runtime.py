@@ -7,7 +7,7 @@ import struct
 import subprocess
 import sys
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 FORBIDDEN_HEADERS = {'windows.h', 'd3d9.h', 'd3dx9.h', 'mikudancestudio/model.hpp',
                      'mikudancestudio/mmd_app.hpp', 'mikudancestudio/ported_funcs.hpp',
                      'mikudancestudio/d3dx_api.hpp'}

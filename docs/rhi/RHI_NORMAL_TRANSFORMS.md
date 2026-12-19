@@ -10,7 +10,7 @@ The application continues to render with its existing DX9 path.
 
 ## Inputs and observation boundaries
 
-`tests/normal_transform_fixture.hpp` fixes twelve transform pairs before
+`tests/support/normal_transform_fixture.hpp` fixes twelve transform pairs before
 measurement. They include translated uniform/nonuniform scales, an asymmetric
 dyadic shear, decimal coefficients, world rotations, signed/permuted views,
 near-unit diagonal views and general X/Y view rotations. Transform IDs 0-5
@@ -75,7 +75,7 @@ image-difference allowance is used.
 
 ## Real PMM diagnostic adapter
 
-`tests/d3d11_normal_candidate_shader.hpp` shares its fused-dot HLSL with the
+`tests/support/d3d11_normal_candidate_shader.hpp` shares its fused-dot HLSL with the
 fixed-matrix probe. `CreateD3D11NormalCandidateDevice` exists only in the
 diagnostic executable's separate adapter copy. It combines:
 

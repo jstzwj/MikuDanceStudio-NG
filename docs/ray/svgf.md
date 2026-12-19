@@ -295,7 +295,7 @@ w   = w_z * w_n * w_l * b3(p - q)
   经 `cmake/RaySpirvShaders.cmake` 构建期编译嵌入。
 - **格式化**：提交前 `python scripts/format_sources.py --check --staged`。
 - **提交信息**：不得添加 `Co-Authored-By` 或任何 AI 署名。
-- **测试**：新增 `tests/ray_svgf_passes_test.cpp`，复用 `tests/ray_pass_fixture.hpp`；
+- **测试**：新增 `tests/ray_svgf_passes_test.cpp`，复用 `tests/support/ray_pass_fixture.hpp`；
   CTest 命名与标签沿用 `graphics;ray`。
 - **文档**：本文件随阶段推进更新"状态"与勾选项；视觉证据按
   `docs/process/LOCAL_VISUAL_REGRESSION.md` 的流程产出。

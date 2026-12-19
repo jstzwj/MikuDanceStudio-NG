@@ -12,8 +12,14 @@ import sys
 import hashlib
 import shutil
 import wave
+
+# Regrouped: the modules this script imports live in sibling folders.
+_ROOT = Path(__file__).resolve().parents[2]
+for _shared in ("tools/release",):
+    sys.path.insert(0, str(_ROOT / _shared))
+
 import cpu_import_fixture
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
 from release_contract import binary_arch, inspect_archive
 
 PACKAGE = 'io.github.jstzwj.mikudancestudiong'
@@ -182,7 +188,7 @@ def main():
         adb('shell', 'rm', '-f', FILES + '/deployment.json', FILES + '/native.json')
         start('--deployment-check ' + FILES + '/deployment.json ' + FILES + '/fixtures/v2.pmm', driver)
         deployment = wait_report('deployment.json', None, args.output)
-        version = (Path(__file__).resolve().parents[1] / 'VERSION').read_text().strip()
+        version = (Path(__file__).resolve().parents[2] / 'VERSION').read_text().strip()
         languages = ['en', 'ja', 'zh_CN', 'zh_TW', 'ko', 'fr', 'de', 'es', 'it',
                      'pt_BR', 'ru', 'nl', 'pl', 'tr', 'vi']
         if deployment.get('version') != version or deployment.get('languages') != languages:
@@ -199,7 +205,7 @@ def main():
         (args.output / 'deployment.json').write_text(json.dumps(deployment, indent=2) + '\n')
         adb('pull', FILES + '/deployment.json.png', str(args.output / 'offscreen.png'))
         adb('shell', 'am', 'force-stop', PACKAGE)
-        check_render_paths(driver, args.output, uid, Path(__file__).resolve().parents[1])
+        check_render_paths(driver, args.output, uid, Path(__file__).resolve().parents[2])
         arguments = ('--android-acceptance ' + FILES + '/native.json --android-media-fixtures ' +
                      FILES + '/fixtures ' + FILES + '/fixtures/relocated.pmm')
         start(arguments, driver)
@@ -218,11 +224,11 @@ def main():
             return
         # These drive the ordinary editor, using real Android touch events and
         # an emulator-only IME. The opt-in JSON observer never performs edits.
-        root = Path(__file__).resolve().parents[1]
-        subprocess.run([sys.executable, str(root / 'tests/test_android_presentation.py'),
+        root = Path(__file__).resolve().parents[2]
+        subprocess.run([sys.executable, str(root / 'tests/scripts/test_android_presentation.py'),
                         '--driver', driver, '--output', str(args.output / 'orientation')],
                        check=True, timeout=300)
-        subprocess.run([sys.executable, str(root / 'tests/test_android_ui.py'),
+        subprocess.run([sys.executable, str(root / 'tests/scripts/test_android_ui.py'),
                         '--driver', driver, '--phone', '--ime', str(root / 'out/android-test-ime/test-ime.apk'),
                         '--project', FILES + '/native.json.pmm', '--media-project',
                         '--output', str(args.output / 'touch')], check=True, timeout=1800)

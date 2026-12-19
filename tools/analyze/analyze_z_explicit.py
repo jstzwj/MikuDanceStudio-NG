@@ -4,6 +4,13 @@ import csv
 import json
 from pathlib import Path
 import struct
+import sys
+
+# Regrouped: the modules this script imports live in sibling folders.
+_ROOT = Path(__file__).resolve().parents[2]
+for _shared in ("tools/build",):
+    sys.path.insert(0, str(_ROOT / _shared))
+
 from analyze_w_gpu_batch import vertices
 from analyze_accessory_isolation import f32, tags, fnv
 from generate_sensitive_depth_matrices import multiply, dot

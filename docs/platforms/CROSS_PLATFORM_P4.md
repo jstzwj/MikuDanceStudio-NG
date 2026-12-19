@@ -3927,7 +3927,7 @@ or advances simulation. Physics copy buffers survive New/Open like the original.
 `editor_auxiliary_oracle_test original.exe fixture --model-physics` executes the
 hash-verified original dialog/init/collector/subclass routines with intercepted
 USER32 controls and no window. Its 100 snapshots are frozen in
-`tests/reference/model-physics-original.json`. `qt_model_physics` replays them in
+`tests/data/reference/model-physics-original.json`. `qt_model_physics` replays them in
 English, Japanese and Chinese, comparing control text and selection plus body and
 joint float bit patterns. Cases cover add/copy/paste/delete, repeated deletion,
 retained collision masks, scratch-slot reuse, duplicate ordinal resolution, shape

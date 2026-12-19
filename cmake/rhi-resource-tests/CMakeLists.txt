@@ -13,5 +13,5 @@ set(MIKUDANCESTUDIO_RHI_D3D12 OFF)
 set(MIKUDANCESTUDIO_RHI_VULKAN OFF)
 add_subdirectory("${MDS_SOURCE}" "portable")
 add_test(NAME cpu_live_evidence COMMAND ${Python3_EXECUTABLE}
-    "${MDS_SOURCE}/tests/test_cpu_live_evidence.py")
+    "${MDS_SOURCE}/tests/scripts/test_cpu_live_evidence.py")
 set_tests_properties(cpu_live_evidence PROPERTIES LABELS "headless;portable;evidence")

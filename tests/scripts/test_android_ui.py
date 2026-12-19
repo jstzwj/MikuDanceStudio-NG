@@ -253,7 +253,7 @@ def stable_presentation():
 
 
 def label(language, key):
-    path = Path(__file__).resolve().parents[1] / 'translations' / ('mikudancestudio_' + language + '.ts')
+    path = Path(__file__).resolve().parents[2] / 'translations' / ('mikudancestudio_' + language + '.ts')
     return ET.parse(path).find(".//message[@id='" + key + "']/translation").text.replace('&', '')
 
 

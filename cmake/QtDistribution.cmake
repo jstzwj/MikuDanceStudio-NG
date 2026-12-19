@@ -107,7 +107,7 @@ set(MDS_MOLTENVK_LIBRARY "" CACHE FILEPATH "MoltenVK dylib to include in the mac
 set(MDS_DXC_RUNTIME_DIR "" CACHE PATH "Pinned DXC distribution (defaults to the configured compiler's parent)")
 set(MDS_RELEASE_TAG "" CACHE STRING "Exact version tag for a clean, tagged release; empty for development packages")
 if(BUILD_TESTING)
-    add_test(NAME release_contract COMMAND "${Python3_EXECUTABLE}" "${root}/tests/test_release_contract.py")
+    add_test(NAME release_contract COMMAND "${Python3_EXECUTABLE}" "${root}/tests/scripts/test_release_contract.py")
     set_tests_properties(release_contract PROPERTIES LABELS "release;portable;headless;p4" TIMEOUT 30)
 endif()
 set(mds_dist_metal false)

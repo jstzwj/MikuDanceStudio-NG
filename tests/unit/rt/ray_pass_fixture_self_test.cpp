@@ -1,4 +1,4 @@
-// Self-test for tests/ray_pass_fixture.hpp.
+// Self-test for tests/support/ray_pass_fixture.hpp.
 //
 // It proves the fixture itself works without any Ray pass: the ratio rules,
 // the Null harness (targets, passes, compile, submit, named readback) and the

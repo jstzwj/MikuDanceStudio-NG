@@ -27,7 +27,7 @@ function(mds_add_scene_render)
     add_executable(mds_render_cli "${mds_root}/src/tools/render_cli.cpp")
     target_link_libraries(mds_render_cli PRIVATE mikudancestudio_scene_render)
     if(BUILD_TESTING)
-        add_executable(mme_fx_depth_format_test "${mds_root}/tests/mme_fx_depth_format_test.cpp")
+        add_executable(mme_fx_depth_format_test "${mds_root}/tests/unit/mme/mme_fx_depth_format_test.cpp")
         target_link_libraries(mme_fx_depth_format_test PRIVATE mikudancestudio_scene_render)
         add_test(NAME mme_fx_depth_format COMMAND mme_fx_depth_format_test)
         set_tests_properties(mme_fx_depth_format PROPERTIES LABELS "mme-execution;headless;portable")
@@ -38,7 +38,7 @@ function(mds_add_scene_render)
         if(WIN32 AND TARGET mikudancestudio_ray_scene_passes)
             foreach(MDS_REFERENCE_BACKEND IN ITEMS dx11 dx12)
                 add_executable(rt_gpu_reference_${MDS_REFERENCE_BACKEND}_test
-                    "${mds_root}/tests/rt_gpu_reference_test.cpp")
+                    "${mds_root}/tests/unit/rt/rt_gpu_reference_test.cpp")
                 target_link_libraries(rt_gpu_reference_${MDS_REFERENCE_BACKEND}_test
                     PRIVATE mikudancestudio_scene_render)
                 add_test(NAME rt_gpu_reference_${MDS_REFERENCE_BACKEND}

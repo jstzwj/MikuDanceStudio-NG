@@ -8,7 +8,13 @@ import tempfile
 import re
 import xml.etree.ElementTree as ET
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts'))
+
+# Regrouped: the modules this script imports live in sibling folders.
+_ROOT = Path(__file__).resolve().parents[2]
+for _shared in ("scripts",):
+    sys.path.insert(0, str(_ROOT / _shared))
+
 import translation_catalog as catalog
 
 

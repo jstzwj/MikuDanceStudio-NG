@@ -6,9 +6,16 @@ import math
 from pathlib import Path
 import subprocess
 
+import sys
+
+# Regrouped: the modules this script imports live in sibling folders.
+_ROOT = Path(__file__).resolve().parents[2]
+for _shared in ("tools/build",):
+    sys.path.insert(0, str(_ROOT / _shared))
+
 from generate_p1_fixture import generate
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def compare(actual, expected, location='snapshot'):

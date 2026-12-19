@@ -6,12 +6,13 @@ get_filename_component(MDS_SOURCE "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
 # M7 private RHI includes for the production CPU targets built below.
 include_directories("${MDS_SOURCE}/src/render/rhi/include")
 include_directories("${MDS_SOURCE}/src/render/rhi/include/mikudancestudio")
+include_directories("${MDS_SOURCE}/tests/support")
 
 # The two existing entry points now consume production source definitions.
 add_subdirectory("${MDS_SOURCE}/cmake/rhi-resource-tests" "resources")
 add_subdirectory("${MDS_SOURCE}/cmake/cpu-simulation-tests" "cpu")
 
-add_executable(mds_portable_baseline "${MDS_SOURCE}/tests/portable_baseline.cpp")
+add_executable(mds_portable_baseline "${MDS_SOURCE}/tests/support/portable_baseline.cpp")
 target_compile_features(mds_portable_baseline PRIVATE cxx_std_17)
 target_include_directories(mds_portable_baseline PRIVATE "${MDS_SOURCE}/tests")
 target_link_libraries(mds_portable_baseline PRIVATE mikudancestudio_formats)

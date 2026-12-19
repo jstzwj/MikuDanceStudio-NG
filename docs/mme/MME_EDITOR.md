@@ -73,15 +73,15 @@ these under `assets/effects` (inside Resources on macOS) and bundle DXC and its
 runtime/licenses for raw FX preprocessing and reflected layouts on desktop APIs.
 The native material/MME effect description remains shared HLSL/SPIR-V.
 
-`tests/editor_effects_test.cpp` covers project publication/recovery and logical
-lifetime. `tests/qt_mme_test.cpp` runs the editor/parameter UI, strict two-pass
+`tests/unit/editor/editor_effects_test.cpp` covers project publication/recovery and logical
+lifetime. `tests/unit/frontend_qt/qt_mme_test.cpp` runs the editor/parameter UI, strict two-pass
 copy, save/reopen, playback/seek, device recreation, export/cancellation and
 unsupported/reload recovery with generated PMD/PMX/accessory inputs. It runs
-offscreen. `tests/qt_mme_present_test.cpp` separately submits the effect graph to
+offscreen. `tests/unit/frontend_qt/qt_mme_present_test.cpp` separately submits the effect graph to
 native presentation, then covers error surfaces and reload, resize, seek, device
 replacement, actual surface destruction and unloading. Its Windows window is
 never shown; Cocoa/X11 runs require an explicitly isolated display.
-`tests/test_editor_distribution.py --mme` relocates the production
+`tests/scripts/test_editor_distribution.py --mme` relocates the production
 package to a path containing spaces, removes SDK/Qt search paths, and runs its
 `--mme-deployment-check` without showing windows, loading the packaged raw FX,
 include and compiler and saving/reopening/exporting the result.

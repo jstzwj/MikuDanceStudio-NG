@@ -10,7 +10,7 @@ the measured hardware `rsqrt`. Production rendering remains unchanged.
 
 ## Inputs and measurement boundaries
 
-`tests/normal_precision_fixture.hpp` runs on NVIDIA TITAN Xp with DX9 HAL hardware
+`tests/support/normal_precision_fixture.hpp` runs on NVIDIA TITAN Xp with DX9 HAL hardware
 vertex processing and DX11 Hardware, single-sample 64x64 RGBA32F output. It
 re-observes all nine native normal-matrix coefficients with signed-axis lights
 before collecting the new data. The coefficients must equal the preceding

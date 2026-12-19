@@ -9,7 +9,7 @@ diagnostic candidate follows the measured order; production rendering stays DX9.
 
 ## Native observations and shader stages
 
-`tests/lighting_rounding_fixture.hpp` uses constant-normal, constant-W triangles
+`tests/support/lighting_rounding_fixture.hpp` uses constant-normal, constant-W triangles
 on NVIDIA TITAN Xp, DX9 HAL hardware vertex processing and DX11 Hardware, with
 single-sample RGBA32F output. The original world/view matrices, material and
 directional light come from the archived untextured accessory. Visibility and
@@ -66,7 +66,7 @@ results, with **18/18 calibration and 18/18 holdout**; the production formula
 differs in six channels. Actual candidate GPU values also match the fixed CPU
 definition. No measured native colors are used as candidate shader inputs.
 
-`tests/d3d11_lighting_candidate_shader.hpp` rounds the initial material/facing
+`tests/support/d3d11_lighting_candidate_shader.hpp` rounds the initial material/facing
 product explicitly. Each subsequent fused-like step uses double product/add
 then conversion to float, checked against the fixed CPU definition. As in the
 preceding Z diagnostics, this is not a universal correctly-rounded float-FMA

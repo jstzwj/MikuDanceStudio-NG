@@ -49,7 +49,7 @@ python tools/capture/run_cpu_geometry_diagnostic.py `
 
 2026-10-12 的默认关闭纹理坐标策略及最新复验见 [法线纹理坐标兼容策略](RHI_TEXTURE_COORDINATE_COMPATIBILITY.md)：x64 九阶段通过；x86 的新阻断已通过互换高光值定位，仍未通过全场景验收。下面保留先前诊断记录。
 
-- x64/x86 最新应用及 GUI 驱动构建通过；两种架构各 8 项 CPU CTest 通过，覆盖场景输入、几何、纹理准备、命令流和 `SceneRenderer`。`python tests/test_cpu_live_evidence.py` 的 4 组验收测试通过，包含状态错标、缺失边界／生命周期、像素错误及缺失／重复阶段的拒绝用例；也已注册为主构建和跨平台资源测试的 `cpu_live_evidence` CTest，独立资源构建的该项测试通过。Linux/macOS CI 尚待实际执行。
+- x64/x86 最新应用及 GUI 驱动构建通过；两种架构各 8 项 CPU CTest 通过，覆盖场景输入、几何、纹理准备、命令流和 `SceneRenderer`。`python tests/scripts/test_cpu_live_evidence.py` 的 4 组验收测试通过，包含状态错标、缺失边界／生命周期、像素错误及缺失／重复阶段的拒绝用例；也已注册为主构建和跨平台资源测试的 `cpu_live_evidence` CTest，独立资源构建的该项测试通过。Linux/macOS CI 尚待实际执行。
 - `exports/cpu-live-bounded-audit-x64` 保存了 5 个检查点的 585 行图像／生命周期结果：每帧 57 次绘制，两后端逐边界零差异，重复提交、目标缩放和设备替换通过。它同时暴露了 GUI 消息积压：名为 `playing` 的检查点实际记录 `playing=0`，随后 Save As 对话框超时。**整组失败，不构成播放或 v2 回读通过的证据。**
 - 已修正消息积压、同步执行播放／停止命令，并在诊断测试使用更长的播放区间，避免慢速 GPU 读回期间播放自动到达终点；停止后使用实际帧号编辑框及 Enter 提交返回第 0 帧。最新严格验收要求所有边界的播放状态、PMM 版本、两后端顺序及资源账本完整一致，且核查原始 PMM 未修改。
 - 修正后的 x64 再运行及最新 x86 GUI 运行都在设备创建处停止；`exports/cpu-live-pump-probe-x64.log` 和 `exports/cpu-live-pump-probe-x86.log` 中所有 DX9 HAL 创建尝试均返回 `0x8876086C`，适配器名称为空。旧探针程序本身退出 0 不代表设备创建成功；已补齐适配器、窗口创建阶段和每次设备创建的 HRESULT 门禁。新探针的 `exports/cpu-live-gated-probe-x64.log` / `cpu-live-gated-probe-x86.log` 均报告 `SUMMARY status=FAIL passed=0 failed=12` 并退出 1。`exports/cpu-live-gated-audit-x86/run.json` 保留此次 GUI 失败结果。

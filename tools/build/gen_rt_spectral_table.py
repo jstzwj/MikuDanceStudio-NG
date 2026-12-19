@@ -92,5 +92,5 @@ lines.extend(["};", "static const SpectralVector HeroWeights[HeroPacketCount] = 
 for row in weights / n:  # SpectralSensor includes the uniform-band factor n.
     lines.append("    {" + ", ".join(f"{v:.12g}f" if v % 1 else f"{v:.1f}f" for v in row) + "},")
 lines.extend(["};", "#endif"])
-out = Path(__file__).resolve().parents[1] / "src/render/shaders/spectral_table.hlsli"
+out = Path(__file__).resolve().parents[2] / "src/render/shaders/spectral_table.hlsli"
 out.write_text("\n".join(lines) + "\n", encoding="ascii", newline="\n")

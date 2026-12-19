@@ -142,74 +142,74 @@ function(mds_add_qt_editor)
         include("${root}/cmake/QtDistribution.cmake")
     endif()
     if(BUILD_TESTING)
-        qt_add_executable(qt_reference_render_test "${root}/tests/qt_reference_render_test.cpp")
+        qt_add_executable(qt_reference_render_test "${root}/tests/unit/frontend_qt/qt_reference_render_test.cpp")
         target_link_libraries(qt_reference_render_test PRIVATE mikudancestudio_frontend_qt)
         add_test(NAME qt_reference_render COMMAND qt_reference_render_test "${root}/res/assets"
             "${root}/examples/RayTracing/03_cornell_box.pmm")
         set_tests_properties(qt_reference_render PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
-        qt_add_executable(qt_mobile_editor_test "${root}/tests/qt_mobile_editor_test.cpp")
+        qt_add_executable(qt_mobile_editor_test "${root}/tests/unit/frontend_qt/qt_mobile_editor_test.cpp")
         target_link_libraries(qt_mobile_editor_test PRIVATE mikudancestudio_frontend_qt Qt6::Test)
         add_test(NAME qt_mobile_editor COMMAND ${Python3_EXECUTABLE}
-            "${root}/tests/test_runtime_cpu_scene.py"
+            "${root}/tests/scripts/test_runtime_cpu_scene.py"
             --passes $<TARGET_FILE:qt_mobile_editor_test> --assets "${root}/res/assets")
         set_tests_properties(qt_mobile_editor PROPERTIES LABELS "p4;android;offscreen;qt;input"
             TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-        qt_add_executable(qt_translation_catalog_test "${root}/tests/qt_translation_catalog_test.cpp")
+        qt_add_executable(qt_translation_catalog_test "${root}/tests/unit/frontend_qt/qt_translation_catalog_test.cpp")
         target_link_libraries(qt_translation_catalog_test PRIVATE mikudancestudio_frontend_qt)
         add_test(NAME qt_translation_runtime COMMAND qt_translation_catalog_test "${root}/translations")
         add_test(NAME qt_translation_catalogs COMMAND "${Python3_EXECUTABLE}"
-            "${root}/tests/test_qt_translation_catalogs.py" --lupdate $<TARGET_FILE:Qt6::lupdate>)
+            "${root}/tests/scripts/test_qt_translation_catalogs.py" --lupdate $<TARGET_FILE:Qt6::lupdate>)
         set_tests_properties(qt_translation_runtime qt_translation_catalogs PROPERTIES
             LABELS "p4;offscreen;qt;language" TIMEOUT 60)
-        qt_add_executable(qt_language_switch_test "${root}/tests/qt_language_switch_test.cpp")
+        qt_add_executable(qt_language_switch_test "${root}/tests/unit/frontend_qt/qt_language_switch_test.cpp")
         target_link_libraries(qt_language_switch_test PRIVATE mikudancestudio_frontend_qt)
         if(WIN32)
             target_sources(qt_language_switch_test PRIVATE "${root}/res/frontend_qt/windows.manifest")
             add_test(NAME qt_language_switch_native COMMAND ${Python3_EXECUTABLE}
-                "${root}/tests/test_qt_language_switch.py" --test $<TARGET_FILE:qt_language_switch_test>
+                "${root}/tests/scripts/test_qt_language_switch.py" --test $<TARGET_FILE:qt_language_switch_test>
                 --assets "${root}/res/assets")
             set_tests_properties(qt_language_switch_native PROPERTIES LABELS "p4;hidden;qt;language"
                 TIMEOUT 120 ENVIRONMENT "QT_QPA_PLATFORM=windows")
         endif()
         add_test(NAME qt_language_switch COMMAND ${Python3_EXECUTABLE}
-            "${root}/tests/test_qt_language_switch.py" --test $<TARGET_FILE:qt_language_switch_test>
+            "${root}/tests/scripts/test_qt_language_switch.py" --test $<TARGET_FILE:qt_language_switch_test>
             --assets "${root}/res/assets")
         set_tests_properties(qt_language_switch PROPERTIES LABELS "p4;offscreen;qt;language"
             TIMEOUT 120 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-        qt_add_executable(qt_editor_chrome_test "${root}/tests/qt_editor_chrome_test.cpp")
-        qt_add_executable(qt_combo_geometry_test "${root}/tests/qt_combo_geometry_test.cpp")
+        qt_add_executable(qt_editor_chrome_test "${root}/tests/unit/frontend_qt/qt_editor_chrome_test.cpp")
+        qt_add_executable(qt_combo_geometry_test "${root}/tests/unit/frontend_qt/qt_combo_geometry_test.cpp")
         target_link_libraries(qt_combo_geometry_test PRIVATE mikudancestudio_frontend_qt)
         add_test(NAME qt_combo_geometry COMMAND qt_combo_geometry_test
-            "${root}/tests/reference/original-combo-layouts.json")
+            "${root}/tests/data/reference/original-combo-layouts.json")
         set_tests_properties(qt_combo_geometry PROPERTIES LABELS "p4;offscreen;qt;appearance;oracle"
             TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-        qt_add_executable(qt_edit_navigation_test "${root}/tests/qt_edit_navigation_test.cpp")
+        qt_add_executable(qt_edit_navigation_test "${root}/tests/unit/frontend_qt/qt_edit_navigation_test.cpp")
         target_link_libraries(qt_edit_navigation_test PRIVATE mikudancestudio_frontend_qt Qt6::Test)
         add_test(NAME qt_edit_navigation COMMAND qt_edit_navigation_test
-            "${root}/tests/reference/original-edit-keys.json"
-            "${root}/tests/reference/original-multiline-keys.json")
+            "${root}/tests/data/reference/original-edit-keys.json"
+            "${root}/tests/data/reference/original-multiline-keys.json")
         set_tests_properties(qt_edit_navigation PROPERTIES LABELS "p4;offscreen;qt;input;oracle"
             TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
         target_link_libraries(qt_editor_chrome_test PRIVATE mikudancestudio_frontend_qt)
-        qt_add_executable(qt_shown_ui_test EXCLUDE_FROM_ALL "${root}/tests/qt_shown_ui_test.cpp")
+        qt_add_executable(qt_shown_ui_test EXCLUDE_FROM_ALL "${root}/tests/unit/frontend_qt/qt_shown_ui_test.cpp")
         target_link_libraries(qt_shown_ui_test PRIVATE mikudancestudio_frontend_qt Qt6::Test)
         if(APPLE)
-            target_sources(qt_shown_ui_test PRIVATE "${root}/tests/shown_ui_macos.mm")
+            target_sources(qt_shown_ui_test PRIVATE "${root}/tests/support/shown_ui_macos.mm")
             target_link_libraries(qt_shown_ui_test PRIVATE "-framework ApplicationServices")
         endif()
         if(WIN32)
-            qt_add_executable(qt_multiline_paint_test "${root}/tests/qt_multiline_paint_test.cpp"
+            qt_add_executable(qt_multiline_paint_test "${root}/tests/unit/frontend_qt/qt_multiline_paint_test.cpp"
                 "${root}/res/frontend_qt/windows.manifest" "${root}/res/templates/dialog/dialogs.rc")
             target_link_libraries(qt_multiline_paint_test PRIVATE mikudancestudio_frontend_qt gdi32 user32)
             # Opens real windows and injects OS input only on a guarded,
             # disposable runner. Never registered in the local CTest suite.
-            qt_add_executable(qt_multiline_active_test "${root}/tests/qt_multiline_active_test.cpp"
+            qt_add_executable(qt_multiline_active_test "${root}/tests/unit/frontend_qt/qt_multiline_active_test.cpp"
                 "${root}/res/frontend_qt/windows.manifest" "${root}/res/templates/dialog/dialogs.rc")
             target_link_libraries(qt_multiline_active_test PRIVATE mikudancestudio_frontend_qt Qt6::Test gdi32 user32)
-            qt_add_executable(qt_multiline_extended_test EXCLUDE_FROM_ALL "${root}/tests/qt_multiline_extended_test.cpp"
+            qt_add_executable(qt_multiline_extended_test EXCLUDE_FROM_ALL "${root}/tests/unit/frontend_qt/qt_multiline_extended_test.cpp"
                 "${root}/res/frontend_qt/windows.manifest" "${root}/res/templates/dialog/dialogs.rc")
             target_link_libraries(qt_multiline_extended_test PRIVATE mikudancestudio_frontend_qt Qt6::Test gdi32 user32)
-            qt_add_executable(qt_monitor_transition_test "${root}/tests/qt_monitor_transition_test.cpp"
+            qt_add_executable(qt_monitor_transition_test "${root}/tests/unit/frontend_qt/qt_monitor_transition_test.cpp"
                 "${root}/res/frontend_qt/windows.manifest")
             target_link_libraries(qt_monitor_transition_test PRIVATE mikudancestudio_frontend_qt Qt6::Test user32)
             add_test(NAME qt_multiline_paint COMMAND qt_multiline_paint_test "${CMAKE_BINARY_DIR}/multiline-paint")
@@ -218,28 +218,28 @@ function(mds_add_qt_editor)
             add_test(NAME qt_multiline_unicode COMMAND qt_multiline_paint_test "${CMAKE_BINARY_DIR}/multiline-unicode" --unicode-contract)
             set_tests_properties(qt_multiline_unicode PROPERTIES LABELS "p4;hidden;qt;appearance;oracle;unicode"
                 TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=windows")
-            qt_add_executable(qt_multiline_hit_test "${root}/tests/qt_multiline_hit_test.cpp")
+            qt_add_executable(qt_multiline_hit_test "${root}/tests/unit/frontend_qt/qt_multiline_hit_test.cpp")
             target_link_libraries(qt_multiline_hit_test PRIVATE mikudancestudio_frontend_qt)
             add_test(NAME qt_multiline_hit COMMAND qt_multiline_hit_test
-                "${root}/tests/reference/original-multiline-hit.json")
+                "${root}/tests/data/reference/original-multiline-hit.json")
             set_tests_properties(qt_multiline_hit PROPERTIES LABELS "p4;hidden;qt;input;oracle"
                 TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=windows")
-            qt_add_executable(qt_multiline_drag_test "${root}/tests/qt_multiline_drag_test.cpp")
+            qt_add_executable(qt_multiline_drag_test "${root}/tests/unit/frontend_qt/qt_multiline_drag_test.cpp")
             target_link_libraries(qt_multiline_drag_test PRIVATE mikudancestudio_frontend_qt)
             add_test(NAME qt_multiline_drag COMMAND qt_multiline_drag_test
-                "${root}/tests/reference/original-multiline-outside.json")
+                "${root}/tests/data/reference/original-multiline-outside.json")
             set_tests_properties(qt_multiline_drag PROPERTIES LABELS "p4;hidden;qt;input;oracle"
                 TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=windows")
-            qt_add_executable(qt_multiline_navigation_test "${root}/tests/qt_multiline_navigation_test.cpp")
+            qt_add_executable(qt_multiline_navigation_test "${root}/tests/unit/frontend_qt/qt_multiline_navigation_test.cpp")
             target_link_libraries(qt_multiline_navigation_test PRIVATE mikudancestudio_frontend_qt)
             add_test(NAME qt_multiline_navigation COMMAND qt_multiline_navigation_test
-                "${root}/tests/reference/original-multiline-navigation.json")
+                "${root}/tests/data/reference/original-multiline-navigation.json")
             set_tests_properties(qt_multiline_navigation PROPERTIES LABELS "p4;hidden;qt;input;oracle"
                 TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=windows")
-            qt_add_executable(qt_multiline_layout_test "${root}/tests/qt_multiline_layout_test.cpp")
+            qt_add_executable(qt_multiline_layout_test "${root}/tests/unit/frontend_qt/qt_multiline_layout_test.cpp")
             target_link_libraries(qt_multiline_layout_test PRIVATE mikudancestudio_frontend_qt)
             add_test(NAME qt_multiline_layout COMMAND qt_multiline_layout_test
-                "${root}/tests/reference/original-multiline-layout.json")
+                "${root}/tests/data/reference/original-multiline-layout.json")
             set_tests_properties(qt_multiline_layout PROPERTIES LABELS "p4;hidden;qt;appearance;oracle"
                 TIMEOUT 30 ENVIRONMENT "QT_QPA_PLATFORM=windows")
             target_sources(qt_editor_chrome_test PRIVATE "${root}/res/frontend_qt/windows.manifest")
@@ -247,12 +247,12 @@ function(mds_add_qt_editor)
         add_test(NAME qt_editor_chrome COMMAND qt_editor_chrome_test "${root}/res/assets" "${CMAKE_BINARY_DIR}/editor-chrome")
         set_tests_properties(qt_editor_chrome PROPERTIES LABELS "p4;offscreen;qt;appearance"
             TIMEOUT 90 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-        qt_add_executable(qt_editor_font_test "${root}/tests/qt_editor_font_test.cpp")
+        qt_add_executable(qt_editor_font_test "${root}/tests/unit/frontend_qt/qt_editor_font_test.cpp")
         target_link_libraries(qt_editor_font_test PRIVATE mikudancestudio_frontend_qt)
-        qt_add_executable(qt_system_ime_test EXCLUDE_FROM_ALL "${root}/tests/qt_system_ime_test.cpp")
+        qt_add_executable(qt_system_ime_test EXCLUDE_FROM_ALL "${root}/tests/unit/frontend_qt/qt_system_ime_test.cpp")
         target_link_libraries(qt_system_ime_test PRIVATE mikudancestudio_frontend_qt)
         if(APPLE)
-            target_sources(qt_system_ime_test PRIVATE "${root}/tests/system_ime_macos.mm")
+            target_sources(qt_system_ime_test PRIVATE "${root}/tests/support/system_ime_macos.mm")
             target_compile_options(qt_system_ime_test PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
             target_link_libraries(qt_system_ime_test PRIVATE "-framework AppKit" "-framework Carbon")
         endif()
@@ -260,12 +260,12 @@ function(mds_add_qt_editor)
             target_sources(qt_system_ime_test PRIVATE "${root}/res/frontend_qt/windows.manifest")
             target_link_libraries(qt_system_ime_test PRIVATE ole32 uuid imm32 dbghelp)
             add_executable(native_ime_shutdown_test EXCLUDE_FROM_ALL
-                "${root}/tests/native_ime_shutdown_test.cpp" "${root}/res/frontend_qt/windows.manifest")
+                "${root}/tests/unit/app/native_ime_shutdown_test.cpp" "${root}/res/frontend_qt/windows.manifest")
             target_link_libraries(native_ime_shutdown_test PRIVATE Qt6::Core user32 ole32 uuid imm32 dbghelp)
-            qt_add_executable(qt_control_style_test "${root}/tests/qt_control_style_oracle_test.cpp"
+            qt_add_executable(qt_control_style_test "${root}/tests/unit/frontend_qt/qt_control_style_oracle_test.cpp"
                 "${root}/res/frontend_qt/windows.manifest" "${root}/res/templates/dialog/dialogs.rc")
             target_compile_definitions(qt_control_style_test PRIVATE MDS_SYSTEM_CONTROL_REFERENCE
-                MDS_EDIT_LAYOUT_REFERENCE="${root}/tests/reference/original-edit-layouts.json")
+                MDS_EDIT_LAYOUT_REFERENCE="${root}/tests/data/reference/original-edit-layouts.json")
             target_link_libraries(qt_control_style_test PRIVATE mikudancestudio_frontend_qt gdi32 user32 comctl32 uxtheme)
             add_test(NAME qt_control_style COMMAND qt_control_style_test "${CMAKE_BINARY_DIR}/control-style")
             set_tests_properties(qt_control_style PROPERTIES LABELS "p4;hidden;qt;appearance" TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=windows")
@@ -276,17 +276,17 @@ function(mds_add_qt_editor)
             add_test(NAME qt_edit_content COMMAND qt_control_style_test --edit-text "${CMAKE_BINARY_DIR}/edit-content")
             set_tests_properties(qt_edit_content PROPERTIES LABELS "p4;hidden;qt;appearance" TIMEOUT 120 ENVIRONMENT "QT_QPA_PLATFORM=windows")
             target_link_libraries(qt_editor_font_test PRIVATE gdi32)
-            qt_add_executable(qt_native_input_test "${root}/tests/qt_native_input_test.cpp")
+            qt_add_executable(qt_native_input_test "${root}/tests/unit/frontend_qt/qt_native_input_test.cpp")
             target_link_libraries(qt_native_input_test PRIVATE mikudancestudio_frontend_qt user32)
             add_test(NAME qt_native_input COMMAND ${Python3_EXECUTABLE}
-                "${root}/tests/test_runtime_cpu_scene.py"
+                "${root}/tests/scripts/test_runtime_cpu_scene.py"
                 --passes $<TARGET_FILE:qt_native_input_test> --assets "${root}/res/assets")
             set_tests_properties(qt_native_input PROPERTIES LABELS "p4;hidden;qt;input"
                 TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=windows")
         endif()
         add_test(NAME qt_editor_font COMMAND qt_editor_font_test "${root}/res/assets")
         set_tests_properties(qt_editor_font PROPERTIES LABELS "p4;offscreen;qt;font" TIMEOUT 30 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-        qt_add_executable(qt_static_label_test "${root}/tests/qt_static_label_test.cpp")
+        qt_add_executable(qt_static_label_test "${root}/tests/unit/frontend_qt/qt_static_label_test.cpp")
         target_link_libraries(qt_static_label_test PRIVATE mikudancestudio_frontend_qt)
         add_test(NAME qt_static_label COMMAND qt_static_label_test "${CMAKE_BINARY_DIR}/static-label-portable")
         set_tests_properties(qt_static_label PROPERTIES LABELS "p4;offscreen;qt;appearance;font" TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -297,105 +297,105 @@ function(mds_add_qt_editor)
             add_test(NAME qt_static_label_native COMMAND qt_static_label_test "${CMAKE_BINARY_DIR}/static-label-native" --native)
             set_tests_properties(qt_static_label_native PROPERTIES LABELS "p4;hidden;qt;appearance;oracle" TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=windows")
         endif()
-        qt_add_executable(qt_c1_workflow_test "${root}/tests/qt_c1_workflow_test.cpp")
+        qt_add_executable(qt_c1_workflow_test "${root}/tests/unit/frontend_qt/qt_c1_workflow_test.cpp")
         target_link_libraries(qt_c1_workflow_test PRIVATE mikudancestudio_frontend_qt)
-        add_test(NAME qt_c1_workflow COMMAND ${Python3_EXECUTABLE} "${root}/tests/test_runtime_cpu_scene.py"
+        add_test(NAME qt_c1_workflow COMMAND ${Python3_EXECUTABLE} "${root}/tests/scripts/test_runtime_cpu_scene.py"
             --passes $<TARGET_FILE:qt_c1_workflow_test> --assets "${root}/res/assets")
         set_tests_properties(qt_c1_workflow PROPERTIES LABELS "p4;offscreen;qt;gpu;c1" TIMEOUT 120 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-        qt_add_executable(qt_texture_reload_test "${root}/tests/qt_texture_reload_test.cpp")
+        qt_add_executable(qt_texture_reload_test "${root}/tests/unit/frontend_qt/qt_texture_reload_test.cpp")
         target_link_libraries(qt_texture_reload_test PRIVATE mikudancestudio_frontend_qt)
-        add_test(NAME qt_texture_reload COMMAND ${Python3_EXECUTABLE} "${root}/tests/test_runtime_cpu_scene.py"
+        add_test(NAME qt_texture_reload COMMAND ${Python3_EXECUTABLE} "${root}/tests/scripts/test_runtime_cpu_scene.py"
             --passes $<TARGET_FILE:qt_texture_reload_test> --assets "${root}/res/assets")
         set_tests_properties(qt_texture_reload PROPERTIES LABELS "p4;offscreen;qt;gpu" TIMEOUT 120 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
         if(UNIX AND NOT APPLE)
             add_subdirectory("${root}/cmake/qt-wayland-pointer-tests" "${CMAKE_CURRENT_BINARY_DIR}/wayland-pointer")
         endif()
-        add_executable(editor_overlay_test "${root}/tests/editor_overlay_test.cpp")
+        add_executable(editor_overlay_test "${root}/tests/unit/editor/editor_overlay_test.cpp")
         target_link_libraries(editor_overlay_test PRIVATE mikudancestudio_editor_core mikudancestudio_scene_render)
-        add_test(NAME editor_overlay COMMAND ${Python3_EXECUTABLE} "${root}/tests/test_runtime_cpu_scene.py"
+        add_test(NAME editor_overlay COMMAND ${Python3_EXECUTABLE} "${root}/tests/scripts/test_runtime_cpu_scene.py"
             --passes $<TARGET_FILE:editor_overlay_test> --assets "${root}/res/assets")
         set_tests_properties(editor_overlay PROPERTIES LABELS "p4;offscreen;gpu" TIMEOUT 120)
-        add_executable(editor_view_test "${root}/tests/editor_view_test.cpp")
+        add_executable(editor_view_test "${root}/tests/unit/editor/editor_view_test.cpp")
         target_link_libraries(editor_view_test PRIVATE mikudancestudio_editor_core mikudancestudio_scene_render)
-        add_test(NAME editor_view COMMAND ${Python3_EXECUTABLE} "${root}/tests/test_runtime_cpu_scene.py" --test $<TARGET_FILE:editor_view_test>)
+        add_test(NAME editor_view COMMAND ${Python3_EXECUTABLE} "${root}/tests/scripts/test_runtime_cpu_scene.py" --test $<TARGET_FILE:editor_view_test>)
         set_tests_properties(editor_view PROPERTIES LABELS "p4;headless;portable" TIMEOUT 120)
-        add_executable(portable_uv_render_test "${root}/tests/portable_uv_render_test.cpp")
+        add_executable(portable_uv_render_test "${root}/tests/unit/graphics/portable_uv_render_test.cpp")
         target_link_libraries(portable_uv_render_test PRIVATE mikudancestudio_editor_core mikudancestudio_scene_render)
-        add_test(NAME portable_uv_render COMMAND ${Python3_EXECUTABLE} "${root}/tests/test_runtime_cpu_scene.py"
+        add_test(NAME portable_uv_render COMMAND ${Python3_EXECUTABLE} "${root}/tests/scripts/test_runtime_cpu_scene.py"
             --passes $<TARGET_FILE:portable_uv_render_test> --assets "${root}/res/assets")
         set_tests_properties(portable_uv_render PROPERTIES LABELS "p4;offscreen;gpu" TIMEOUT 120)
-        qt_add_executable(qt_bone_drag_test "${root}/tests/qt_bone_drag_test.cpp")
+        qt_add_executable(qt_bone_drag_test "${root}/tests/unit/frontend_qt/qt_bone_drag_test.cpp")
         target_link_libraries(qt_bone_drag_test PRIVATE mikudancestudio_frontend_qt)
-        add_test(NAME qt_bone_drag COMMAND ${Python3_EXECUTABLE} "${root}/tests/test_runtime_cpu_scene.py"
+        add_test(NAME qt_bone_drag COMMAND ${Python3_EXECUTABLE} "${root}/tests/scripts/test_runtime_cpu_scene.py"
             --passes $<TARGET_FILE:qt_bone_drag_test> --assets "${root}/res/assets")
         set_tests_properties(qt_bone_drag PROPERTIES LABELS "p4;offscreen;qt" TIMEOUT 120 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-        qt_add_executable(qt_audio_test "${root}/tests/qt_audio_test.cpp")
+        qt_add_executable(qt_audio_test "${root}/tests/unit/frontend_qt/qt_audio_test.cpp")
         target_link_libraries(qt_audio_test PRIVATE mikudancestudio_frontend_qt)
         add_test(NAME qt_audio COMMAND qt_audio_test "${root}/res/assets")
         set_tests_properties(qt_audio PROPERTIES LABELS "p4;offscreen;qt;audio" TIMEOUT 120 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
         # Explicit opt-in only: this test opens a native audio device and feeds
         # silence. It is intentionally absent from the ordinary CTest suite.
-        qt_add_executable(qt_native_audio_test "${root}/tests/qt_native_audio_test.cpp")
+        qt_add_executable(qt_native_audio_test "${root}/tests/unit/frontend_qt/qt_native_audio_test.cpp")
         target_link_libraries(qt_native_audio_test PRIVATE mikudancestudio_frontend_qt)
-        qt_add_executable(qt_editor_test "${root}/tests/qt_editor_test.cpp")
-        qt_add_executable(qt_numeric_test "${root}/tests/qt_numeric_test.cpp")
-        qt_add_executable(qt_english_names_test "${root}/tests/qt_english_names_test.cpp")
-        qt_add_executable(qt_model_save_test "${root}/tests/qt_model_save_test.cpp")
-        qt_add_executable(qt_model_physics_test "${root}/tests/qt_model_physics_test.cpp")
+        qt_add_executable(qt_editor_test "${root}/tests/unit/frontend_qt/qt_editor_test.cpp")
+        qt_add_executable(qt_numeric_test "${root}/tests/unit/frontend_qt/qt_numeric_test.cpp")
+        qt_add_executable(qt_english_names_test "${root}/tests/unit/frontend_qt/qt_english_names_test.cpp")
+        qt_add_executable(qt_model_save_test "${root}/tests/unit/frontend_qt/qt_model_save_test.cpp")
+        qt_add_executable(qt_model_physics_test "${root}/tests/unit/frontend_qt/qt_model_physics_test.cpp")
         target_link_libraries(qt_model_physics_test PRIVATE mikudancestudio_frontend_qt Qt6::Test)
-        add_test(NAME qt_model_physics COMMAND ${Python3_EXECUTABLE} "${root}/tests/test_qt_numeric.py"
+        add_test(NAME qt_model_physics COMMAND ${Python3_EXECUTABLE} "${root}/tests/scripts/test_qt_numeric.py"
             --test $<TARGET_FILE:qt_model_physics_test> --assets "${root}/res/assets"
-            --evidence "${root}/tests/reference/model-physics-original.json")
+            --evidence "${root}/tests/data/reference/model-physics-original.json")
         set_tests_properties(qt_model_physics PROPERTIES LABELS "p4;offscreen;qt;oracle" TIMEOUT 120 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-        qt_add_executable(qt_toon_test "${root}/tests/qt_toon_test.cpp")
+        qt_add_executable(qt_toon_test "${root}/tests/unit/frontend_qt/qt_toon_test.cpp")
         target_link_libraries(qt_toon_test PRIVATE mikudancestudio_frontend_qt Qt6::Test)
-        add_test(NAME qt_toon COMMAND ${Python3_EXECUTABLE} "${root}/tests/test_qt_numeric.py"
+        add_test(NAME qt_toon COMMAND ${Python3_EXECUTABLE} "${root}/tests/scripts/test_qt_numeric.py"
             --test $<TARGET_FILE:qt_toon_test> --assets "${root}/res/assets")
         set_tests_properties(qt_toon PROPERTIES LABELS "p4;offscreen;qt;oracle" TIMEOUT 120 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
         target_link_libraries(qt_model_save_test PRIVATE mikudancestudio_frontend_qt)
-        add_test(NAME qt_model_save COMMAND ${Python3_EXECUTABLE} "${root}/tests/test_runtime_cpu_scene.py"
+        add_test(NAME qt_model_save COMMAND ${Python3_EXECUTABLE} "${root}/tests/scripts/test_runtime_cpu_scene.py"
             --passes $<TARGET_FILE:qt_model_save_test> --assets "${root}/res/assets")
         set_tests_properties(qt_model_save PROPERTIES LABELS "p4;offscreen;qt" TIMEOUT 120 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
         target_link_libraries(qt_english_names_test PRIVATE mikudancestudio_frontend_qt Qt6::Test)
-        add_test(NAME qt_english_names COMMAND ${Python3_EXECUTABLE} "${root}/tests/test_qt_numeric.py"
+        add_test(NAME qt_english_names COMMAND ${Python3_EXECUTABLE} "${root}/tests/scripts/test_qt_numeric.py"
             --test $<TARGET_FILE:qt_english_names_test> --assets "${root}/res/assets")
         set_tests_properties(qt_english_names PROPERTIES LABELS "p4;offscreen;qt;oracle" TIMEOUT 120 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
         target_link_libraries(qt_numeric_test PRIVATE mikudancestudio_frontend_qt Qt6::Test)
-        add_test(NAME qt_numeric COMMAND ${Python3_EXECUTABLE} "${root}/tests/test_qt_numeric.py"
+        add_test(NAME qt_numeric COMMAND ${Python3_EXECUTABLE} "${root}/tests/scripts/test_qt_numeric.py"
             --test $<TARGET_FILE:qt_numeric_test> --assets "${root}/res/assets")
         set_tests_properties(qt_numeric PROPERTIES LABELS "p4;offscreen;qt;oracle" TIMEOUT 120 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-        qt_add_executable(qt_menu_test "${root}/tests/qt_menu_test.cpp")
-        qt_add_executable(qt_file_drop_test "${root}/tests/qt_file_drop_test.cpp")
+        qt_add_executable(qt_menu_test "${root}/tests/unit/frontend_qt/qt_menu_test.cpp")
+        qt_add_executable(qt_file_drop_test "${root}/tests/unit/frontend_qt/qt_file_drop_test.cpp")
         target_link_libraries(qt_file_drop_test PRIVATE mikudancestudio_frontend_qt)
-        add_test(NAME qt_file_drop COMMAND ${Python3_EXECUTABLE} "${root}/tests/test_runtime_cpu_scene.py"
+        add_test(NAME qt_file_drop COMMAND ${Python3_EXECUTABLE} "${root}/tests/scripts/test_runtime_cpu_scene.py"
             --passes $<TARGET_FILE:qt_file_drop_test> --assets "${root}/res/assets")
         set_tests_properties(qt_file_drop PROPERTIES LABELS "p4;offscreen;qt" TIMEOUT 120
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
         target_link_libraries(qt_menu_test PRIVATE mikudancestudio_frontend_qt)
-        add_test(NAME qt_menu COMMAND ${Python3_EXECUTABLE} "${root}/tests/test_qt_menu.py"
+        add_test(NAME qt_menu COMMAND ${Python3_EXECUTABLE} "${root}/tests/scripts/test_qt_menu.py"
             --test $<TARGET_FILE:qt_menu_test> --assets "${root}/res/assets")
         set_tests_properties(qt_menu PROPERTIES LABELS "p4;offscreen;qt;oracle" TIMEOUT 120 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
         target_link_libraries(qt_editor_test PRIVATE mikudancestudio_frontend_qt Qt6::Test)
-        add_test(NAME qt_editor COMMAND ${Python3_EXECUTABLE} "${root}/tests/test_runtime_cpu_scene.py"
+        add_test(NAME qt_editor COMMAND ${Python3_EXECUTABLE} "${root}/tests/scripts/test_runtime_cpu_scene.py"
             --passes $<TARGET_FILE:qt_editor_test> --assets "${root}/res/assets")
         set_tests_properties(qt_editor PROPERTIES LABELS "p4;offscreen;qt" TIMEOUT 120 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-        qt_add_executable(qt_channel_binding_test "${root}/tests/qt_channel_binding_test.cpp")
+        qt_add_executable(qt_channel_binding_test "${root}/tests/unit/frontend_qt/qt_channel_binding_test.cpp")
         target_link_libraries(qt_channel_binding_test PRIVATE mikudancestudio_frontend_qt Qt6::Test)
-        add_test(NAME qt_channel_binding COMMAND ${Python3_EXECUTABLE} "${root}/tests/test_runtime_cpu_scene.py"
+        add_test(NAME qt_channel_binding COMMAND ${Python3_EXECUTABLE} "${root}/tests/scripts/test_runtime_cpu_scene.py"
             --passes $<TARGET_FILE:qt_channel_binding_test> --assets "${root}/res/assets")
         set_tests_properties(qt_channel_binding PROPERTIES LABELS "p4;offscreen;qt" TIMEOUT 120 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-        qt_add_executable(qt_editor_performance_test "${root}/tests/qt_editor_performance_test.cpp")
+        qt_add_executable(qt_editor_performance_test "${root}/tests/unit/frontend_qt/qt_editor_performance_test.cpp")
         if(NOT TARGET scene_frame_producer_test)
-            add_executable(scene_frame_producer_test "${root}/tests/scene_frame_producer_test.cpp")
+            add_executable(scene_frame_producer_test "${root}/tests/unit/scene/scene_frame_producer_test.cpp")
             target_link_libraries(scene_frame_producer_test PRIVATE mikudancestudio_scene_render)
         endif()
         add_test(NAME p4_scene_frame_contract COMMAND ${Python3_EXECUTABLE}
-            "${root}/tests/test_runtime_cpu_scene.py" --passes $<TARGET_FILE:scene_frame_producer_test>
+            "${root}/tests/scripts/test_runtime_cpu_scene.py" --passes $<TARGET_FILE:scene_frame_producer_test>
             --assets "${root}/res/assets")
         set_tests_properties(p4_scene_frame_contract PROPERTIES LABELS "p4;headless" TIMEOUT 120)
-        add_executable(editor_scene_gate_test "${root}/tests/editor_scene_gate_test.cpp")
-        add_executable(editor_composite_render_test "${root}/tests/editor_composite_render_test.cpp")
-        add_executable(composite_visual_compare_test "${root}/tests/composite_visual_compare_test.cpp")
+        add_executable(editor_scene_gate_test "${root}/tests/unit/editor/editor_scene_gate_test.cpp")
+        add_executable(editor_composite_render_test "${root}/tests/unit/editor/editor_composite_render_test.cpp")
+        add_executable(composite_visual_compare_test "${root}/tests/unit/editor/composite_visual_compare_test.cpp")
         target_link_libraries(composite_visual_compare_test PRIVATE mikudancestudio_rhi)
         add_test(NAME composite_visual_compare COMMAND composite_visual_compare_test)
         set_tests_properties(composite_visual_compare PROPERTIES LABELS "p4;headless;portable" TIMEOUT 30)
@@ -409,53 +409,53 @@ function(mds_add_qt_editor)
         set_tests_properties(editor_composite_render PROPERTIES LABELS "offscreen;gpu;native-reference" TIMEOUT 120)
         target_link_libraries(editor_scene_gate_test PRIVATE mikudancestudio_editor_core mikudancestudio_scene_render)
         add_test(NAME editor_scene_gate COMMAND ${Python3_EXECUTABLE}
-            "${root}/tests/test_runtime_cpu_scene.py" --passes $<TARGET_FILE:editor_scene_gate_test>
+            "${root}/tests/scripts/test_runtime_cpu_scene.py" --passes $<TARGET_FILE:editor_scene_gate_test>
             --assets "${root}/res/assets")
         set_tests_properties(editor_scene_gate PROPERTIES LABELS "p4;headless;oracle" TIMEOUT 120)
         target_link_libraries(qt_editor_performance_test PRIVATE mikudancestudio_frontend_qt)
-        add_test(NAME qt_editor_performance COMMAND ${Python3_EXECUTABLE} "${root}/tests/test_qt_editor_performance.py"
+        add_test(NAME qt_editor_performance COMMAND ${Python3_EXECUTABLE} "${root}/tests/scripts/test_qt_editor_performance.py"
             --test $<TARGET_FILE:qt_editor_performance_test> --assets "${root}/res/assets"
             --report "${CMAKE_BINARY_DIR}/editor-frame-performance.json")
         set_tests_properties(qt_editor_performance PROPERTIES LABELS "p4;offscreen;qt;performance" TIMEOUT 120 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-        add_test(NAME qt_editor_gpu_performance COMMAND ${Python3_EXECUTABLE} "${root}/tests/test_qt_editor_performance.py"
+        add_test(NAME qt_editor_gpu_performance COMMAND ${Python3_EXECUTABLE} "${root}/tests/scripts/test_qt_editor_performance.py"
             --test $<TARGET_FILE:qt_editor_performance_test> --assets "${root}/res/assets" --gpu
             --report "${CMAKE_BINARY_DIR}/editor-frame-performance-gpu.json")
         set_tests_properties(qt_editor_gpu_performance PROPERTIES LABELS "p4;offscreen;qt;gpu;performance" TIMEOUT 240 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-        qt_add_executable(qt_editor_render_test "${root}/tests/qt_editor_render_test.cpp")
-        qt_add_executable(qt_mme_test "${root}/tests/qt_mme_test.cpp")
-        qt_add_executable(qt_background_video_test "${root}/tests/qt_background_video_test.cpp"
-            "${root}/tests/qt_media_recovery_test.cpp"
-            "${root}/tests/qt_hidden_video_test.cpp")
+        qt_add_executable(qt_editor_render_test "${root}/tests/unit/frontend_qt/qt_editor_render_test.cpp")
+        qt_add_executable(qt_mme_test "${root}/tests/unit/frontend_qt/qt_mme_test.cpp")
+        qt_add_executable(qt_background_video_test "${root}/tests/unit/frontend_qt/qt_background_video_test.cpp"
+            "${root}/tests/unit/frontend_qt/qt_media_recovery_test.cpp"
+            "${root}/tests/unit/frontend_qt/qt_hidden_video_test.cpp")
         target_link_libraries(qt_background_video_test PRIVATE mikudancestudio_frontend_qt)
         target_compile_definitions(qt_background_video_test PRIVATE MDS_EDITOR_EFFECTS_DIR="${root}/assets/effects/editor")
-        add_test(NAME qt_background_video COMMAND ${Python3_EXECUTABLE} "${root}/tests/check_background_video.py"
+        add_test(NAME qt_background_video COMMAND ${Python3_EXECUTABLE} "${root}/tests/scripts/check_background_video.py"
             --program $<TARGET_FILE:qt_background_video_test> --assets "${root}/res/assets")
         set_tests_properties(qt_background_video PROPERTIES LABELS "p62;qt;gpu;offscreen" TIMEOUT 180 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-        add_test(NAME qt_export_command COMMAND ${Python3_EXECUTABLE} "${root}/tests/test_export_command.py"
+        add_test(NAME qt_export_command COMMAND ${Python3_EXECUTABLE} "${root}/tests/scripts/test_export_command.py"
             --program $<TARGET_FILE:MikuDanceStudioNG>)
         set_tests_properties(qt_export_command PROPERTIES LABELS "p66;qt;gpu;offscreen" TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-        qt_add_executable(qt_export_test "${root}/tests/qt_export_test.cpp")
+        qt_add_executable(qt_export_test "${root}/tests/unit/frontend_qt/qt_export_test.cpp")
         target_link_libraries(qt_export_test PRIVATE mikudancestudio_frontend_qt)
         target_compile_definitions(qt_export_test PRIVATE MDS_EDITOR_EFFECTS_DIR="${root}/assets/effects/editor")
-        add_test(NAME qt_export COMMAND ${Python3_EXECUTABLE} "${root}/tests/check_export_media.py"
+        add_test(NAME qt_export COMMAND ${Python3_EXECUTABLE} "${root}/tests/scripts/check_export_media.py"
             --program $<TARGET_FILE:qt_export_test> --assets "${root}/res/assets")
         set_tests_properties(qt_export PROPERTIES LABELS "p61;qt;gpu;offscreen" TIMEOUT 180 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
         target_link_libraries(qt_mme_test PRIVATE mikudancestudio_frontend_qt)
         target_compile_definitions(qt_mme_test PRIVATE MDS_EDITOR_EFFECTS_DIR="${root}/assets/effects/editor")
-        add_test(NAME qt_mme COMMAND ${Python3_EXECUTABLE} "${root}/tests/test_runtime_cpu_scene.py"
+        add_test(NAME qt_mme COMMAND ${Python3_EXECUTABLE} "${root}/tests/scripts/test_runtime_cpu_scene.py"
             --passes $<TARGET_FILE:qt_mme_test> --assets "${root}/res/assets")
         set_tests_properties(qt_mme PROPERTIES LABELS "p55;qt;gpu;offscreen" TIMEOUT 180 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
         # Explicit invocation only: Windows keeps its owned window hidden;
         # Cocoa/X11 require the isolated runner display, never a work desktop.
-        qt_add_executable(qt_mme_present_test "${root}/tests/qt_mme_present_test.cpp")
+        qt_add_executable(qt_mme_present_test "${root}/tests/unit/frontend_qt/qt_mme_present_test.cpp")
         target_link_libraries(qt_mme_present_test PRIVATE mikudancestudio_frontend_qt)
         target_compile_definitions(qt_mme_present_test PRIVATE MDS_EDITOR_EFFECTS_DIR="${root}/assets/effects/editor")
         target_link_libraries(qt_editor_render_test PRIVATE mikudancestudio_frontend_qt)
-        add_test(NAME qt_editor_render COMMAND ${Python3_EXECUTABLE} "${root}/tests/test_runtime_cpu_scene.py"
+        add_test(NAME qt_editor_render COMMAND ${Python3_EXECUTABLE} "${root}/tests/scripts/test_runtime_cpu_scene.py"
             --passes $<TARGET_FILE:qt_editor_render_test> --assets "${root}/res/assets")
         set_tests_properties(qt_editor_render PROPERTIES LABELS "p4;offscreen;qt;gpu" TIMEOUT 120 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
         if(MIKUDANCESTUDIO_RHI_METAL)
-            qt_add_executable(qt_metal_present_test "${root}/tests/qt_metal_present_test.cpp")
+            qt_add_executable(qt_metal_present_test "${root}/tests/unit/frontend_qt/qt_metal_present_test.cpp")
             target_link_libraries(qt_metal_present_test PRIVATE mikudancestudio_frontend_qt)
         endif()
         # Fractional/native physical-coordinate profiles. Each process owns its
@@ -463,62 +463,62 @@ function(mds_add_qt_editor)
         foreach(scale IN ITEMS 1.25 1.5 2)
             string(REPLACE "." "_" profile "${scale}")
             add_test(NAME qt_bone_drag_dpi_${profile} COMMAND ${Python3_EXECUTABLE}
-                "${root}/tests/test_runtime_cpu_scene.py"
+                "${root}/tests/scripts/test_runtime_cpu_scene.py"
                 --passes $<TARGET_FILE:qt_bone_drag_test> --assets "${root}/res/assets")
             add_test(NAME qt_numeric_dpi_${profile} COMMAND ${Python3_EXECUTABLE}
-                "${root}/tests/test_qt_numeric.py"
+                "${root}/tests/scripts/test_qt_numeric.py"
                 --test $<TARGET_FILE:qt_numeric_test> --assets "${root}/res/assets")
             add_test(NAME qt_model_physics_dpi_${profile} COMMAND ${Python3_EXECUTABLE}
-                "${root}/tests/test_qt_numeric.py"
+                "${root}/tests/scripts/test_qt_numeric.py"
                 --test $<TARGET_FILE:qt_model_physics_test> --assets "${root}/res/assets"
-                --evidence "${root}/tests/reference/model-physics-original.json")
+                --evidence "${root}/tests/data/reference/model-physics-original.json")
             set_tests_properties(qt_bone_drag_dpi_${profile} qt_numeric_dpi_${profile}
                 qt_model_physics_dpi_${profile} PROPERTIES LABELS "p4;offscreen;qt;dpi"
                 TIMEOUT 120 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=${scale}")
         endforeach()
-        qt_add_executable(qt_presentation_test "${root}/tests/qt_presentation_test.cpp")
+        qt_add_executable(qt_presentation_test "${root}/tests/unit/frontend_qt/qt_presentation_test.cpp")
         target_link_libraries(qt_presentation_test PRIVATE mikudancestudio_frontend_qt)
         if(WIN32)
             if(CMAKE_SIZEOF_VOID_P EQUAL 8)
                 add_executable(d3d11_position_transport_probe EXCLUDE_FROM_ALL
-                    "${root}/tests/d3d11_position_transport_probe.cpp")
+                    "${root}/tests/support/d3d11_position_transport_probe.cpp")
                 target_compile_features(d3d11_position_transport_probe PRIVATE cxx_std_17)
                 target_compile_definitions(d3d11_position_transport_probe PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
                     MDS_MODEL_VERTEX_SOURCE="${root}/src/render/shaders/model_material_vertex.hlsl")
                 target_include_directories(d3d11_position_transport_probe PRIVATE "${root}/include")
                 target_link_libraries(d3d11_position_transport_probe PRIVATE d3d11 d3dcompiler dxgi)
-                qt_add_executable(qt_control_style_oracle_test EXCLUDE_FROM_ALL "${root}/tests/qt_control_style_oracle_test.cpp"
+                qt_add_executable(qt_control_style_oracle_test EXCLUDE_FROM_ALL "${root}/tests/unit/frontend_qt/qt_control_style_oracle_test.cpp"
                     "${root}/res/frontend_qt/windows.manifest")
                 target_compile_definitions(qt_control_style_oracle_test PRIVATE
-                    MDS_EDIT_LAYOUT_REFERENCE="${root}/tests/reference/original-edit-layouts.json")
+                    MDS_EDIT_LAYOUT_REFERENCE="${root}/tests/data/reference/original-edit-layouts.json")
                 target_link_libraries(qt_control_style_oracle_test PRIVATE mikudancestudio_frontend_qt bcrypt gdi32 user32 comctl32 uxtheme)
-                add_executable(editor_scene_gate_oracle_test EXCLUDE_FROM_ALL "${root}/tests/editor_scene_gate_test.cpp")
+                add_executable(editor_scene_gate_oracle_test EXCLUDE_FROM_ALL "${root}/tests/unit/editor/editor_scene_gate_test.cpp")
                 target_compile_definitions(editor_scene_gate_oracle_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN MDS_NATIVE_SCENE_GATE_ORACLE)
                 target_link_libraries(editor_scene_gate_oracle_test PRIVATE mikudancestudio_editor_core mikudancestudio_scene_render bcrypt)
-                add_executable(editor_numeric_oracle_test EXCLUDE_FROM_ALL "${root}/tests/editor_numeric_oracle_test.cpp")
+                add_executable(editor_numeric_oracle_test EXCLUDE_FROM_ALL "${root}/tests/unit/editor/editor_numeric_oracle_test.cpp")
                 target_compile_definitions(editor_numeric_oracle_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
                 target_link_libraries(editor_numeric_oracle_test PRIVATE mikudancestudio_editor_core bcrypt)
-                add_executable(editor_overlay_oracle_test EXCLUDE_FROM_ALL "${root}/tests/editor_overlay_oracle_test.cpp")
+                add_executable(editor_overlay_oracle_test EXCLUDE_FROM_ALL "${root}/tests/unit/editor/editor_overlay_oracle_test.cpp")
                 target_compile_definitions(editor_overlay_oracle_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
                 target_link_libraries(editor_overlay_oracle_test PRIVATE mikudancestudio_editor_core mikudancestudio_scene_render bcrypt)
-                add_executable(physics_debug_oracle_test EXCLUDE_FROM_ALL "${root}/tests/physics_debug_oracle_test.cpp")
+                add_executable(physics_debug_oracle_test EXCLUDE_FROM_ALL "${root}/tests/unit/physics/physics_debug_oracle_test.cpp")
                 target_compile_definitions(physics_debug_oracle_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
                 target_link_libraries(physics_debug_oracle_test PRIVATE mikudancestudio_editor_core mikudancestudio_scene_render bcrypt)
             endif()
-            qt_add_executable(qt_timeline_gdi_test "${root}/tests/qt_timeline_gdi_test.cpp")
+            qt_add_executable(qt_timeline_gdi_test "${root}/tests/unit/frontend_qt/qt_timeline_gdi_test.cpp")
             target_link_libraries(qt_timeline_gdi_test PRIVATE mikudancestudio_frontend_qt gdi32 user32)
             add_test(NAME qt_timeline_gdi COMMAND qt_timeline_gdi_test "${root}/res/assets")
             set_tests_properties(qt_timeline_gdi PROPERTIES LABELS "p4;offscreen;qt;oracle" TIMEOUT 120 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
             # Explicit hidden DX9 oracle; never required on machines without a
             # connected DX9 session. D3DX is loaded only inside this test.
-            add_executable(portable_scene_dx9_test "${root}/tests/portable_scene_dx9_test.cpp")
-            add_executable(accessory_import_dx9_test EXCLUDE_FROM_ALL "${root}/tests/accessory_import_dx9_test.cpp")
+            add_executable(portable_scene_dx9_test "${root}/tests/unit/graphics/portable_scene_dx9_test.cpp")
+            add_executable(accessory_import_dx9_test EXCLUDE_FROM_ALL "${root}/tests/unit/model/accessory_import_dx9_test.cpp")
             target_include_directories(accessory_import_dx9_test PRIVATE "${root}/third_party/mmeffect/include")
             target_link_libraries(accessory_import_dx9_test PRIVATE mikudancestudio_model_runtime d3d9)
             target_include_directories(portable_scene_dx9_test PRIVATE "${root}/third_party/mmeffect/include")
             target_compile_definitions(portable_scene_dx9_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
             target_link_libraries(portable_scene_dx9_test PRIVATE mikudancestudio_editor_core mikudancestudio_scene_render d3d9)
-            add_executable(portable_background_dx9_test "${root}/tests/portable_background_dx9_test.cpp")
+            add_executable(portable_background_dx9_test "${root}/tests/unit/graphics/portable_background_dx9_test.cpp")
             target_include_directories(portable_background_dx9_test PRIVATE "${root}/third_party/mmeffect/include")
             target_compile_definitions(portable_background_dx9_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
             target_link_libraries(portable_background_dx9_test PRIVATE mikudancestudio_editor_core mikudancestudio_scene_render d3d9)

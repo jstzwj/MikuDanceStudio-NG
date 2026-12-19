@@ -2,7 +2,7 @@
 
 > 状态：**Vulkan 与 D3D12（DXR tier 1.1 + SM 6.5）**。系统层已具备加速结构（AS）导入与
 > 图内 RT dispatch；用户层有两个可直接用的 RT pass；但 RT **尚未接入编辑器 / MMD 默认渲染管线**，
-> 目前唯一消费者是 `tests/graphics_lavapipe_rt_test.cpp`（`graphics_lavapipe_rt` 与
+> 目前唯一消费者是 `tests/unit/graphics/graphics_lavapipe_rt_test.cpp`（`graphics_lavapipe_rt` 与
 > `graphics_d3d12_rt` 两个 CTest，能力不足时 77 跳过）。D3D12 路径已由 RHI 实现并通过能力探测，
 > 但本机 GTX 1070 与 D3D12 WARP 都低于 tier 1.1，功能验证留待支持 DXR 1.1 的设备。
 >
@@ -306,7 +306,7 @@ rt.ReadOutputRgba(rgba, reason);
 
 ## 8. 验证
 
-`tests/graphics_lavapipe_rt_test.cpp`（CTest 名 `graphics_lavapipe_rt`，标签
+`tests/unit/graphics/graphics_lavapipe_rt_test.cpp`（CTest 名 `graphics_lavapipe_rt`，标签
 `graphics;ray;rt;lavapipe`，超时 180 s，无法启用软件 Vulkan 时返回 77 跳过）：
 
 1. `GraphicsHost::CreateOffscreenSoftware` 选中 `softwareDevice && rayQuery` 的设备；

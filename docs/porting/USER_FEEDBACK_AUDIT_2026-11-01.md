@@ -37,7 +37,7 @@ if (m->morphs[idx].panel == mdl::MorphPanel::eyebrow)
 
 八个左右按钮都经过该 helper。因此眼、口、其他类别可能把 `selectedMorphs[lane]` 写成眉类别索引，同时 `SyncMorphRow` 仍在原类别下拉框中移动光标，造成名称、值及内部选中索引不一致。眉类别本身不受此类别错误影响。
 
-修复方向是按调用者的类别筛选，并验证内部索引、下拉框光标、滑块 / 文本三者一致。`tests/morph_navigation_test.cpp` 覆盖的是时间轴前后关键帧跳转，不覆盖这里的类别箭头，不能用该测试通过证明此行为正确。
+修复方向是按调用者的类别筛选，并验证内部索引、下拉框光标、滑块 / 文本三者一致。`tests/unit/model/morph_navigation_test.cpp` 覆盖的是时间轴前后关键帧跳转，不覆盖这里的类别箭头，不能用该测试通过证明此行为正确。
 
 ### 普通名称行缺少选中色重绘
 

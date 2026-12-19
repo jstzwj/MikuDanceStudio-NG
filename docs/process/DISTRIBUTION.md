@@ -34,7 +34,7 @@ cmake -S cmake/portable-editor -B out/build -DCMAKE_BUILD_TYPE=Release \
 cmake --build out/build --config Release --parallel 3
 ctest --test-dir out/build -C Release -L 'p4|p5' --output-on-failure
 cmake --build out/build --config Release --target dist --parallel 3
-python tests/test_editor_distribution.py --dist out/dist
+python tests/scripts/test_editor_distribution.py --dist out/dist
 ```
 
 The local Windows x64 SDK example is:
@@ -45,7 +45,7 @@ cmake -S cmake/portable-editor -B out/build -G "Visual Studio 17 2022" -A x64 `
   -DMDS_DXC="$PWD/out/dxc-dist/dxc.exe" `
   -DMDS_DXC_RUNTIME_DIR="$PWD/out/dxc-dist"
 cmake --build out/build --config Release --target dist --parallel 3
-python tests/test_editor_distribution.py --archive out/releases/MikuDanceStudio-NG-v0.0.1-windows-x64-portable.zip
+python tests/scripts/test_editor_distribution.py --archive out/releases/MikuDanceStudio-NG-v0.0.1-windows-x64-portable.zip
 ```
 
 The D3D11 reference path tracer is compiled by `fxc` at build time, and that
@@ -101,8 +101,8 @@ VFW encoder. Export runs on a frozen scene in a background worker.
 For the P6.1 desktop gate, run:
 
 ```sh
-python tests/test_editor_distribution.py --dist out/dist --media --report out/media-distribution.json
-python tests/check_export_media.py --deployed-prefix out/media-distribution
+python tests/scripts/test_editor_distribution.py --dist out/dist --media --report out/media-distribution.json
+python tests/scripts/check_export_media.py --deployed-prefix out/media-distribution
 ```
 
 The latter
