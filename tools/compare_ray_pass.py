@@ -6,7 +6,7 @@ Inputs are tightly packed raw files written by the pass tests:
   rgba8   4 bytes per texel, RGBA in memory order
   rgba16f 8 bytes per texel, four little-endian IEEE-754 halves
 
-Comparison units follow docs/RHI_MME_STANDARDS.md: UNORM8 targets compare in
+Comparison units follow docs/rhi/RHI_MME_STANDARDS.md: UNORM8 targets compare in
 code steps (alpha stays exact), RGBA16F targets compare in half ULP, and NaN or
 infinity never compare numerically - they must match bit exactly.
 

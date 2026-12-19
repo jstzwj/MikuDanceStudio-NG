@@ -87,7 +87,7 @@ else()
 endif()
 install(FILES ${mds_qm_files} DESTINATION "${mds_translations_dir}" COMPONENT Runtime)
 install(FILES "${root}/recipes/bullet275/LICENSE.txt" DESTINATION licenses/Bullet COMPONENT Runtime)
-install(FILES "${root}/docs/DISTRIBUTION.md" DESTINATION . COMPONENT Runtime)
+install(FILES "${root}/docs/process/DISTRIBUTION.md" DESTINATION . COMPONENT Runtime)
 install(FILES "${root}/VERSION" "${root}/README.md" "${root}/README.zh-CN.md" "${root}/README.ja.md"
     DESTINATION . COMPONENT Runtime)
 set(deploy_args)

@@ -50,7 +50,7 @@ the reported errors unchanged; `/fp:fast` increased the maximum bone rotation
 error from 25.18 to 26.70 degrees and moved the first pose outside tolerance
 from frame 18 to frame 5. The application retained its precise floating-point
 model in both experiments. Neither is a proven configuration-only improvement.
-See the build-option comparison in `docs/X64_RECONSTRUCTION.md`.
+See the build-option comparison in `docs/porting/X64_RECONSTRUCTION.md`.
 
 The default trajectory regression still compares two fresh 600-frame runs
 exactly and checks stop/seek/mode/model/PMM lifecycle behavior. The old MMD-derived
@@ -88,7 +88,7 @@ paths. `MDS_NATIVE_PMX_FILE` additionally registers the same comparisons for a
 local PMX. Neither the original executable nor third-party assets are bundled
 with CI; CI tests the tolerance policy, while these oracle runs require local
 inputs. Initial measurements show that the generated model passes these limits,
-but the real Sour Miku model exceeds them; see `docs/X64_RECONSTRUCTION.md`.
+but the real Sour Miku model exceeds them; see `docs/porting/X64_RECONSTRUCTION.md`.
 
 The application's own x86 math helpers live under `src/math/mmd_compat`, use
 the public header `mikudancestudio/mmd_math.hpp`, and are not part of Bullet.

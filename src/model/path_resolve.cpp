@@ -21,7 +21,7 @@
 //   renderSub dwords 30001..30004 (bytes 120004..120016), keeping the
 //   first variant whose file exists.  NOTE: the original passes the wide
 //   buffers to _sopen_s - the CRT entry is actually _wsopen_s (wide);
-//   documented as an IDA FLIRT mislabel in docs/ARCHITECTURE.md.
+//   documented as an IDA FLIRT mislabel in docs/architecture/ARCHITECTURE.md.
 //
 // 0x407490: __thiscall(renderSub, widePath).  Shared texture cache: up to
 //   10000 entries of (texture*, name*, pixel-colour) at renderSub dword 1
@@ -197,7 +197,7 @@ int LoadTextureShared(D3DRenderer* renderer, wchar_t* path) { // 0x407490
     // (0x4074AF), i.e. it reads {name, tex} pairs.
     // (Port fix: an earlier layout read the texture pointer as the name,
     // crashing the wcscmp scan on the second texture - found by desktop
-    // runtime testing with Luka_Megurine.pmd, docs/ARCHITECTURE.md §8.)
+    // runtime testing with Luka_Megurine.pmd, docs/architecture/ARCHITECTURE.md §8.)
     int used = 0;
     while (used < 10000) {
         wchar_t* nm = static_cast<wchar_t*>(r->resourcePool[used].heapBuffer);

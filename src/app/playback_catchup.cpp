@@ -69,7 +69,7 @@
 // where the original computes it (0x46DCA6..0x46DCCD): zeroed, then filled
 // by the app callback at 0xA03D4 when 0x9ED90 == 0 && byte 0xA03B8 != 0.
 //
-// Port scope notes (docs/ARCHITECTURE.md section 8):
+// Port scope notes (docs/architecture/ARCHITECTURE.md section 8):
 //   - sub_4175A0 (PlaybackPoseAdvance) is fully ported in
 //     src/app/timeline_advance.cpp (per-model AdvanceModelKeyframes + camera/clip/
 //     shadow/light/accessory key tracks); verified equivalent by the

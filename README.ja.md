@@ -6,7 +6,7 @@
 
 MikuDanceStudio NG は、慣れ親しんだ MMD のアニメーション制作を、現代の描画技術と Windows・macOS・Linux のネイティブエディターへつなぐプロジェクトです。MikuMikuDance v9.32 の実装をソースコードとして再構築し、オリジナルの動作を手がかりに開発を進めています。
 
-配布は **デスクトップ向けポータブル版のみ**（インストーラーなし）と、Android 向け APK です。現在のプレビュー `v0.0.7` は Windows x64／ARM64、Apple Silicon macOS、Linux x64、Android が対象です。毎回、全対象の検証後に [Releases](https://github.com/jstzwj/MikuDanceStudio-NG/releases) へ公開します。[ビルド・テスト・公開の手順](docs/RELEASES.md)をご覧ください。
+配布は **デスクトップ向けポータブル版のみ**（インストーラーなし）と、Android 向け APK です。現在のプレビュー `v0.0.7` は Windows x64／ARM64、Apple Silicon macOS、Linux x64、Android が対象です。毎回、全対象の検証後に [Releases](https://github.com/jstzwj/MikuDanceStudio-NG/releases) へ公開します。[ビルド・テスト・公開の手順](docs/process/RELEASES.md)をご覧ください。
 
 ## 私たちの物語
 
@@ -53,7 +53,7 @@ Rui は、自分でレンダリングエンジンを作る道も模索しまし�
 
 ## 現在の進捗
 
-NG は開発中です。移植可能なコア、CPU シーンランタイム、クロスプラットフォーム描画の基礎にあたる **P0–P3 は完了**しています。**P4 エディターは変更後の範囲で段階的に受け入れ済み**です。異なる実 DPI のモニター間の移動テストは既知の制限として後日実施し、次は [P5：クロスプラットフォーム MME](docs/CROSS_PLATFORM_P5.md) に進みます。MME と Ray-MMD の完全な互換性についても開発を続けており、現在の対応範囲は検証済みのエフェクトのサブセットです。
+NG は開発中です。移植可能なコア、CPU シーンランタイム、クロスプラットフォーム描画の基礎にあたる **P0–P3 は完了**しています。**P4 エディターは変更後の範囲で段階的に受け入れ済み**です。異なる実 DPI のモニター間の移動テストは既知の制限として後日実施し、次は [P5：クロスプラットフォーム MME](docs/platforms/CROSS_PLATFORM_P5.md) に進みます。MME と Ray-MMD の完全な互換性についても開発を続けており、現在の対応範囲は検証済みのエフェクトのサブセットです。
 
 | プラットフォーム | NG の描画バックエンド | 現在の開発基準環境 |
 | --- | --- | --- |
@@ -61,13 +61,13 @@ NG は開発中です。移植可能なコア、CPU シーンランタイム、�
 | macOS | ネイティブ Metal、任意で Vulkan／MoltenVK | macOS 13+、Apple Silicon |
 | Linux | Vulkan、X11 と Wayland に対応 | Ubuntu 22.04、x86_64 |
 
-検証済みの範囲と残る課題は、[受け入れ状況](docs/P4_ACCEPTANCE_STATUS.md)、[移植計画](cross_platform_plan.md)、[RHI 機能表](docs/RHI_FEATURE_SUPPORT.md)に記録しています。開発版パッケージは [Portable editor ワークフロー](https://github.com/jstzwj/MikuDanceStudio-NG/actions/workflows/portable-editor.yml)から入手できます。
+検証済みの範囲と残る課題は、[受け入れ状況](docs/platforms/P4_ACCEPTANCE_STATUS.md)、[移植計画](docs/platforms/cross_platform_plan.md)、[RHI 機能表](docs/rhi/RHI_FEATURE_SUPPORT.md)に記録しています。開発版パッケージは [Portable editor ワークフロー](https://github.com/jstzwj/MikuDanceStudio-NG/actions/workflows/portable-editor.yml)から入手できます。
 
 このリポジトリは [MikuDanceStudio](https://github.com/jstzwj/MikuDanceStudio) の旧 `next` ブランチから、コミット履歴をすべて引き継いで独立しました。元のリポジトリでは Windows 互換ブランチを維持し、NG は独自の `main` ブランチで開発を進めています。
 
 ## ソースからのビルド
 
-C++17 コンパイラー、CMake 3.21 以降、Python 3、Widgets・Multimedia・Linguist ツールを含む Qt 6.8.3 が必要です。描画バックエンドには各プラットフォームの SDK とシェーダーツールも必要になります。DXC、Vulkan、Metal、Linux のシステム依存関係は、[ビルド・パッケージガイド](docs/DISTRIBUTION.md)を参照してください。
+C++17 コンパイラー、CMake 3.21 以降、Python 3、Widgets・Multimedia・Linguist ツールを含む Qt 6.8.3 が必要です。描画バックエンドには各プラットフォームの SDK とシェーダーツールも必要になります。DXC、Vulkan、Metal、Linux のシステム依存関係は、[ビルド・パッケージガイド](docs/process/DISTRIBUTION.md)を参照してください。
 
 ```sh
 git clone https://github.com/jstzwj/MikuDanceStudio-NG.git
@@ -82,7 +82,7 @@ cmake --build out/build --config Release --target dist --parallel 3
 
 動きの違うシーン、読み込めないエフェクト、より自然な翻訳、あるいはパッチ。その一つひとつが、開発を前に進めてくれます。小さく再現できる例があると、日々 MMD を使う人にとって大切な細部を守りやすくなります。不具合を報告する際は、プラットフォーム、描画バックエンド、再現手順を添えてください。
 
-[不具合の報告](https://github.com/jstzwj/MikuDanceStudio-NG/issues) · [ドキュメント](docs/README.md) · [RHI リファレンス](wiki/README.md) · [翻訳ガイド](translations/README.md) · [リリースガイド](docs/RELEASES.md) · [バージョン](VERSION)
+[不具合の報告](https://github.com/jstzwj/MikuDanceStudio-NG/issues) · [ドキュメント](docs/README.md) · [RHI リファレンス](wiki/README.md) · [翻訳ガイド](translations/README.md) · [リリースガイド](docs/process/RELEASES.md) · [バージョン](VERSION)
 
 ## 感謝を込めて
 

@@ -1,0 +1,7 @@
+# Relative markdown links that intentionally point outside the repository.
+# Format: <markdown file>|<link target>
+# Only add entries for links whose target was never part of this repository;
+# every other broken link must be fixed instead.
+third_party/mmeffect/README.md|../../reports/fix12_effect_failure.md
+third_party/mmeffect/README.md|../../reports/fix12_mesh_fallback.md
+third_party/mmeffect/README.md|../../reports/fix12_summary.md

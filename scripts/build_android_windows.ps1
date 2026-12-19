@@ -5,7 +5,7 @@
 # the isolated emulator. The produced APK here is development-signed and is not
 # Android emulator/physical-device qualified.
 #
-# Prerequisites (see docs/DISTRIBUTION.md):
+# Prerequisites (see docs/process/DISTRIBUTION.md):
 #   * Qt 6.8.3 for Android, arm64-v8a and x86_64, plus the matching Windows
 #     desktop kit used as QT_HOST_PATH.
 #   * Android SDK platform 35, build-tools 35.0.0 and NDK 26.1.10909125.

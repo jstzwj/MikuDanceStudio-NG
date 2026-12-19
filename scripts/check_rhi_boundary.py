@@ -7,7 +7,7 @@ headers are allowed only inside the backend implementation files under
 ``src/render/rhi_*``.
 
 ``BASELINE`` records the violations that predate
-``docs/RHI_COMPUTE_BACKFILL_PLAN.md``. ``--check`` fails only for files outside
+``docs/architecture/RHI_COMPUTE_BACKFILL_PLAN.md``. ``--check`` fails only for files outside
 the baseline; ``--strict`` fails for the baseline too, so the plan's S3 stage can
 turn it on once ``rt_gpu.cpp`` stops including ``d3d11.h``/``d3d12.h``. Never add
 entries to ``BASELINE``.

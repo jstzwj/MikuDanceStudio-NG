@@ -94,7 +94,7 @@
 // embedded here as raw Shift-JIS bytes from .rdata 0x52BCE4/0x52BD64/
 // 0x52BD80.
 //
-// Undefined-byte compatibility boundaries (see docs/X64_RECONSTRUCTION.md):
+// Undefined-byte compatibility boundaries (see docs/porting/X64_RECONSTRUCTION.md):
 //   * swprintf_s(buf, 0x100, L"%s") is called with NO vararg in the
 //     original (0x41DCC1/0x41DD7B - the CRT then reads a stack-garbage
 //     pointer).  We pass buf itself so the call stays a no-op on the

@@ -22,7 +22,7 @@
 // Allocation note: the original allocates the broadphase and the ground body
 // through btAlignedAlloc + placement construction and every other Bullet
 // object through operator new; the port uses C++ new throughout (deleting
-// dtors are identical, docs/ARCHITECTURE.md §8).
+// dtors are identical, docs/architecture/ARCHITECTURE.md §8).
 //
 // Called once from UI creation (0x466D78, right after the D3D bootstrap
 // 0x408020 succeeds).  Any buffer creation or lock failure returns false,

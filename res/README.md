@@ -20,6 +20,7 @@
 
 ```
 assets/     原生格式素材（人类可读可编辑，嵌入时字节等价还原）
+assets/examples/  编辑器示例场景的运行时副本（作者源在仓库根 examples/）
 templates/  模板 .rc 源码（dialogs.rc / menus.rc，gen 时经 rc.exe 编译嵌入）
 MMD.rc      索引注释（无实际资源语句）
 gen_resources*.res   生成产物（提交入库，脚本可随时重建）
@@ -47,6 +48,18 @@ gen_menus_listing.txt  解码后的菜单树（信息性，不参与构建）
 - PNG/X/.fx/.xml：字节原样（提取时仅扩展名错误）
 - BMP：`RT_BITMAP` 是裸 DIB，磁盘文件即 DIB + 14 字节 `BITMAPFILEHEADER`
 - ICO：`RT_ICON` 各档图像 + `RT_GROUP_ICON` 目录项可无损拼合回多尺寸 `.ico`
+
+## assets/examples/（编辑器示例场景）
+
+`assets/examples/sphere_grid/` 是编辑器「示例场景」菜单的**运行时副本**：
+`src/frontend_qt/editor_files.cpp` 从 `<assets>/examples/sphere_grid/01_sphere_grid.pmm` 打开它。
+
+作者源在仓库根的 `examples/RayTracing/`，由 `tools/gen_rt_examples.py` 生成，是 `.x`、
+`.pmm`、`.rtscene` 与 `checker*.png` 的唯一真源。两者职责不同，都不是对方的重复：
+`examples/` 是给人看、被生成器写的地方；`res/assets/examples/` 是打包后程序能找到的地方。
+
+修改示例时两边一起改；当前有四对文件必须保持字节一致：`01_sphere_grid.pmm`、
+`01_sphere_grid.rtscene`、`checker.png`、`checker_light.png`。
 
 ## templates/（.rc 源码，50 个模板）
 

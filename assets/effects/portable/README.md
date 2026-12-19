@@ -10,7 +10,7 @@ They contain no external model or texture assets.
 - `LegacyMaterial.fx`: unmodified-style FX9 model material without a profile
   or modern shader branch. It exercises automatic declaration/sampler/I/O
   translation, current draw matrices, arrays, bools and live shared/control
-  values. See [the bounded importer](../../../docs/RHI_MME_LEGACY_IMPORT.md).
+  values. See [the bounded importer](../../../docs/rhi/RHI_MME_LEGACY_IMPORT.md).
 - `LegacyStandard.fx`: unchanged FX9 source exercising all 24 camera/geometry
   matrix variants, camera/light vectors and colors, native names, frame clocks
   and float4 POSITION with out parameters. No profile or alternate branch.
@@ -22,14 +22,14 @@ They contain no external model or texture assets.
   captures, half-size float MRT, quarter-size HDR composition, tone mapping and
   an exact final copy. Both files import directly, without a custom profile.
   Supported material editing uses the shared renderer; captured builtin outline
-  draws retain DX9 fallback. See [sizing and scope](../../../docs/RHI_MME_LEGACY_MRT.md).
+  draws retain DX9 fallback. See [sizing and scope](../../../docs/rhi/RHI_MME_LEGACY_MRT.md).
 - `LegacyMaterialMap.fx` / `LegacyMaterialMapScene.fx`: two ordered geometry
   passes write two groups of four MRT outputs. The scene explicitly clears
   seven shared attachments, captures the material, and combines the groups.
   Assign the material to a model and the scene to one accessory. Missing
   initialization and unsupported host states retain DX9 fallback. These CC0
   examples exercise constant arrays, helper overloads and portable filtering.
-  See [script and Ray material scope](../../../docs/RHI_MME_RAY_MATERIAL.md).
+  See [script and Ray material scope](../../../docs/rhi/RHI_MME_RAY_MATERIAL.md).
 - `DefaultEffectScene.fx` / `LegacyChildMaterial.fx` / `LegacyLeafMaterial.fx`:
   assign the first to a scene accessory and the leaf to a model. The scene's
   ordered `DefaultEffect` rows select a child material for PMD/PMX filenames;
@@ -64,7 +64,7 @@ portable ABI. Changing the shader functions within that ABI is supported;
 adding unrecognized parameters, pass state, resources or script commands
 selects the editor's same-frame DX9 fallback.
 
-See [the supported profile and validation](../../../docs/RHI_MME_PORTABLE.md).
-See [parameter and script limits](../../../docs/RHI_MME_SEMANTICS.md) before
+See [the supported profile and validation](../../../docs/rhi/RHI_MME_PORTABLE.md).
+See [parameter and script limits](../../../docs/rhi/RHI_MME_SEMANTICS.md) before
 porting an existing effect. These examples do not provide general FX9 or Ray
 translation.

@@ -12,7 +12,7 @@ class MikuDanceStudioConan(ConanFile):
     linked); it is provided by the local recipe in ``recipes/bullet275``.
     DirectX 9 and the system Win32 APIs are not supplied by this recipe.
     D3DX is a required normal DLL import selected by the build; parity evidence and
-    remaining limitations are recorded in docs/PORTING_STATUS.md.
+    remaining limitations are recorded in docs/porting/PORTING_STATUS.md.
     """
 
     name = "mikudancestudio"

@@ -1,5 +1,5 @@
 // CPU reference vs scheme-3 parity harness (P0 of
-// docs/SCHEME3_CPU_PARITY_PLAN.md).
+// docs/ray/SCHEME3_CPU_PARITY_PLAN.md).
 //
 // Both renderers consume the same rt::RtScene, so this tool isolates the
 // transport differences:
@@ -1177,7 +1177,7 @@ struct Options {
     // Number of extra independent seeds used to measure sampling noise (0 = off).
     std::uint32_t noiseSeeds = 0;
     // Fast CI subset: a handful of probes at a small extent and low spp. Keeps the
-    // "quick subset under 30 s" acceptance item of docs/SCHEME3_CPU_PARITY_PLAN.md.
+    // "quick subset under 30 s" acceptance item of docs/ray/SCHEME3_CPU_PARITY_PLAN.md.
     bool quick = false;
     // -1 keeps the production glass-shadow flags; 0/1/2 select a model.
     int glassShadows = -1;

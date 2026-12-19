@@ -31,7 +31,7 @@ execute_process(COMMAND "${Python3_EXECUTABLE}" "${root}/tools/android_build_inf
 if(NOT mds_android_identity_error EQUAL 0)
     message(FATAL_ERROR "Cannot establish Android package identity")
 endif()
-file(COPY "${root}/LICENSE" "${root}/licenses/MikuMikuDance.txt" "${root}/docs/THIRD_PARTY_RUNTIME.md"
+file(COPY "${root}/LICENSE" "${root}/licenses/MikuMikuDance.txt" "${root}/docs/process/THIRD_PARTY_RUNTIME.md"
     "${root}/res/fonts/NotoSansCJK-OFL.txt" DESTINATION "${mds_android_package}/assets/licenses")
 file(COPY "${root}/res/licenses/Qt" DESTINATION "${mds_android_package}/assets/licenses")
 file(COPY "${root}/recipes/bullet275/LICENSE.txt" DESTINATION "${mds_android_package}/assets/licenses/Bullet")

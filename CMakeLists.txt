@@ -13,8 +13,8 @@ configure_file(res/version.rc.in generated/version.rc @ONLY)
 # ---------------------------------------------------------------------------
 # MikuDanceStudio: behavioural restoration of MikuMikuDance v932.
 # MikuMikuDanceE_v932x64 is the x64 reference.  The x86 binary remains a
-# source-recovery aid only; see docs/X64_RECONSTRUCTION.md for the evidence
-# and layout rules.  The porting ledger lives in docs/PORTING_STATUS.md.
+# source-recovery aid only; see docs/porting/X64_RECONSTRUCTION.md for the evidence
+# and layout rules.  The porting ledger lives in docs/porting/PORTING_STATUS.md.
 # ---------------------------------------------------------------------------
 
 set(CMAKE_CXX_STANDARD 17)
@@ -44,7 +44,7 @@ if (WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND NOT MIKUDANCESTUDIO_FORMATS_ONLY)
     message(STATUS
         "Configuring the x64 build (reference: MikuMikuDanceE_v932x64, "
         "VC9 SSE2, d3dx9_43).  Fields are admitted only through the x64 "
-        "evidence and parity contract in docs/X64_RECONSTRUCTION.md.")
+        "evidence and parity contract in docs/porting/X64_RECONSTRUCTION.md.")
 endif()
 
 # Portable file formats can be built without Conan, Bullet, Win32, or D3D9.

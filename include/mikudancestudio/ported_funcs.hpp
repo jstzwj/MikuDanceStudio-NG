@@ -3,7 +3,7 @@
 // ===========================================================================
 // Cross-module APIs use semantic parameter and resource types. Original virtual
 // addresses are retained as provenance; implementation coverage and validation
-// are tracked in docs/PORTING_STATUS.md.
+// are tracked in docs/porting/PORTING_STATUS.md.
 // ===========================================================================
 #pragma once
 

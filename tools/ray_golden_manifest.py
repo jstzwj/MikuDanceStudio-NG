@@ -143,7 +143,7 @@ def validate(manifest, root=ROOT):
                 mismatches.append(f'camera.{field}: expected three numbers, got {value!r}')
         if not _is_number(camera.get('distance')):
             mismatches.append(f'camera.distance: expected a number, got {camera.get("distance")!r}')
-        # docs/LOCAL_VISUAL_REGRESSION.md: a bound camera ignores the key
+        # docs/process/LOCAL_VISUAL_REGRESSION.md: a bound camera ignores the key
         # distance and renders a blank viewport, so A/B scenes pin both to -1.
         for field in ('parentModel', 'parentBone'):
             if camera.get(field) != -1:

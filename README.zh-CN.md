@@ -6,7 +6,7 @@
 
 MikuDanceStudio NG 希望把我们熟悉的 MMD 动画工作流，带到现代渲染技术，以及 Windows、macOS 和 Linux 的原生编辑器上。项目从 MikuMikuDance v9.32 的源码级重建出发，以原版程序的行为为对照，一点点向前。
 
-发行方式：**桌面只提供便携包，不做安装版**；Android 提供 APK。当前 `v0.0.7` 预览版面向 Windows x64／ARM64、Apple Silicon macOS、Linux x64 和 Android。每次发布均要求五种目标全部通过，合格包见 [Releases](https://github.com/jstzwj/MikuDanceStudio-NG/releases)。构建、测试、打包和签名职责统一见[发布指南](docs/RELEASES.md)。
+发行方式：**桌面只提供便携包，不做安装版**；Android 提供 APK。当前 `v0.0.7` 预览版面向 Windows x64／ARM64、Apple Silicon macOS、Linux x64 和 Android。每次发布均要求五种目标全部通过，合格包见 [Releases](https://github.com/jstzwj/MikuDanceStudio-NG/releases)。构建、测试、打包和签名职责统一见[发布指南](docs/process/RELEASES.md)。
 
 ## 我们的故事
 
@@ -51,7 +51,7 @@ RHI 头文件或 `wiki/` 变化时，CI 会运行同一条检查。类型契约�
 
 ## 项目现在走到哪里
 
-NG 仍在积极开发中。可移植内核、CPU 场景运行时和跨平台渲染基础对应的 **P0–P3 已完成**。**P4 编辑器已按调整后的范围阶段验收**，真实混合 DPI 跨屏测试作为已知限制延后补验；下一阶段为 [P5 跨平台 MME](docs/CROSS_PLATFORM_P5.md)。完整 MME 与 Ray-MMD 兼容仍在推进，当前支持范围以已经记录和验证的效果子集为准。
+NG 仍在积极开发中。可移植内核、CPU 场景运行时和跨平台渲染基础对应的 **P0–P3 已完成**。**P4 编辑器已按调整后的范围阶段验收**，真实混合 DPI 跨屏测试作为已知限制延后补验；下一阶段为 [P5 跨平台 MME](docs/platforms/CROSS_PLATFORM_P5.md)。完整 MME 与 Ray-MMD 兼容仍在推进，当前支持范围以已经记录和验证的效果子集为准。
 
 | 平台 | NG 渲染后端 | 当前开发基线 |
 | --- | --- | --- |
@@ -59,13 +59,13 @@ NG 仍在积极开发中。可移植内核、CPU 场景运行时和跨平台渲�
 | macOS | 原生 Metal；可选 Vulkan／MoltenVK | macOS 13+，Apple Silicon |
 | Linux | Vulkan，支持 X11 与 Wayland | Ubuntu 22.04，x86_64 |
 
-已验证的能力和剩余工作，见[当前验收状态](docs/P4_ACCEPTANCE_STATUS.md)、[跨平台计划](cross_platform_plan.md)与 [RHI 功能表](docs/RHI_FEATURE_SUPPORT.md)。开发包可在 [Portable editor 工作流](https://github.com/jstzwj/MikuDanceStudio-NG/actions/workflows/portable-editor.yml)中获取。
+已验证的能力和剩余工作，见[当前验收状态](docs/platforms/P4_ACCEPTANCE_STATUS.md)、[跨平台计划](docs/platforms/cross_platform_plan.md)与 [RHI 功能表](docs/rhi/RHI_FEATURE_SUPPORT.md)。开发包可在 [Portable editor 工作流](https://github.com/jstzwj/MikuDanceStudio-NG/actions/workflows/portable-editor.yml)中获取。
 
 本仓库由 [MikuDanceStudio](https://github.com/jstzwj/MikuDanceStudio) 的原 `next` 分支迁入，保留完整提交历史。原仓库继续维护 Windows 兼容分支，NG 在自己的 `main` 分支上独立向前。
 
 ## 从源码构建
 
-基础依赖为 C++17 编译器、CMake 3.21 或更新版本、Python 3，以及带 Widgets、Multimedia 和 Linguist 工具的 Qt 6.8.3。渲染后端还需要对应平台 SDK 和着色器工具；DXC、Vulkan、Metal 及 Linux 系统依赖的配置见[构建与打包指南](docs/DISTRIBUTION.md)。
+基础依赖为 C++17 编译器、CMake 3.21 或更新版本、Python 3，以及带 Widgets、Multimedia 和 Linguist 工具的 Qt 6.8.3。渲染后端还需要对应平台 SDK 和着色器工具；DXC、Vulkan、Metal 及 Linux 系统依赖的配置见[构建与打包指南](docs/process/DISTRIBUTION.md)。
 
 ```sh
 git clone https://github.com/jstzwj/MikuDanceStudio-NG.git
@@ -80,7 +80,7 @@ cmake --build out/build --config Release --target dist --parallel 3
 
 一个表现不同的场景、一个加载失败的特效、一句更自然的翻译，或是一份补丁，都能让项目向前走一点。尽量提供小而可复现的例子，帮助我们把日常使用中真正重要的细节留下来。反馈问题时，请附上平台、渲染后端和复现步骤。
 
-[反馈问题](https://github.com/jstzwj/MikuDanceStudio-NG/issues) · [文档索引](docs/README.md) · [RHI 开发者参考](wiki/README.md) · [翻译指南](translations/README.md) · [发布指南](docs/RELEASES.md) · [版本](VERSION)
+[反馈问题](https://github.com/jstzwj/MikuDanceStudio-NG/issues) · [文档索引](docs/README.md) · [RHI 开发者参考](wiki/README.md) · [翻译指南](translations/README.md) · [发布指南](docs/process/RELEASES.md) · [版本](VERSION)
 
 ## 感谢
 

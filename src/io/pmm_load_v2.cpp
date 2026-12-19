@@ -83,7 +83,7 @@
 // frame - window handles, slot arrays, scratch buffers, track pointers -
 // lives in PmmV2LoadContext, mirroring sub_450000's single stack frame.
 //
-// Deviations (docs/ARCHITECTURE.md section 8):
+// Deviations (docs/architecture/ARCHITECTURE.md section 8):
 //   * the %s-no-vararg swprintf_s quirk mirrors the save-side deviation
 //     (buf passed as its own argument, idempotent).
 //   * DialogFunc (0x40FF80) is the real migration-dialog proc (stubs.cpp);

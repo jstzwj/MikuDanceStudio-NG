@@ -393,7 +393,7 @@ bool InitMainWindowAndD3D(MMDApp* app, HINSTANCE hInstance, int nShowCmd) {
         // ExtractDirFromPath's output (its +512 offset lands in an adjacent
         // local); `destination` keeps the full path.  Port fix found by
         // desktop runtime testing: use a dedicated dir buffer instead of
-        // truncating `destination` in place (docs/ARCHITECTURE.md §8).
+        // truncating `destination` in place (docs/architecture/ARCHITECTURE.md §8).
         wchar_t dirBuf[1000];
         if (wcsstr(destination, L".pmm") || wcsstr(destination, L".PMM")) {
             wcscpy_s(app->DirUser(), 0x3E8, ExtractDirFromPath(dirBuf, destination));

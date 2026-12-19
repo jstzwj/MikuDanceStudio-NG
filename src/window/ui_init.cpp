@@ -9,7 +9,7 @@
 // classes, texts, styles, geometry and
 // sidebar-relative positions are the original's, in original order).
 //
-// TODO(port) remaining phases of the original (tracked in docs/PORTING_STATUS.md):
+// TODO(port) remaining phases of the original (tracked in docs/porting/PORTING_STATUS.md):
 //   - splite.tga / auxiliary D3D texture load
 //   - font system init tail (0x00424DC0 / 0x0042AE80 beyond CreateUiFont)
 //

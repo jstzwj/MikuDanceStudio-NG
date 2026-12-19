@@ -13,7 +13,7 @@ Release policy: **portable desktop packages only** (no installer), plus an
 Android APK. The `v0.0.7` preview targets Windows x64/ARM64, Apple Silicon
 macOS, Linux x64 and Android. Every release requires all five targets to pass;
 qualified packages appear in [Releases](https://github.com/jstzwj/MikuDanceStudio-NG/releases).
-See the [release and testing guide](docs/RELEASES.md).
+See the [release and testing guide](docs/process/RELEASES.md).
 
 ## Our story
 
@@ -84,7 +84,7 @@ remain the source of truth.
 NG is under active development. The portable core, CPU scene runtime and initial
 cross-platform rendering milestones **P0–P3 are complete**. The **P4 editor milestone
 is accepted under a revised scope**, with physical mixed-DPI monitor testing
-deferred as a known limitation. Next is [P5: cross-platform MME](docs/CROSS_PLATFORM_P5.md).
+deferred as a known limitation. Next is [P5: cross-platform MME](docs/platforms/CROSS_PLATFORM_P5.md).
 Full MME and Ray-MMD compatibility remains ongoing work; current
 support covers the documented effect subsets.
 
@@ -94,9 +94,9 @@ support covers the documented effect subsets.
 | macOS | Native Metal; optional Vulkan through MoltenVK | macOS 13+, Apple Silicon |
 | Linux | Vulkan, with X11 and Wayland | Ubuntu 22.04, x86_64 |
 
-The [acceptance status](docs/P4_ACCEPTANCE_STATUS.md),
-[porting plan](cross_platform_plan.md) and
-[RHI capability table](docs/RHI_FEATURE_SUPPORT.md) describe what has actually
+The [acceptance status](docs/platforms/P4_ACCEPTANCE_STATUS.md),
+[porting plan](docs/platforms/cross_platform_plan.md) and
+[RHI capability table](docs/rhi/RHI_FEATURE_SUPPORT.md) describe what has actually
 been tested and what remains. Development packages are available from the
 [Portable editor workflow](https://github.com/jstzwj/MikuDanceStudio-NG/actions/workflows/portable-editor.yml).
 
@@ -109,7 +109,7 @@ on `main`.
 
 Use a C++17 compiler, CMake 3.21 or newer, Python 3, and Qt 6.8.3 with Widgets,
 Multimedia and Linguist tools. The rendering backends also need their platform
-SDKs and shader tools; see the [platform setup and packaging guide](docs/DISTRIBUTION.md)
+SDKs and shader tools; see the [platform setup and packaging guide](docs/process/DISTRIBUTION.md)
 for DXC, Vulkan, Metal and Linux system dependencies.
 
 ```sh
@@ -133,7 +133,7 @@ rendering backend and steps to reproduce when reporting an issue.
 
 [Report an issue](https://github.com/jstzwj/MikuDanceStudio-NG/issues) ·
 [Documentation](docs/README.md) · [RHI reference](wiki/README.md) · [Translation guide](translations/README.md) ·
-[Release guide](docs/RELEASES.md) · [Version](VERSION)
+[Release guide](docs/process/RELEASES.md) · [Version](VERSION)
 
 ## With thanks
 

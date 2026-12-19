@@ -2,7 +2,7 @@
 """Generate the ray-tracing PMM example scenes and their .x accessory assets.
 
 The three scenes reproduce the reference stills of Timroo/RayTracing-unity
-(see docs/RAY_TRACING_PATH_TRACER.md):
+(see docs/ray/RAY_TRACING_PATH_TRACER.md):
 
   01_sphere_grid  -- stepped checker room with a 5x3 grid of spheres
   02_glass_orbs   -- frosted/polished glass spheres above colored emissive pads

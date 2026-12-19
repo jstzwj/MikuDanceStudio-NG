@@ -36,7 +36,7 @@ if(BUILD_TESTING AND TARGET mikudancestudio_scene_render)
 endif()
 
 # Portable CPU path tracer (reference implementation of the Unity
-# RayTracing-unity shading model; see docs/RAY_TRACING_PATH_TRACER.md).
+# RayTracing-unity shading model; see docs/ray/RAY_TRACING_PATH_TRACER.md).
 if(TARGET mikudancestudio_editor_core AND TARGET mikudancestudio_scene_render)
     add_executable(mds_rt_render "${MDS_SOURCE}/tools/rt_render.cpp")
     target_link_libraries(mds_rt_render PRIVATE mikudancestudio_rt_scene
@@ -54,14 +54,14 @@ if(TARGET mikudancestudio_editor_core AND TARGET mikudancestudio_scene_render)
             mikudancestudio_scene_render mikudancestudio_ray_scene_passes
             mikudancestudio_rt_scene)
     endif()
-    # P0 of docs/SCHEME3_CPU_PARITY_PLAN.md: fixed-exposure CPU-vs-scheme-3
+    # P0 of docs/ray/SCHEME3_CPU_PARITY_PLAN.md: fixed-exposure CPU-vs-scheme-3
     # comparison with no preview clamp or denoise.
     add_executable(rt_parity_ab "${MDS_SOURCE}/tools/rt_parity_ab.cpp")
     target_link_libraries(rt_parity_ab PRIVATE mikudancestudio_ray_scene_passes
         mikudancestudio_rt_scene mikudancestudio_rhi)
     target_compile_definitions(rt_parity_ab PRIVATE
         MDS_PARITY_SPECTRAL_MODE=${MDS_RT_SPECTRAL_MODE})
-    # P0/P5 instrument of docs/SCHEME3_CPU_PARITY_PLAN.md: the same probe suite
+    # P0/P5 instrument of docs/ray/SCHEME3_CPU_PARITY_PLAN.md: the same probe suite
     # with the reference renderer compiled for MDS_RT_SPECTRAL_MODE=RGB, so the
     # spectral budget and the transport budget can be separated. The RGB archive
     # is listed first; both archives define the same rt:: symbols and a static

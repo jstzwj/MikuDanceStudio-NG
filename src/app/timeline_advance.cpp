@@ -43,7 +43,7 @@
 //      only the two floats (+52 -> obj+0x22C, +56 -> obj+0x4A0) lerp
 //      linearly, everything else snaps from the previous key.
 //
-// Port notes (docs/ARCHITECTURE.md section 8):
+// Port notes (docs/architecture/ARCHITECTURE.md section 8):
 //   - sub_4A31D0 (per-model bone/morph keyframe application) is implemented
 //     in model_keyframe_advance.cpp; this call site preserves its slot order.
 //   - The 0x466D20 initializer now allocates the four key arrays and the

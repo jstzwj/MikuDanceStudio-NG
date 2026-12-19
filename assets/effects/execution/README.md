@@ -12,4 +12,4 @@ They use ordinary FX9 declarations and SAS scripts, without an NG profile or alt
   inside texels so point-filter ties do not obscure layout/numeric regressions. It uses the
   unchanged `../portable/LegacyMrtMaterial.fx` and exercises signed HDR, MRT and relative targets.
 
-See [the execution contract](../../../docs/MME_SHADER_EXECUTION.md) for scope and tolerances.
+See [the execution contract](../../../docs/mme/MME_SHADER_EXECUTION.md) for scope and tolerances.

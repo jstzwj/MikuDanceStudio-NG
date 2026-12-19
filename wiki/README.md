@@ -292,8 +292,8 @@ Wiki 页面使用 GitHub 的标题锚点；仓库内的 `reference/` 页面保�
 
 ## 相关文档
 
-- [RHI 架构](../docs/RHI_ARCHITECTURE.md)
-- [RHI 功能支持](../docs/RHI_FEATURE_SUPPORT.md)
-- [架构总览](../docs/ARCHITECTURE.md)
+- [RHI 架构](../docs/architecture/RHI_ARCHITECTURE.md)
+- [RHI 功能支持](../docs/rhi/RHI_FEATURE_SUPPORT.md)
+- [架构总览](../docs/architecture/ARCHITECTURE.md)
 - [文档索引](../docs/README.md)
 - [项目 README](../README.md)

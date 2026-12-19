@@ -13,4 +13,4 @@ They contain no external model or texture assets and no RHI-specific annotations
 generated object records to assert the complete sequence and replay its resource
 dependencies through Null. It writes `mme-schedule.json` for cross-platform comparison.
 These tests qualify scheduling only; they do not claim shader execution or editor integration.
-See [the supported contract and reproduction commands](../../../docs/MME_SCHEDULER.md).
+See [the supported contract and reproduction commands](../../../docs/mme/MME_SCHEDULER.md).

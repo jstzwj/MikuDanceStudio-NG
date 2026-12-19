@@ -16,7 +16,7 @@
 //
 // The file is opened with the wide CRT entry (0x50747B - actually
 // _wsopen_s; the FLIRT name __sopen_s is a mislabel, see
-// docs/ARCHITECTURE.md).  Material/texture names are narrow Shift-JIS
+// docs/architecture/ARCHITECTURE.md).  Material/texture names are narrow Shift-JIS
 // and converted via 0x407DA0; file opens probe through 0x4089F0 and the
 // shared texture cache 0x407490.
 //
@@ -479,7 +479,7 @@ static bool ReadLegacyModel(mdl::ModelRecord* modelRecord, HWND hwnd, const wcha
     //  4-byte reads.  No group byte and no bone-style init; the earlier
     //  port invented both, writing past the 136-byte records and
     //  desynchronising the stream - heap corruption with real models,
-    //  docs/ARCHITECTURE.md §8.)
+    //  docs/architecture/ARCHITECTURE.md §8.)
     if (!ReadModelFileCount(fh, 2, model.morphCount) || model.morphCount > mdl::kMorphKeyCapacity) {
         _close(fh);
         return false;

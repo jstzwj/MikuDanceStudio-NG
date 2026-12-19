@@ -2,16 +2,40 @@
 
 MikuMikuDance v9.32 的行为级移植（C++ / Win32 / DirectX 9），准备开源。
 
+## 目录地图
+
+新增文件前先看 [新代码放哪](docs/process/WHERE_TO_PUT_CODE.md)。
+
+| 目录 | 职责 | 动之前必须知道 |
+|---|---|---|
+| `src/render/rhi/` | 跨后端设备/资源/命令抽象 | 公开头在 `src/render/rhi/include/mikudancestudio/`，只对内部 target 可见，不得经 target interface 泄漏 |
+| `src/render/graphics/` | RenderGraph 系统层与 scene 帧生产 | 系统层不得硬编码场景专用 pass |
+| `src/render/scene_passes/` | 用户层 pass 实现 | 不加入 `mikudancestudio_graphics` 源列表 |
+| `src/render/{mme,rt,vulkan}/` | MME 语义与调度 / 光追 / Vulkan 后端 | 见各目录既有实现，勿新建并行目录 |
+| `src/io/` | 文件格式编解码 | 二进制布局有 x64 证据门禁，不得"顺手修正" |
+| `src/model/` `src/physics/` | 模型运行时、变形、材质 / Bullet 桥接 | 不修改 vendor 的 Bullet 源码 |
+| `src/editor/` | 编辑器命令、会话、撤销 | 渲染资源不进 undo/document 状态 |
+| `src/frontend_qt/` `src/window/` | Qt 前端 / Win32 原版行为恢复 | `src/window/` 改动需对照原版 oracle |
+| `src/app/` `src/main/` `src/media/` `src/tools/` | 装配、入口、媒体/音频、CLI 入口 | — |
+| `include/mikudancestudio/` | 公共头（不含 RHI 头） | RHI 头在 `src/render/rhi/include/`，两个根共用 `mikudancestudio/` 前缀 |
+| `tests/` | 单元/集成/GPU/oracle 测试与 fixture | 约 615 个文件同目录，按 `<module>_*` 前缀检索 |
+| `tools/` | 构建期脚本、发布、采集、分析、基准 | 一次性脚本须在文件头写明结论 |
+| `cmake/` | 构建模块与入口项目 | 桌面入口是 `cmake/portable-editor`，不是根 `CMakeLists.txt` |
+| `docs/` | 文档 | 索引 `docs/README.md` 由 `scripts/gen_docs_index.py` 生成 |
+| `wiki/` | RHI 开发参考（生成物） | 改头文件后重新生成，不得手改产物 |
+| `examples/` | 示例场景作者源 | 编辑器运行时副本在 `res/assets/examples/`，两者都要保留 |
+| `assets/` `res/` `translations/` `recipes/` `profiles/` `licenses/` `design/` | 运行资源、资源模板、翻译、vendor 配方、原型 | — |
+
 ## 提交规范（强制）
 
 - **禁止**在 commit message 中添加 `Co-Authored-By: Claude`（或任何 AI 署名/尾注）。
   历史上的此类尾注已全部移除；未来的提交同样不得添加。
 - 提交 C/C++ 改动前用 `python scripts/format_sources.py --check --staged` 检查暂存内容。
-  工具安装和 Git 钩子的启用方式见 [源码格式](docs/FORMATTING.md)。
+  工具安装和 Git 钩子的启用方式见 [源码格式](docs/process/FORMATTING.md)。
 
 ## 文档维护（强制）
 
-- 新增或修改 `include/mikudancestudio/rhi*.hpp` 中的公开渲染类型时，必须同步更新
+- 新增或修改 `src/render/rhi/include/mikudancestudio/rhi*.hpp` 中的公开渲染类型时，必须同步更新
   `wiki/tools/annotations.json`，运行 `python3 wiki/tools/gen_rhi_docs.py`，并保证
   `python3 wiki/tools/gen_rhi_docs.py --check --strict --require-annotations` 通过。
 - 新增其他渲染相关头文件时，在 `wiki/tools/gen_rhi_docs.py` 的 `HEADER_ORDER` 与
@@ -43,7 +67,7 @@ MikuMikuDance v9.32 的行为级移植（C++ / Win32 / DirectX 9），准备开�
 ## 本机视觉回归（必读）
 
 - 在本机运行、截图或评审编辑器视觉结果（视口、相机、模型加载、合成、窗口呈现）
-  之前，先读 [`docs/LOCAL_VISUAL_REGRESSION.md`](docs/LOCAL_VISUAL_REGRESSION.md)。
+  之前，先读 [`docs/process/LOCAL_VISUAL_REGRESSION.md`](docs/process/LOCAL_VISUAL_REGRESSION.md)。
 - 该文档固定的流程与坑：Xwayland `:0` + DRI3 + RADV 的硬件截图；用
   `EditorSession` 生成可打开的 PMM；相机键 `parentModel=-1`、负 `distance`；
   “Operation failed” 未映射对话框、全白视口和 `xwd -root` 失败的判读。

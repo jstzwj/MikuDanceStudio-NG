@@ -173,7 +173,7 @@ def main():
         run(args.cmake, '--install', build, '--config', args.config,
             '--component', 'Runtime', '--prefix', stage)
         runtime(stage, config)
-        copy_file(source / 'docs/THIRD_PARTY_RUNTIME.md', stage / 'licenses/README.md')
+        copy_file(source / 'docs/process/THIRD_PARTY_RUNTIME.md', stage / 'licenses/README.md')
         copy_file(source / 'licenses/MikuMikuDance.txt', stage / 'licenses/MikuMikuDance.txt')
         shutil.copytree(source / 'res/licenses/Qt', stage / 'licenses/Qt')
         # stb carries its public-domain/MIT notice in the source distribution.

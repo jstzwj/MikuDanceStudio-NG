@@ -22,7 +22,7 @@
 //     m_linearLimits at +816; our package build places that struct at
 //     +800 (btTypedConstraint member order differs, uid@+24 vs +96), so
 //     the port uses setLinearLowerLimit/setLinearUpperLimit and
-//     setUserConstraintId instead of raw offsets (docs/ARCHITECTURE.md §8).
+//     setUserConstraintId instead of raw offsets (docs/architecture/ARCHITECTURE.md §8).
 //   * Original allocates shapes and the body via btAlignedAlloc(560,16)
 //     + placement construction; the port uses C++ new/delete (over-aligned
 //     new under C++17), which disposes through the same deleting dtors.

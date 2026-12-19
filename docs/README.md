@@ -2,41 +2,255 @@
 
 项目介绍与故事：[English](../README.md) · [简体中文](../README.zh-CN.md) · [日本語](../README.ja.md)。
 
-构建步骤见项目 [README](../README.md#building-from-source)，版本、打包与发布流程见 [RELEASES](RELEASES.md)。
+构建步骤见项目 [README](../README.md#building-from-source)，版本、打包与发布流程见 [RELEASES](process/RELEASES.md)。
 
 ## 当前维护文档
 
 | 文档 | 内容 |
 |---|---|
-| [本机视觉回归必读](LOCAL_VISUAL_REGRESSION.md) | 本机 Xwayland/RADV 截图、模型场景、相机键与判读（改视口/相机前必读） |
-| [跨平台计划](../cross_platform_plan.md) | NG 独立维护路线、P0–P3 验收和后续阶段 |
-| [P3 验收](CROSS_PLATFORM_P3.md) | 三平台渲染／呈现、恢复、性能预算及硬件测量边界 |
-| [P4 验收](P4_ACCEPTANCE_STATUS.md) | 基础编辑器阶段验收范围和延后补验的真实混合 DPI |
-| [P5 实施计划](CROSS_PLATFORM_P5.md) | 无 D3DX 的 MME 前端、实例／语义／脚本、四后端及 Qt 接入 |
-| [CI 失败核查](CI_STATUS.md) | 近期 Actions 红灯原因、历史修复与当前验证结果 |
-| [架构](ARCHITECTURE.md) | 子系统、模块边界与有意保留的兼容偏差 |
-| [踩坑与排障](PITFALLS.md) | 可复用的环境、渲染、媒体和 FX9/Ray 踩坑结论 |
-| [源码结构检查](SOURCE_STRUCTURE.md) | Qt 窗口职责拆分、超过 2,000 行的自有源码及后续边界 |
-| [Qt 主界面对齐](QT_UI_ALIGNMENT.md) | 截图差异修正、场景状态区别和隐藏窗口验证范围 |
-| [Qt 发布包](DISTRIBUTION.md) | `out/build` 构建、`out/dist` 运行目录及三平台运行库 |
-| [可移植内核](M1_PORTABLE_CORE.md) | 格式文档、场景会话和 Windows 适配边界 |
-| [RHI 架构](RHI_ARCHITECTURE.md) | 资源生命周期、CPU 场景输入及 DX9／DX11／DX12 预览 |
-| [RHI 设计总览](RHI_DESIGN_OVERVIEW.md) | 图文梳理分层、帧模型、资源与 Pass 契约、后端差异及设计取舍 |
-| [Unity 渲染上层 API 参考](UNITY_RENDERING_API_REFERENCE.md) | CommandBuffer / Graphics / SystemInfo / CommandBufferPool 的 URP 语义与陷阱 |
-| [渲染封装层设计](RENDERING_API_ENCAPSULATION.md) | 应用只经四个对象、RHI 内部化、RenderGraph 路线与迁移里程碑 |
-| [公共 RenderGraph](RENDER_GRAPH.md) | RenderGraph 对象/资源句柄/RenderFunc、自定义 Program、MRT/MSAA/别名及 Phase 4 边界 |
-| [RenderGraph 光线追踪能力盘点](RENDER_GRAPH_RAYTRACING.md) | AS 导入/RT dispatch 的系统层 API、用户层 RT pass、后端契约、配置、验证与集成缺口 |
-| [Phase 4 现代执行设计](PHASE4_MODERN_EXECUTION.md) | compute/storage buffer/异步队列/barrier/native pass 的 RHI 契约与实施顺序 |
-| [RHI 计算后端补齐计划](RHI_COMPUTE_BACKFILL_PLAN.md) | D3D11/D3D12/Metal compute 与 D3D12 光追的补齐阶段、验收、设计与风险 |
-| [方案 3 与 CPU 参考光追对齐计划](SCHEME3_CPU_PARITY_PLAN.md) | CPU/方案 3 差异清单、分阶段对齐路线、验收矩阵与风险 |
-| [方案 3 对齐验收报告](SCHEME3_CPU_PARITY_REPORT.md) | 30 项门禁结果、13 项已修缺陷、2 个已知缺口、负结果与剩余工作 |
-| [方案 3 对齐后续任务](SCHEME3_CPU_PARITY_NEXT_STEPS.md) | 接手清单：提交基线、两个缺口的验证步骤、采样/光谱的前置实验与排期 |
-| [渲染封装层测试与 A/B](RENDERING_API_TEST_PLAN.md) | 契约测试、GPU 集成、A/B 矩阵、CI 与验收标准 |
-| [RHI 功能支持](RHI_FEATURE_SUPPORT.md) | 多通道附件与资源依赖契约、后端支持及离屏验收 |
-| [Linux Vulkan 黑屏排查](LINUX_VULKAN_BLACK_VIEWPORT.md) | Xvfb／沙箱下的设备可见性、DRI3 呈现、硬件与软件截图模式 |
-| [移植与验证状态](PORTING_STATUS.md) | 最近验证结果和仍未覆盖的行为 |
-| [x64 兼容性基准](X64_RECONSTRUCTION.md) | 参考版本、数值兼容要求与验证记录 |
-| [源码格式](FORMATTING.md) | clang-format、VS Code formatter 和批量格式检查命令 |
+| [本机视觉回归必读](process/LOCAL_VISUAL_REGRESSION.md) | 本机 Xwayland/RADV 截图、模型场景、相机键与判读（改视口/相机前必读） |
+| [跨平台计划](platforms/cross_platform_plan.md) | NG 独立维护路线、P0–P3 验收和后续阶段 |
+| [P3 验收](platforms/CROSS_PLATFORM_P3.md) | 三平台渲染／呈现、恢复、性能预算及硬件测量边界 |
+| [P4 验收](platforms/P4_ACCEPTANCE_STATUS.md) | 基础编辑器阶段验收范围和延后补验的真实混合 DPI |
+| [P5 实施计划](platforms/CROSS_PLATFORM_P5.md) | 无 D3DX 的 MME 前端、实例／语义／脚本、四后端及 Qt 接入 |
+| [CI 失败核查](process/CI_STATUS.md) | 近期 Actions 红灯原因、历史修复与当前验证结果 |
+| [架构](architecture/ARCHITECTURE.md) | 子系统、模块边界与有意保留的兼容偏差 |
+| [踩坑与排障](porting/PITFALLS.md) | 可复用的环境、渲染、媒体和 FX9/Ray 踩坑结论 |
+| [源码结构检查](process/SOURCE_STRUCTURE.md) | Qt 窗口职责拆分、超过 2,000 行的自有源码及后续边界 |
+| [Qt 主界面对齐](architecture/QT_UI_ALIGNMENT.md) | 截图差异修正、场景状态区别和隐藏窗口验证范围 |
+| [Qt 发布包](process/DISTRIBUTION.md) | `out/build` 构建、`out/dist` 运行目录及三平台运行库 |
+| [可移植内核](architecture/M1_PORTABLE_CORE.md) | 格式文档、场景会话和 Windows 适配边界 |
+| [RHI 架构](architecture/RHI_ARCHITECTURE.md) | 资源生命周期、CPU 场景输入及 DX9／DX11／DX12 预览 |
+| [RHI 设计总览](architecture/RHI_DESIGN_OVERVIEW.md) | 图文梳理分层、帧模型、资源与 Pass 契约、后端差异及设计取舍 |
+| [Unity 渲染上层 API 参考](architecture/UNITY_RENDERING_API_REFERENCE.md) | CommandBuffer / Graphics / SystemInfo / CommandBufferPool 的 URP 语义与陷阱 |
+| [渲染封装层设计](architecture/RENDERING_API_ENCAPSULATION.md) | 应用只经四个对象、RHI 内部化、RenderGraph 路线与迁移里程碑 |
+| [公共 RenderGraph](architecture/RENDER_GRAPH.md) | RenderGraph 对象/资源句柄/RenderFunc、自定义 Program、MRT/MSAA/别名及 Phase 4 边界 |
+| [RenderGraph 光线追踪能力盘点](ray/RENDER_GRAPH_RAYTRACING.md) | AS 导入/RT dispatch 的系统层 API、用户层 RT pass、后端契约、配置、验证与集成缺口 |
+| [Phase 4 现代执行设计](architecture/PHASE4_MODERN_EXECUTION.md) | compute/storage buffer/异步队列/barrier/native pass 的 RHI 契约与实施顺序 |
+| [RHI 计算后端补齐计划](architecture/RHI_COMPUTE_BACKFILL_PLAN.md) | D3D11/D3D12/Metal compute 与 D3D12 光追的补齐阶段、验收、设计与风险 |
+| [方案 3 与 CPU 参考光追对齐计划](ray/SCHEME3_CPU_PARITY_PLAN.md) | CPU/方案 3 差异清单、分阶段对齐路线、验收矩阵与风险 |
+| [方案 3 对齐验收报告](ray/SCHEME3_CPU_PARITY_REPORT.md) | 30 项门禁结果、13 项已修缺陷、2 个已知缺口、负结果与剩余工作 |
+| [方案 3 对齐后续任务](ray/SCHEME3_CPU_PARITY_NEXT_STEPS.md) | 接手清单：提交基线、两个缺口的验证步骤、采样/光谱的前置实验与排期 |
+| [渲染封装层测试与 A/B](architecture/RENDERING_API_TEST_PLAN.md) | 契约测试、GPU 集成、A/B 矩阵、CI 与验收标准 |
+| [RHI 功能支持](rhi/RHI_FEATURE_SUPPORT.md) | 多通道附件与资源依赖契约、后端支持及离屏验收 |
+| [Linux Vulkan 黑屏排查](platforms/LINUX_VULKAN_BLACK_VIEWPORT.md) | Xvfb／沙箱下的设备可见性、DRI3 呈现、硬件与软件截图模式 |
+| [移植与验证状态](porting/PORTING_STATUS.md) | 最近验证结果和仍未覆盖的行为 |
+| [x64 兼容性基准](porting/X64_RECONSTRUCTION.md) | 参考版本、数值兼容要求与验证记录 |
+| [源码格式](process/FORMATTING.md) | clang-format、VS Code formatter 和批量格式检查命令 |
 | [诊断工具](../tools/README.md) | 保留的手动审计、数据对比和 PageHeap 工具及其适用范围 |
 
 维护规则集中在上述文档中，最新验证结果更新到移植状态。历史调查、重构过程和对齐台账可通过 Git 历史查阅；复用旧结论前须重新核对架构、参考版本和实际输入。
+
+## 分组索引
+
+本段由 `scripts/gen_docs_index.py` 生成：新增、移动或删除文档后重新运行
+`python scripts/gen_docs_index.py`，并用 `--check` 校验是否过期。上半部分的精选表格由人工维护。
+
+<!-- docs-index:start (generated by scripts/gen_docs_index.py) -->
+
+### architecture/ (12)
+
+- [ARCHITECTURE](architecture/ARCHITECTURE.md)
+- [BACKGROUND_VIDEO_LIFECYCLE](architecture/BACKGROUND_VIDEO_LIFECYCLE.md)
+- [M1_PORTABLE_CORE](architecture/M1_PORTABLE_CORE.md)
+- [PHASE4_MODERN_EXECUTION](architecture/PHASE4_MODERN_EXECUTION.md)
+- [QT_UI_ALIGNMENT](architecture/QT_UI_ALIGNMENT.md)
+- [RENDER_GRAPH](architecture/RENDER_GRAPH.md)
+- [RENDERING_API_ENCAPSULATION](architecture/RENDERING_API_ENCAPSULATION.md)
+- [RENDERING_API_TEST_PLAN](architecture/RENDERING_API_TEST_PLAN.md)
+- [RHI_ARCHITECTURE](architecture/RHI_ARCHITECTURE.md)
+- [RHI_COMPUTE_BACKFILL_PLAN](architecture/RHI_COMPUTE_BACKFILL_PLAN.md)
+- [RHI_DESIGN_OVERVIEW](architecture/RHI_DESIGN_OVERVIEW.md)
+- [UNITY_RENDERING_API_REFERENCE](architecture/UNITY_RENDERING_API_REFERENCE.md)
+
+### rhi/ (106)
+
+- [RHI_ACCESSORY_ALPHA_MEASUREMENT](rhi/RHI_ACCESSORY_ALPHA_MEASUREMENT.md)
+- [RHI_ACCESSORY_COLOR_REDUCTION](rhi/RHI_ACCESSORY_COLOR_REDUCTION.md)
+- [RHI_ACCESSORY_DEPTH_MEASUREMENT](rhi/RHI_ACCESSORY_DEPTH_MEASUREMENT.md)
+- [RHI_ACCESSORY_DRAW2_ISOLATION](rhi/RHI_ACCESSORY_DRAW2_ISOLATION.md)
+- [RHI_ALPHA_CONVERSION_CANDIDATES](rhi/RHI_ALPHA_CONVERSION_CANDIDATES.md)
+- [RHI_ALPHA_HISTORY_DIAGNOSTIC](rhi/RHI_ALPHA_HISTORY_DIAGNOSTIC.md)
+- [RHI_BATCH23_CAUSALITY](rhi/RHI_BATCH23_CAUSALITY.md)
+- [RHI_BATCH23_PRECISION_PROBE](rhi/RHI_BATCH23_PRECISION_PROBE.md)
+- [RHI_BATCH23_UV_ORIGIN](rhi/RHI_BATCH23_UV_ORIGIN.md)
+- [RHI_COPLANAR_DEPTH_MEASUREMENT](rhi/RHI_COPLANAR_DEPTH_MEASUREMENT.md)
+- [RHI_CPU_ACCESSORY_OUTLINE](rhi/RHI_CPU_ACCESSORY_OUTLINE.md)
+- [RHI_CPU_BINDINGS_PASSES](rhi/RHI_CPU_BINDINGS_PASSES.md)
+- [RHI_CPU_FRAME_PREVIEW](rhi/RHI_CPU_FRAME_PREVIEW.md)
+- [RHI_CPU_GEOMETRY](rhi/RHI_CPU_GEOMETRY.md)
+- [RHI_CPU_MIP_CONTRACT](rhi/RHI_CPU_MIP_CONTRACT.md)
+- [RHI_CPU_MODEL_INPUTS](rhi/RHI_CPU_MODEL_INPUTS.md)
+- [RHI_CPU_MULTIMATERIAL](rhi/RHI_CPU_MULTIMATERIAL.md)
+- [RHI_CPU_POSE_SCHEDULE](rhi/RHI_CPU_POSE_SCHEDULE.md)
+- [RHI_CPU_SCENE_HISTORY](rhi/RHI_CPU_SCENE_HISTORY.md)
+- [RHI_CPU_SCENE_PASSES](rhi/RHI_CPU_SCENE_PASSES.md)
+- [RHI_CPU_SCENE_SIMULATION](rhi/RHI_CPU_SCENE_SIMULATION.md)
+- [RHI_D3D9_TEXTURE_PREPARATION](rhi/RHI_D3D9_TEXTURE_PREPARATION.md)
+- [RHI_DEPTH_MATRIX_ROUNDING](rhi/RHI_DEPTH_MATRIX_ROUNDING.md)
+- [RHI_DEPTH_TRANSFORM_ISOLATION](rhi/RHI_DEPTH_TRANSFORM_ISOLATION.md)
+- [RHI_DEVICE_LIFECYCLE](rhi/RHI_DEVICE_LIFECYCLE.md)
+- [RHI_DX11_COMPATIBILITY](rhi/RHI_DX11_COMPATIBILITY.md)
+- [RHI_DX11_DX12_ROADMAP](rhi/RHI_DX11_DX12_ROADMAP.md)
+- [RHI_DX11_EXPLICIT_Z](rhi/RHI_DX11_EXPLICIT_Z.md)
+- [RHI_DX11_LIFECYCLE](rhi/RHI_DX11_LIFECYCLE.md)
+- [RHI_DX11_MODEL_BATCH](rhi/RHI_DX11_MODEL_BATCH.md)
+- [RHI_DX11_MULTIMATERIAL](rhi/RHI_DX11_MULTIMATERIAL.md)
+- [RHI_DX11_W_CANDIDATE](rhi/RHI_DX11_W_CANDIDATE.md)
+- [RHI_DX9_HISTORY_REPLAY](rhi/RHI_DX9_HISTORY_REPLAY.md)
+- [RHI_DX9_INDEPENDENT_STARTUP](rhi/RHI_DX9_INDEPENDENT_STARTUP.md)
+- [RHI_DX9_MIP_CAPTURE](rhi/RHI_DX9_MIP_CAPTURE.md)
+- [RHI_DX9_NULL_TEXTURE](rhi/RHI_DX9_NULL_TEXTURE.md)
+- [RHI_DX9_PORTABLE_CAPTURE](rhi/RHI_DX9_PORTABLE_CAPTURE.md)
+- [RHI_DYNAMIC_BUFFERS](rhi/RHI_DYNAMIC_BUFFERS.md)
+- [RHI_EDITOR_VIEWPORT](rhi/RHI_EDITOR_VIEWPORT.md)
+- [RHI_FEATURE_SUPPORT](rhi/RHI_FEATURE_SUPPORT.md)
+- [RHI_FINAL_MODULATE_COMPATIBILITY](rhi/RHI_FINAL_MODULATE_COMPATIBILITY.md)
+- [RHI_FRAME_OWNERSHIP](rhi/RHI_FRAME_OWNERSHIP.md)
+- [RHI_GROUND_CENTER_STAGE](rhi/RHI_GROUND_CENTER_STAGE.md)
+- [RHI_GROUND_CLIP_ROUNDING](rhi/RHI_GROUND_CLIP_ROUNDING.md)
+- [RHI_GROUND_ENDPOINT_DEPTH](rhi/RHI_GROUND_ENDPOINT_DEPTH.md)
+- [RHI_GROUND_EXPLICIT_CLIP](rhi/RHI_GROUND_EXPLICIT_CLIP.md)
+- [RHI_GROUND_GEOMETRY](rhi/RHI_GROUND_GEOMETRY.md)
+- [RHI_GROUND_HISTORY_ISOLATION](rhi/RHI_GROUND_HISTORY_ISOLATION.md)
+- [RHI_HISTORY_TRANSFER](rhi/RHI_HISTORY_TRANSFER.md)
+- [RHI_INDEPENDENT_XY](rhi/RHI_INDEPENDENT_XY.md)
+- [RHI_INTERFACE_CONTRACT](rhi/RHI_INTERFACE_CONTRACT.md)
+- [RHI_LIGHTING_ROUNDING](rhi/RHI_LIGHTING_ROUNDING.md)
+- [RHI_LIVE_CPU_SCENE_DIAGNOSTICS](rhi/RHI_LIVE_CPU_SCENE_DIAGNOSTICS.md)
+- [RHI_MATERIAL_PIXEL_VALIDATION](rhi/RHI_MATERIAL_PIXEL_VALIDATION.md)
+- [RHI_MATERIAL_SAMPLING](rhi/RHI_MATERIAL_SAMPLING.md)
+- [RHI_MATERIAL_TEXTURE_VALIDATION](rhi/RHI_MATERIAL_TEXTURE_VALIDATION.md)
+- [RHI_METAL_CONTRACTION_AUDIT](rhi/RHI_METAL_CONTRACTION_AUDIT.md)
+- [RHI_MME_LEGACY_IMPORT](rhi/RHI_MME_LEGACY_IMPORT.md)
+- [RHI_MME_LEGACY_MRT](rhi/RHI_MME_LEGACY_MRT.md)
+- [RHI_MME_NATIVE_REQUIREMENTS](rhi/RHI_MME_NATIVE_REQUIREMENTS.md)
+- [RHI_MME_PORTABLE](rhi/RHI_MME_PORTABLE.md)
+- [RHI_MME_RAY_MATERIAL](rhi/RHI_MME_RAY_MATERIAL.md)
+- [RHI_MME_SEMANTICS](rhi/RHI_MME_SEMANTICS.md)
+- [RHI_MME_SHARED_SCENES](rhi/RHI_MME_SHARED_SCENES.md)
+- [RHI_MME_STANDARDS](rhi/RHI_MME_STANDARDS.md)
+- [RHI_MME_SUBEFFECTS](rhi/RHI_MME_SUBEFFECTS.md)
+- [RHI_MODEL_BATCH_VALIDATION](rhi/RHI_MODEL_BATCH_VALIDATION.md)
+- [RHI_MODEL_DRAW23_COLOR](rhi/RHI_MODEL_DRAW23_COLOR.md)
+- [RHI_MODEL_DRAW42_COLOR](rhi/RHI_MODEL_DRAW42_COLOR.md)
+- [RHI_MODEL_REPLAY](rhi/RHI_MODEL_REPLAY.md)
+- [RHI_MODEL_SAMPLING_INPUTS](rhi/RHI_MODEL_SAMPLING_INPUTS.md)
+- [RHI_MODEL_SHADER_INPUTS](rhi/RHI_MODEL_SHADER_INPUTS.md)
+- [RHI_MODEL_XY_INTERPOLATION](rhi/RHI_MODEL_XY_INTERPOLATION.md)
+- [RHI_MRT_HDR](rhi/RHI_MRT_HDR.md)
+- [RHI_NORMAL_PRECISION](rhi/RHI_NORMAL_PRECISION.md)
+- [RHI_NORMAL_TRANSFORMS](rhi/RHI_NORMAL_TRANSFORMS.md)
+- [RHI_PERSPECTIVE_CASE10_REDUCTION](rhi/RHI_PERSPECTIVE_CASE10_REDUCTION.md)
+- [RHI_PERSPECTIVE_DEPTH_EVALUATION](rhi/RHI_PERSPECTIVE_DEPTH_EVALUATION.md)
+- [RHI_PREVIEW_CONTROLLER](rhi/RHI_PREVIEW_CONTROLLER.md)
+- [RHI_PREVIEW_CONTROLLER_HISTORY](rhi/RHI_PREVIEW_CONTROLLER_HISTORY.md)
+- [RHI_PROJECTED_SHADOW_COLOR](rhi/RHI_PROJECTED_SHADOW_COLOR.md)
+- [RHI_RAY_REGRESSION](rhi/RHI_RAY_REGRESSION.md)
+- [RHI_REAL_DX11_BATCH](rhi/RHI_REAL_DX11_BATCH.md)
+- [RHI_RESIDENT_SCENE](rhi/RHI_RESIDENT_SCENE.md)
+- [RHI_REVIEW_2026-10-29](rhi/RHI_REVIEW_2026-10-29.md)
+- [RHI_SCENE_HISTORY_COMPARISON](rhi/RHI_SCENE_HISTORY_COMPARISON.md)
+- [RHI_SCENE_PREFIX_DIAGNOSTIC](rhi/RHI_SCENE_PREFIX_DIAGNOSTIC.md)
+- [RHI_SCREEN_POSTPROCESS](rhi/RHI_SCREEN_POSTPROCESS.md)
+- [RHI_SELF_SHADOW_VALIDATION](rhi/RHI_SELF_SHADOW_VALIDATION.md)
+- [RHI_SENSITIVE_DEPTH_MATRICES](rhi/RHI_SENSITIVE_DEPTH_MATRICES.md)
+- [RHI_SHADERS](rhi/RHI_SHADERS.md)
+- [RHI_SHARED_CPU_SCENE](rhi/RHI_SHARED_CPU_SCENE.md)
+- [RHI_SHARED_TARGETS](rhi/RHI_SHARED_TARGETS.md)
+- [RHI_SPECULAR_COMPATIBILITY](rhi/RHI_SPECULAR_COMPATIBILITY.md)
+- [RHI_SPECULAR_SCOPE](rhi/RHI_SPECULAR_SCOPE.md)
+- [RHI_SPECULAR_STAGE_ROUNDING](rhi/RHI_SPECULAR_STAGE_ROUNDING.md)
+- [RHI_SPECULAR_VERTEX_ORIGIN](rhi/RHI_SPECULAR_VERTEX_ORIGIN.md)
+- [RHI_TEXTURE_COORDINATE_COMPATIBILITY](rhi/RHI_TEXTURE_COORDINATE_COMPATIBILITY.md)
+- [RHI_TEXTURE_PREPARATION_VALIDATION](rhi/RHI_TEXTURE_PREPARATION_VALIDATION.md)
+- [RHI_TOON_MATRIX_ROUNDING](rhi/RHI_TOON_MATRIX_ROUNDING.md)
+- [RHI_TOON_TEXTURE_VALIDATION](rhi/RHI_TOON_TEXTURE_VALIDATION.md)
+- [RHI_VIEWPORT_CONTRACT](rhi/RHI_VIEWPORT_CONTRACT.md)
+- [RHI_VULKAN_OFFSCREEN](rhi/RHI_VULKAN_OFFSCREEN.md)
+- [RHI_W_DOT_PERTURBATION](rhi/RHI_W_DOT_PERTURBATION.md)
+- [RHI_W_INDEPENDENT_GEOMETRY](rhi/RHI_W_INDEPENDENT_GEOMETRY.md)
+- [RHI_W_OVERLAP_DEPTH_REDUCTION](rhi/RHI_W_OVERLAP_DEPTH_REDUCTION.md)
+
+### mme/ (5)
+
+- [MME_EDITOR](mme/MME_EDITOR.md)
+- [MME_FRONTEND](mme/MME_FRONTEND.md)
+- [MME_RUNTIME](mme/MME_RUNTIME.md)
+- [MME_SCHEDULER](mme/MME_SCHEDULER.md)
+- [MME_SHADER_EXECUTION](mme/MME_SHADER_EXECUTION.md)
+
+### ray/ (7)
+
+- [RAY_TRACING_PATH_TRACER](ray/RAY_TRACING_PATH_TRACER.md)
+- [RENDER_GRAPH_RAYTRACING](ray/RENDER_GRAPH_RAYTRACING.md)
+- [SCHEME3_CPU_PARITY_NEXT_STEPS](ray/SCHEME3_CPU_PARITY_NEXT_STEPS.md)
+- [SCHEME3_CPU_PARITY_PLAN](ray/SCHEME3_CPU_PARITY_PLAN.md)
+- [SCHEME3_CPU_PARITY_REPORT](ray/SCHEME3_CPU_PARITY_REPORT.md)
+- [SCHEME3_SHARC](ray/SCHEME3_SHARC.md)
+- [svgf](ray/svgf.md)
+
+### platforms/ (23)
+
+- [ANDROID_UI](platforms/ANDROID_UI.md)
+- [CROSS_PLATFORM_P0](platforms/CROSS_PLATFORM_P0.md)
+- [CROSS_PLATFORM_P1](platforms/CROSS_PLATFORM_P1.md)
+- [CROSS_PLATFORM_P2](platforms/CROSS_PLATFORM_P2.md)
+- [CROSS_PLATFORM_P3](platforms/CROSS_PLATFORM_P3.md)
+- [CROSS_PLATFORM_P4](platforms/CROSS_PLATFORM_P4.md)
+- [CROSS_PLATFORM_P5](platforms/CROSS_PLATFORM_P5.md)
+- [CROSS_PLATFORM_P6](platforms/CROSS_PLATFORM_P6.md)
+- [cross_platform_plan](platforms/cross_platform_plan.md)
+- [LINUX_VULKAN_BLACK_VIEWPORT](platforms/LINUX_VULKAN_BLACK_VIEWPORT.md)
+- [METAL_BACKEND](platforms/METAL_BACKEND.md)
+- [P4_ACCEPTANCE_STATUS](platforms/P4_ACCEPTANCE_STATUS.md)
+- [P4_ACTIVE_EDIT_QUALIFICATION](platforms/P4_ACTIVE_EDIT_QUALIFICATION.md)
+- [P4_CROSS_PLATFORM_APPEARANCE](platforms/P4_CROSS_PLATFORM_APPEARANCE.md)
+- [P4_EDIT_CLIENT_PARITY](platforms/P4_EDIT_CLIENT_PARITY.md)
+- [P4_EDIT_NAVIGATION](platforms/P4_EDIT_NAVIGATION.md)
+- [P4_MULTILINE_HIT](platforms/P4_MULTILINE_HIT.md)
+- [P4_MULTILINE_PAINT](platforms/P4_MULTILINE_PAINT.md)
+- [P4_PHYSICAL_DPI](platforms/P4_PHYSICAL_DPI.md)
+- [P4_PMM_COMPATIBILITY](platforms/P4_PMM_COMPATIBILITY.md)
+- [P4_POSITION_TRANSPORT](platforms/P4_POSITION_TRANSPORT.md)
+- [P4_SHOWN_UI_QUALIFICATION](platforms/P4_SHOWN_UI_QUALIFICATION.md)
+- [P4_VISUAL_COMPOSITE](platforms/P4_VISUAL_COMPOSITE.md)
+
+### porting/ (8)
+
+- [ACCESSORY_PLAYBACK_PARITY](porting/ACCESSORY_PLAYBACK_PARITY.md)
+- [PITFALLS](porting/PITFALLS.md)
+- [PORTING_STATUS](porting/PORTING_STATUS.md)
+- [SDPBR480_AVI_AUDIT_2026-11-01](porting/SDPBR480_AVI_AUDIT_2026-11-01.md)
+- [TYPED_INTERFACE_NATIVE_AUDIT_2026-11-02](porting/TYPED_INTERFACE_NATIVE_AUDIT_2026-11-02.md)
+- [UPSTREAM_SYNC_2026-11-04](porting/UPSTREAM_SYNC_2026-11-04.md)
+- [USER_FEEDBACK_AUDIT_2026-11-01](porting/USER_FEEDBACK_AUDIT_2026-11-01.md)
+- [X64_RECONSTRUCTION](porting/X64_RECONSTRUCTION.md)
+
+### process/ (9)
+
+- [CI_STATUS](process/CI_STATUS.md)
+- [DISTRIBUTION](process/DISTRIBUTION.md)
+- [FORMATTING](process/FORMATTING.md)
+- [LOCAL_VISUAL_REGRESSION](process/LOCAL_VISUAL_REGRESSION.md)
+- [RELEASES](process/RELEASES.md)
+- [REORGANIZATION_PLAN](process/REORGANIZATION_PLAN.md)
+- [SOURCE_STRUCTURE](process/SOURCE_STRUCTURE.md)
+- [THIRD_PARTY_RUNTIME](process/THIRD_PARTY_RUNTIME.md)
+- [WHERE_TO_PUT_CODE](process/WHERE_TO_PUT_CODE.md)
+
+### releases/ (11)
+
+- [p7.1-candidate-qualification](releases/p7.1-candidate-qualification.md)
+- [v0.0.1-qualification](releases/v0.0.1-qualification.md)
+- [v0.0.1](releases/v0.0.1.md)
+- [v0.0.2-qualification](releases/v0.0.2-qualification.md)
+- [v0.0.2](releases/v0.0.2.md)
+- [v0.0.3](releases/v0.0.3.md)
+- [v0.0.4-qualification](releases/v0.0.4-qualification.md)
+- [v0.0.4](releases/v0.0.4.md)
+- [v0.0.5](releases/v0.0.5.md)
+- [v0.0.6](releases/v0.0.6.md)
+- [v0.0.7](releases/v0.0.7.md)
+
+<!-- docs-index:end -->
