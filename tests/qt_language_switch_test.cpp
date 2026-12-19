@@ -226,62 +226,102 @@ int main(int argc, char** argv) try {
     auto* wireframe = dialog->findChild<QCheckBox*>("preferences.wireframe");
     auto* lowPower = dialog->findChild<QCheckBox*>("preferences.lowpower");
     auto* remember = dialog->findChild<QCheckBox*>("preferences.rememberfolders");
-    auto* renderPath = dialog->findChild<QComboBox*>("preferences.renderpath");
-    auto* rayConfig = dialog->findChild<QLineEdit*>("preferences.rayconfig");
-    auto* backend = dialog->findChild<QComboBox*>("preferences.backend");
     auto* defaults = dialog->findChild<QPushButton*>("preferences.defaults");
-    Check(antialias && mipmaps && wireframe && lowPower && remember && renderPath && rayConfig &&
-              backend && defaults,
-          "display, rendering and file preference controls");
-    Check(backend->currentData().toInt() == int(window.RenderWindow()->Options().backend),
-          "backend mirrors the live viewport");
+    Check(antialias && mipmaps && wireframe && lowPower && remember && defaults,
+          "display and file preference controls");
+    Check(!dialog->findChild<QComboBox*>("preferences.renderpath") &&
+              !dialog->findChild<QComboBox*>("preferences.backend") &&
+              !dialog->findChild<QLineEdit*>("preferences.rayconfig"),
+          "rendering controls moved to the MikuDanceStudio-NG menu");
     antialias->setChecked(!antialias->isChecked());
     mipmaps->setChecked(!mipmaps->isChecked());
     wireframe->setChecked(!wireframe->isChecked());
     lowPower->setChecked(!lowPower->isChecked());
     remember->setChecked(!remember->isChecked());
-    Check(renderPath->findText("RayTracing (CPU)") >= 0 &&
-              renderPath->findText("RayTracing (GPU)") >= 0,
-          "reference renderer available");
-    renderPath->setCurrentIndex(renderPath->findData(int(SceneRenderPath::RayTracing)));
-    rayConfig->setText("/tmp/preferences-ray.txt");
     buttons->button(QDialogButtonBox::Apply)->click();
     Check(session.DisplayOptions().antialiasing == antialias->isChecked() &&
               session.DisplayOptions().mipmaps == mipmaps->isChecked() &&
-              session.DisplayOptions().wireframe == wireframe->isChecked() &&
-              session.DisplayOptions().renderPath == SceneRenderPath::RayTracing &&
-              QString::fromStdString(session.DisplayOptions().rayConfigPath) ==
-                  "/tmp/preferences-ray.txt",
-          "display and rendering preferences apply to the session");
+              session.DisplayOptions().wireframe == wireframe->isChecked(),
+          "display preferences apply to the session");
     if (argc == 4) {
         const auto stored = store.Load(diagnostic);
         Check(stored.antialiasing == session.DisplayOptions().antialiasing &&
                   stored.mipmaps == session.DisplayOptions().mipmaps &&
                   stored.wireframe == session.DisplayOptions().wireframe &&
                   stored.lowPower == lowPower->isChecked() &&
-                  stored.rememberFolders == remember->isChecked() &&
-                  stored.renderPath == int(session.DisplayOptions().renderPath) &&
-                  stored.rayConfigPath == "/tmp/preferences-ray.txt" &&
-                  stored.backend == backend->currentData().toInt(),
+                  stored.rememberFolders == remember->isChecked(),
               "preference controls persist");
     }
     defaults->click();
     Check(antialias->isChecked() && mipmaps->isChecked() && !wireframe->isChecked() &&
-              renderPath->currentData().toInt() == 0 && rayConfig->text().isEmpty(),
+              remember->isChecked() && !lowPower->isChecked(),
           "restore defaults stages values without applying them");
     buttons->button(QDialogButtonBox::Cancel)->click();
-    Check(session.DisplayOptions().wireframe &&
-              session.DisplayOptions().renderPath == SceneRenderPath::RayTracing,
+    Check(session.DisplayOptions().wireframe && !session.DisplayOptions().antialiasing &&
+              session.DisplayOptions().renderPath == SceneRenderPath::RayDefault,
           "cancel after restore defaults keeps the applied session state");
+    auto* application = window.findChild<QMenu*>("menu.application");
+    auto* rendering = window.findChild<QMenu*>("menu.rendering");
+    auto* renderPathMenu = window.findChild<QMenu*>("menu.renderpath");
+    auto* rayConfig = window.findChild<QAction*>("render.rayconfig");
+    auto* clearRayConfig = window.findChild<QAction*>("render.rayconfig.clear");
+    auto* rayConfigStatus = window.findChild<QAction*>("render.rayconfig.status");
+    Check(application && rendering && application->actions().contains(rendering->menuAction()),
+          "rendering settings live in the MikuDanceStudio-NG menu");
+    Check(renderPathMenu && rayConfig && clearRayConfig && rayConfigStatus &&
+              !rayConfigStatus->isEnabled() && !rayConfigStatus->text().isEmpty(),
+          "rendering menu entries");
+    QAction* rayTracing = nullptr;
+    int renderPathCount = 0;
+    for (auto* candidate : renderPathMenu->actions()) {
+        const auto value = candidate->property("renderPath");
+        if (!value.isValid())
+            continue;
+        ++renderPathCount;
+        Check(candidate->isCheckable() &&
+                  candidate->isChecked() ==
+                      (value.toInt() == int(session.DisplayOptions().renderPath)),
+              "render path menu mirrors the live selection");
+        if (value.toInt() == int(SceneRenderPath::RayTracing))
+            rayTracing = candidate;
+    }
+    Check(renderPathCount == 4 && rayTracing, "render path choices in the menu");
+    rayTracing->trigger();
+    Check(session.DisplayOptions().renderPath == SceneRenderPath::RayTracing,
+          "render path menu applies to the session");
+    for (auto* candidate : renderPathMenu->actions())
+        if (candidate->property("renderPath").isValid())
+            Check(candidate->isChecked() == (candidate == rayTracing),
+                  "only the selected render path is checked");
+    Check(!clearRayConfig->isEnabled(), "ray config clear is disabled without an explicit path");
+    session.SetRayConfigPath("/tmp/preferences-ray.txt");
+    rayTracing->trigger();
+    Check(clearRayConfig->isEnabled(), "ray config clear is enabled for an explicit path");
+    Check(rayConfigStatus->text().contains(
+              QDir::toNativeSeparators(QStringLiteral("/tmp/preferences-ray.txt"))),
+          "ray config menu status shows the explicit path");
+    for (auto* candidate : renderPathMenu->actions())
+        if (candidate->property("renderPath").isValid())
+            Check(candidate->isChecked() == (candidate == rayTracing),
+                  "refreshing the menu preserves the render path selection");
+    clearRayConfig->trigger();
+    Check(session.DisplayOptions().rayConfigPath.empty() && !clearRayConfig->isEnabled(),
+          "ray config clear removes the explicit path");
+    Check(!rayConfigStatus->text().contains(QStringLiteral("preferences-ray.txt")),
+          "ray config menu status clears the explicit path");
     if (argc == 4) {
         auto saved = store.Load(diagnostic);
-        Check(saved.language == "system", "persist system selection");
+        Check(saved.language == "system" && saved.renderPath == int(SceneRenderPath::RayTracing) &&
+                  saved.rayConfigPath.isEmpty(),
+              "menu rendering preferences persist");
         saved.language = "fr-CA";
         Check(store.Save(saved, diagnostic), "store regional preference");
         qt::EditorWindow restarted(qt::Path(QString::fromLocal8Bit(argv[1])), false, {}, store);
         restarted.findChild<QChronoTimer*>("editor.frameTimer")->stop();
         Check(restarted.CurrentLanguage() == "fr" && !restarted.isVisible(),
               "restart restores regional preference without showing window");
+        Check(restarted.Session().DisplayOptions().renderPath == SceneRenderPath::RayTracing,
+              "restart restores the render path chosen from the menu");
     }
     for (auto* action : window.findChildren<QAction*>())
         if (action->property("mmdCommandId").toInt() == MDS_CMD_TOGGLE_UI_LANGUAGE)

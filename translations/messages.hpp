@@ -1658,6 +1658,26 @@ inline constexpr TranslationMessage kTranslationMessages[] = {
     {QT_TRID_NOOP("preferences.rayconfig.title"), "Select Ray configuration"},
     //% "Ray configuration (*.txt);;All files (*)"
     {QT_TRID_NOOP("preferences.rayconfig.filter"), "Ray configuration (*.txt);;All files (*)"},
+    //% "Rendering"
+    {QT_TRID_NOOP("menu.rendering"), "Rendering"},
+    //% "Render path"
+    {QT_TRID_NOOP("menu.renderpath"), "Render path"},
+    //% "Ray-MMD (default)"
+    {QT_TRID_NOOP("menu.renderpath.ray"), "Ray-MMD (default)"},
+    //% "MMD fixed-function"
+    {QT_TRID_NOOP("menu.renderpath.legacy"), "MMD fixed-function"},
+    //% "RayTracing (CPU)"
+    {QT_TRID_NOOP("menu.renderpath.cpu"), "RayTracing (CPU)"},
+    //% "RayTracing (GPU)"
+    {QT_TRID_NOOP("menu.renderpath.gpu"), "RayTracing (GPU)"},
+    //% "Ray config file…"
+    {QT_TRID_NOOP("menu.rayconfig"), "Ray config file…"},
+    //% "Clear Ray config file"
+    {QT_TRID_NOOP("menu.rayconfig.clear"), "Clear Ray config file"},
+    //% "Graphics backend"
+    {QT_TRID_NOOP("menu.backend"), "Graphics backend"},
+    //% "Automatic search"
+    {QT_TRID_NOOP("menu.rayconfig.default"), "Automatic search"},
 };
 struct EmptyTranslation { const char* id; const char* language; };
 inline constexpr EmptyTranslation kEmptyTranslations[] = {

@@ -3366,5 +3366,45 @@ Please add body first.</source>
             <source>Ray configuration (*.txt);;All files (*)</source>
             <translation>Ray 設定 (*.txt);;所有檔案 (*)</translation>
         </message>
+        <message id="menu.rendering">
+            <source>Rendering</source>
+            <translation>渲染</translation>
+        </message>
+        <message id="menu.renderpath">
+            <source>Render path</source>
+            <translation>渲染路徑</translation>
+        </message>
+        <message id="menu.renderpath.ray">
+            <source>Ray-MMD (default)</source>
+            <translation>Ray-MMD（預設）</translation>
+        </message>
+        <message id="menu.renderpath.legacy">
+            <source>MMD fixed-function</source>
+            <translation>MMD 固定管線</translation>
+        </message>
+        <message id="menu.renderpath.cpu">
+            <source>RayTracing (CPU)</source>
+            <translation>RayTracing (CPU)</translation>
+        </message>
+        <message id="menu.renderpath.gpu">
+            <source>RayTracing (GPU)</source>
+            <translation>RayTracing (GPU)</translation>
+        </message>
+        <message id="menu.rayconfig">
+            <source>Ray config file…</source>
+            <translation>Ray 設定檔…</translation>
+        </message>
+        <message id="menu.rayconfig.clear">
+            <source>Clear Ray config file</source>
+            <translation>清除 Ray 設定檔</translation>
+        </message>
+        <message id="menu.backend">
+            <source>Graphics backend</source>
+            <translation>圖形後端</translation>
+        </message>
+        <message id="menu.rayconfig.default">
+            <source>Automatic search</source>
+            <translation>自動搜尋</translation>
+        </message>
     </context>
 </TS>

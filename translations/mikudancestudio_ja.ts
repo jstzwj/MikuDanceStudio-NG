@@ -3374,5 +3374,45 @@ Please add body first.</source>
             <source>Ray configuration (*.txt);;All files (*)</source>
             <translation>Ray 設定 (*.txt);;すべてのファイル (*)</translation>
         </message>
+        <message id="menu.rendering">
+            <source>Rendering</source>
+            <translation>レンダリング</translation>
+        </message>
+        <message id="menu.renderpath">
+            <source>Render path</source>
+            <translation>レンダリング経路</translation>
+        </message>
+        <message id="menu.renderpath.ray">
+            <source>Ray-MMD (default)</source>
+            <translation>Ray-MMD（既定）</translation>
+        </message>
+        <message id="menu.renderpath.legacy">
+            <source>MMD fixed-function</source>
+            <translation>MMD 固定機能</translation>
+        </message>
+        <message id="menu.renderpath.cpu">
+            <source>RayTracing (CPU)</source>
+            <translation>RayTracing (CPU)</translation>
+        </message>
+        <message id="menu.renderpath.gpu">
+            <source>RayTracing (GPU)</source>
+            <translation>RayTracing (GPU)</translation>
+        </message>
+        <message id="menu.rayconfig">
+            <source>Ray config file…</source>
+            <translation>Ray 設定ファイル…</translation>
+        </message>
+        <message id="menu.rayconfig.clear">
+            <source>Clear Ray config file</source>
+            <translation>Ray 設定ファイルをクリア</translation>
+        </message>
+        <message id="menu.backend">
+            <source>Graphics backend</source>
+            <translation>グラフィックスバックエンド</translation>
+        </message>
+        <message id="menu.rayconfig.default">
+            <source>Automatic search</source>
+            <translation>自動検索</translation>
+        </message>
     </context>
 </TS>

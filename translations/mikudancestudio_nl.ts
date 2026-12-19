@@ -3366,5 +3366,45 @@ Voeg eerst een lichaam toe.</translation>
             <source>Ray configuration (*.txt);;All files (*)</source>
             <translation>Ray-configuratie (*.txt);;Alle bestanden (*)</translation>
         </message>
+        <message id="menu.rendering">
+            <source>Rendering</source>
+            <translation>Rendering</translation>
+        </message>
+        <message id="menu.renderpath">
+            <source>Render path</source>
+            <translation>Renderpad</translation>
+        </message>
+        <message id="menu.renderpath.ray">
+            <source>Ray-MMD (default)</source>
+            <translation>Ray-MMD (standaard)</translation>
+        </message>
+        <message id="menu.renderpath.legacy">
+            <source>MMD fixed-function</source>
+            <translation>MMD vaste functie</translation>
+        </message>
+        <message id="menu.renderpath.cpu">
+            <source>RayTracing (CPU)</source>
+            <translation>RayTracing (CPU)</translation>
+        </message>
+        <message id="menu.renderpath.gpu">
+            <source>RayTracing (GPU)</source>
+            <translation>RayTracing (GPU)</translation>
+        </message>
+        <message id="menu.rayconfig">
+            <source>Ray config file…</source>
+            <translation>Ray-configuratiebestand…</translation>
+        </message>
+        <message id="menu.rayconfig.clear">
+            <source>Clear Ray config file</source>
+            <translation>Ray-configuratiebestand wissen</translation>
+        </message>
+        <message id="menu.backend">
+            <source>Graphics backend</source>
+            <translation>Grafische backend</translation>
+        </message>
+        <message id="menu.rayconfig.default">
+            <source>Automatic search</source>
+            <translation>Automatisch zoeken</translation>
+        </message>
     </context>
 </TS>

@@ -3366,5 +3366,45 @@ Adicione um corpo primeiro.</translation>
             <source>Ray configuration (*.txt);;All files (*)</source>
             <translation>Configuração Ray (*.txt);;Todos os arquivos (*)</translation>
         </message>
+        <message id="menu.rendering">
+            <source>Rendering</source>
+            <translation>Renderização</translation>
+        </message>
+        <message id="menu.renderpath">
+            <source>Render path</source>
+            <translation>Caminho de renderização</translation>
+        </message>
+        <message id="menu.renderpath.ray">
+            <source>Ray-MMD (default)</source>
+            <translation>Ray-MMD (padrão)</translation>
+        </message>
+        <message id="menu.renderpath.legacy">
+            <source>MMD fixed-function</source>
+            <translation>MMD função fixa</translation>
+        </message>
+        <message id="menu.renderpath.cpu">
+            <source>RayTracing (CPU)</source>
+            <translation>RayTracing (CPU)</translation>
+        </message>
+        <message id="menu.renderpath.gpu">
+            <source>RayTracing (GPU)</source>
+            <translation>RayTracing (GPU)</translation>
+        </message>
+        <message id="menu.rayconfig">
+            <source>Ray config file…</source>
+            <translation>Arquivo de configuração Ray…</translation>
+        </message>
+        <message id="menu.rayconfig.clear">
+            <source>Clear Ray config file</source>
+            <translation>Limpar arquivo de configuração Ray</translation>
+        </message>
+        <message id="menu.backend">
+            <source>Graphics backend</source>
+            <translation>Backend gráfico</translation>
+        </message>
+        <message id="menu.rayconfig.default">
+            <source>Automatic search</source>
+            <translation>Busca automática</translation>
+        </message>
     </context>
 </TS>

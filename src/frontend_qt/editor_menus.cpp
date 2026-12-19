@@ -2,6 +2,7 @@
 #include "mikudancestudio/mmd_editor_menu.hpp"
 #include "mikudancestudio/menu_commands.h"
 #include <QAbstractButton>
+#include <QDir>
 #include <QMenuBar>
 #include <QLineEdit>
 #include <QMessageBox>
@@ -245,9 +246,48 @@ void EditorWindow::BuildMenus() {
     connect(add("file.sequence", "file.sequence", {}), &QAction::triggered, this,
             [this] { FileAction("file.sequence"); });
     extensions->addSeparator();
-    auto* renderer = extensions->addMenu(language_.Text("menu.renderer"));
+    auto* rendering = extensions->addMenu(language_.Text("menu.rendering"));
+    rendering->setObjectName("menu.rendering");
+    rendering->setProperty("mmdTextId", "menu.rendering");
+    rendering->setToolTipsVisible(true);
+    rendering->menuAction()->setMenuRole(QAction::NoRole);
+    auto* renderPath = rendering->addMenu(language_.Text("menu.renderpath"));
+    renderPath->setObjectName("menu.renderpath");
+    renderPath->setProperty("mmdTextId", "menu.renderpath");
+    renderPath->menuAction()->setMenuRole(QAction::NoRole);
+    for (auto pair : {std::pair{SceneRenderPath::RayDefault, "menu.renderpath.ray"},
+                      {SceneRenderPath::Legacy, "menu.renderpath.legacy"},
+                      {SceneRenderPath::RayTracing, "menu.renderpath.cpu"},
+                      {SceneRenderPath::RayTracingGpu, "menu.renderpath.gpu"}}) {
+        auto* action = renderPath->addAction(language_.Text(pair.second));
+        action->setObjectName(pair.second);
+        action->setProperty("mmdTextId", pair.second);
+        action->setProperty("renderPath", int(pair.first));
+        action->setCheckable(true);
+        action->setChecked(session_.DisplayOptions().renderPath == pair.first);
+        connect(action, &QAction::triggered, this,
+                [this, path = pair.first] { ApplyRenderPath(path); });
+    }
+    auto* rayConfig = rendering->addAction(language_.Text("menu.rayconfig"));
+    rayConfig->setObjectName("render.rayconfig");
+    rayConfig->setProperty("mmdTextId", "menu.rayconfig");
+    actions_["render.rayconfig"] = rayConfig;
+    connect(rayConfig, &QAction::triggered, this, &EditorWindow::ChooseRayConfig);
+    auto* clearRayConfig = rendering->addAction(language_.Text("menu.rayconfig.clear"));
+    clearRayConfig->setObjectName("render.rayconfig.clear");
+    clearRayConfig->setProperty("mmdTextId", "menu.rayconfig.clear");
+    actions_["render.rayconfig.clear"] = clearRayConfig;
+    clearRayConfig->setEnabled(!session_.DisplayOptions().rayConfigPath.empty());
+    connect(clearRayConfig, &QAction::triggered, this, [this] { SetRayConfigPath({}); });
+    auto* rayConfigStatus = rendering->addAction(QString());
+    rayConfigStatus->setObjectName("render.rayconfig.status");
+    rayConfigStatus->setEnabled(false);
+    actions_["render.rayconfig.status"] = rayConfigStatus;
+    rendering->addSeparator();
+    auto* renderer = rendering->addMenu(language_.Text("menu.backend"));
     renderer->setObjectName("menu.renderer");
-    renderer->setProperty("mmdTextId", "menu.renderer");
+    renderer->setProperty("mmdTextId", "menu.backend");
+    renderer->menuAction()->setMenuRole(QAction::NoRole);
     for (auto pair : {std::pair{rhi::Backend::D3D11, "DirectX 11"},
                       {rhi::Backend::D3D12, "DirectX 12"},
                       {rhi::Backend::Vulkan, "Vulkan"},
@@ -257,13 +297,7 @@ void EditorWindow::BuildMenus() {
         a->setEnabled(rhi::BackendAvailable(pair.first));
         a->setCheckable(true);
         a->setChecked(viewport_->Options().backend == pair.first);
-        connect(a, &QAction::triggered, this, [this, b = pair.first] {
-            auto options = viewport_->Options();
-            options.backend = b;
-            options.surface.reset();
-            CreateViewport(options);
-            Refresh();
-        });
+        connect(a, &QAction::triggered, this, [this, b = pair.first] { ApplyBackend(b); });
     }
     auto* file = findChild<QMenu*>("menu.file");
     auto* example = new QAction(language_.Text("file.example"), file);
@@ -309,13 +343,30 @@ void EditorWindow::RetranslateMenus() {
         if (!code.isEmpty())
             action->setChecked(code == language_.Code());
     }
+    RefreshMenus();
 }
 
 void EditorWindow::RefreshMenus() {
+    if (auto* renderPath = findChild<QMenu*>("menu.renderpath"))
+        for (auto* action : renderPath->actions()) {
+            const auto value = action->property("renderPath");
+            if (value.isValid())
+                action->setChecked(value.toInt() == int(session_.DisplayOptions().renderPath));
+        }
     if (auto* renderer = findChild<QMenu*>("menu.renderer"))
         for (auto* action : renderer->actions())
             action->setChecked(action->property("rhiBackend").toInt() ==
                                int(viewport_->Options().backend));
+    const auto rayConfigPath = QString::fromStdString(session_.DisplayOptions().rayConfigPath);
+    if (auto* action = findChild<QAction*>("render.rayconfig"))
+        action->setToolTip(rayConfigPath.isEmpty() ? QString()
+                                                   : QDir::toNativeSeparators(rayConfigPath));
+    if (auto* action = findChild<QAction*>("render.rayconfig.clear"))
+        action->setEnabled(!rayConfigPath.isEmpty());
+    if (auto* action = findChild<QAction*>("render.rayconfig.status"))
+        action->setText(language_.Text("preferences.rayconfig") + QStringLiteral(" ") +
+                        (rayConfigPath.isEmpty() ? language_.Text("menu.rayconfig.default")
+                                                 : QDir::toNativeSeparators(rayConfigPath)));
     const auto& doc = session_.Document();
     const bool model = session_.Selected().model != 255;
     if (model)

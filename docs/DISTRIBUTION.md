@@ -166,7 +166,8 @@ or pre-seed `~/.gradle/wrapper/dists` when the network is slow.
 
 The Android editor exposes the same scene paths as the desktop build: the
 Ray-MMD RenderGraph (default), the MMD fixed-function pipeline, the CPU
-RayTracing reference and GPU RayTracing. Choose them in **Preferences**, or
+RayTracing reference and GPU RayTracing. Choose them under
+**MikuDanceStudio-NG → Rendering → Render path**, or
 pass `--render-path legacy|ray|raytracing|raytracing-gpu` through the
 QtActivity `applicationArguments` extra for isolated qualification.
 

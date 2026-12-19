@@ -64,6 +64,10 @@ private:
     void Preferences();
     PreferencesValues ReadPreferences() const;
     bool ApplyPreferences(const PreferencesValues&);
+    void ApplyRenderPath(SceneRenderPath);
+    void ApplyBackend(rhi::Backend);
+    void ChooseRayConfig();
+    void SetRayConfigPath(const QString&);
     void OpenSettingsFolder();
     void Effects();
     void Export(bool video);

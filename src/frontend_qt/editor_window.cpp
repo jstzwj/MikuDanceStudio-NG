@@ -2,6 +2,7 @@
 #include <QAbstractButton>
 #include <QDesktopServices>
 #include <QDir>
+#include <QFileDialog>
 #include <QFileInfo>
 #include "editor_canvas.hpp"
 #include "combo_items.hpp"
@@ -481,18 +482,9 @@ PreferencesValues EditorWindow::ReadPreferences() const {
     values.wireframe = display.wireframe;
     values.lowPower = lowPower_;
     values.rememberFolders = fileHistory_.enabled;
-    values.renderPath = int(display.renderPath);
-    values.rayConfigPath = QString::fromStdString(display.rayConfigPath);
-    values.backend = viewport_ ? int(viewport_->Options().backend) : -1;
     return values;
 }
 bool EditorWindow::ApplyPreferences(const PreferencesValues& values) {
-    if (values.backend >= 0 && viewport_ && int(viewport_->Options().backend) != values.backend) {
-        auto options = viewport_->Options();
-        options.backend = rhi::Backend(values.backend);
-        options.surface.reset();
-        CreateViewport(options);
-    }
     lowPower_ = values.lowPower;
     idleRenderState_ = 1;
     if (auto* check = qobject_cast<QAbstractButton*>(Control(panel::kFrameVolumeCheckbox)))
@@ -500,8 +492,6 @@ bool EditorWindow::ApplyPreferences(const PreferencesValues& values) {
     session_.SetAntialiasing(values.antialiasing);
     session_.SetMipmaps(values.mipmaps);
     session_.SetWireframe(values.wireframe);
-    session_.SetRenderPath(static_cast<SceneRenderPath>(values.renderPath));
-    session_.SetRayConfigPath(values.rayConfigPath.toStdString());
     fileHistory_.enabled = values.rememberFolders;
     SaveSettings();
     RefreshMenus();
@@ -509,6 +499,44 @@ bool EditorWindow::ApplyPreferences(const PreferencesValues& values) {
     // Language goes last: SetLanguage retranslates and resets this dialog from
     // the live state, which now already contains the other applied values.
     return SetLanguage(values.language);
+}
+void EditorWindow::ApplyRenderPath(SceneRenderPath path) {
+    session_.SetRenderPath(path);
+    SaveSettings();
+    RefreshMenus();
+    UpdateFrame();
+}
+void EditorWindow::ApplyBackend(rhi::Backend backend) {
+    if (!viewport_ || !rhi::BackendAvailable(backend))
+        return;
+    if (viewport_->Options().backend == backend) {
+        RefreshMenus();
+        return;
+    }
+    auto options = viewport_->Options();
+    options.backend = backend;
+    options.surface.reset();
+    CreateViewport(options);
+    SaveSettings();
+    RefreshMenus();
+    Refresh();
+}
+void EditorWindow::SetRayConfigPath(const QString& path) {
+    session_.SetRayConfigPath(path.toStdString());
+    SaveSettings();
+    RefreshMenus();
+    UpdateFrame();
+}
+void EditorWindow::ChooseRayConfig() {
+    if (testing_)
+        return;
+    const auto current = QString::fromStdString(session_.DisplayOptions().rayConfigPath);
+    const auto initial = current.isEmpty() ? QString() : QFileInfo(current).absolutePath();
+    const auto path =
+        QFileDialog::getOpenFileName(this, language_.Text("preferences.rayconfig.title"), initial,
+                                     language_.Text("preferences.rayconfig.filter"));
+    if (!path.isEmpty())
+        SetRayConfigPath(QDir::toNativeSeparators(path));
 }
 void EditorWindow::OpenSettingsFolder() {
     if (!settings_)

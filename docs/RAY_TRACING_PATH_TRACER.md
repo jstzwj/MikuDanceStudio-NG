@@ -107,8 +107,8 @@ retain the full original sample.
 
 ## Editor reference renderer
 
-Under **Preferences > Rendering > Render path**, choose **RayTracing (CPU)** for
-the portable reference or **RayTracing (GPU)** for the GPU path tracer. Both
+Under **MikuDanceStudio-NG > Rendering > Render path**, choose **RayTracing (CPU)**
+for the portable reference or **RayTracing (GPU)** for the GPU path tracer. Both
 consume the same posed PMM, camera, materials, textures, lights and export
 settings. Projects opened with the previous RayTracing preference retain the CPU
 reference. `MDS_RENDER_PATH=raytracing-cpu` and `raytracing-gpu` select the two

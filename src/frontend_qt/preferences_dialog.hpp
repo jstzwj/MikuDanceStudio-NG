@@ -8,11 +8,11 @@ class QComboBox;
 class QDialogButtonBox;
 class QGroupBox;
 class QLabel;
-class QLineEdit;
 class QPushButton;
 namespace mikudancestudio::qt {
 // Editable snapshot of File > Preferences. The window reads the live values
-// before populating the dialog and applies one snapshot on Apply/OK.
+// before populating the dialog and applies one snapshot on Apply/OK. Rendering
+// settings live in the MikuDanceStudio-NG menu instead.
 struct PreferencesValues {
     QString language = "system";
     bool antialiasing = true;
@@ -20,10 +20,6 @@ struct PreferencesValues {
     bool wireframe = false;
     bool lowPower = false;
     bool rememberFolders = true;
-    int renderPath =
-        0; // SceneRenderPath: 0 Ray-MMD, 1 fixed-function, 2 RayTracing CPU, 3 RayTracing GPU
-    QString rayConfigPath;
-    int backend = -1; // rhi::Backend, -1 = platform default
 };
 class PreferencesDialog final : public QDialog {
 public:
@@ -37,17 +33,15 @@ private:
     PreferencesValues Values() const;
     void Populate(const PreferencesValues&);
     bool Apply();
-    void BrowseRayConfig();
     Language& language_;
     std::function<PreferencesValues()> read_;
     std::function<bool(const PreferencesValues&)> apply_;
     std::function<void()> openSettings_;
-    QComboBox *languages_, *renderPath_, *backend_;
-    QLineEdit* rayConfig_;
-    QPushButton *rayBrowse_, *rayClear_, *openSettingsButton_, *defaultsButton_;
+    QComboBox* languages_;
+    QPushButton *openSettingsButton_, *defaultsButton_;
     QCheckBox *antialiasing_, *mipmaps_, *wireframe_, *lowPower_, *rememberFolders_;
-    QGroupBox *displayGroup_, *renderingGroup_, *filesGroup_;
-    QLabel *label_, *renderPathLabel_, *rayConfigLabel_, *backendLabel_, *description_;
+    QGroupBox *displayGroup_, *filesGroup_;
+    QLabel *label_, *description_;
     QDialogButtonBox* buttons_;
 };
 }

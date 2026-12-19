@@ -1,5 +1,4 @@
 #include "preferences_dialog.hpp"
-#include "mikudancestudio/rhi_backend.hpp"
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -7,14 +6,10 @@
 #include <QGuiApplication>
 #include <QScrollArea>
 #include <QScreen>
-#include <QDir>
-#include <QFileDialog>
-#include <QFileInfo>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
-#include <QLineEdit>
 #include <QPushButton>
 #include <QVBoxLayout>
 #include <algorithm>
@@ -24,16 +19,11 @@ PreferencesDialog::PreferencesDialog(Language& language, std::function<Preferenc
                                      std::function<void()> openSettings, QWidget* parent)
     : QDialog(parent), language_(language), read_(std::move(read)), apply_(std::move(apply)),
       openSettings_(std::move(openSettings)), languages_(new QComboBox(this)),
-      renderPath_(new QComboBox(this)), backend_(new QComboBox(this)),
-      rayConfig_(new QLineEdit(this)), rayBrowse_(new QPushButton(this)),
-      rayClear_(new QPushButton(this)), openSettingsButton_(new QPushButton(this)),
-      defaultsButton_(new QPushButton(this)), antialiasing_(new QCheckBox(this)),
-      mipmaps_(new QCheckBox(this)), wireframe_(new QCheckBox(this)),
-      lowPower_(new QCheckBox(this)), rememberFolders_(new QCheckBox(this)),
-      displayGroup_(new QGroupBox(this)), renderingGroup_(new QGroupBox(this)),
-      filesGroup_(new QGroupBox(this)), label_(new QLabel(this)),
-      renderPathLabel_(new QLabel(this)), rayConfigLabel_(new QLabel(this)),
-      backendLabel_(new QLabel(this)), description_(new QLabel(this)),
+      openSettingsButton_(new QPushButton(this)), defaultsButton_(new QPushButton(this)),
+      antialiasing_(new QCheckBox(this)), mipmaps_(new QCheckBox(this)),
+      wireframe_(new QCheckBox(this)), lowPower_(new QCheckBox(this)),
+      rememberFolders_(new QCheckBox(this)), displayGroup_(new QGroupBox(this)),
+      filesGroup_(new QGroupBox(this)), label_(new QLabel(this)), description_(new QLabel(this)),
       buttons_(new QDialogButtonBox(
           QDialogButtonBox::Ok | QDialogButtonBox::Cancel | QDialogButtonBox::Apply, this)) {
     setObjectName("preferences");
@@ -66,31 +56,6 @@ PreferencesDialog::PreferencesDialog(Language& language, std::function<Preferenc
     for (auto* box : {antialiasing_, mipmaps_, wireframe_, lowPower_})
         displayLayout->addWidget(box);
 
-    renderPath_->setObjectName("preferences.renderpath");
-    renderPath_->addItem(QString(), 0);
-    renderPath_->addItem(QString(), 1);
-    renderPath_->addItem(QStringLiteral("RayTracing (CPU)"), 2);
-    renderPath_->addItem(QStringLiteral("RayTracing (GPU)"), 3);
-    backend_->setObjectName("preferences.backend");
-    for (auto pair : {std::pair{rhi::Backend::D3D11, "DirectX 11"},
-                      {rhi::Backend::D3D12, "DirectX 12"},
-                      {rhi::Backend::Vulkan, "Vulkan"},
-                      {rhi::Backend::Metal, "Metal"}})
-        if (rhi::BackendAvailable(pair.first))
-            backend_->addItem(pair.second, int(pair.first));
-    rayConfig_->setObjectName("preferences.rayconfig");
-    rayConfig_->setReadOnly(true);
-    rayBrowse_->setObjectName("preferences.browse");
-    rayClear_->setObjectName("preferences.clear");
-    auto* rayRow = new QHBoxLayout;
-    rayRow->addWidget(rayConfig_, 1);
-    rayRow->addWidget(rayBrowse_);
-    rayRow->addWidget(rayClear_);
-    auto* renderingForm = new QFormLayout(renderingGroup_);
-    renderingForm->addRow(renderPathLabel_, renderPath_);
-    renderingForm->addRow(rayConfigLabel_, rayRow);
-    renderingForm->addRow(backendLabel_, backend_);
-
     rememberFolders_->setObjectName("preferences.rememberfolders");
     openSettingsButton_->setObjectName("preferences.opensettings");
     defaultsButton_->setObjectName("preferences.defaults");
@@ -115,7 +80,6 @@ PreferencesDialog::PreferencesDialog(Language& language, std::function<Preferenc
     form->addRow(label_, languages_);
     contentLayout->addLayout(form);
     contentLayout->addWidget(displayGroup_);
-    contentLayout->addWidget(renderingGroup_);
     contentLayout->addWidget(filesGroup_);
     contentLayout->addWidget(description_);
     auto* scroll = new QScrollArea(this);
@@ -134,18 +98,8 @@ PreferencesDialog::PreferencesDialog(Language& language, std::function<Preferenc
             accept();
     });
     connect(buttons_, &QDialogButtonBox::rejected, this, &QDialog::reject);
-    connect(rayBrowse_, &QPushButton::clicked, this, &PreferencesDialog::BrowseRayConfig);
-    connect(rayClear_, &QPushButton::clicked, this, [this] { rayConfig_->clear(); });
-    connect(defaultsButton_, &QPushButton::clicked, this, [this] {
-        auto defaults = PreferencesValues{};
-        defaults.backend = int(rhi::DefaultBackend());
-#ifdef __ANDROID__
-        // Restoring defaults must not opt the emulator into the desktop Ray
-        // pipeline; the original fixed-function path is the mobile default.
-        defaults.renderPath = 1;
-#endif
-        Populate(defaults);
-    });
+    connect(defaultsButton_, &QPushButton::clicked, this,
+            [this] { Populate(PreferencesValues{}); });
     connect(openSettingsButton_, &QPushButton::clicked, this, [this] {
         if (openSettings_)
             openSettings_();
@@ -161,9 +115,6 @@ PreferencesValues PreferencesDialog::Values() const {
     values.wireframe = wireframe_->isChecked();
     values.lowPower = lowPower_->isChecked();
     values.rememberFolders = rememberFolders_->isChecked();
-    values.renderPath = renderPath_->currentData().toInt();
-    values.rayConfigPath = rayConfig_->text();
-    values.backend = backend_->currentData().toInt();
     return values;
 }
 void PreferencesDialog::Populate(const PreferencesValues& values) {
@@ -174,15 +125,6 @@ void PreferencesDialog::Populate(const PreferencesValues& values) {
     wireframe_->setChecked(values.wireframe);
     lowPower_->setChecked(values.lowPower);
     rememberFolders_->setChecked(values.rememberFolders);
-    const auto path = renderPath_->findData(values.renderPath);
-    renderPath_->setCurrentIndex(path < 0 ? 0 : path);
-    rayConfig_->setText(values.rayConfigPath);
-    rayConfig_->setToolTip(values.rayConfigPath);
-    auto backend = backend_->findData(values.backend);
-    if (backend < 0)
-        backend = backend_->findData(int(rhi::DefaultBackend()));
-    if (backend >= 0)
-        backend_->setCurrentIndex(backend);
 }
 void PreferencesDialog::Reset() {
     Populate(read_());
@@ -193,34 +135,16 @@ bool PreferencesDialog::Apply() {
     Retranslate();
     return true;
 }
-void PreferencesDialog::BrowseRayConfig() {
-    const auto path =
-        QFileDialog::getOpenFileName(this, language_.Text("preferences.rayconfig.title"),
-                                     QFileInfo(rayConfig_->text()).absolutePath(),
-                                     language_.Text("preferences.rayconfig.filter"));
-    if (!path.isEmpty()) {
-        rayConfig_->setText(QDir::toNativeSeparators(path));
-        rayConfig_->setToolTip(rayConfig_->text());
-    }
-}
 void PreferencesDialog::Retranslate() {
     setWindowTitle(language_.Text("preferences.title"));
     label_->setText(language_.Text("preferences.language"));
     displayGroup_->setTitle(language_.Text("preferences.display"));
-    renderingGroup_->setTitle(language_.Text("preferences.rendering"));
     filesGroup_->setTitle(language_.Text("preferences.files"));
     antialiasing_->setText(language_.Text("preferences.antialiasing"));
     mipmaps_->setText(language_.Text("preferences.mipmaps"));
     wireframe_->setText(language_.Text("preferences.wireframe"));
     lowPower_->setText(language_.Text("preferences.lowpower"));
     rememberFolders_->setText(language_.Text("preferences.rememberfolders"));
-    renderPathLabel_->setText(language_.Text("preferences.renderpath"));
-    renderPath_->setItemText(0, language_.Text("preferences.renderpath.ray"));
-    renderPath_->setItemText(1, language_.Text("preferences.renderpath.legacy"));
-    rayConfigLabel_->setText(language_.Text("preferences.rayconfig"));
-    rayBrowse_->setText(language_.Text("preferences.browse"));
-    rayClear_->setText(language_.Text("preferences.clear"));
-    backendLabel_->setText(language_.Text("preferences.backend"));
     openSettingsButton_->setText(language_.Text("preferences.opensettings"));
     defaultsButton_->setText(language_.Text("preferences.defaults"));
     description_->setText(language_.Text("preferences.language.help"));
