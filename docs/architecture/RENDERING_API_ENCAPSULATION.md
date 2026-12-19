@@ -4878,9 +4878,9 @@ M6 边界：
 | [`docs/architecture/RENDERING_API_TEST_PLAN.md`](RENDERING_API_TEST_PLAN.md) | 单元测试、A/B、CI 与验收 |
 | [`src/render/rhi/include/mikudancestudio/rhi_scene_renderer.hpp`](../../src/render/rhi/include/mikudancestudio/rhi_scene_renderer.hpp) | 现有帧/资源生命周期 |
 | [`src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp`](../../src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp) | 现有 Pass 图 IR |
-| [`src/render/rhi_frame_passes.cpp`](../../src/render/rhi_frame_passes.cpp) | 帧图校验、MSAA 变换 |
+| [`src/render/rhi/rhi_frame_passes.cpp`](../../src/render/rhi/rhi_frame_passes.cpp) | 帧图校验、MSAA 变换 |
 | [`src/render/rhi/include/mikudancestudio/rhi_render_graph.hpp`](../../src/render/rhi/include/mikudancestudio/rhi_render_graph.hpp) | 帧图依赖、调度、优化 API |
-| [`src/render/rhi_render_graph.cpp`](../../src/render/rhi_render_graph.cpp) | 帧图编译器实现 |
+| [`src/render/rhi/rhi_render_graph.cpp`](../../src/render/rhi/rhi_render_graph.cpp) | 帧图编译器实现 |
 | [`src/render/rhi/include/mikudancestudio/rhi_scene_preview.hpp`](../../src/render/rhi/include/mikudancestudio/rhi_scene_preview.hpp) | 现有控制器（未来宿主内部化） |
 | [`src/render/frame_scene.cpp`](../../src/render/frame_scene.cpp) | 现有帧选择与回退 |
 | [`src/render/scene_frame_producer.cpp`](../../src/render/scene_frame_producer.cpp) | 现有编辑/导出帧生产 |

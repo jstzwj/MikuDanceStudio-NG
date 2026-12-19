@@ -5,7 +5,7 @@ target_sources(mikudancestudio_rhi PRIVATE
     src/render/vulkan/vulkan_compute_rt.cpp
     src/render/vulkan/vulkan_frame.cpp
     src/render/vulkan/vulkan_swapchain.cpp
-    src/platform/vulkan_surface.cpp
+    src/render/vulkan/vulkan_surface.cpp
 )
 target_include_directories(mikudancestudio_rhi PRIVATE "${MDS_VULKAN_INCLUDE}" "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_compile_definitions(mikudancestudio_rhi PUBLIC MIKUDANCESTUDIO_RHI_VULKAN=1)

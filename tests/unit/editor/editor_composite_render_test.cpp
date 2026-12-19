@@ -4,7 +4,7 @@
 #include "mikudancestudio/rhi_scene_renderer.hpp"
 #include "self_shadow_compare.hpp"
 #include "composite_visual_compare.hpp"
-#include "../src/render/rhi_model_constants.hpp"
+#include "../src/render/rhi/rhi_model_constants.hpp"
 #include <cmath>
 #include <cstring>
 #include <cstdlib>

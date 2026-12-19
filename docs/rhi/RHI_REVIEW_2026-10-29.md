@@ -34,7 +34,7 @@
 ## 2. 已落实：动画几何复用与 Vulkan 按资源完成回收
 
 初次审查时，新几何版本逐次创建物理缓冲，Vulkan 的更新与销毁还等待最新提交。
-接续批次已在 [rhi_scene_renderer.cpp](../../src/render/rhi_scene_renderer.cpp) 建立有界缓冲池，
+接续批次已在 [rhi_scene_renderer.cpp](../../src/render/rhi/rhi_scene_renderer.cpp) 建立有界缓冲池，
 保留逻辑版本不可变与失败回滚，按该槽的 completion token 复用物理存储。
 
 [vulkan/vulkan_device.cpp](../../src/render/vulkan/vulkan_device.cpp) 现在跟踪缓冲、采样纹理、附件与图像复制
@@ -73,14 +73,14 @@ GPU 时间戳、常量细分、子分配器与异步纹理上传继续保留为�
 
 证据：[rhi.hpp](../../src/render/rhi/include/mikudancestudio/rhi.hpp) 的基础 `Capabilities` 只有
 四个布尔字段，`ModelCapabilities` 针对内置模型；
-[rhi_backend.cpp](../../src/render/rhi_backend.cpp) 的 `BackendAvailable` 只报告编译可用。
+[rhi_backend.cpp](../../src/render/rhi/rhi_backend.cpp) 的 `BackendAvailable` 只报告编译可用。
 缺少格式 × 用途 × 采样数 × 回读的统一查询，部分不支持情况只能在创建或执行时获知。
 例如 DX12 和 Vulkan 的 `ReadRenderTexture` 显式拒绝 D24S8。
 
 [rhi_render_pass.hpp](../../src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp) 每 Pass 只有一个
 颜色附件；`ValidRenderTextureDesc` 限定单 mip／单层／单采样、最大 4096，
 格式只有 RGBA8、R32Float 和 D24S8，并拒绝深度采样。
-[rhi_frame_passes.cpp](../../src/render/rhi_frame_passes.cpp) 的普通目标纹理及后处理
+[rhi_frame_passes.cpp](../../src/render/rhi/rhi_frame_passes.cpp) 的普通目标纹理及后处理
 路径进一步要求 RGBA8。当前 R32 阴影颜色图不等于通用深度纹理采样。
 
 建议先补带明确原因的格式／用途和限制查询，让效果可用性在分配前确定；
@@ -95,7 +95,7 @@ resolve、初始化和读写规则。浮点颜色目标还需要与当前 UNORM 
 
 证据：[rhi_frame_passes.hpp](../../src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp) 的
 `RenderFrame` 是顺序执行的绘制 Pass 列表；
-[rhi_render_pass.cpp](../../src/render/rhi_render_pass.cpp) 已拒绝反馈读写、
+[rhi_render_pass.cpp](../../src/render/rhi/rhi_render_pass.cpp) 已拒绝反馈读写、
 未初始化读取、无效 Load／Discard 和过期句柄。原生后端已有单队列 barrier，
 不应将这些已有能力列为缺失。
 

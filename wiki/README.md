@@ -69,7 +69,7 @@ python3 -m http.server 8080 --directory wiki
 有意不包括：
 
 - `mikudancestudio::rhi::detail` 命名空间中的实现细节；
-- `src/render/rhi_*.hpp` 的内部结构（`DxgiFormat`、常量缓冲构造等）；
+- `src/render/rhi/rhi_*.hpp` 的内部结构（`DxgiFormat`、常量缓冲构造等）；
 - 头文件中的前向声明和类中 `private`/`protected` 成员。
 
 这些内容面向后端实现者，不是应用层契约。若将来其中某项成为公开契约，应先把声明移入 `include/mikudancestudio`，再按下面的流程补充文档。

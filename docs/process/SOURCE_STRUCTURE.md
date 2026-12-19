@@ -43,10 +43,10 @@ stale, so the numbers cannot silently drift again.
 
 | 行数 | 文件 |
 |---:|---|
-| 3,704 | `src/render/rhi_d3d12.cpp` |
+| 3,704 | `src/render/rhi/rhi_d3d12.cpp` |
 | 3,630 | `tests/unit/editor/editor_auxiliary_oracle_test.cpp` |
 | 2,732 | `src/io/pmm_load_v2.cpp` |
-| 2,657 | `src/render/rhi_d3d11.cpp` |
+| 2,657 | `src/render/rhi/rhi_d3d11.cpp` |
 | 2,553 | `src/editor/editor_session.cpp` |
 | 2,226 | `src/render/graphics/render_graph.cpp` |
 | 2,146 | `src/frontend_qt/viewport.cpp` |
@@ -58,7 +58,7 @@ stale, so the numbers cannot silently drift again.
 Appropriate next boundaries, kept separate from the generated counts so the
 numbers and the editorial judgement cannot go stale together:
 
-- `src/render/rhi_d3d11.cpp`, `src/render/rhi_d3d12.cpp`: separate device/
+- `src/render/rhi/rhi_d3d11.cpp`, `src/render/rhi/rhi_d3d12.cpp`: separate device/
   resource ownership from pipeline compilation and command submission; keep one
   private backend implementation per backend.
 - `src/io/pmm_load_v2.cpp`: split serialized phases and the compatibility

@@ -80,14 +80,14 @@ rhi_d3d11.cpp / rhi_d3d12.cpp / rhi_metal.mm / vulkan/*    原生 API 仅限此�
 | 事实 | 位置 |
 |---|---|
 | compute / AS 虚接口已声明，默认返回“不支持” | [rhi.hpp:558-584](../../src/render/rhi/include/mikudancestudio/rhi.hpp#L558-L584) |
-| D3D11 能力位 `compute=false` | [rhi_d3d11.cpp:647](../../src/render/rhi_d3d11.cpp#L647) |
-| D3D12 能力位 `compute=false` | [rhi_d3d12.cpp:355](../../src/render/rhi_d3d12.cpp#L355) |
-| Metal 能力位 `compute=false` | [rhi_metal.mm:197](../../src/render/rhi_metal.mm#L197) |
+| D3D11 能力位 `compute=false` | [rhi_d3d11.cpp:647](../../src/render/rhi/rhi_d3d11.cpp#L647) |
+| D3D12 能力位 `compute=false` | [rhi_d3d12.cpp:355](../../src/render/rhi/rhi_d3d12.cpp#L355) |
+| Metal 能力位 `compute=false` | [rhi_metal.mm:197](../../src/render/rhi/rhi_metal.mm#L197) |
 | `BufferDesc` 无 stride 字段 | [rhi.hpp:364-369](../../src/render/rhi/include/mikudancestudio/rhi.hpp#L364-L369) |
 | `ShaderModule` 只有 `hlsl` / `spirv`，无 DXIL | [rhi_shader.hpp:55-61](../../src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L55-L61) |
-| D3D11 `CreateBuffer` 只接受 Vertex/Index | [rhi_d3d11.cpp:680-690](../../src/render/rhi_d3d11.cpp#L680-L690) |
-| D3D12 `CreateBuffer` 只接受 Vertex/Index | [rhi_d3d12.cpp:648-653](../../src/render/rhi_d3d12.cpp#L648-L653) |
-| Metal `CreateBuffer` 只到 Uniform | [rhi_metal.mm:358-361](../../src/render/rhi_metal.mm#L358-L361) |
+| D3D11 `CreateBuffer` 只接受 Vertex/Index | [rhi_d3d11.cpp:680-690](../../src/render/rhi/rhi_d3d11.cpp#L680-L690) |
+| D3D12 `CreateBuffer` 只接受 Vertex/Index | [rhi_d3d12.cpp:648-653](../../src/render/rhi/rhi_d3d12.cpp#L648-L653) |
+| Metal `CreateBuffer` 只到 Uniform | [rhi_metal.mm:358-361](../../src/render/rhi/rhi_metal.mm#L358-L361) |
 | graphics 层 usage 映射（Structured→Storage） | [graphics_context.cpp:153-160](../../src/render/graphics/graphics_context.cpp#L153-L160) |
 | 方案 2 的执行器选择 | [rt_gpu.cpp:833-870](../../src/render/rt/rt_gpu.cpp#L833-L870) |
 
@@ -242,7 +242,7 @@ rhi_d3d11.cpp / rhi_d3d12.cpp / rhi_metal.mm / vulkan/*    原生 API 仅限此�
 1. 描述符模型用固定表：CBV / SRV / UAV / Sampler 各 16 个描述符，
    `slot` 同时是描述符表下标与着色器寄存器下标；未使用的表项在初始化时写成
    null 描述符（CBV 指向 256 字节零常量缓冲），因此程序之间不会留下悬空表项。
-2. 反射校验与 D3D11 共用新的内部头 `src/render/rhi_compute_d3d.hpp`
+2. 反射校验与 D3D11 共用新的内部头 `src/render/rhi/rhi_compute_d3d.hpp`
    （`CompileD3DCompute` / `ResolveD3DComputeBindings`），两端对 slot、命名空间与
    错误的判断完全一致；D3D11 已改用它，原有契约测试保持通过。
 3. 同步 dispatch 用设备自有的直接队列 allocator/list，提交后等待 fence（与 Vulkan
@@ -431,7 +431,7 @@ rhi_d3d11.cpp / rhi_d3d12.cpp / rhi_metal.mm / vulkan/*    原生 API 仅限此�
 
 **状态：未开始（本机环境阻塞，2026-12-14）**
 
-- Metal 后端只在 macOS 上构建：`MIKUDANCESTUDIO_RHI_METAL` 默认 OFF，`src/render/rhi_metal.mm`
+- Metal 后端只在 macOS 上构建：`MIKUDANCESTUDIO_RHI_METAL` 默认 OFF，`src/render/rhi/rhi_metal.mm`
   不在 Windows 构建里编译；本机没有 Xcode / Metal 工具链，写出的实现无法编译或测试。
 - 因此 S5 需要 macOS（或 macOS CI runner）才能落地；在 Windows 上继续只能产出未经验证的代码，
   风险高于收益。
@@ -1278,10 +1278,10 @@ python scripts/check_rhi_boundary.py --check
 | 主题 | 文件:行 |
 |---|---|
 | RHI compute/AS 虚接口 | `src/render/rhi/include/mikudancestudio/rhi.hpp:558-584` |
-| 能力位（D3D11 / D3D12 / Metal） | `src/render/rhi_d3d11.cpp:647`、`src/render/rhi_d3d12.cpp:355`、`src/render/rhi_metal.mm:197` |
+| 能力位（D3D11 / D3D12 / Metal） | `src/render/rhi/rhi_d3d11.cpp:647`、`src/render/rhi/rhi_d3d12.cpp:355`、`src/render/rhi/rhi_metal.mm:197` |
 | `BufferDesc` | `src/render/rhi/include/mikudancestudio/rhi.hpp:364-369` |
 | `ShaderModule` | `src/render/rhi/include/mikudancestudio/rhi_shader.hpp:55-61` |
-| `CreateBuffer` 限制 | `src/render/rhi_d3d11.cpp:680-690`、`src/render/rhi_d3d12.cpp:648-653`、`src/render/rhi_metal.mm:358-361` |
+| `CreateBuffer` 限制 | `src/render/rhi/rhi_d3d11.cpp:680-690`、`src/render/rhi/rhi_d3d12.cpp:648-653`、`src/render/rhi/rhi_metal.mm:358-361` |
 | graphics → RHI usage 映射 | `src/render/graphics/graphics_context.cpp:153-160` |
 | 方案 2 原生执行器 | `src/render/rt/rt_gpu.cpp:11-24`、`:420-870` |
 | 方案 2 产物交付 | `src/render/rt/rt_scene_frame.cpp:482-505` |

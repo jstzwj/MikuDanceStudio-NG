@@ -10,7 +10,7 @@
 | 一个文件格式的读写（PMD/PMX/VMD/VPD/PMM/VSQ/WAV 等） | `src/io/<format>_format.cpp` |
 | 一个公共数据类型 | `include/mikudancestudio/<name>.hpp` |
 | 一个 RHI 公开类型（设备/资源/命令/Pass） | `src/render/rhi/include/mikudancestudio/rhi_<name>.hpp`，并更新 `wiki/tools/annotations.json` |
-| 一个渲染后端 | `src/render/vulkan/`、`src/render/rhi_<api>.cpp` 旁边的既有后端文件（不要新建并行目录） |
+| 一个渲染后端 | `src/render/vulkan/`、`src/render/rhi/rhi_<api>.cpp` 旁边的既有后端文件（不要新建并行目录） |
 | 一个 RenderGraph 系统层能力（资源导入、barrier、pass 调度） | `src/render/graphics/render_graph.cpp` 或同目录 |
 | 一个场景专用 pass（用户层） | `src/render/scene_passes/`（不得进入 `mikudancestudio_graphics` 源列表） |
 | 一个 MME 语义、调度或脚本项 | `src/render/mme/` |
@@ -22,7 +22,7 @@
 | 一个 Win32 原版行为恢复（对照 MMD v9.32） | `src/window/` |
 | 一个应用装配或启动顺序项 | `src/app/`、`src/main/` |
 | 一个媒体加载/解码 | `src/media/` |
-| 一个 CLI 子命令 | `src/tools/`（该目录只放可执行入口，不放脚本） |
+| 一个 CLI 子命令 | `src/cli/`（该目录只放可执行入口，不放脚本） |
 | 一个着色器 | `src/render/shaders/`；需要嵌入时在 `cmake/*Shaders.cmake` 登记 |
 
 ## 测试

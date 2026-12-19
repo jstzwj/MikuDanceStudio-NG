@@ -10,7 +10,7 @@ function(mds_add_scene_runtime physics_target)
     # model inside the physics/runtime boundary; propagating it to editor code
     # changes the portable editor's specified binary32 arithmetic on Windows x86.
     target_link_libraries(mikudancestudio_scene_runtime PUBLIC mikudancestudio_model_runtime PRIVATE ${physics_target})
-    add_executable(mds_cpu_scene_cli "${mds_root}/src/tools/scene_runtime_cli.cpp")
+    add_executable(mds_cpu_scene_cli "${mds_root}/src/cli/scene_runtime_cli.cpp")
     target_link_libraries(mds_cpu_scene_cli PRIVATE mikudancestudio_scene_runtime)
     if(MSVC)
         target_compile_options(mikudancestudio_scene_runtime PRIVATE /utf-8 PUBLIC /fp:precise)

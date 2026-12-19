@@ -49,7 +49,7 @@ RHI，与这个环境变量无关。
 - 设备类别只有 `Hardware` / `Software` 两档：
   [rhi_backend.hpp](../../src/render/rhi/include/mikudancestudio/rhi_backend.hpp)。
 - 后端到设备的映射：
-  [rhi_backend.cpp](../../src/render/rhi_backend.cpp)。
+  [rhi_backend.cpp](../../src/render/rhi/rhi_backend.cpp)。
 - Vulkan hardware 模式拒绝 CPU 设备：
   [vulkan/vulkan_device.cpp](../../src/render/vulkan/vulkan_device.cpp) 中
   `cpu != (driver == VulkanDriver::Software)`。
@@ -223,9 +223,9 @@ mutter 的重父窗口；因此不会抓取重父窗口。
 ## 8. 相关文件
 
 - 设备类别与选项：[rhi_backend.hpp](../../src/render/rhi/include/mikudancestudio/rhi_backend.hpp)
-- 后端选择与 software 映射：[rhi_backend.cpp](../../src/render/rhi_backend.cpp)
+- 后端选择与 software 映射：[rhi_backend.cpp](../../src/render/rhi/rhi_backend.cpp)
 - Vulkan 设备选择与呈现检查：[vulkan/vulkan_device.cpp](../../src/render/vulkan/vulkan_device.cpp)
-- Vulkan surface（xcb／wayland）：[vulkan_surface.cpp](../../src/platform/vulkan_surface.cpp)
+- Vulkan surface（xcb／wayland）：[vulkan_surface.cpp](../../src/render/vulkan/vulkan_surface.cpp)
 - Qt 原生 surface 桥接：[surface.cpp](../../src/frontend_qt/surface.cpp)
 - 编辑器设备创建：[editor_window.cpp](../../src/frontend_qt/editor_window.cpp)
 - 视口失败路径：[viewport.cpp](../../src/frontend_qt/viewport.cpp)

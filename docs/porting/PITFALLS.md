@@ -329,7 +329,7 @@ LINK : fatal error LNK1168: 无法打开 xxx_test.exe 进行写入
 ```powershell
 # 头文件比对象新却没有重编，即为依赖信息失效
 Get-Item src/render/rhi/include/mikudancestudio/rhi.hpp | Select-Object LastWriteTime
-Get-Item out/build-s1/CMakeFiles/mikudancestudio_rhi.dir/src/render/rhi_null.cpp.obj |
+Get-Item out/build-s1/CMakeFiles/mikudancestudio_rhi.dir/src/render/rhi/rhi_null.cpp.obj |
     Select-Object LastWriteTime
 ```
 

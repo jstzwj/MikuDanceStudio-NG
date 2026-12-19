@@ -16,7 +16,7 @@ MikuMikuDance v9.32 的行为级移植（C++ / Win32 / DirectX 9），准备开�
 | `src/model/` `src/physics/` | 模型运行时、变形、材质 / Bullet 桥接 | 不修改 vendor 的 Bullet 源码 |
 | `src/editor/` | 编辑器命令、会话、撤销 | 渲染资源不进 undo/document 状态 |
 | `src/frontend_qt/` `src/window/` | Qt 前端 / Win32 原版行为恢复 | `src/window/` 改动需对照原版 oracle |
-| `src/app/` `src/main/` `src/media/` `src/tools/` | 装配、入口、媒体/音频、CLI 入口 | — |
+| `src/app/` `src/main/` `src/media/` `src/cli/` | 装配、入口、媒体/音频、CLI 入口 | — |
 | `include/mikudancestudio/` | 公共头（不含 RHI 头） | RHI 头在 `src/render/rhi/include/`，两个根共用 `mikudancestudio/` 前缀 |
 | `tests/` | 单元/集成/GPU/oracle 测试与 fixture | 约 615 个文件同目录，按 `<module>_*` 前缀检索 |
 | `tools/` | 按生命周期分 `build/ release/ capture/ analyze/ programs/ archive/` | 与 `scripts/`（仓库自检）不是一类；见 `tools/AGENTS.md` |

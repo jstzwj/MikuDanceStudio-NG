@@ -4,7 +4,7 @@
 RHI is the single backend boundary: application, editor, tool, RenderGraph and
 scene-pass code must reach the GPU through ``rhi::Device``. Native graphics
 headers are allowed only inside the backend implementation files under
-``src/render/rhi_*``.
+``src/render/rhi/rhi_*``.
 
 ``BASELINE`` records the violations that predate
 ``docs/architecture/RHI_COMPUTE_BACKFILL_PLAN.md``. ``--check`` fails only for files outside
@@ -42,7 +42,7 @@ NATIVE_HEADERS = {
 # compilation, reflection, format enums), not device APIs; the MME effect
 # translator and the RHI shader headers use them without touching a device.
 # Backend implementations own the native calls; nothing else may include them.
-ALLOWED_PREFIXES = ("src/render/rhi_",)
+ALLOWED_PREFIXES = ("src/render/rhi/rhi_",)
 # Pre-existing violations. Empty since the S3 stage moved the scheme-2 worker
 # onto rhi::Device; never add entries here.
 BASELINE = set()

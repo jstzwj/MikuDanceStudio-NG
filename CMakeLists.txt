@@ -77,7 +77,7 @@ target_include_directories(mikudancestudio_formats PUBLIC ${CMAKE_CURRENT_SOURCE
 add_library(mikudancestudio_cpu_math STATIC src/math/cpu_math.cpp)
 target_include_directories(mikudancestudio_cpu_math PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_compile_features(mikudancestudio_cpu_math PUBLIC cxx_std_17)
-add_library(mikudancestudio_render_contracts STATIC src/render/rhi_render_pass.cpp)
+add_library(mikudancestudio_render_contracts STATIC src/render/rhi/rhi_render_pass.cpp)
 target_include_directories(mikudancestudio_render_contracts PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_compile_features(mikudancestudio_render_contracts PUBLIC cxx_std_17)
 include(cmake/Mme.cmake)
@@ -94,7 +94,7 @@ target_link_libraries(mikudancestudio_model_runtime PUBLIC mikudancestudio_forma
 if(MSVC)
     target_compile_options(mikudancestudio_model_runtime PRIVATE /fp:precise)
 endif()
-add_executable(mds_model_cli src/tools/model_runtime_cli.cpp)
+add_executable(mds_model_cli src/cli/model_runtime_cli.cpp)
 target_link_libraries(mds_model_cli PRIVATE mikudancestudio_model_runtime)
 # Load benchmark for the .x accessory import path (watercolor scene load).
 add_executable(mds_accessory_bench tools/programs/accessory_load_bench.cpp)
@@ -116,30 +116,30 @@ foreach(MDS_RUNTIME_TARGET IN ITEMS mds_model_cli mikudancestudio_model_runtime 
 endforeach()
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/model_runtime_targets.json"
     CONTENT "${MDS_RUNTIME_GRAPH}}\n")
-add_library(mikudancestudio_images STATIC src/render/rhi_image.cpp)
+add_library(mikudancestudio_images STATIC src/render/rhi/rhi_image.cpp)
 target_include_directories(mikudancestudio_images PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_compile_features(mikudancestudio_images PUBLIC cxx_std_17)
 if(MSVC)
     target_compile_options(mikudancestudio_images PRIVATE /fp:precise)
 endif()
 add_library(mikudancestudio_rhi STATIC
-    src/render/rhi_null.cpp
-    src/render/rhi_frame_passes.cpp
-    src/render/rhi_render_graph.cpp
-    src/render/rhi_assets.cpp
-    src/render/rhi_material_textures.cpp)
+    src/render/rhi/rhi_null.cpp
+    src/render/rhi/rhi_frame_passes.cpp
+    src/render/rhi/rhi_render_graph.cpp
+    src/render/rhi/rhi_assets.cpp
+    src/render/rhi/rhi_material_textures.cpp)
 target_link_libraries(mikudancestudio_rhi PUBLIC mikudancestudio_images mikudancestudio_render_contracts)
 target_link_libraries(mikudancestudio_rhi PRIVATE mikudancestudio_tool_process)
-target_sources(mikudancestudio_rhi PRIVATE src/render/rhi_shader_inputs.cpp)
-target_sources(mikudancestudio_rhi PRIVATE src/render/rhi_model_replay.cpp)
-target_sources(mikudancestudio_rhi PRIVATE src/render/rhi_scene_renderer.cpp src/render/rhi_backend.cpp src/render/rhi_scene_preview.cpp)
+target_sources(mikudancestudio_rhi PRIVATE src/render/rhi/rhi_shader_inputs.cpp)
+target_sources(mikudancestudio_rhi PRIVATE src/render/rhi/rhi_model_replay.cpp)
+target_sources(mikudancestudio_rhi PRIVATE src/render/rhi/rhi_scene_renderer.cpp src/render/rhi/rhi_backend.cpp src/render/rhi/rhi_scene_preview.cpp)
 target_sources(mikudancestudio_rhi PRIVATE src/render/model_geometry.cpp)
 target_sources(mikudancestudio_rhi PRIVATE src/render/model_inputs.cpp)
 target_sources(mikudancestudio_rhi PRIVATE src/render/self_shadow.cpp)
-target_sources(mikudancestudio_rhi PRIVATE src/render/scene_passes.cpp src/render/scene_frame.cpp src/render/rhi_texture_mips.cpp)
+target_sources(mikudancestudio_rhi PRIVATE src/render/scene_passes.cpp src/render/scene_frame.cpp src/render/rhi/rhi_texture_mips.cpp)
 target_include_directories(mikudancestudio_rhi PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_compile_features(mikudancestudio_rhi PUBLIC cxx_std_17)
-target_sources(mikudancestudio_rhi PRIVATE src/render/rhi_shader.cpp src/render/shader_compiler.cpp src/render/rhi_shader_reflection.cpp)
+target_sources(mikudancestudio_rhi PRIVATE src/render/rhi/rhi_shader.cpp src/render/shader_compiler.cpp src/render/rhi/rhi_shader_reflection.cpp)
 add_library(mikudancestudio_graphics STATIC
     src/render/graphics/command_buffer.cpp
     src/render/graphics/command_buffer_pool.cpp
@@ -204,8 +204,8 @@ add_library(mikudancestudio_mme_render STATIC
     src/render/mme/shader_program.cpp src/render/mme/shader_state.cpp src/render/mme/preshader.cpp
     src/render/mme/render_frame.cpp)
 target_link_libraries(mikudancestudio_mme_render PUBLIC mikudancestudio_mme_runtime mikudancestudio_rhi)
-target_sources(mikudancestudio_rhi PRIVATE src/render/rhi_shared_targets.cpp)
-target_sources(mikudancestudio_rhi PRIVATE src/render/rhi_builtin_programs.cpp)
+target_sources(mikudancestudio_rhi PRIVATE src/render/rhi/rhi_shared_targets.cpp)
+target_sources(mikudancestudio_rhi PRIVATE src/render/rhi/rhi_builtin_programs.cpp)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/post_process.hlsl" MDS_GENERIC_POST)
 configure_file(cmake/rhi_generic_shaders.hpp.in generated/rhi_generic_shaders.hpp @ONLY)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS src/render/shaders/post_process.hlsl)
@@ -214,14 +214,14 @@ option(MIKUDANCESTUDIO_RHI_D3D9 "Build the opt-in D3D9 RHI adapter" ON)
 if(WIN32)
     # CPU transport conversion is also used by the native application's recorder
     # when the optional DX9 RHI adapter itself is disabled.
-    target_sources(mikudancestudio_rhi PRIVATE src/render/rhi_d3d9_replay_conversion.cpp)
-    target_sources(mikudancestudio_rhi PRIVATE src/render/rhi_d3d9_mip_capture.cpp)
+    target_sources(mikudancestudio_rhi PRIVATE src/render/rhi/rhi_d3d9_replay_conversion.cpp)
+    target_sources(mikudancestudio_rhi PRIVATE src/render/rhi/rhi_d3d9_mip_capture.cpp)
     target_link_libraries(mikudancestudio_rhi PUBLIC d3dcompiler)
 endif()
 if(WIN32 AND MIKUDANCESTUDIO_RHI_D3D9)
-    target_sources(mikudancestudio_rhi PRIVATE src/render/rhi_d3d9.cpp
-        src/render/rhi_d3d9_texture_preparation.cpp
-        src/render/rhi_d3d9_swapchain.cpp)
+    target_sources(mikudancestudio_rhi PRIVATE src/render/rhi/rhi_d3d9.cpp
+        src/render/rhi/rhi_d3d9_texture_preparation.cpp
+        src/render/rhi/rhi_d3d9_swapchain.cpp)
     target_link_libraries(mikudancestudio_rhi PUBLIC d3d9)
     target_compile_definitions(mikudancestudio_rhi PUBLIC
         MIKUDANCESTUDIO_RHI_D3D9=1)
@@ -354,16 +354,16 @@ if(WIN32 AND (MIKUDANCESTUDIO_RHI_D3D11 OR MIKUDANCESTUDIO_RHI_D3D12))
     target_include_directories(mikudancestudio_rhi PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
 endif()
 if(WIN32 AND MIKUDANCESTUDIO_RHI_D3D11)
-    target_sources(mikudancestudio_rhi PRIVATE src/render/rhi_d3d11.cpp)
+    target_sources(mikudancestudio_rhi PRIVATE src/render/rhi/rhi_d3d11.cpp)
     target_link_libraries(mikudancestudio_rhi PUBLIC d3d11 dxgi d3dcompiler)
     target_compile_definitions(mikudancestudio_rhi PUBLIC MIKUDANCESTUDIO_RHI_D3D11=1)
 endif()
 if(WIN32 AND MIKUDANCESTUDIO_RHI_D3D12)
-    target_sources(mikudancestudio_rhi PRIVATE src/render/rhi_d3d12.cpp)
+    target_sources(mikudancestudio_rhi PRIVATE src/render/rhi/rhi_d3d12.cpp)
     target_link_libraries(mikudancestudio_rhi PUBLIC d3d12 dxgi d3dcompiler)
     target_compile_definitions(mikudancestudio_rhi PUBLIC MIKUDANCESTUDIO_RHI_D3D12=1)
 endif()
-add_executable(mds_scene_cli src/tools/scene_cli.cpp)
+add_executable(mds_scene_cli src/cli/scene_cli.cpp)
 target_link_libraries(mds_scene_cli PRIVATE mikudancestudio_formats)
 
 include(CTest)
@@ -485,8 +485,8 @@ add_library(mikudancestudio_core STATIC
     src/render/scene_cpu_frame.cpp
     src/render/scene_cpu_submission.cpp
     src/render/model_input_bridge.cpp
-    src/render/rhi_scene_history.cpp
-    src/render/rhi_history_replay.cpp
+    src/render/rhi/rhi_scene_history.cpp
+    src/render/rhi/rhi_history_replay.cpp
     src/render/bg_overlay.cpp
     src/render/device_reset.cpp
     src/app/avi_record_start.cpp
@@ -772,7 +772,7 @@ target_link_libraries(MMEffect PRIVATE
 )
 target_link_libraries(MikuDanceStudio PRIVATE MMEffect)
 if(MIKUDANCESTUDIO_DIAG OR (MIKUDANCESTUDIO_RHI_PREVIEW AND (MIKUDANCESTUDIO_RHI_D3D11 OR MIKUDANCESTUDIO_RHI_D3D12 OR MIKUDANCESTUDIO_RHI_VULKAN)))
-    add_executable(mds_rhi_preview src/tools/rhi_preview_main.cpp)
+    add_executable(mds_rhi_preview src/cli/rhi_preview_main.cpp)
     target_link_libraries(mds_rhi_preview PRIVATE mikudancestudio_core MMEffect dsound)
     target_link_options(mds_rhi_preview PRIVATE "/MANIFEST:NO" "${CMAKE_CURRENT_SOURCE_DIR}/${MIKUDANCESTUDIO_GEN_RES}")
 endif()

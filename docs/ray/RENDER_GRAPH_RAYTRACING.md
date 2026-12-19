@@ -61,7 +61,7 @@ rhi::Device（VulkanDevice 与 D3D12Device 实现 AS 路径）
 - 后端在 `vkCreateDevice` 前探测 `VK_KHR_acceleration_structure`、
   `VK_KHR_deferred_host_operations`、`VK_KHR_ray_query` 三个扩展，并要求
   `bufferDeviceAddress && accelerationStructure && rayQuery` 同时为真；满足时启用扩展链并置
-  `rayQuerySupported`（`src/render/rhi_vulkan.cpp`）。
+  `rayQuerySupported`（`src/render/rhi/rhi_vulkan.cpp`）。
 - 该探测对**所有** Vulkan 物理设备生效：硬件 RT GPU 自动可用；Lavapipe 走 CPU 设备路径。
 - `Capabilities::softwareDevice` = `VK_PHYSICAL_DEVICE_TYPE_CPU`，经
   `SystemInfoSnapshot::features` 暴露给应用。

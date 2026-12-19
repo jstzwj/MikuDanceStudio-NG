@@ -81,7 +81,7 @@
 
 ### P2 — 语义重叠、边界自相矛盾
 
-1. **两个 `tools/`**：`/tools`（脚本 + 基准）与 `src/tools/`（7 个 CLI 入口 `.cpp`）。
+1. **两个 `tools/`**：`/tools`（脚本 + 基准）与 `src/cli/`（7 个 CLI 入口 `.cpp`）。
 2. **两个 `exports/`**：`/exports`（仅 `.def` + README 白名单）与 `src/exports/effect_api.cpp`。
 3. **双公共头文件根，且共用同一 include 前缀**：
    - `include/mikudancestudio/`：184 个，写 `<mikudancestudio/xxx.hpp>`
@@ -116,7 +116,7 @@
 | 位置 | 腐烂方式 |
 |---|---|
 | `AGENTS.md` 第 12 行 | 指向的 `include/mikudancestudio/rhi*.hpp` 不存在（0 个文件） |
-| `docs/process/SOURCE_STRUCTURE.md` 的 ">2000 行" 表 | 9 条记录里 **8 条行数已漂移**，1 条文件已不存在（`src/render/rhi_vulkan.cpp`，实际已拆为 `src/render/vulkan/vulkan_*.cpp` 6 个文件） |
+| `docs/process/SOURCE_STRUCTURE.md` 的 ">2000 行" 表 | 9 条记录里 **8 条行数已漂移**，1 条文件已不存在（`src/render/rhi/rhi_vulkan.cpp`，实际已拆为 `src/render/vulkan/vulkan_*.cpp` 6 个文件） |
 | `docs/README.md` | `../cross_platform_plan.md` 是死链（正确路径为同目录 `cross_platform_plan.md`） |
 
 > 结论：本仓库的毛病不是"文档太少"，而是**已存在的文档没人校验**。因此本方案的核心约束是
@@ -169,7 +169,7 @@ MikuDanceStudio-NG/
 │  │  ├─ mme/  rt/  graphics/  scene_passes/  shaders/  vulkan/   （已存在，保持）
 │  ├─ frontend_qt/              保留原名（理由见下）
 │  ├─ window/                   保留原名（理由见下）
-│  └─ cli/                      ← src/tools/ 的 7 个 CLI 入口
+│  └─ cli/                      ← src/cli/ 的 7 个 CLI 入口
 ├─ tests/
 │  ├─ unit/{io,model,scene,physics,editor,frontend_qt,render,rhi,graphics,mme,rt}/
 │  ├─ integration/  gpu/  oracle/
@@ -420,7 +420,7 @@ MikuDanceStudio-NG/
 |---|---|
 | `src/render/` 根 72 个文件下沉 | `rhi_*.cpp` → `render/rhi/`；`d3d*_*.cpp` → `render/backends/`；其余按现有子目录归位 |
 | 合并垃圾桶 | `src/features/` + `src/platform/` + `src/math/` → `src/core/` |
-| `src/tools/` → `src/cli/` | 7 个 CLI 入口，与 `/tools` 彻底分离 |
+| `src/cli/` → `src/cli/` | 7 个 CLI 入口，与 `/tools` 彻底分离 |
 | 保留原名 | `src/frontend_qt/`、`src/window/` 不动（见 §5） |
 | 文档 | L2 的 `render/rhi`、`render/graphics`、`render/scene_passes` 三份 + L1 目录地图更新为目标态 |
 

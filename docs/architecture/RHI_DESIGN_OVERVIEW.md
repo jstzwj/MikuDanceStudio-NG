@@ -1,7 +1,7 @@
 # RHI 设计总览：一份可验证的 MMD 渲染边界
 
 > 这份文档回答三个问题：RHI 想解决什么、它用什么结构解决、代价是什么。
-> 结论来自当前源码（`src/render/rhi/include/mikudancestudio/rhi*.hpp`、`src/render/rhi_*.cpp`）与 `docs/RHI_*.md`；
+> 结论来自当前源码（`src/render/rhi/include/mikudancestudio/rhi*.hpp`、`src/render/rhi/rhi_*.cpp`）与 `docs/RHI_*.md`；
 > 具体测量范围与例外，以各专题文档为准。
 
 ## 0. 先看结论
@@ -515,19 +515,19 @@ surface 抽象覆盖 Win32、Cocoa、XCB、Wayland、Android；各平台实际�
 | 文件 | 职责 |
 | --- | --- |
 | [`src/render/rhi/include/mikudancestudio/rhi.hpp`](../../src/render/rhi/include/mikudancestudio/rhi.hpp) | 设备契约、句柄、描述、能力、完成令牌 |
-| [`rhi_render_pass.hpp`](../../src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp) / [`rhi_render_pass.cpp`](../../src/render/rhi_render_pass.cpp) | Pass 声明与共享校验器 |
-| [`rhi_frame_passes.hpp`](../../src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp) / [`rhi_frame_passes.cpp`](../../src/render/rhi_frame_passes.cpp) | `RenderFrame`、帧图校验、MSAA 变换 |
-| [`rhi_scene_renderer.hpp`](../../src/render/rhi/include/mikudancestudio/rhi_scene_renderer.hpp) / [`rhi_scene_renderer.cpp`](../../src/render/rhi_scene_renderer.cpp) | 资源版本缓存、Prepare/Submit/Collect、缓冲池 |
+| [`rhi_render_pass.hpp`](../../src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp) / [`rhi_render_pass.cpp`](../../src/render/rhi/rhi_render_pass.cpp) | Pass 声明与共享校验器 |
+| [`rhi_frame_passes.hpp`](../../src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp) / [`rhi_frame_passes.cpp`](../../src/render/rhi/rhi_frame_passes.cpp) | `RenderFrame`、帧图校验、MSAA 变换 |
+| [`rhi_scene_renderer.hpp`](../../src/render/rhi/include/mikudancestudio/rhi_scene_renderer.hpp) / [`rhi_scene_renderer.cpp`](../../src/render/rhi/rhi_scene_renderer.cpp) | 资源版本缓存、Prepare/Submit/Collect、缓冲池 |
 | [`rhi_model_replay.hpp`](../../src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp) | CPU 绘制流：资源、draw、事件、校验 |
 | [`rhi_model_pipeline.hpp`](../../src/render/rhi/include/mikudancestudio/rhi_model_pipeline.hpp) | `ModelPipeline`、视口、混合/深度/stencil |
 | [`rhi_material_textures.hpp`](../../src/render/rhi/include/mikudancestudio/rhi_material_textures.hpp) | 材质纹理、级联、`MaterialShaderInputs` |
-| [`rhi_shader.hpp`](../../src/render/rhi/include/mikudancestudio/rhi_shader.hpp) / [`rhi_shader.cpp`](../../src/render/rhi_shader.cpp) | 通用 `ShaderProgram`、绑定、反射/校验 |
-| [`rhi_backend.hpp`](../../src/render/rhi/include/mikudancestudio/rhi_backend.hpp) / [`rhi_backend.cpp`](../../src/render/rhi_backend.cpp) | 后端工厂、编译期可用性、离屏设备 |
+| [`rhi_shader.hpp`](../../src/render/rhi/include/mikudancestudio/rhi_shader.hpp) / [`rhi_shader.cpp`](../../src/render/rhi/rhi_shader.cpp) | 通用 `ShaderProgram`、绑定、反射/校验 |
+| [`rhi_backend.hpp`](../../src/render/rhi/include/mikudancestudio/rhi_backend.hpp) / [`rhi_backend.cpp`](../../src/render/rhi/rhi_backend.cpp) | 后端工厂、编译期可用性、离屏设备 |
 | [`rhi_swapchain.hpp`](../../src/render/rhi/include/mikudancestudio/rhi_swapchain.hpp) / [`rhi_surface.hpp`](../../src/render/rhi/include/mikudancestudio/rhi_surface.hpp) | 交换链、窗口租约、呈现健康 |
-| [`rhi_d3d11.cpp`](../../src/render/rhi_d3d11.cpp) / [`rhi_d3d12.cpp`](../../src/render/rhi_d3d12.cpp) | DX11 / DX12 适配器 |
-| [vulkan/vulkan_device.cpp](../../src/render/vulkan/vulkan_device.cpp) / [`rhi_metal.mm`](../../src/render/rhi_metal.mm) | Vulkan / Metal 适配器 |
-| [`rhi_null.cpp`](../../src/render/rhi_null.cpp) | 无 GPU 的契约实现（测试 oracle） |
-| [`rhi_d3d9.cpp`](../../src/render/rhi_d3d9.cpp) | 借用设备、诊断/覆盖层兼容适配器 |
+| [`rhi_d3d11.cpp`](../../src/render/rhi/rhi_d3d11.cpp) / [`rhi_d3d12.cpp`](../../src/render/rhi/rhi_d3d12.cpp) | DX11 / DX12 适配器 |
+| [vulkan/vulkan_device.cpp](../../src/render/vulkan/vulkan_device.cpp) / [`rhi_metal.mm`](../../src/render/rhi/rhi_metal.mm) | Vulkan / Metal 适配器 |
+| [`rhi_null.cpp`](../../src/render/rhi/rhi_null.cpp) | 无 GPU 的契约实现（测试 oracle） |
+| [`rhi_d3d9.cpp`](../../src/render/rhi/rhi_d3d9.cpp) | 借用设备、诊断/覆盖层兼容适配器 |
 | [`scene_frame_producer.cpp`](../../src/render/scene_frame_producer.cpp) | 编辑/导出帧生产：阴影、场景、后处理、屏幕捕获 |
 | [`runtime_cpu_scene_producer.cpp`](../../src/render/runtime_cpu_scene_producer.cpp) | 运行时 CPU 场景 → 单目标流/显式帧 |
 | [`frame_scene.cpp`](../../src/render/frame_scene.cpp) | 编辑器帧选择与同帧回退 |

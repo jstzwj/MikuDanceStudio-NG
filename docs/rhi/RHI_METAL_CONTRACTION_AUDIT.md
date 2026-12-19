@@ -48,4 +48,4 @@ spirv-dis out/p4/production/generated/spirv/color_vertex.spv -o out/p4-color-ver
 Relevant pinned upstream sources are `spirv_msl.cpp` (arithmetic instruction
 emission and helper selection) and `spirv_glsl.cpp`
 (`CompilerGLSL::has_legacy_nocontract`). The production options are in
-`src/render/rhi_metal.mm`.
+`src/render/rhi/rhi_metal.mm`.

@@ -31,4 +31,4 @@
 ## 已知坑
 
 - 本机无外网，`build/fetch_*` 不能作为 configure 的必需步骤（见 `docs/process/REORGANIZATION_PLAN.md` §12）。
-- `tools/` 与 `src/tools/` 不是一回事：后者只放 CLI 入口的 C++ 源，不放脚本。
+- `tools/` 与 `src/cli/` 不是一回事：后者只放 CLI 入口的 C++ 源，不放脚本。

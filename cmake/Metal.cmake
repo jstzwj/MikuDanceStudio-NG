@@ -19,7 +19,7 @@ FetchContent_Declare(spirv_cross
     URL https://codeload.github.com/KhronosGroup/SPIRV-Cross/tar.gz/a0fba56c34a6700f1724bf9b751da5b488a3775c
     URL_HASH SHA256=1e79592b0a498ffb854f7d71e0d5811fcedb87a25201644bbf5dbba438e01264)
 FetchContent_MakeAvailable(spirv_cross)
-target_sources(mikudancestudio_rhi PRIVATE src/render/rhi_metal.mm)
+target_sources(mikudancestudio_rhi PRIVATE src/render/rhi/rhi_metal.mm)
 set_target_properties(mikudancestudio_rhi PROPERTIES OBJCXX_STANDARD 17 OBJCXX_STANDARD_REQUIRED YES)
 target_compile_options(mikudancestudio_rhi PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
 target_compile_definitions(mikudancestudio_rhi PUBLIC MIKUDANCESTUDIO_RHI_METAL=1)
