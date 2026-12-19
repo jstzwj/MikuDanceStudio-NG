@@ -49,10 +49,10 @@
 MikuDanceStudio-NG/
 ├─ .githooks/  (1 个文件)
 │  └─ pre-commit
-├─ .github/  (11 个文件，2 个子目录)
+├─ .github/  (12 个文件，2 个子目录)
 │  ├─ actions/  (1 个文件，1 个子目录)
 │  │  └─ release-decoder/  (1 个文件)
-│  └─ workflows/  (10 个文件)
+│  └─ workflows/  (11 个文件)
 ├─ .vscode/  (2 个文件)
 │  ├─ extensions.json
 │  └─ settings.json
