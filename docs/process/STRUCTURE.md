@@ -187,7 +187,7 @@ MikuDanceStudio-NG/
 │  ├─ editor_dialogs.py
 │  ├─ editor_menu.py
 │  └─ … 还有 16 个文件
-├─ src/  (545 个文件，17 个子目录)
+├─ src/  (545 个文件，16 个子目录)
 │  ├─ app/  (31 个文件)
 │  ├─ cli/  (7 个文件)
 │  ├─ editor/  (19 个文件)
@@ -224,7 +224,6 @@ MikuDanceStudio-NG/
 │  │  ├─ scene_passes/  (23 个文件，1 个子目录)
 │  │  ├─ shaders/  (25 个文件)
 │  │  └─ vulkan/  (7 个文件)
-│  ├─ tools/  (0 个文件)
 │  └─ window/  (62 个文件)
 ├─ tests/  (649 个文件，4 个子目录)
 │  ├─ data/  (33 个文件，4 个子目录)
