@@ -128,7 +128,11 @@ Captures and exports do not use the empty-editor shortcut.
 
 One finger orbits the camera in camera mode; two fingers pan and pinch to zoom.
 Bone selection and axis tools continue through their existing command paths.
-Cancel, focus loss and geometry changes retire the touch gesture.
+Cancel, focus loss and geometry changes retire the touch gesture. While that
+gesture is active, the GPU ray-tracing preview treats it as a camera drag: a
+completed in-flight sample is still presented when the camera has just moved,
+and refinement batches wait until the finger is lifted. Without this the drag
+cancelled every pending trace and the viewport stayed frozen until release.
 
 Android's Qt accessibility bridge starts from the focused native window. The
 embedded viewport returns its containing editor's root; its QWidget container
