@@ -48,10 +48,12 @@ if(TARGET mikudancestudio_editor_core AND TARGET mikudancestudio_scene_render)
     add_executable(scheme3_cornell "${MDS_SOURCE}/tools/scheme3_cornell.cpp")
     target_link_libraries(scheme3_cornell PRIVATE mikudancestudio_graphics
         mikudancestudio_ray_scene_passes mikudancestudio_rhi)
-    add_executable(rt_preview_ab "${MDS_SOURCE}/tools/rt_preview_ab.cpp")
-    target_link_libraries(rt_preview_ab PRIVATE mikudancestudio_editor_core
-        mikudancestudio_scene_render mikudancestudio_ray_scene_passes
-        mikudancestudio_rt_scene)
+    if(WIN32 AND MIKUDANCESTUDIO_RHI_D3D12)
+        add_executable(rt_preview_ab "${MDS_SOURCE}/tools/rt_preview_ab.cpp")
+        target_link_libraries(rt_preview_ab PRIVATE mikudancestudio_editor_core
+            mikudancestudio_scene_render mikudancestudio_ray_scene_passes
+            mikudancestudio_rt_scene)
+    endif()
     # P0 of docs/SCHEME3_CPU_PARITY_PLAN.md: fixed-exposure CPU-vs-scheme-3
     # comparison with no preview clamp or denoise.
     add_executable(rt_parity_ab "${MDS_SOURCE}/tools/rt_parity_ab.cpp")
@@ -94,18 +96,35 @@ if(TARGET mikudancestudio_editor_core AND TARGET mikudancestudio_scene_render)
                     ENVIRONMENT "MDS_RENDER_PATH=raytracing-gpu;MDS_RT_SCHEME3_PREVIEW=1;MDS_RT_PREVIEW_SAMPLES=2;MDS_RAY_CONFIG=;MDS_SCHEME3_SHARC=0")
             endforeach()
         endif()
-        add_test(NAME rt_preview_ab_scene
-                 COMMAND rt_preview_ab "${MDS_SOURCE}/Example/RayTracing/03_cornell_box.pmm" 160 96)
-        set_tests_properties(rt_preview_ab_scene PROPERTIES
-            ENVIRONMENT "MDS_PREVIEW_AB_CHECK=1;MDS_PREVIEW_AB_ADVANCES=2"
-            WORKING_DIRECTORY "${MDS_SOURCE}"
-            LABELS "gpu;slow")
-        add_test(NAME rt_preview_camera_reuse
-                 COMMAND rt_preview_ab "${MDS_SOURCE}/Example/RayTracing/03_cornell_box.pmm" 160 96)
-        set_tests_properties(rt_preview_camera_reuse PROPERTIES
-            ENVIRONMENT "MDS_PREVIEW_AB_CAMERA_CHECK=${MDS_SOURCE}/Example/RayTracing/03_cornell_box_mainlight.ray.txt"
-            WORKING_DIRECTORY "${MDS_SOURCE}"
-            LABELS "gpu;rt" TIMEOUT 180)
+        set(parity_emission_backends "")
+        if(TARGET rt_preview_ab)
+            add_test(NAME rt_preview_ab_scene
+                     COMMAND rt_preview_ab "${MDS_SOURCE}/Example/RayTracing/03_cornell_box.pmm" 160 96)
+            set_tests_properties(rt_preview_ab_scene PROPERTIES
+                ENVIRONMENT "MDS_PREVIEW_AB_CHECK=1;MDS_PREVIEW_AB_ADVANCES=2"
+                WORKING_DIRECTORY "${MDS_SOURCE}"
+                LABELS "gpu;slow")
+            add_test(NAME rt_preview_camera_reuse
+                     COMMAND rt_preview_ab --camera-reuse
+                             "${MDS_SOURCE}/Example/RayTracing/03_cornell_box.pmm" 160 96
+                             "${MDS_SOURCE}/Example/RayTracing/03_cornell_box_mainlight.ray.txt")
+            set_tests_properties(rt_preview_camera_reuse PROPERTIES
+                WORKING_DIRECTORY "${MDS_SOURCE}"
+                LABELS "gpu;rt" TIMEOUT 180)
+            list(APPEND parity_emission_backends dx12)
+        endif()
+        if(MIKUDANCESTUDIO_RHI_VULKAN AND NOT ANDROID)
+            list(APPEND parity_emission_backends vulkan)
+        endif()
+        foreach(backend IN LISTS parity_emission_backends)
+            foreach(probe metal_emission metal_emission_mixed)
+                add_test(NAME rt_parity_ab_${probe}_${backend}
+                         COMMAND rt_parity_ab --backend ${backend} --probe ${probe}
+                                 --gate --samples 32)
+                set_tests_properties(rt_parity_ab_${probe}_${backend} PROPERTIES
+                    WORKING_DIRECTORY "${MDS_SOURCE}" LABELS "gpu;rt;parity" RUN_SERIAL TRUE TIMEOUT 180)
+            endforeach()
+        endforeach()
         # P0 parity baseline: records the CPU-vs-scheme-3 gap, never fails on a
         # transport difference (exit 2 = a probe could not be rendered).
         add_test(NAME rt_parity_ab_baseline COMMAND rt_parity_ab)

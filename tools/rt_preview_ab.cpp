@@ -16,11 +16,13 @@
 #include "mikudancestudio/scene_render_list.hpp"
 
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using namespace mikudancestudio;
@@ -76,7 +78,99 @@ double Mad(const Frame& a, const Frame& b) {
     return total / (double(a.rgba.size() / 4) * 3.0);
 }
 
-int Run(const std::filesystem::path& scenePath, std::uint32_t width, std::uint32_t height) {
+bool CheckCameraReuse(render::SceneRenderList& list, SceneDisplayOptions& display,
+                      const std::filesystem::path& scenePath, const rhi::BackendOptions& backend,
+                      const char* alternateConfig) {
+    const auto alternatePath = std::filesystem::u8path(alternateConfig);
+    if (!std::filesystem::is_regular_file(alternatePath) ||
+        (!display.rayConfigPath.empty() &&
+         std::filesystem::equivalent(std::filesystem::u8path(display.rayConfigPath), alternatePath))) {
+        std::fprintf(stderr, "camera check: expected a different ray config, got '%s'\n",
+                     alternateConfig);
+        return false;
+    }
+    _putenv_s("MDS_RT_SCHEME3_PREVIEW", "1");
+    _putenv_s("MDS_RT_LEGACY_WORKER", "0");
+    _putenv_s("MDS_RT_PREVIEW_SAMPLES", "1");
+    rt::ReferencePreview rebuilt, cached;
+    // Compare cached scene uploads with a fresh rebuild byte-for-byte. Motion
+    // history changes the display and is covered by the dedicated SVGF test.
+    rebuilt.allowTemporalDenoise = cached.allowTemporalDenoise = false;
+    std::string reason;
+    const auto trace = [&](const char* stage, rt::ReferencePreview& preview, Frame& pixels,
+                           bool restart, bool cameraOnly, unsigned samples, bool rebuild) {
+        rhi::RenderFrame frame;
+        reason.clear();
+        if (!render::TraceSceneFrame(list, display, scenePath, render::ReferenceQuality::Preview,
+                                     frame, reason, backend, false, nullptr, &preview, restart,
+                                     cameraOnly) ||
+            !ExtractFrame(frame, pixels) || pixels.width != list.camera.width ||
+            pixels.height != list.camera.height ||
+            pixels.rgba.size() != std::size_t(pixels.width) * pixels.height * 4 ||
+            preview.rebuiltScene != rebuild || preview.samples != samples ||
+            preview.scheme3.samples != samples) {
+            std::fprintf(stderr,
+                         "camera check: %s: %s (samples=%u, scheme3=%u, expected=%u; "
+                         "rebuilt=%d/%d; extent=%ux%u)\n",
+                         stage, reason.c_str(), preview.samples, preview.scheme3.samples, samples,
+                         preview.rebuiltScene, rebuild, pixels.width, pixels.height);
+            return false;
+        }
+        return true;
+    };
+    Frame expected, actual;
+    const auto equal = [&](const char* stage) {
+        if (expected.rgba == actual.rgba)
+            return true;
+        std::fprintf(stderr, "camera check: %s pixels differ (MAD=%.3f)\n", stage,
+                     Mad(expected, actual));
+        return false;
+    };
+    if (!trace("initial", cached, actual, true, false, 1, true))
+        return false;
+    const auto initialPixels = actual.rgba;
+    if (!trace("initial refinement", cached, actual, false, false, 2, false))
+        return false;
+    list.camera.view[12] += 1.f;
+    if (!trace("fresh perspective", rebuilt, expected, true, false, 1, true) ||
+        !trace("cached perspective", cached, actual, true, true, 1, false) || !equal("perspective"))
+        return false;
+    if (actual.rgba == initialPixels) {
+        std::fprintf(stderr, "camera check: perspective movement did not change the frame\n");
+        return false;
+    }
+    if (!trace("fresh refinement", rebuilt, expected, false, false, 2, false) ||
+        !trace("cached refinement", cached, actual, false, false, 2, false) || !equal("refinement"))
+        return false;
+    list.camera.projection[15] = 1.f;
+    list.camera.projection[5] = 1.f / 16.f;
+    if (!trace("fresh orthographic", rebuilt, expected, true, false, 1, true) ||
+        !trace("cached orthographic", cached, actual, true, true, 1, false) || !equal("orthographic"))
+        return false;
+    list.camera.width = list.camera.width > 1 ? list.camera.width - 1 : 2;
+    if (!trace("fresh resize", rebuilt, expected, true, false, 1, true) ||
+        !trace("cached resize", cached, actual, true, true, 1, true) || !equal("resized"))
+        return false;
+    display.rayConfigPath = alternateConfig;
+    if (!trace("fresh config change", rebuilt, expected, true, false, 1, true) ||
+        !trace("cached config change", cached, actual, true, true, 1, true) || !equal("config changed"))
+        return false;
+
+    const std::atomic_bool cancelled{true};
+    rhi::RenderFrame unused;
+    if (render::TraceSceneFrame(list, display, scenePath, render::ReferenceQuality::Preview,
+                                unused, reason, backend, false, &cancelled, &cached, true, true) ||
+        reason != "reference-render-cancelled") {
+        std::fprintf(stderr, "camera check: cancelled advance was not rejected\n");
+        return false;
+    }
+    std::puts("Scheme 3 camera reuse: perspective, refinement, orthographic, resize and config match; "
+              "cancellation rejected");
+    return true;
+}
+
+int Run(const std::filesystem::path& scenePath, std::uint32_t width, std::uint32_t height,
+        const char* alternateConfig) {
     std::string reason;
     editor::EditorSession session;
     if (!session.Open(scenePath, reason)) {
@@ -125,6 +219,8 @@ int Run(const std::filesystem::path& scenePath, std::uint32_t width, std::uint32
 
     rhi::BackendOptions backend;
     backend.backend = rhi::Backend::D3D12;
+    if (alternateConfig)
+        return CheckCameraReuse(list, display, scenePath, backend, alternateConfig) ? 0 : 1;
 
     const auto runOnce = [&](const char* scheme3Env, Frame& out) {
         _putenv_s("MDS_RT_SCHEME3_PREVIEW", scheme3Env);
@@ -515,14 +611,22 @@ int Run(const std::filesystem::path& scenePath, std::uint32_t width, std::uint32
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc < 2) {
-        std::fprintf(stderr, "usage: rt_preview_ab <scene.pmm> [width] [height]\n");
+    const bool cameraReuse = argc > 1 && std::string_view(argv[1]) == "--camera-reuse";
+    if (cameraReuse ? (argc != 6 || argv[5][0] == '\0') : (argc < 2 || argc > 4)) {
+        std::fprintf(stderr,
+                     "usage: rt_preview_ab <scene.pmm> [width] [height]\n"
+                     "       rt_preview_ab --camera-reuse <scene.pmm> <width> <height> "
+                     "<config.ray.txt>\n");
         return 2;
     }
-    const std::uint32_t width = argc > 2 ? std::uint32_t(std::atoi(argv[2])) : 320;
-    const std::uint32_t height = argc > 3 ? std::uint32_t(std::atoi(argv[3])) : 180;
+    const int sceneArg = cameraReuse ? 2 : 1;
+    const std::uint32_t width =
+        argc > sceneArg + 1 ? std::uint32_t(std::atoi(argv[sceneArg + 1])) : 320;
+    const std::uint32_t height =
+        argc > sceneArg + 2 ? std::uint32_t(std::atoi(argv[sceneArg + 2])) : 180;
     try {
-        return Run(std::filesystem::u8path(argv[1]), width, height);
+        return Run(std::filesystem::u8path(argv[sceneArg]), width, height,
+                   cameraReuse ? argv[5] : nullptr);
     } catch (const std::exception& error) {
         std::fprintf(stderr, "rt_preview_ab failed: %s\n", error.what());
         return 1;

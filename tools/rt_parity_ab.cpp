@@ -515,6 +515,35 @@ void BuildMetal(rt::RtScene& scene) {
     BuildDiffuseSpheres(scene, true);
 }
 
+void BuildMetalEmission(rt::RtScene& scene, bool addAreaLight) {
+    Kit kit(scene);
+    rt::RtMaterial metal = Glossy(V(0.85f, 0.85f, 0.85f), 1.0f);
+    metal.metallic = 1.0f;
+    kit.Quad({-200, -200, 0}, {-200, 200, 0}, {200, 200, 0}, {200, -200, 0}, {0, 0, -1},
+             kit.Material(metal));
+    rt::RtMaterial lamp = Emitter(1.0f);
+    lamp.emission = {1.0f, 0.55f, 0.25f};
+    // Camera rays cannot see the panel behind them, but mirror rays can.
+    kit.Quad({-70, -50, -180}, {70, -50, -180}, {70, 50, -180}, {-70, 50, -180}, {0, 0, 1},
+             kit.Material(lamp));
+    if (addAreaLight) {
+        // An unrelated analytic light behind the mirror must not suppress the panel.
+        rt::RtScene::AreaLight light;
+        light.corner = {-1.0f, -1.0f, 1.0f};
+        light.edgeU = {2.0f, 0.0f, 0.0f};
+        light.edgeV = {0.0f, 2.0f, 0.0f};
+        light.normal = {0.0f, 0.0f, -1.0f};
+        light.emission = {1.0f, 1.0f, 1.0f};
+        scene.areaLights.push_back(light);
+    }
+    Camera(scene, V(0, 0, -120), V(0, 0, 0));
+    scene.useSky = false;
+    scene.sky.sunIntensity = 0.0f;
+    // Keep the frame nonblack even if the panel disappears, so the render's
+    // empty-frame check cannot mask a parity failure.
+    scene.backgroundColor = {0.01f, 0.01f, 0.01f};
+}
+
 // Shared glass fixture: a sunlit white room with one (or two nested) glass boxes
 // between the sun and the back wall, so absorption and refraction affect the
 // shadow the glass casts.
@@ -919,6 +948,12 @@ const Probe kProbes[] = {
      false, false, 0.0, true, true},
     {"metal", "conductor sphere under sun + sky", BuildMetal, 0.95, 1.05, 25.0, false, false,
      false, 0.0},
+    {"metal_emission", "perfect mirror reflecting a mesh emitter behind the camera",
+     [](rt::RtScene& scene) { BuildMetalEmission(scene, false); }, 0.95, 1.05, 5.0, false, false,
+     false, 0.0, true, false, 5.0},
+    {"metal_emission_mixed", "same mirror and mesh emitter with an unrelated area light",
+     [](rt::RtScene& scene) { BuildMetalEmission(scene, true); }, 0.95, 1.05, 5.0, false, false,
+     false, 0.0, true, false, 5.0},
     {"glass", "thin glass box in front of a sunlit wall", BuildGlass, 0.95, 1.05, 30.0, false,
      false, false, 0.0},
     // Known gap: the CPU reference transmits ~15% more light through glass to a
@@ -1539,6 +1574,11 @@ int main(int argc, char** argv) {
                         "covered=%.1f/%.1f\n",
                         probe.expectedCenter, result.centerCpuError * 100.0,
                         result.centerGpuError * 100.0, result.coveredCpu, result.coveredGpu);
+    }
+
+    if (results.empty()) {
+        std::fprintf(stderr, "no probes matched the requested selection\n");
+        return 1;
     }
 
     if (!options.jsonPath.empty()) {

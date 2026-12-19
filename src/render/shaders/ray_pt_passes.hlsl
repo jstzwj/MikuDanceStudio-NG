@@ -779,23 +779,22 @@ float3 TracePath(RaySpec primaryRay, inout uint rng) {
         }
         const bool frontSide = dot(ray.Direction, surface.normal) <= 0.0;
         const bool oneSided = gMaterials[surface.material * kMaterialStride + 4].z > 0.5;
-        const bool catalogueMode = gLightCount.x == 0 && uint(gLightTri.x) != 0;
-        if ((primary || (gLightCount.x == 0 && uint(gLightTri.x) == 0)) &&
-            (!oneSided || frontSide))
-            radiance += throughput * emission;
-        else if (!primary && catalogueMode && (!oneSided || frontSide) &&
-                 any(emission > 0.0)) {
-            // BSDF-sampled hit on a catalogue emitter: combine it with the light
-            // sampling done at the previous vertex using the balance heuristic.
-            // Without this term the catalogue relied on NEE alone (unbiased but
-            // noisy); with it both estimators share the same estimator family.
-            const float3 n = normalize(surface.normal);
-            const float lightCos = saturate(abs(dot(n, ray.Direction)));
-            const float lightPdf = lightCos > 1e-6 ? hit.t * hit.t / (gLightTri.y * lightCos) : 0.0;
-            const float bsdfPdf = max(lastBsdfPdf, 0.0);
-            const float misWeight = lightPdf > 0.0 && lightPdf + bsdfPdf > 0.0
-                                        ? bsdfPdf / (lightPdf + bsdfPdf)
-                                        : 1.0;
+        const bool hasAnalyticLights = gLightCount.x != 0;
+        const bool catalogueMode = !hasAnalyticLights && uint(gLightTri.x) != 0;
+        // Keep the analytic-light policy for continuous paths: a rectangle can
+        // proxy an emissive mesh, so adding both terms would double-count it.
+        // Light sampling cannot generate a delta event such as a mirror bounce.
+        const bool visibleEmission = primary || !hasAnalyticLights || lastBsdfPdf == 0.0;
+        if (visibleEmission && (!oneSided || frontSide) && any(emission > 0.0)) {
+            float misWeight = 1.0;
+            // Only a continuous BSDF sample competes with the mesh light sampler.
+            if (!primary && catalogueMode && lastBsdfPdf > 0.0) {
+                const float lightCos = saturate(abs(dot(normalize(surface.normal), ray.Direction)));
+                if (lightCos > 1e-6) {
+                    const float lightPdf = hit.t * hit.t / (gLightTri.y * lightCos);
+                    misWeight = lastBsdfPdf / (lightPdf + lastBsdfPdf);
+                }
+            }
             radiance += throughput * emission * misWeight;
         }
 
