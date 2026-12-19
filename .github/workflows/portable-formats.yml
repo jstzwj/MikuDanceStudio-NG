@@ -55,23 +55,23 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y libvulkan1 mesa-vulkan-drivers
       - name: Fetch pinned macOS probe runtime
         if: runner.os == 'macOS'
-        run: python tools/fetch_moltenvk_probe.py --output out/moltenvk
+        run: python tools/build/fetch_moltenvk_probe.py --output out/moltenvk
       - name: Build and repeat foundation tests (Linux)
         if: runner.os == 'Linux'
         run: >-
-          python tools/run_portable_baseline.py --build-dir out/p0
+          python tools/capture/run_portable_baseline.py --build-dir out/p0
           --generator '${{ matrix.generator }}' --vulkan-include out/vulkan-headers/include
           --require-device
       - name: Build and repeat foundation tests (macOS hardware)
         if: runner.os == 'macOS'
         run: >-
-          python tools/run_portable_baseline.py --build-dir out/p0
+          python tools/capture/run_portable_baseline.py --build-dir out/p0
           --generator '${{ matrix.generator }}' --vulkan-include out/vulkan-headers/include
           --vulkan-library out/moltenvk/libMoltenVK.dylib --require-hardware
       - name: Build and repeat foundation tests (Windows)
         if: runner.os == 'Windows'
         run: >-
-          python tools/run_portable_baseline.py --build-dir out/p0
+          python tools/capture/run_portable_baseline.py --build-dir out/p0
           --generator '${{ matrix.generator }}' --architecture '${{ matrix.arch }}'
           --vulkan-include out/vulkan-headers/include --probe
       - uses: actions/upload-artifact@v4

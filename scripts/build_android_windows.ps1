@@ -81,7 +81,7 @@ if (-not $Ninja) {
 }
 if (-not $Dxc) { $Dxc = Join-Path $repo 'out\dxc-dist\dxc.exe' }
 if (-not (Test-Path $Dxc)) {
-    throw "DXC is missing at $Dxc. Run python tools/fetch_dxc.py --output out/dxc."
+    throw "DXC is missing at $Dxc. Run python tools/build/fetch_dxc.py --output out/dxc."
 }
 if (-not $SpirvVal) {
     $SpirvVal = Join-Path $repo 'out\tools\spirv-val.exe'

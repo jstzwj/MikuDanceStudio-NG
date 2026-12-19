@@ -71,7 +71,7 @@ jobs:
           key: qt683-linux-android-arm64-x64-host-v1
       - name: Install matching host tools and both Android SDKs
         if: steps.qt.outputs.cache-hit != 'true'
-        run: python tools/setup_qt.py --target android --output out/qt
+        run: python tools/build/setup_qt.py --target android --output out/qt
       - uses: actions/cache/save@v4
         if: steps.qt.outputs.cache-hit != 'true'
         with:
@@ -83,7 +83,7 @@ jobs:
           path: out/dxc
           key: dxc-v1825051-linux-x64-v1
       - if: steps.compiler.outputs.cache-hit != 'true'
-        run: python tools/fetch_dxc.py --output out/dxc
+        run: python tools/build/fetch_dxc.py --output out/dxc
       - uses: actions/checkout@v4
         with:
           repository: KhronosGroup/Vulkan-Headers
@@ -107,7 +107,7 @@ jobs:
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           if [ ! -f out/editor-fonts/NotoSansCJK-Regular.ttc ]; then
-            python tools/fetch_editor_fonts.py --output out/editor-fonts
+            python tools/build/fetch_editor_fonts.py --output out/editor-fonts
           fi
           out/qt/6.8.3/android_arm64_v8a/bin/qt-cmake -S cmake/portable-editor -B out/android -G Ninja \
             -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
@@ -145,7 +145,7 @@ jobs:
           trap 'rm -f "$ANDROID_KEYSTORE_PATH"' EXIT
           apk=$(find out/android -path '*/outputs/apk/release/*-unsigned.apk' -print -quit)
           test -n "$apk"
-          python tools/package_android.py --apk "$apk" --build-tools "$ANDROID_HOME/build-tools/35.0.0" --tag "$RELEASE_TAG"
+          python tools/release/package_android.py --apk "$apk" --build-tools "$ANDROID_HOME/build-tools/35.0.0" --tag "$RELEASE_TAG"
       - name: Sign development qualification package (never a Release asset)
         if: ${{ !inputs.release_tag }}
         env:
@@ -159,12 +159,12 @@ jobs:
           trap 'rm -f "$ANDROID_KEYSTORE_PATH"' EXIT
           apk=$(find out/android -path '*/outputs/apk/release/*-unsigned.apk' -print -quit)
           test -n "$apk"
-          python tools/package_android.py --apk "$apk" --build-tools "$ANDROID_HOME/build-tools/35.0.0"
+          python tools/release/package_android.py --apk "$apk" --build-tools "$ANDROID_HOME/build-tools/35.0.0"
       - name: Match native symbols to both APK libraries
         if: env.MDS_RELEASE_SYMBOLS == 'ON'
         run: |
           llvm="$ANDROID_HOME/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          python tools/release_symbols.py --build out/android --apk out/releases/*-android-universal.apk \
+          python tools/release/release_symbols.py --build out/android --apk out/releases/*-android-universal.apk \
             --readelf "$llvm/llvm-readelf" --objcopy "$llvm/llvm-objcopy"
       - uses: actions/upload-artifact@v4
         if: env.MDS_RELEASE_SYMBOLS == 'ON'
@@ -223,7 +223,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y ffmpeg
           python -m pip install -r requirements/android-tests.txt
-          python tools/build_android_test_ime.py --sdk "$ANDROID_HOME"
+          python tools/build/build_android_test_ime.py --sdk "$ANDROID_HOME"
       - name: Permit KVM only on this isolated emulator runner
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

@@ -74,7 +74,7 @@ build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe `
   --model-batch23-toon-rounding exports/cpu-live-summary-audit-x86/prefix.118344.2 `
   exports/model23-toon-final-x64 583 255 5202
 
-python tools/analyze_toon_rounding.py `
+python tools/analyze/analyze_toon_rounding.py `
   --input exports/model23-toon-final-x86 --compare exports/model23-toon-final-x64 `
   --archive exports/cpu-live-summary-audit-x86/prefix.118344.2 `
   --output exports/model23-toon-final-x86/analysis.json

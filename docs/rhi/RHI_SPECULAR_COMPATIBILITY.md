@@ -12,7 +12,7 @@
 
 ## 验收入口
 
-`rhi_specular_scope_hardware` 的候选改为使用正式共享着色器及 CPU 准备的 b1，不再在测试着色器内重新组合矩阵。保留 160 组输入、每组三次，检查 float32 顶点高光、全视口重现、退化和固定视线不变；x64/x86 可用 `tools/analyze_specular_scope.py` 比较。
+`rhi_specular_scope_hardware` 的候选改为使用正式共享着色器及 CPU 准备的 b1，不再在测试着色器内重新组合矩阵。保留 160 组输入、每组三次，检查 float32 顶点高光、全视口重现、退化和固定视线不变；x64/x86 可用 `tools/analyze/analyze_specular_scope.py` 比较。
 
 `rhi_model_inputs_test` 使用存在抵消的矩阵检查共同准备层：顺序 float32 得到 0，而高精度累加得到 1；同时检查原始场景矩阵没有改变。
 
@@ -67,7 +67,7 @@ build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --specular-history-d
 两种架构均完成缺失模型重选、v1 编辑与跳帧／播放、Save As、v2 回读与编辑／跳帧／播放／停止。DX11/DX12 对照均零像素差异，字段、顺序、冻结 Mip、资源版本、目标缩放及设备替换全部通过；原始 PMM 哈希保持不变。报告分别为 `exports/specular-policy-live-audit-x86b/run.json` 和 `exports/specular-policy-live-audit-x64/run.json`。CPU 字段条目数量随绘制时序变化，九阶段和逐边界覆盖分别由严格门禁核查。
 
 ```powershell
-python tools/run_cpu_geometry_diagnostic.py `
+python tools/capture/run_cpu_geometry_diagnostic.py `
   --gui build-x86/build/Release/pmm_v1_relocation_gui_test.exe `
   --application build-x86/build/Release/MikuDanceStudio.exe `
   --fixture C:/Users/jstzw/Downloads/MikuMikuDanceE_v932/UserFile/sample.pmm `

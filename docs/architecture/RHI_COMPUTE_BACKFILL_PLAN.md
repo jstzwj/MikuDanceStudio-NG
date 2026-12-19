@@ -531,7 +531,7 @@ rhi_d3d11.cpp / rhi_d3d12.cpp / rhi_metal.mm / vulkan/*    原生 API 仅限此�
   仍绑在旧 runtime 上（表现为 `unknown_compute_program`）。
 - `rt_scheme_ab` 扩展：桥的输出与 pass 级渲染逐像素一致（MAD `0.0/255`），
   并验证渐进预览（8spp→32spp 墙面粗糙度 `14.18`→`11.36`，样本计数 32）。
-- `tools/rt_render.cpp --gpu` 已改为优先 `RenderRtSceneScheme3`，失败时打印
+- `tools/programs/rt_render.cpp --gpu` 已改为优先 `RenderRtSceneScheme3`，失败时打印
   `scheme3 unavailable (<reason>)` 并回退旧 worker；实测纹理场景走回退
   （`scheme3_unsupported_textures`），无纹理场景走方案 3。
 - 结论：删除方案 2 的真正前置是**给方案 3 补材质纹理/环境贴图/聚光灯**。
@@ -601,7 +601,7 @@ rhi_d3d11.cpp / rhi_d3d12.cpp / rhi_metal.mm / vulkan/*    原生 API 仅限此�
 
 **执行记录（2026-12-16，第八轮）：编辑器预览无头 A/B 与发现**
 
-- 新增 `tools/rt_preview_ab.cpp`：打开 PMM → `SceneFrameProducer::ExtractScene` →
+- 新增 `tools/programs/rt_preview_ab.cpp`：打开 PMM → `SceneFrameProducer::ExtractScene` →
   同一份 `SceneRenderList` 分别以 `MDS_RT_SCHEME3_PREVIEW=0/1` 调 `TraceSceneFrame`，
   从返回的 `rhi::RenderFrame` 资源里取回 RGBA 并对比。本机无 GUI 会话时用它验证
   编辑器预览路径（`LOCAL_VISUAL_REGRESSION.md` 面向 Linux/Xwayland，不适用本机）。
@@ -915,7 +915,7 @@ rhi_d3d11.cpp / rhi_d3d12.cpp / rhi_metal.mm / vulkan/*    原生 API 仅限此�
   - 测试：`rt_gpu_reference_test` 改为「方案 3 vs CPU 参考」的 GPU/HDR 对照；
     `rt_scheme_ab` 的主对照从方案 2 换成 CPU（CPU 参考块已就位）；
     `rt_preview_ab` 只保留方案 3 与默认路径。
-  - 工具：`tools/rt_render.cpp` 去掉方案 2 回落提示。
+  - 工具：`tools/programs/rt_render.cpp` 去掉方案 2 回落提示。
 - 等待用户基于渲染图的决策（接受差异 → 进入删除阶段，或继续向旧模型靠拢）。
 
 **执行记录（2026-12-17，第二十八轮）：玻璃“发白/发亮”的根因**
@@ -1061,7 +1061,7 @@ rhi_d3d11.cpp / rhi_d3d12.cpp / rhi_metal.mm / vulkan/*    原生 API 仅限此�
   2. `rt_scheme3.cpp` 一次性渲染检测**无结构画面**（方差 < 1）时重建 compute BVH 重渲；
   3. 分批累积改为**按面积自适应**（每批约 200 万像素·采样），640×480 下约 6 spp/批，
      避免软件设备看门狗触发的 `compute_dispatch_failed`。
-- 默认改回方案 3：`rt_scene_frame.cpp`（编辑器/场景渲染）与 `tools/rt_render.cpp`
+- 默认改回方案 3：`rt_scene_frame.cpp`（编辑器/场景渲染）与 `tools/programs/rt_render.cpp`
   （`mds_rt_render --gpu`）默认走方案 3，`MDS_RT_SCHEME3_PREVIEW=0` / `MDS_RT_SCHEME3=0`
   可退回 worker；worker 代码保留作为回退，未删除。
 - 验证：7 个示例场景全部 `scheme3 compute-bvh` 且有结构（std 48–103，无天空帧）；

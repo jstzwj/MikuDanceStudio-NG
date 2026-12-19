@@ -34,7 +34,7 @@ jobs:
           fail-on-cache-miss: true
       - name: Fetch pinned DXC
         if: runner.os != 'macOS'
-        run: python tools/fetch_dxc.py --output out/dxc
+        run: python tools/build/fetch_dxc.py --output out/dxc
       - name: Install Linux offscreen tools
         if: runner.os == 'Linux'
         run: sudo apt-get update -qq && sudo apt-get install -y ninja-build spirv-tools libvulkan1 mesa-vulkan-drivers ccache
@@ -93,7 +93,7 @@ jobs:
           pattern: mme-execution-*
           path: out/mme-evidence
       - name: Compare full RGBA8 and native HDR readbacks across all four backends
-        run: python tools/check_mme_execution.py --input out/mme-evidence --output out/mme-comparison.json
+        run: python tools/analyze/check_mme_execution.py --input out/mme-evidence --output out/mme-comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:

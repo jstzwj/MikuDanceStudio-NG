@@ -179,7 +179,7 @@ never recursively picks a model by basename. Existing explicit search roots
 and reselection retain their precedence. Optional `--project` and `--model` device paths allow private
 local fixtures; they are never copied into source or release assets.
 
-`tools/build_android_test_ime.py` builds an emulator-only helper with a real
+`tools/build/build_android_test_ime.py` builds an emulator-only helper with a real
 InputMethodService and read-only AccessibilityService. It checks composition,
 Japanese/Chinese commits, combining marks and Emoji through InputConnection.
 The read-only service disables accessibility node caching and asynchronous

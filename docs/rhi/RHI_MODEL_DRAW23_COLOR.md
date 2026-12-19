@@ -104,7 +104,7 @@ return saturate(float3(combined));
 ## 可重跑入口
 
 ```powershell
-python tools/run_cpu_geometry_diagnostic.py `
+python tools/capture/run_cpu_geometry_diagnostic.py `
   --gui build-x64/build/Release/pmm_v1_relocation_gui_test.exe `
   --application build-x64/build/Release/MikuDanceStudio.exe `
   --fixture C:/Users/jstzw/Downloads/MikuMikuDanceE_v932/UserFile/sample.pmm `
@@ -117,7 +117,7 @@ build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe `
 build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe `
   --model-batch23-stages exports/model23-owned-capture-x64/prefix.19376 exports/model23-new-stages
 
-python tools/analyze_model_batch23.py `
+python tools/analyze/analyze_model_batch23.py `
   --archive exports/model23-owned-capture-x64/prefix.19376 `
   --isolation exports/model23-isolation-x64 --stages exports/model23-verified-stages-x64 `
   --compare-isolation exports/model23-isolation-x86-shared `

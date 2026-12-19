@@ -4562,7 +4562,7 @@ result remains separate from the explicit native-control and IME qualifications.
 
 ## Reproducible strict color diagnostics
 
-`tools/analyze_editor_composite.py` reads the frozen public native PNGs and
+`tools/analyze/analyze_editor_composite.py` reads the frozen public native PNGs and
 retained raw RGBA without rewriting either. Its thresholds are the existing
 RGB 1, Alpha 0 and exact white-background coverage criteria. It retains every
 failed coordinate and native/actual channel value, source hashes and enlarged

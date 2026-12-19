@@ -132,7 +132,7 @@ triangles and MSAA still require their own acceptance.
 ```powershell
 ./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --perspective-case10 exports/perspective-depth/fixtures.bin exports/perspective-case10/x64
 ./build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --perspective-case10 exports/perspective-depth/fixtures.bin exports/perspective-case10/x86
-python tools/analyze_perspective_case10.py exports/perspective-case10/x64 exports/perspective-case10/x86
+python tools/analyze/analyze_perspective_case10.py exports/perspective-case10/x64 exports/perspective-case10/x86
 ```
 
 Generate the existing perspective fixture using the preceding report's command.

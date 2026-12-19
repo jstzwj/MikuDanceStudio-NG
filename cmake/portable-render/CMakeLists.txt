@@ -35,7 +35,7 @@ if(MIKUDANCESTUDIO_RHI_METAL)
         set_tests_properties(metal_${test} PROPERTIES LABELS "metal;offscreen" TIMEOUT 240 RUN_SERIAL TRUE)
     endforeach()
     add_test(NAME metal_cpu_scenes COMMAND ${Python3_EXECUTABLE}
-        "${MDS_SOURCE}/tools/check_render_scenes.py" --program $<TARGET_FILE:mds_render_cli>
+        "${MDS_SOURCE}/tools/analyze/check_render_scenes.py" --program $<TARGET_FILE:mds_render_cli>
         --assets "${MDS_SOURCE}/res/assets" --output "${CMAKE_CURRENT_BINARY_DIR}/metal-scenes"
         --backend metal --driver hardware)
     set_tests_properties(metal_cpu_scenes PROPERTIES LABELS "metal;offscreen" TIMEOUT 240 RUN_SERIAL TRUE)
@@ -45,7 +45,7 @@ target_link_libraries(shader_compiler_test PRIVATE mikudancestudio_rhi)
 add_test(NAME p3_shader_compiler COMMAND shader_compiler_test)
 set_tests_properties(p3_shader_compiler PROPERTIES LABELS "p3;headless" TIMEOUT 120)
 add_test(NAME p3_cpu_scene_render COMMAND ${Python3_EXECUTABLE}
-    "${MDS_SOURCE}/tools/check_render_scenes.py" --program $<TARGET_FILE:mds_render_cli>
+    "${MDS_SOURCE}/tools/analyze/check_render_scenes.py" --program $<TARGET_FILE:mds_render_cli>
     --assets "${MDS_SOURCE}/res/assets" --output "${CMAKE_CURRENT_BINARY_DIR}/scene-evidence"
     --driver ${MDS_P3_DRIVER})
 set_tests_properties(p3_cpu_scene_render PROPERTIES LABELS "p3;offscreen" TIMEOUT 240 RUN_SERIAL TRUE)

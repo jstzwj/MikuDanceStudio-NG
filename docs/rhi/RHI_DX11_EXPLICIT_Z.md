@@ -40,7 +40,7 @@ the report retains any GPU/CPU mismatches, and such mismatches fail the diagnost
 
 ## Independent four-term Z geometry
 
-`tools/generate_z_geometry.py` uses seed 20261005, distinct from the preceding
+`tools/build/generate_z_geometry.py` uses seed 20261005, distinct from the preceding
 W geometry. Twelve triangles have nonzero object X/Y/Z, object W=1, and four
 nonzero clip-Z coefficients. The generator selects CPU signature discrimination
 and visible depths only; no GPU residual chooses or adjusts an input. Six cases
@@ -159,16 +159,16 @@ application path remains active.
 ## Reproduce and evidence
 
 ```powershell
-python tools/generate_z_geometry.py exports/z-explicit/fixtures.bin
+python tools/build/generate_z_geometry.py exports/z-explicit/fixtures.bin
 ./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --z-explicit-geometry exports/z-explicit/fixtures.bin exports/z-explicit/x64
 ./build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --z-explicit-geometry exports/z-explicit/fixtures.bin exports/z-explicit/x86
-python tools/analyze_z_explicit.py exports/z-explicit/x64 --fixtures exports/z-explicit/fixtures.bin --peer exports/z-explicit/x86
+python tools/analyze/analyze_z_explicit.py exports/z-explicit/x64 --fixtures exports/z-explicit/fixtures.bin --peer exports/z-explicit/x86
 
 # Requires previously captured private PMM evidence; repeat for x86.
 ./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --z-explicit-pmm exports/rhi-real-dx11-reduction-normals-x64 exports/shadow-prefix-dx11-x64 exports/z-explicit-pmm/x64
-python tools/analyze_z_explicit.py exports/z-explicit-pmm/x64 --reference exports/shadow-prefix-dx11-x64 --archive exports/rhi-real-dx11-reduction-normals-x64
+python tools/analyze/analyze_z_explicit.py exports/z-explicit-pmm/x64 --reference exports/shadow-prefix-dx11-x64 --archive exports/rhi-real-dx11-reduction-normals-x64
 ./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --accessory-w-gpu exports/rhi-real-dx11-reduction-normals-x64 exports/shadow-prefix-dx11-x64 3
-python tools/analyze_w_gpu_batch.py exports/rhi-real-dx11-reduction-normals-x64 exports/shadow-prefix-dx11-x64 3
+python tools/analyze/analyze_w_gpu_batch.py exports/rhi-real-dx11-reduction-normals-x64 exports/shadow-prefix-dx11-x64 3
 ```
 
 Generated fixtures, original-source bytes/matrices, GPU raw/final clip captures,

@@ -52,7 +52,7 @@ flowchart LR
 这是独立批次验收；不包含实际应用的遮挡历史或整帧 DX9 图像等价声明。
 
 ```powershell
-python tools/run_cpu_geometry_diagnostic.py `
+python tools/capture/run_cpu_geometry_diagnostic.py `
   --gui build-x64/build/Release/pmm_v1_relocation_gui_test.exe `
   --application build-x64/build/Release/MikuDanceStudio.exe `
   --fixture C:/Users/jstzw/Downloads/MikuMikuDanceE_v932/UserFile/sample.pmm `

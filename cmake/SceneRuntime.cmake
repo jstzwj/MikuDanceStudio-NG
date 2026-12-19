@@ -69,11 +69,11 @@ function(mds_add_scene_runtime physics_target)
         target_link_libraries(scene_runtime_test PRIVATE mikudancestudio_scene_runtime)
         add_test(NAME scene_runtime COMMAND ${Python3_EXECUTABLE} "${mds_root}/tests/test_runtime_cpu_scene.py" --test $<TARGET_FILE:scene_runtime_test>)
         set_tests_properties(scene_runtime PROPERTIES LABELS "headless;portable;p2" TIMEOUT 120)
-        add_test(NAME scene_runtime_cli COMMAND ${Python3_EXECUTABLE} "${mds_root}/tools/check_scene_runtime.py"
+        add_test(NAME scene_runtime_cli COMMAND ${Python3_EXECUTABLE} "${mds_root}/tools/analyze/check_scene_runtime.py"
             --program $<TARGET_FILE:mds_cpu_scene_cli> --output "${CMAKE_CURRENT_BINARY_DIR}/p2")
         set_tests_properties(scene_runtime_cli PROPERTIES LABELS "headless;portable;p2" TIMEOUT 120)
         if(TARGET bullet275)
-            add_test(NAME scene_runtime_dependencies COMMAND ${Python3_EXECUTABLE} "${mds_root}/tools/audit_model_runtime.py"
+            add_test(NAME scene_runtime_dependencies COMMAND ${Python3_EXECUTABLE} "${mds_root}/tools/analyze/audit_model_runtime.py"
                 --program $<TARGET_FILE:mds_cpu_scene_cli> --manifest "${CMAKE_CURRENT_BINARY_DIR}/generated/scene_runtime_targets.json"
                 --stage P2 --output "${CMAKE_CURRENT_BINARY_DIR}/p2-dependencies.json")
             set_tests_properties(scene_runtime_dependencies PROPERTIES LABELS "headless;portable;p2")

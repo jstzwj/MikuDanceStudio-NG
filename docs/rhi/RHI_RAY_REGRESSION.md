@@ -27,7 +27,7 @@ backend gaps blocked it before:
 
 - Ray programs only carried SPIR-V, but DX11/DX12 consume HLSL (SPIR-V is for
   Vulkan/Metal), so `ValidateShaderPipeline` rejected them with
-  `shader_format_not_supported`. `tools/embed_hlsl.py` now flattens
+  `shader_format_not_supported`. `tools/build/embed_hlsl.py` now flattens
   `ray_vertex.hlsl`, `ray_stage1..3.hlsl` with `ray_common.hlsli` into
   `ray_builtin_hlsl.hpp` (`cmake/RayHlsl.cmake`), and `RayProgramLibrary` fills
   both `ShaderModule.hlsl` and `ShaderModule.spirv`: DX11/DX12 compile SM5

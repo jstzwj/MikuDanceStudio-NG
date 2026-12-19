@@ -41,7 +41,7 @@ build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe `
   --final-modulate-controls exports/final-modulate-controls-new-x64
 build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe `
   --final-modulate-controls exports/final-modulate-controls-new-x86
-python tools/analyze_final_modulate_controls.py `
+python tools/analyze/analyze_final_modulate_controls.py `
   --controls exports/final-modulate-controls-new-x64 `
   --compare exports/final-modulate-controls-new-x86
 ```

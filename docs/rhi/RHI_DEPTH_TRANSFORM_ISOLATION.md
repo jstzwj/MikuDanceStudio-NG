@@ -103,7 +103,7 @@ No depth bias, global comparison-rule change or renderer switch is justified.
 
 ```powershell
 ./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --transform-depth-hardware exports/rhi-real-dx11-reduction-normals-x64 exports/shadow-prefix-dx11-x64 6
-python tools/analyze_coplanar_depth.py exports/shadow-prefix-dx11-x64/coplanar-depth-hardware-dx11_so_camera/measurements.csv
+python tools/analyze/analyze_coplanar_depth.py exports/shadow-prefix-dx11-x64/coplanar-depth-hardware-dx11_so_camera/measurements.csv
 ```
 
 Use corresponding x86 paths. Other diagnostic modes are 1: CPU float camera,

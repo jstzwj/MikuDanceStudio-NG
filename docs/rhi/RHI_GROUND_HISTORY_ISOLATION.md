@@ -120,11 +120,11 @@ After building `rhi_d3d9_replay_conversion_test`, use fresh output directories:
 
 ```powershell
 build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --ground-lines-isolation exports/ground-rhi-prefix-x64 exports/new-line-isolation
-python tools/analyze_ground_history_isolation.py lines exports/ground-rhi-prefix-x64 exports/new-line-isolation
+python tools/analyze/analyze_ground_history_isolation.py lines exports/ground-rhi-prefix-x64 exports/new-line-isolation
 build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --ground-history-isolation exports/ground-rhi-prefix-x86 exports/new-ground-history 6
-python tools/analyze_ground_history_isolation.py history exports/ground-rhi-prefix-x86 exports/new-ground-history
+python tools/analyze/analyze_ground_history_isolation.py history exports/ground-rhi-prefix-x86 exports/new-ground-history
 build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --ground-depth-reduction exports/ground-rhi-prefix-x86 exports/new-ground-depth 6
-python tools/analyze_ground_history_isolation.py reduction exports/ground-rhi-prefix-x86 exports/new-ground-depth
+python tools/analyze/analyze_ground_history_isolation.py reduction exports/ground-rhi-prefix-x86 exports/new-ground-depth
 ```
 
 Current evidence:

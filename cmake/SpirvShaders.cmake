@@ -48,8 +48,8 @@ mds_spirv(generic_post_vertex src/render/shaders/post_process.hlsl post_vs vs_6_
 mds_spirv(generic_post_pixel src/render/shaders/post_process.hlsl post_ps ps_6_0 0)
 set(MDS_SPIRV_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/rhi_builtin_spirv.hpp")
 add_custom_command(OUTPUT "${MDS_SPIRV_HEADER}"
-    COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/embed_spirv.py"
+    COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/build/embed_spirv.py"
         --output "${MDS_SPIRV_HEADER}" ${MDS_SPIRV_MODULES}
-    DEPENDS ${MDS_SPIRV_FILES} "${PROJECT_SOURCE_DIR}/tools/embed_spirv.py" VERBATIM)
+    DEPENDS ${MDS_SPIRV_FILES} "${PROJECT_SOURCE_DIR}/tools/build/embed_spirv.py" VERBATIM)
 target_sources(mikudancestudio_rhi PRIVATE "${MDS_SPIRV_HEADER}")
 target_compile_definitions(mikudancestudio_rhi PRIVATE MIKUDANCESTUDIO_RHI_SPIRV=1)

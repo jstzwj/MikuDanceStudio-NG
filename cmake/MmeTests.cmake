@@ -39,7 +39,7 @@ function(mds_add_mme_tests)
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_effect_cli.py" --program $<TARGET_FILE:mds_effect_cli>
             --dxc "${MDS_DXC}" --source "${CMAKE_CURRENT_SOURCE_DIR}" --output "${CMAKE_CURRENT_BINARY_DIR}/mme-cli")
         add_test(NAME mme_frontend_dependencies COMMAND ${Python3_EXECUTABLE}
-            "${CMAKE_CURRENT_SOURCE_DIR}/tools/audit_model_runtime.py" --program $<TARGET_FILE:mds_effect_cli>
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/analyze/audit_model_runtime.py" --program $<TARGET_FILE:mds_effect_cli>
             --manifest "${CMAKE_CURRENT_BINARY_DIR}/generated/mme_frontend_targets.json"
             --stage P5 --output "${CMAKE_CURRENT_BINARY_DIR}/mme-dependencies.json")
         set_tests_properties(mme_frontend_cli mme_frontend_dependencies PROPERTIES LABELS "p5;headless;portable" TIMEOUT 120)

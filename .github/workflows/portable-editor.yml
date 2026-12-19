@@ -121,10 +121,10 @@ jobs:
         if: runner.os != 'macOS'
         shell: pwsh
         run: |
-          python tools/fetch_dxc.py --output out/dxc
+          python tools/build/fetch_dxc.py --output out/dxc
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ($IsWindows) {
-            python tools/fetch_d3dx_oracle.py --output out/d3dx-oracle
+            python tools/build/fetch_d3dx_oracle.py --output out/d3dx-oracle
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
       - uses: actions/cache/restore@v4
@@ -228,7 +228,7 @@ jobs:
         if: steps.renderer-tools.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
-          python tools/fetch_dxc.py --output out/dxc
+          python tools/build/fetch_dxc.py --output out/dxc
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git clone --depth 1 --branch v2025.2 https://github.com/KhronosGroup/SPIRV-Tools.git out/spirv-source
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -249,7 +249,7 @@ jobs:
           key: editor-tools-windows-${{ matrix.arch }}-dxc1825051-spirv20252-v1
       - name: Fetch independent MME metadata oracle (x64 test only)
         if: matrix.arch == 'x64'
-        run: python tools/fetch_d3dx_oracle.py --output out/d3dx-oracle
+        run: python tools/build/fetch_d3dx_oracle.py --output out/d3dx-oracle
       - name: Build editor with DX11, DX12 and Vulkan
         run: |
           cmake -S cmake/portable-editor -B out/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER_LAUNCHER=sccache -DMDS_VULKAN_INCLUDE="$PWD/out/vulkan-headers/include" -DMDS_DXC="$PWD/out/dxc/dxc.exe" -DMDS_SPIRV_VAL="$PWD/out/spirv-tools/spirv-val.exe" -DMDS_D3DX_ORACLE="$env:MDS_ORACLE" -DMDS_RELEASE_TAG="${{ inputs.release_tag }}"
@@ -515,7 +515,7 @@ jobs:
         with:
           path: out/dxc
           key: dxc-v1825051-linux-x64-v1
-      - run: python tools/fetch_dxc.py --output out/dxc
+      - run: python tools/build/fetch_dxc.py --output out/dxc
         if: steps.compiler.outputs.cache-hit != 'true'
       - uses: actions/cache/restore@v4
         id: objects
@@ -716,7 +716,7 @@ jobs:
         with:
           path: out/moltenvk
           key: moltenvk-142-macos-arm64-licenses-v2
-      - run: python tools/fetch_moltenvk_probe.py --output out/moltenvk
+      - run: python tools/build/fetch_moltenvk_probe.py --output out/moltenvk
         if: steps.moltenvk.outputs.cache-hit != 'true'
       - uses: actions/cache/restore@v4
         id: objects
@@ -787,7 +787,7 @@ jobs:
       - name: Qualify symbols for the pinned macOS package
         if: inputs.platform == 'macos' && inputs.macos_candidate_source != ''
         run: |
-          git show "$GITHUB_SHA:tools/release_symbols.py" > out/build/qualify_release_symbols.py
+          git show "$GITHUB_SHA:tools/release/release_symbols.py" > out/build/qualify_release_symbols.py
           linked=out/build/MikuDanceStudioNG.app/Contents/MacOS/MikuDanceStudioNG
           if [ -f out/build/editor-symbol-binary-Release.txt ]; then
             linked="$(cat out/build/editor-symbol-binary-Release.txt)"

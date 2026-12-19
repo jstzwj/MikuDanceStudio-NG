@@ -77,7 +77,7 @@ with a report and both raw RGBA targets per case.
 cmake --build build-x64/build --config Release --target rhi_d3d11_material_pixel_test
 ctest --test-dir build-x64/build -C Release -R '^rhi_d3d11_material_pixel$' --output-on-failure
 build-x64/build/Release/rhi_d3d11_material_pixel_test.exe --linear exports/rhi-material-pixel-x64/final
-python tools/analyze_rhi_material_pixels.py exports/rhi-material-pixel-x64/final --output exports/rhi-material-pixel-x64/summary.json
+python tools/analyze/analyze_rhi_material_pixels.py exports/rhi-material-pixel-x64/final --output exports/rhi-material-pixel-x64/summary.json
 ```
 
 The last two commands currently return 2 as a strict failed comparison. The

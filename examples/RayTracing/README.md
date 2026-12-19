@@ -34,7 +34,7 @@ light can be compared without editing the scene:
 | `03_cornell_box_mainlight.pmm` | MMD main light through the opening (`sun_intensity = 3.4`) | ceiling panel `0.20`, forest IBL `0.30`, exposure `0.80` |
 
 The main-light version is generated from the default PMM by
-`tools/aim_cornell_mainlight.py`, which patches both the light key and the live
+`tools/analyze/aim_cornell_mainlight.py`, which patches both the light key and the live
 light state (MMD stores the light twice) to a warm, low front-right direction.
 Its sidecar is checked in as `03_cornell_box_mainlight.ray.txt`; keep the sun,
 panel and exposure values there together with the PMM so the editor preview and
@@ -48,18 +48,18 @@ transmission endpoints of ideal glass.
 
 ## Source of truth
 
-`tools/gen_rt_examples.py` generates every `.x`, `checker.png`, `.rtscene`
+`tools/build/gen_rt_examples.py` generates every `.x`, `checker.png`, `.rtscene`
 manifest and the base `.ray.txt` sidecars here. `mds_rt_examples` turns a
 `.rtscene` manifest into the `.pmm`:
 
 ```
-python tools/gen_rt_examples.py
+python tools/build/gen_rt_examples.py
 out/build/mds_rt_examples examples/RayTracing/01_sphere_grid.rtscene \
     examples/RayTracing/01_sphere_grid.pmm
 ```
 
 The main-light Cornell variant is generated separately by
-`tools/aim_cornell_mainlight.py`; its checked-in `.ray.txt` carries the matching
+`tools/analyze/aim_cornell_mainlight.py`; its checked-in `.ray.txt` carries the matching
 sun, panel and exposure values.
 
 The teapot mesh is derived from the public-domain Utah teapot OBJ
@@ -139,7 +139,7 @@ camera itself keeps the editor preview.
 
 The Cornell scene frames the box from outside and lights it with the forest HDRI
 shipped in `env/forest.hdr` (downsampled from
-`herkulessaulen_4k.hdr` via `tools/shrink_env_hdr.py`): a white outer shell
+`herkulessaulen_4k.hdr` via `tools/build/shrink_env_hdr.py`): a white outer shell
 makes the box a physical object in the environment, the ceiling panel provides
 the interior key light, and the walls/glass use the Unity material values
 (`_Color`, `_IOR`, `_ExtinctionCoefficient`).

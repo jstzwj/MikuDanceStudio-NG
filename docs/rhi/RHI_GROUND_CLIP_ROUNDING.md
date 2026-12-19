@@ -147,9 +147,9 @@ evidence, which serves as the unchanged deferred-policy gate.
 
 ```powershell
 build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --ground-clip-rounding-lines exports/ground-rhi-prefix-x64 exports/ground-endpoint-final-x64 exports/ground-explicit-line-final-x64 exports/new-clip-rounding-line
-python tools/analyze_ground_explicit_clip.py lines exports/ground-rhi-prefix-x64 exports/ground-endpoint-final-x64 exports/new-clip-rounding-line --rounding-reference exports/ground-explicit-line-final-x64
+python tools/analyze/analyze_ground_explicit_clip.py lines exports/ground-rhi-prefix-x64 exports/ground-endpoint-final-x64 exports/new-clip-rounding-line --rounding-reference exports/ground-explicit-line-final-x64
 build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --ground-clip-rounding-depth exports/ground-rhi-prefix-x86 exports/ground-depth-threshold-x64 exports/ground-explicit-depth-final-x64 exports/new-clip-rounding-depth
-python tools/analyze_ground_explicit_clip.py depth exports/ground-rhi-prefix-x86 exports/ground-depth-threshold-x64 exports/new-clip-rounding-depth --rounding-reference exports/ground-explicit-depth-final-x64
+python tools/analyze/analyze_ground_explicit_clip.py depth exports/ground-rhi-prefix-x86 exports/ground-depth-threshold-x64 exports/new-clip-rounding-depth --rounding-reference exports/ground-explicit-depth-final-x64
 ```
 
 Repeat using the x86 executable and identical inputs. Private captures remain

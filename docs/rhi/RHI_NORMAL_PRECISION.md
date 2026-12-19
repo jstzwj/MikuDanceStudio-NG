@@ -148,11 +148,11 @@ possible light-vector/compiler-context combination.
 ```powershell
 cmake --build build-x86/build --config Release --target rhi_d3d9_replay_conversion_test
 ./build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --normal-precision exports/rhi-real-dx11-reduction-normals-x86 exports/normal-precision/x86
-python tools/analyze_normal_precision.py exports/rhi-real-dx11-reduction-normals-x86 exports/normal-precision/x86 --previous exports/lighting-rounding/x86
+python tools/analyze/analyze_normal_precision.py exports/rhi-real-dx11-reduction-normals-x86 exports/normal-precision/x86 --previous exports/lighting-rounding/x86
 # Repeat with the x64 build and x64 evidence paths.
 ```
 
-`tools/analyze_normal_precision.py` verifies input membership, matrix continuity,
+`tools/analyze/analyze_normal_precision.py` verifies input membership, matrix continuity,
 preceding native/SO observations, shader instructions, actual GPU dot arithmetic,
 shared raw inputs and every float bit. Nonmatching original and alternative
 policies remain in the report. The successful candidate report does not mark

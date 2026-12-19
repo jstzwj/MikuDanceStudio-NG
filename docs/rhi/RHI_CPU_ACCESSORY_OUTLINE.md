@@ -35,7 +35,7 @@ DX9 诊断转换器新增场景类别元数据：槽 0 不再天然代表 Toon�
 任一边界失败，停止该序列并保存原因及像素差异。
 
 ```powershell
-python tools/run_cpu_geometry_diagnostic.py `
+python tools/capture/run_cpu_geometry_diagnostic.py `
   --gui build-x64/build/Release/pmm_v1_relocation_gui_test.exe `
   --application build-x64/build/Release/MikuDanceStudio.exe `
   --fixture C:/Users/jstzw/Downloads/MikuMikuDanceE_v932/UserFile/sample.pmm `

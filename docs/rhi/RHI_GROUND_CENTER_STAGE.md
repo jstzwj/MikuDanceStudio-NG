@@ -161,7 +161,7 @@ the relevant boundary. The original color acceptance gate remains failed.
 
 ## Audit and reproduction
 
-`tools/analyze_ground_explicit_clip.py --stage-reference` audits CPU plane
+`tools/analyze/analyze_ground_explicit_clip.py --stage-reference` audits CPU plane
 selection and every submitted vertex, GPU shader outputs, stage descriptions,
 prior raw/six-plane/guarded gates, equal DX9 baselines between stages, pixel
 logs and independent depth queries. The same line archive and same depth archive
@@ -169,7 +169,7 @@ run on both executables; all **49 line artifacts and 363 depth artifacts** have
 matching SHA-256 hashes. The real PMM viewports differ between the original
 architectures, so their full images are not compared by cross-architecture hash.
 
-`tools/analyze_scene_prefix.py --evidence` audits the saved real prefix against
+`tools/analyze/analyze_scene_prefix.py --evidence` audits the saved real prefix against
 its original archive without overwriting earlier candidate evidence. It retains
 the failed x64 image gate and verifies three saved final repetitions and the
 test-only center mode. Eight focused CTests pass per architecture: portable
@@ -181,11 +181,11 @@ use fresh output folders:
 
 ```powershell
 build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --ground-center-stage-lines exports/ground-rhi-prefix-x64 exports/ground-endpoint-final-x64 exports/ground-explicit-line-final-x64 exports/new-center-line
-python tools/analyze_ground_explicit_clip.py lines exports/ground-rhi-prefix-x64 exports/ground-endpoint-final-x64 exports/new-center-line --stage-reference exports/ground-explicit-line-final-x64
+python tools/analyze/analyze_ground_explicit_clip.py lines exports/ground-rhi-prefix-x64 exports/ground-endpoint-final-x64 exports/new-center-line --stage-reference exports/ground-explicit-line-final-x64
 build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --ground-center-stage-depth exports/ground-rhi-prefix-x86 exports/ground-depth-threshold-x64 exports/ground-explicit-depth-final-x64 exports/new-center-depth
-python tools/analyze_ground_explicit_clip.py depth exports/ground-rhi-prefix-x86 exports/ground-depth-threshold-x64 exports/new-center-depth --stage-reference exports/ground-explicit-depth-final-x64
+python tools/analyze/analyze_ground_explicit_clip.py depth exports/ground-rhi-prefix-x86 exports/ground-depth-threshold-x64 exports/new-center-depth --stage-reference exports/ground-explicit-depth-final-x64
 build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --scene-prefix-viewport-center exports/ground-rhi-prefix-x64 exports/new-center-pmm
-python tools/analyze_scene_prefix.py exports/ground-rhi-prefix-x64 --evidence exports/new-center-pmm
+python tools/analyze/analyze_scene_prefix.py exports/ground-rhi-prefix-x64 --evidence exports/new-center-pmm
 ```
 
 The last x64 command/test returns 32 for its remaining material pixels. Repeat

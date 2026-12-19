@@ -8,7 +8,7 @@ run on NVIDIA TITAN Xp with a 64x64 single-sample target and D24S8.
 
 ## Inputs fixed before GPU measurement
 
-`tools/generate_w_geometry.py` uses seed 20261004, distinct from the earlier
+`tools/build/generate_w_geometry.py` uses seed 20261004, distinct from the earlier
 case-10 fixture seed. It generates twelve independent triangles and homogeneous
 position matrices. Every vertex has nonzero X, Y and Z and object W=1; all
 four coefficients of the clip-W column are nonzero. Thus every W dot product
@@ -124,10 +124,10 @@ still differ. That local improvement does not substitute for native acceptance.
 ## Reproduce and evidence
 
 ```powershell
-python tools/generate_w_geometry.py exports/w-geometry/fixtures.bin
+python tools/build/generate_w_geometry.py exports/w-geometry/fixtures.bin
 ./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --w-independent-geometry exports/w-geometry/fixtures.bin exports/w-geometry/x64
 ./build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --w-independent-geometry exports/w-geometry/fixtures.bin exports/w-geometry/x86
-python tools/analyze_w_geometry.py exports/w-geometry/x64 exports/w-geometry/x86
+python tools/analyze/analyze_w_geometry.py exports/w-geometry/x64 exports/w-geometry/x86
 ```
 
 Generated fixture bytes/JSON, measured matrices/object data, clip captures,

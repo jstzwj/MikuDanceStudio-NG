@@ -12,7 +12,7 @@
 ### 0.1 提交当前工作树
 
 工作树有 46 项改动全部未提交（其中与本次对齐相关的新文件：`src/render/rt/rt_scheme3.cpp`、
-`tools/rt_parity_ab.cpp`、`tools/rt_preview_ab.cpp`、`tools/scheme3_cornell.cpp`、
+`tools/programs/rt_parity_ab.cpp`、`tools/programs/rt_preview_ab.cpp`、`tools/programs/scheme3_cornell.cpp`、
 `tests/rt_scheme_ab_test.cpp`、`src/render/scene_passes/ray/ray_scene_bvh.hpp`、两份 `docs/SCHEME3_*`）。
 
 ```console
@@ -20,7 +20,7 @@
 python scripts/format_sources.py --check --staged
 
 # 2) 建议按主题拆分提交，便于回退
-git add src/render/rt/rt_scheme3.cpp src/render/scene_passes/ray/ tools/rt_parity_ab.cpp ...
+git add src/render/rt/rt_scheme3.cpp src/render/scene_passes/ray/ tools/programs/rt_parity_ab.cpp ...
 git commit -m "render(rt): 方案 3 与 CPU 参考传输对齐（P0-P3）"
 ```
 
@@ -59,7 +59,7 @@ out/build/rt_parity_ab --gate --samples 32 \
    - **证实** → 修参考实现，并单独验证 `rt_hdr_parity`、`rt_scheme_ab`、`rt_preview_ab_scene`
      不回归；参考侧改动会影响所有 CPU 输出，必须独立提交并记录前后数值。
    - **未证实** → 说明是方案 3 缺端点项，改在 `ray_pt_passes.hlsl` 的玻璃分支补 `liveMass` 权重。
-4. 关闭缺口：去掉 `tools/rt_parity_ab.cpp` 里 `glass_full` 的 `knownGap`，让 `--gate` 强制它。
+4. 关闭缺口：去掉 `tools/programs/rt_parity_ab.cpp` 里 `glass_full` 的 `knownGap`，让 `--gate` 强制它。
 
 **验收**：`glass_full` 进入 0.95–1.05 且门禁不再报 GAP；`glass_full2`、`glass_colored`、
 `glass_nested`、`glass_rough` 保持现状（1.018/1.030/1.036/1.034）。

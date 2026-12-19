@@ -37,13 +37,18 @@
 
 ## 工具与脚本
 
+先区分两个顶层目录：`scripts/` 是**仓库自身**的维护脚本（格式化、边界检查、资源生成、
+发布编排），`tools/` 是**面向产物**的诊断与工具程序（跑应用、比数据、编译基准）。
+
 | 我要新增 | 放哪 |
 |---|---|
-| 构建期必需脚本（着色器嵌入、资源生成、SDK 获取） | `tools/`，并在 `scripts/` 里的发布/构建流程登记 |
-| 发布与打包脚本 | `scripts/`（`release.py`、`package_*.py`） |
-| 一次性分析/逆向脚本 | `tools/`，文件名以 `analyze_`/`fit_`/`probe_` 开头，文件头写明结论与对应文档 |
-| 需要编译的基准程序 | `tools/`（`*_bench.cpp`）并在 CMake 注册 target |
-| 格式化/校验脚本 | `scripts/`，命名 `check_*.py` 或 `gen_*.py` |
+| 构建期脚本或仓库内容生成器（着色器嵌入、SDK 获取、示例生成） | `tools/build/` |
+| 发布打包与发布契约脚本 | `tools/release/`（编排入口仍是 `scripts/release.py`） |
+| 驱动应用/harness 并记录产物的脚本 | `tools/capture/`（`run_*`、`observe_*`、`qualify_*`） |
+| 一次性分析、比较、拟合、校验脚本 | `tools/analyze/`（`analyze_*`、`compare_*`、`fit_*`、`check_*`） |
+| 需要编译的 C++ 工具或基准 | `tools/programs/`，并在 `cmake/` 注册 target |
+| 结论已归档、不再维护的实验 | `tools/archive/`，文件头写明用途与结论 |
+| 格式化、目录边界、构建路径、文档链接等仓库自检 | `scripts/`，命名 `check_*.py` 或 `gen_*.py` |
 
 ## 文档与资源
 

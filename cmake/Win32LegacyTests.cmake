@@ -410,14 +410,14 @@ set_tests_properties(pmm_v1_relocation_gui PROPERTIES
     SKIP_RETURN_CODE 77 TIMEOUT 180 RESOURCE_LOCK mds_gui_desktop)
 if(MIKUDANCESTUDIO_DIAG AND TARGET rhi_d3d9_parity_test)
     add_test(NAME rhi_application_swapchain_gui COMMAND ${Python3_EXECUTABLE}
-        ${CMAKE_CURRENT_SOURCE_DIR}/tools/run_application_swapchain.py
+        ${CMAKE_CURRENT_SOURCE_DIR}/tools/capture/run_application_swapchain.py
         --gui $<TARGET_FILE:pmm_v1_relocation_gui_test>
         --application $<TARGET_FILE:MikuDanceStudio>
         --evidence ${CMAKE_CURRENT_BINARY_DIR}/application-swapchain-evidence)
     set_tests_properties(rhi_application_swapchain_gui PROPERTIES SKIP_RETURN_CODE 77
         TIMEOUT 300 RUN_SERIAL TRUE RESOURCE_LOCK mds_gui_desktop)
     add_test(NAME rhi_application_swapchain_single_gui COMMAND ${Python3_EXECUTABLE}
-        ${CMAKE_CURRENT_SOURCE_DIR}/tools/run_application_swapchain.py
+        ${CMAKE_CURRENT_SOURCE_DIR}/tools/capture/run_application_swapchain.py
         --gui $<TARGET_FILE:pmm_v1_relocation_gui_test>
         --application $<TARGET_FILE:MikuDanceStudio>
         --evidence ${CMAKE_CURRENT_BINARY_DIR}/application-swapchain-single-evidence --single-sample)
@@ -426,7 +426,7 @@ if(MIKUDANCESTUDIO_DIAG AND TARGET rhi_d3d9_parity_test)
 
     if(TARGET rhi_d3d11_real_batch_test)
         add_test(NAME rhi_real_d3d11_batch_gui COMMAND ${Python3_EXECUTABLE}
-            ${CMAKE_CURRENT_SOURCE_DIR}/tools/run_real_d3d11_batch.py
+            ${CMAKE_CURRENT_SOURCE_DIR}/tools/capture/run_real_d3d11_batch.py
             --gui $<TARGET_FILE:pmm_v1_relocation_gui_test>
             --application $<TARGET_FILE:MikuDanceStudio>
             --dx9-test $<TARGET_FILE:rhi_d3d9_parity_test>
@@ -435,7 +435,7 @@ if(MIKUDANCESTUDIO_DIAG AND TARGET rhi_d3d9_parity_test)
         set_tests_properties(rhi_real_d3d11_batch_gui PROPERTIES SKIP_RETURN_CODE 77
             TIMEOUT 600 RUN_SERIAL TRUE RESOURCE_LOCK mds_gui_desktop)
         add_test(NAME rhi_real_d3d9_history_replay_gui COMMAND ${Python3_EXECUTABLE}
-            ${CMAKE_CURRENT_SOURCE_DIR}/tools/run_real_d3d9_history_replay.py
+            ${CMAKE_CURRENT_SOURCE_DIR}/tools/capture/run_real_d3d9_history_replay.py
             --gui $<TARGET_FILE:pmm_v1_relocation_gui_test>
             --application $<TARGET_FILE:MikuDanceStudio>
             --dx9-test $<TARGET_FILE:rhi_d3d9_parity_test>
@@ -444,7 +444,7 @@ if(MIKUDANCESTUDIO_DIAG AND TARGET rhi_d3d9_parity_test)
         set_tests_properties(rhi_real_d3d9_history_replay_gui PROPERTIES SKIP_RETURN_CODE 77
             TIMEOUT 600 RUN_SERIAL TRUE RESOURCE_LOCK mds_gui_desktop)
         add_test(NAME rhi_real_d3d11_history_gui COMMAND ${Python3_EXECUTABLE}
-            ${CMAKE_CURRENT_SOURCE_DIR}/tools/run_real_d3d11_history.py
+            ${CMAKE_CURRENT_SOURCE_DIR}/tools/capture/run_real_d3d11_history.py
             --gui $<TARGET_FILE:pmm_v1_relocation_gui_test>
             --application $<TARGET_FILE:MikuDanceStudio>
             --dx9-test $<TARGET_FILE:rhi_d3d9_parity_test>
@@ -1044,7 +1044,7 @@ if(TARGET mikudancestudio_math)
     target_link_libraries(model_runtime_native_test PRIVATE mikudancestudio_math)
 endif()
 add_test(NAME p1_native_fixture COMMAND ${Python3_EXECUTABLE}
-    ${CMAKE_CURRENT_SOURCE_DIR}/tools/generate_p1_fixture.py --output ${CMAKE_CURRENT_BINARY_DIR}/p1-fixture)
+    ${CMAKE_CURRENT_SOURCE_DIR}/tools/build/generate_p1_fixture.py --output ${CMAKE_CURRENT_BINARY_DIR}/p1-fixture)
 set_tests_properties(p1_native_fixture PROPERTIES FIXTURES_SETUP p1_native_inputs LABELS "cpu_no_windows;p1")
 add_test(NAME model_runtime_native COMMAND model_runtime_native_test
     ${CMAKE_CURRENT_BINARY_DIR}/p1-fixture/public.pmx ${CMAKE_CURRENT_BINARY_DIR}/p1-fixture/public.vmd)

@@ -22,7 +22,7 @@ A package build is not a claim of full MMD/MME/Ray compatibility.
 ## Build and deploy a desktop package
 
 Install the pinned Qt 6.8.3 SDK and modules using `requirements/build.txt` and
-`python tools/setup_qt.py`. Windows defaults to the native x64/ARM64 Qt SDK;
+`python tools/build/setup_qt.py`. Windows defaults to the native x64/ARM64 Qt SDK;
 Linux uses gcc_64 and macOS clang_64. Configure `Qt6_ROOT` or `CMAKE_PREFIX_PATH`
 when using another SDK installation. Qt Linguist tools and matching Qt base
 translations are required. The application provides 15 language catalogs; see
@@ -72,7 +72,7 @@ Archive names come from the executable header, not the packaging host CPU.
 ## Renderer/tool inputs
 
 Vulkan requires Vulkan headers, host DXC and spirv-val at build time. Use
-`tools/fetch_dxc.py --output out/dxc` for the checksum-pinned Windows/Linux
+`tools/build/fetch_dxc.py --output out/dxc` for the checksum-pinned Windows/Linux
 compiler; Windows supports native x64 and ARM64. macOS uses the pinned DXC
 source build in CI. `MDS_DXC_RUNTIME_DIR` selects the matching runtime bundle.
 Native Metal builds share HLSL through DXC and the pinned SPIRV-Cross MSL compiler.
@@ -124,14 +124,14 @@ swscale 8); a different system ABI is rejected. CMake downloads checksum-pinned
 ## Android reproduction
 
 Use a Linux x64 build host, Java 17, Android SDK 35 / build-tools 35.0.0 and
-NDK 26.1.10909125. `python tools/setup_qt.py --target android` installs matching
+NDK 26.1.10909125. `python tools/build/setup_qt.py --target android` installs matching
 host tools and ARM64/x86_64 Qt SDKs. The workflow's `qt-cmake` invocation builds
 one multi-ABI APK from the same sources, forwards host shader tools explicitly,
 and embeds fonts, original assets, translations and licenses. The app's private
 filesystem staging bridges Qt resources/document providers to the CPU core.
 
 `android.yml` documents the exact configure/build, signing and emulator commands.
-`tools/package_android.py` checks the manifest, signs with Android build-tools,
+`tools/release/package_android.py` checks the manifest, signs with Android build-tools,
 verifies signatures and writes the APK checksum. The emulator gate installs
 that exact APK, checks PMM/15 languages/offscreen GPU output, then native
 presentation, window/device rebuilding and background/resume. Desktop tests

@@ -62,7 +62,7 @@ CPU 独立入口和 Conan 使用同一份 Bullet 包装。两者都启用 C++17�
 
 ## 4. 无窗口 GPU 探测与 macOS 路线
 
-`tools/platform_probe.cpp` 独立于现有 Windows Vulkan 加载器，用 `LoadLibrary`／`dlopen` 加载显式指定的运行时。无需窗口、交换链、桌面焦点或 DX9。macOS 直接加载固定的 `libMoltenVK.dylib`，并处理 portability enumeration／subset 扩展。
+`tools/programs/platform_probe.cpp` 独立于现有 Windows Vulkan 加载器，用 `LoadLibrary`／`dlopen` 加载显式指定的运行时。无需窗口、交换链、桌面焦点或 DX9。macOS 直接加载固定的 `libMoltenVK.dylib`，并处理 portability enumeration／subset 扩展。
 
 报告包括：设备／驱动／Vulkan API、软件或硬件设备、当前 RHI 要求的 Vulkan 1.3 特性、时间线信号量、浮点符号零／Inf／NaN 保留、各向异性、附件／采样器上限，以及 RGBA8／RGBA16F 的渲染、采样、线性过滤、混合和传输能力。
 
@@ -83,23 +83,23 @@ macOS 首批候选路线固定为 arm64＋MoltenVK。实测 macOS 15.8.2／Molte
 
 ```powershell
 # Windows：无需 Conan，基础测试和真实 Vulkan 传输探测均不创建窗口。
-python tools/run_portable_baseline.py --build-dir out/p0-local-x64 `
+python tools/capture/run_portable_baseline.py --build-dir out/p0-local-x64 `
   --generator "Visual Studio 17 2022" --architecture x64 --require-device
 
 # 兼容 x86 检查，不要求机器安装 32 位 Vulkan 运行时。
-python tools/run_portable_baseline.py --build-dir out/p0-local-x86 `
+python tools/capture/run_portable_baseline.py --build-dir out/p0-local-x86 `
   --generator "Visual Studio 17 2022" --architecture Win32
 ```
 
 ```sh
 # Linux：先安装编译器、CMake、Python、Vulkan loader／驱动及 Vulkan 头文件。
-python3 tools/run_portable_baseline.py --build-dir out/p0 \
+python3 tools/capture/run_portable_baseline.py --build-dir out/p0 \
   --generator 'Unix Makefiles' --vulkan-include /path/to/Vulkan-Headers/include \
   --require-device
 
 # macOS：使用已安装的 Xcode 命令行工具和 Vulkan-Headers。
-python3 tools/fetch_moltenvk_probe.py --output out/moltenvk
-python3 tools/run_portable_baseline.py --build-dir out/p0 \
+python3 tools/build/fetch_moltenvk_probe.py --output out/moltenvk
+python3 tools/capture/run_portable_baseline.py --build-dir out/p0 \
   --generator 'Unix Makefiles' --vulkan-include /path/to/Vulkan-Headers/include \
   --vulkan-library out/moltenvk/libMoltenVK.dylib --require-hardware
 ```

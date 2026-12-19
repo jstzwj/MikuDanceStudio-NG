@@ -90,7 +90,7 @@ build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe `
   exports/specular-stages-example-x86 1362
 
 # 用 x64 对应产物输出到另一个尚不存在的目录后分析：
-python tools/analyze_specular_stages.py `
+python tools/analyze/analyze_specular_stages.py `
   --input exports/specular-stages-example-x86 `
   --compare exports/specular-stages-example-x64 `
   --output exports/specular-stages-example-analysis.json

@@ -94,7 +94,7 @@ endif()
 add_executable(mds_model_cli src/tools/model_runtime_cli.cpp)
 target_link_libraries(mds_model_cli PRIVATE mikudancestudio_model_runtime)
 # Load benchmark for the .x accessory import path (watercolor scene load).
-add_executable(mds_accessory_bench tools/accessory_load_bench.cpp)
+add_executable(mds_accessory_bench tools/programs/accessory_load_bench.cpp)
 target_include_directories(mds_accessory_bench PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/model)
 target_link_libraries(mds_accessory_bench PRIVATE mikudancestudio_model_runtime)
 set(MDS_RUNTIME_GRAPH "{")
@@ -237,9 +237,9 @@ set(reference_sources "${PROJECT_SOURCE_DIR}/src/render/shaders")
 if(WIN32)
     set(hiz_header "${CMAKE_CURRENT_BINARY_DIR}/generated/ray_hiz.hpp")
     add_custom_command(OUTPUT "${hiz_header}"
-        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/embed_hlsl.py"
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/build/embed_hlsl.py"
             --output "${hiz_header}" "ray_hiz_cs=${reference_sources}/ray_hiz.hlsl"
-        DEPENDS "${PROJECT_SOURCE_DIR}/tools/embed_hlsl.py" "${reference_sources}/ray_hiz.hlsl"
+        DEPENDS "${PROJECT_SOURCE_DIR}/tools/build/embed_hlsl.py" "${reference_sources}/ray_hiz.hlsl"
         VERBATIM)
     target_sources(mikudancestudio_ray_scene_passes PRIVATE "${hiz_header}")
 endif()
@@ -286,10 +286,10 @@ if(WIN32)
     else()
         set(reference_hlsl "${CMAKE_CURRENT_BINARY_DIR}/generated/reference_hlsl.hpp")
         add_custom_command(OUTPUT "${reference_hlsl}"
-            COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/embed_hlsl.py"
+            COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/build/embed_hlsl.py"
                 --output "${reference_hlsl}"
                 "reference_cs=${reference_shader}"
-            DEPENDS "${PROJECT_SOURCE_DIR}/tools/embed_hlsl.py"
+            DEPENDS "${PROJECT_SOURCE_DIR}/tools/build/embed_hlsl.py"
                     "${reference_shader}" VERBATIM)
         target_sources(mikudancestudio_ray_scene_passes PRIVATE "${reference_hlsl}")
     endif()

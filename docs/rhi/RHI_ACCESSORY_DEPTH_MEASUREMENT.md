@@ -123,7 +123,7 @@ build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe `
   exports/cpu-accessory-control-audit-x64/prefix.98444 `
   exports/accessory-alpha-depth-x64
 
-python tools/analyze_accessory_depth.py `
+python tools/analyze/analyze_accessory_depth.py `
   exports/accessory-depth-history-x64 exports/accessory-depth-history-x86 `
   --alpha-x64 exports/accessory-alpha-depth-x64 `
   --alpha-x86 exports/accessory-alpha-depth-x86

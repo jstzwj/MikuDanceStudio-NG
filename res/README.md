@@ -54,7 +54,7 @@ gen_menus_listing.txt  解码后的菜单树（信息性，不参与构建）
 `assets/examples/sphere_grid/` 是编辑器「示例场景」菜单的**运行时副本**：
 `src/frontend_qt/editor_files.cpp` 从 `<assets>/examples/sphere_grid/01_sphere_grid.pmm` 打开它。
 
-作者源在仓库根的 `examples/RayTracing/`，由 `tools/gen_rt_examples.py` 生成，是 `.x`、
+作者源在仓库根的 `examples/RayTracing/`，由 `tools/build/gen_rt_examples.py` 生成，是 `.x`、
 `.pmm`、`.rtscene` 与 `checker*.png` 的唯一真源。两者职责不同，都不是对方的重复：
 `examples/` 是给人看、被生成器写的地方；`res/assets/examples/` 是打包后程序能找到的地方。
 

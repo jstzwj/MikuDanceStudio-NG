@@ -122,7 +122,7 @@ if(MIKUDANCESTUDIO_RHI_VULKAN)
 endif()
 configure_file("${root}/cmake/qt-dist-config.json.in" "${CMAKE_BINARY_DIR}/qt-dist-config.json" @ONLY)
 add_custom_target(dist
-    COMMAND "${Python3_EXECUTABLE}" "${root}/tools/package_editor.py"
+    COMMAND "${Python3_EXECUTABLE}" "${root}/tools/release/package_editor.py"
         --build "${CMAKE_BINARY_DIR}" --config "$<CONFIG>" --cmake "${CMAKE_COMMAND}"
     DEPENDS MikuDanceStudioNG
     COMMENT "Deploy Qt, renderer runtimes and assets; create dist and its archive"

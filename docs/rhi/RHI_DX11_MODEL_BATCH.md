@@ -81,7 +81,7 @@ ctest --test-dir build-x64/build -C Release --output-on-failure -R '^rhi_d3d11_(
 
 Use the corresponding x86 capture/build for x86. The optional external-capture
 test skips with code 77 if no fixture is supplied; the generated model lifecycle
-cases need no external material. `tools/run_rhi_model_adapter.py` records two
+cases need no external material. `tools/capture/run_rhi_model_adapter.py` records two
 sizes in `rhi-model-adapter-evidence/acceptance.json`, with reference/adapter RGBA
 images and native reports in `original` and `larger` subdirectories. Evidence is
 ignored build output. Extend coverage to multiple materials and command history

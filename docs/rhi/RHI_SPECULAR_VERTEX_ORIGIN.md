@@ -82,7 +82,7 @@ build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe `
   --model-batch23-spec-origin exports/texture-fma-live-audit-x86/prefix.131316.3 `
   exports/specular-origin-example-x86 509 407 1362
 
-python tools/analyze_specular_origin.py `
+python tools/analyze/analyze_specular_origin.py `
   --input exports/specular-origin-example-x86 `
   --compare exports/specular-origin-example-x64 `
   --output exports/specular-origin-example-analysis.json

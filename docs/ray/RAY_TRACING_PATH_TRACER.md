@@ -336,7 +336,7 @@ The sampling and radiance conventions follow [Heitz's GGX visible-normal sampler
 [PBRT's dielectric model](https://pbr-book.org/4ed/Reflection_Models/Dielectric_BSDF)
 and [PBRT's path integrator](https://pbr-book.org/4ed/Light_Transport_I_Surface_Reflection/A_Better_Path_Tracer).
 
-`tools/rt_render.cpp` converts a PMM scene through the shared editor pipeline:
+`tools/programs/rt_render.cpp` converts a PMM scene through the shared editor pipeline:
 
 ```
 PMM -> EditorSession -> SceneFrameProducer::ExtractScene -> SceneRenderList
@@ -373,7 +373,7 @@ scene `.ray.txt`; the PMM camera still drives the editor preview.
 ## Commands
 
 ```
-python tools/gen_rt_examples.py
+python tools/build/gen_rt_examples.py
 out/build/mds_rt_examples examples/RayTracing/01_sphere_grid.rtscene examples/RayTracing/01_sphere_grid.pmm
 out/build/mds_rt_render examples/RayTracing/01_sphere_grid.pmm examples/RayTracing/01_sphere_grid.png \
     --width 960 --height 540 --samples 256

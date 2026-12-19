@@ -5,7 +5,7 @@ if(NOT MDS_EDITOR_FONT_FILE)
     set(MDS_EDITOR_FONT_FILE "${CMAKE_BINARY_DIR}/editor-fonts/NotoSansCJK-Regular.ttc")
     if(NOT EXISTS "${MDS_EDITOR_FONT_FILE}")
         find_package(Python3 REQUIRED COMPONENTS Interpreter)
-        execute_process(COMMAND "${Python3_EXECUTABLE}" "${root}/tools/fetch_editor_fonts.py"
+        execute_process(COMMAND "${Python3_EXECUTABLE}" "${root}/tools/build/fetch_editor_fonts.py"
             --output "${CMAKE_BINARY_DIR}/editor-fonts" RESULT_VARIABLE mds_font_error TIMEOUT 90)
         if(NOT mds_font_error EQUAL 0)
             message(FATAL_ERROR "Noto CJK download failed. Set MDS_EDITOR_FONT_FILE for offline builds.")

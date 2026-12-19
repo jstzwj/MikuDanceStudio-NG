@@ -30,7 +30,7 @@
 GPU 流程串行执行，证据目录必须新建：
 
 ```powershell
-python tools/run_cpu_geometry_diagnostic.py `
+python tools/capture/run_cpu_geometry_diagnostic.py `
   --gui build-x64/build/Release/pmm_v1_relocation_gui_test.exe `
   --application build-x64/build/Release/MikuDanceStudio.exe `
   --fixture C:/Users/jstzw/Downloads/MikuMikuDanceE_v932/UserFile/sample.pmm `

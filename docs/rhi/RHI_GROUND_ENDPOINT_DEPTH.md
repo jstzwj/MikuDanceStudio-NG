@@ -143,9 +143,9 @@ Build `rhi_d3d9_replay_conversion_test`, then run with fresh output paths:
 
 ```powershell
 build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --ground-endpoints exports/ground-rhi-prefix-x64 exports/new-ground-endpoints
-python tools/analyze_ground_endpoint_depth.py endpoints exports/ground-rhi-prefix-x64 exports/new-ground-endpoints
+python tools/analyze/analyze_ground_endpoint_depth.py endpoints exports/ground-rhi-prefix-x64 exports/new-ground-endpoints
 build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --ground-depth-thresholds exports/ground-rhi-prefix-x86 exports/new-ground-thresholds
-python tools/analyze_ground_endpoint_depth.py depth exports/ground-rhi-prefix-x86 exports/new-ground-thresholds
+python tools/analyze/analyze_ground_endpoint_depth.py depth exports/ground-rhi-prefix-x86 exports/new-ground-thresholds
 ```
 
 The [explicit clipping controls](RHI_GROUND_EXPLICIT_CLIP.md) now supply shared

@@ -26,7 +26,7 @@
 脚本只按训练错误冻结候选清单，随后计算预留错误，验证结果不改变清单。
 后续独立几何与新参考值的观测则在清单冻结后实际取得。
 
-`tools/fit_accessory_alpha_conversion.py` 枚举 11,109 个具名候选，依次检验：
+`tools/analyze/fit_accessory_alpha_conversion.py` 枚举 11,109 个具名候选，依次检验：
 
 1. 输入表示：double、float32、IEEE half，保留完整指数的有限尾数，或固定小数位。
 2. 乘 255：double／float32／half、有限尾数或固定小数位的截断及最近偶数舍入。
@@ -96,7 +96,7 @@ Alpha 的预测依据实际片元值，而不是假定顶点常量不会因插�
 整份 CSV 跨架构相同，每组重复三次一致；专用设备复用模式记录在 summary。
 该模式用于减少扫描中的设备创建，不视为连续设备创建稳定性的通过证据。
 
-`tools/validate_alpha_conversion_candidates.py` 首先验证输入位模式、参考值、
+`tools/analyze/validate_alpha_conversion_candidates.py` 首先验证输入位模式、参考值、
 两个几何、全部比较与重复严格匹配冻结的测试计划，然后才计算错误。
 
 - 候选 8994：独立字节错误 0、独立比较错误 0。
@@ -115,7 +115,7 @@ Alpha 的预测依据实际片元值，而不是假定顶点常量不会因插�
 GPU 程序必须串行。CPU 筛选不依赖 Win32 或 GPU。
 
 ```powershell
-python tools/fit_accessory_alpha_conversion.py exports exports/alpha-fit-example
+python tools/analyze/fit_accessory_alpha_conversion.py exports exports/alpha-fit-example
 
 build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe `
   --alpha-conversion-independent `
@@ -125,7 +125,7 @@ build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe `
   --alpha-conversion-independent `
   exports/alpha-fit-example/probe_inputs.csv exports/alpha-independent-example-x86
 
-python tools/validate_alpha_conversion_candidates.py `
+python tools/analyze/validate_alpha_conversion_candidates.py `
   exports/alpha-fit-example/analysis.json `
   exports/alpha-independent-example-x64 exports/alpha-independent-example-x86 `
   exports/alpha-independent-example-analysis.json `

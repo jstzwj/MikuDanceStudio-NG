@@ -197,7 +197,7 @@ analysis and recorded failures remain readable without running the GPU.
 ```powershell
 $env:MDS_PMM_GUI_FIXTURE='C:\Users\jstzw\Downloads\MikuMikuDanceE_v932\UserFile\sample.pmm'
 $env:MDS_PMM_RELOCATE_MODEL='Dammy_Bone.pmd'
-python tools/run_real_d3d9_history_replay.py --gui build-x64/build/Release/pmm_v1_relocation_gui_test.exe --application build-x64/build/Release/MikuDanceStudio.exe --dx9-test build-x64/build/Release/rhi_d3d9_parity_test.exe --probe build-x64/build/Release/rhi_d3d9_msaa_history_test.exe --trace --evidence exports/rhi-real-dx11-replay-state-x64
+python tools/capture/run_real_d3d9_history_replay.py --gui build-x64/build/Release/pmm_v1_relocation_gui_test.exe --application build-x64/build/Release/MikuDanceStudio.exe --dx9-test build-x64/build/Release/rhi_d3d9_parity_test.exe --probe build-x64/build/Release/rhi_d3d9_msaa_history_test.exe --trace --evidence exports/rhi-real-dx11-replay-state-x64
 ```
 
 ## State-restoration and repetition verification follow-up
@@ -309,7 +309,7 @@ and the creation logs as separate gates.
 
 ## NVIDIA antialiasing settings and sample coverage investigation
 
-`tools/inspect_nvidia_aa.py` reads the installed NVIDIA DRS database through
+`tools/analyze/inspect_nvidia_aa.py` reads the installed NVIDIA DRS database through
 NVAPI. It does not call setting/profile mutation or SaveSettings. Public
 NVIDIA NVAPI definitions were consulted for the setting IDs and versioned
 structures; downloaded references remain under ignored `out/nvapi-inspection`.
@@ -359,7 +359,7 @@ blending history remain untested by these simple sweeps. Next isolate those
 operations on controlled geometry before changing the production renderer.
 
 ```powershell
-python tools/inspect_nvidia_aa.py exports/rhi-real-dx11-nvidia-aa/profile.json
+python tools/analyze/inspect_nvidia_aa.py exports/rhi-real-dx11-nvidia-aa/profile.json
 build-x64/build/Release/rhi_d3d9_msaa_history_test.exe exports/rhi-real-dx11-sample-coverage-x64 --sample-coverage
 ```
 
@@ -704,7 +704,7 @@ Evidence: `exports/prelit-interpolation-{x64,x86}/prelit.log`, raw BGRA images,
 and `exports/prelit-interpolation-analysis.json`. Reproduce analysis with:
 
 ```powershell
-python tools/analyze_prelit_interpolation.py exports/prelit-interpolation-x64 exports/prelit-interpolation-x86 exports/prelit-interpolation-analysis.json
+python tools/analyze/analyze_prelit_interpolation.py exports/prelit-interpolation-x64 exports/prelit-interpolation-x86 exports/prelit-interpolation-analysis.json
 ```
 
 The analyzer reports cross-architecture image differences, first mismatching
@@ -769,7 +769,7 @@ is two. This independently separates coverage-dependent interpolation from
 lighting math and from input-color packing, but does not identify every
 sample's interpolation location or invocation count.
 
-`tools/calibrate_prelit_output.py` fits floor / half-up / ties-even candidates
+`tools/analyze/calibrate_prelit_output.py` fits floor / half-up / ties-even candidates
 and offsets on a 1/16-pixel grid, retaining every best fit rather than choosing
 one silently. It samples 294 interior pixels per phase with mixed integer
 parities. For the unmodified float ramps at 1x and 8x, multiple rounding/offset
@@ -784,8 +784,8 @@ Evidence: `exports/prelit-calibration-{x64,x86}/prelit.log`, baseline images,
 `fit.json`, and `exports/prelit-calibration-analysis.json`. Reproduce with:
 
 ```powershell
-python tools/analyze_prelit_interpolation.py exports/prelit-calibration-x64 exports/prelit-calibration-x86 exports/prelit-calibration-analysis.json
-python tools/calibrate_prelit_output.py exports/prelit-calibration-x64 exports/prelit-calibration-x64/fit.json
+python tools/analyze/analyze_prelit_interpolation.py exports/prelit-calibration-x64 exports/prelit-calibration-x86 exports/prelit-calibration-analysis.json
+python tools/analyze/calibrate_prelit_output.py exports/prelit-calibration-x64 exports/prelit-calibration-x64/fit.json
 ```
 
 The intermittent fixed-lighting problem remains independent: five bounded
@@ -880,7 +880,7 @@ fits remain limited to their stated full-coverage region.
 
 Constant outputs 0,32,64,120 through 128 and 255 were additionally resolved
 at every swept boundary, establishing an **empirical color/coverage lookup**.
-`tools/analyze_edge_quantization.py` uses this lookup plus the measured
+`tools/analyze/analyze_edge_quantization.py` uses this lookup plus the measured
 constant-output thresholds to fit a model of one uniform color across covered
 samples. It scans effective offsets at 1/64-pixel intervals, preserving all
 best candidates rather than promoting a guessed offset to an exact location.
@@ -907,7 +907,7 @@ files match byte-for-byte between x64 and x86. Both manual runs completed
 without repeat or uniformity failures. Reproduce analysis with:
 
 ```powershell
-python tools/analyze_edge_quantization.py exports/edge-quantization-x64 exports/edge-quantization-x86 exports/edge-quantization-analysis.json
+python tools/analyze/analyze_edge_quantization.py exports/edge-quantization-x64 exports/edge-quantization-x86 exports/edge-quantization-analysis.json
 ```
 
 Next carry the measured resolve and coverage constraints into a controlled
@@ -966,7 +966,7 @@ Summed counts include repeated locations across distinct cases and must not
 be read as unique scene pixels. Full-image differences can exist even when
 the selected pixel (31,31) is not covered.
 
-`tools/analyze_resolve_comparison.py` now applies measured controls to the
+`tools/analyze/analyze_resolve_comparison.py` now applies measured controls to the
 selected pixel. It verifies that constant-color resolve outputs are unique
 for each covered-count/source-byte pair before using the empirical lookup.
 It derives affine input colors from the recorded endpoint bytes, and uses
@@ -1008,7 +1008,7 @@ Evidence: `exports/edge-resolve-comparison-{x64,x86}` and
 `exports/edge-resolve-comparison-analysis.json`. Reproduce with:
 
 ```powershell
-python tools/analyze_resolve_comparison.py exports/edge-resolve-comparison-x64 exports/edge-resolve-comparison-x86 exports/edge-resolve-comparison-analysis.json
+python tools/analyze/analyze_resolve_comparison.py exports/edge-resolve-comparison-x64 exports/edge-resolve-comparison-x86 exports/edge-resolve-comparison-analysis.json
 ```
 
 Next validate an explicitly pixel-centered analytic ramp as an image control
@@ -1079,7 +1079,7 @@ responsible arithmetic operation. Exact individual-mask agreement also does
 not prove raw per-sample equality: nonlinear resolve and byte quantization
 can conceal smaller differences. No production shader correction is enabled.
 
-`tools/analyze_resolve_comparison.py` now includes path 9 image counts and
+`tools/analyze/analyze_resolve_comparison.py` now includes path 9 image counts and
 1x/8x failing-case classification in its JSON. Evidence:
 `exports/pixel-center-control-analysis.json`. The measured-resolve model for
 paths 6-8 remains intact, with two nearest-scan-point residuals contained by
@@ -1201,7 +1201,7 @@ probe. Evidence: `exports/float-interpolation-{x64,x86}` and
 `exports/float-interpolation-analysis.json`. Reproduce decoding with:
 
 ```powershell
-python tools/analyze_float_interpolation.py exports/float-interpolation-x64 exports/float-interpolation-x86 exports/float-interpolation-analysis.json
+python tools/analyze/analyze_float_interpolation.py exports/float-interpolation-x64 exports/float-interpolation-x86 exports/float-interpolation-analysis.json
 ```
 
 Next constrain native affine interpolation arithmetic on more pixels and
@@ -1262,7 +1262,7 @@ manual raw images were preserved under `exports/float-sweep-{x64,x86}`.
 Evidence / repeatable analysis:
 
 ```powershell
-python tools/analyze_float_sweep.py exports/float-sweep-x64 exports/float-sweep-x86 exports/float-sweep-analysis.json
+python tools/analyze/analyze_float_sweep.py exports/float-sweep-x64 exports/float-sweep-x86 exports/float-sweep-analysis.json
 ```
 
 The JSON includes signed ULP histograms, first mismatching coordinates and
@@ -1278,7 +1278,7 @@ independent.
 
 ## Offline tests of explicit affine arithmetic models
 
-`tools/fit_native_interpolation.py` now evaluates 17 parameter-free arithmetic
+`tools/analyze/fit_native_interpolation.py` now evaluates 17 parameter-free arithmetic
 candidates against saved A32 fixed outputs. It rounds explicitly to float32
 after named operations. Candidates cover division versus float32 reciprocal
 multiplication for endpoint decoding, slope versus weight evaluation,
@@ -1328,7 +1328,7 @@ not require live GPU execution or alter rendering code. Python compilation
 and CMake whitespace checks passed.
 
 ```powershell
-python tools/fit_native_interpolation.py exports/float-sweep-x64 exports/native-interpolation-model-x64.json
+python tools/analyze/fit_native_interpolation.py exports/float-sweep-x64 exports/native-interpolation-model-x64.json
 ```
 
 Next test two-dimensional triangle-plane/barycentric candidates and separate
@@ -1341,7 +1341,7 @@ still separate.
 
 ## Triangle ownership and two-dimensional arithmetic candidates
 
-`tools/fit_triangle_interpolation.py` partitions the saved A32 square images
+`tools/analyze/fit_triangle_interpolation.py` partitions the saved A32 square images
 using the shared line `x+y+1=span`. Strictly smaller sums belong to triangle
 0; strictly larger sums belong to triangle 1. Exact shared-line pixels are
 excluded, so no top-left rasterization tie rule is inferred. Only axis label
@@ -1393,7 +1393,7 @@ anchor/plane formulas and Python compilation passed. No GPU calls or renderer
 changes were made during this offline analysis.
 
 ```powershell
-python tools/fit_triangle_interpolation.py exports/float-sweep-x64 exports/triangle-interpolation-model-x64.json
+python tools/analyze/fit_triangle_interpolation.py exports/float-sweep-x64 exports/triangle-interpolation-model-x64.json
 ```
 
 Next independently draw each triangle and permute its vertex order at the
@@ -1420,7 +1420,7 @@ repetitions per case. Both x64/x86 manual runs completed successfully with
 zero repetition or existing constant/pass-through control failures. The
 384-image sweep and original precision probe remain separate modes.
 
-`tools/analyze_triangle_orders.py` compares each order against its triangle's
+`tools/analyze/analyze_triangle_orders.py` compares each order against its triangle's
 original order, and independently drawn interior pixels against the paired
 baseline. It excludes shared-line pixels from interior color comparisons,
 but checks the whole coverage mask for order changes. Across all three
@@ -1444,7 +1444,7 @@ Evidence: `exports/triangle-orders-{x64,x86}`, `float.log`, raw images and
 `exports/triangle-orders-analysis.json`. Reproduce with:
 
 ```powershell
-python tools/analyze_triangle_orders.py exports/triangle-orders-x64 exports/triangle-orders-x86 exports/triangle-orders-analysis.json
+python tools/analyze/analyze_triangle_orders.py exports/triangle-orders-x64 exports/triangle-orders-x86 exports/triangle-orders-analysis.json
 ```
 
 Both final builds succeeded and Python compilation passed. A later x64
@@ -1481,7 +1481,7 @@ the geometry control deliberately avoids that. Exact rational CPU checks
 confirmed all sixteen span/palette planes remain identical after shortening.
 Switching diagonals uses the same four corner positions/colors.
 
-`tools/analyze_geometry_planes.py` is ready to compare the two diagonals for
+`tools/analyze/analyze_geometry_planes.py` is ready to compare the two diagonals for
 each aspect ratio and the two aspect ratios for each diagonal. It uses the
 common interior, excludes both involved diagonal lines, and records first
 mismatches, maximum ULP/byte differences and cross-architecture image
@@ -1498,7 +1498,7 @@ The cause of the changing device availability is not established here.
 ```powershell
 build-x64/build/Release/rhi_d3d9_msaa_history_test.exe exports/geometry-planes-x64 --geometry-planes
 build-x86/build/Release/rhi_d3d9_msaa_history_test.exe exports/geometry-planes-x86 --geometry-planes
-python tools/analyze_geometry_planes.py exports/geometry-planes-x64 exports/geometry-planes-x86 exports/geometry-planes-analysis.json
+python tools/analyze/analyze_geometry_planes.py exports/geometry-planes-x64 exports/geometry-planes-x86 exports/geometry-planes-analysis.json
 ```
 
 The immediate next action is to execute these prepared controls once device
@@ -1586,7 +1586,7 @@ image equivalence.
 
 ## Coefficient establishment versus evaluation: held-out coordinate checks
 
-`tools/fit_geometry_coefficients.py` analyzes saved geometry A32 images,
+`tools/analyze/fit_geometry_coefficients.py` analyzes saved geometry A32 images,
 partitioned by diagonal ownership and excluding shared-edge pixels. It uses
 one axis label, native fixed path, R/G only. All 256 span/palette/geometry/
 triangle/channel planes have zero perpendicular-coordinate spread: within
@@ -1632,8 +1632,8 @@ only; no GPU availability claim, new render path or global bias is introduced.
 Python compilation and whitespace checks pass.
 
 ```powershell
-python tools/fit_geometry_coefficients.py exports/geometry-planes-x64 exports/geometry-coefficients-x64.json
-python tools/fit_geometry_coefficients.py exports/geometry-planes-x64 exports/geometry-coefficients-phase1.json --train-phase 1
+python tools/analyze/fit_geometry_coefficients.py exports/geometry-planes-x64 exports/geometry-coefficients-x64.json
+python tools/analyze/fit_geometry_coefficients.py exports/geometry-planes-x64 exports/geometry-coefficients-phase1.json --train-phase 1
 ```
 
 Next constrain specific coefficient representation and block/tile evaluation
@@ -1645,7 +1645,7 @@ lighting repeat issue remains independent.
 
 ## Finite coefficients, block origins and targeted independent recapture
 
-`tools/test_block_interpolation.py` evaluates 26 candidates on held-out
+`tools/analyze/test_block_interpolation.py` evaluates 26 candidates on held-out
 coordinates from the coefficient training split: direct binary64 evaluation,
 coefficient mantissas rounded to 16/20/24/28/32 significant binary bits, and
 float32 accumulated evaluation in blocks of 1/2/4/8/16 pixels with origins
@@ -1696,7 +1696,7 @@ Evidence: `exports/block-targeted-{x64,x86}`, target lists, raw images,
 Reproduce offline verification with:
 
 ```powershell
-python tools/test_block_interpolation.py exports/geometry-planes-x64 exports/geometry-coefficients-x64.json exports/block-targeted-validation-x64.json --capture exports/block-targeted-x64
+python tools/analyze/test_block_interpolation.py exports/geometry-planes-x64 exports/geometry-coefficients-x64.json exports/block-targeted-validation-x64.json --capture exports/block-targeted-x64
 ```
 
 Both builds succeeded. Original float interpolation and portable history

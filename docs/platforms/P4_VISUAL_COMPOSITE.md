@@ -48,7 +48,7 @@ resource-lifecycle contracts retain their current exact/numerical requirements.
 It does not relax UI geometry or input behavior. The changed policy does not close
 Windows native IME or the remaining shown control/font/DPI qualification gaps.
 
-`tools/analyze_editor_composite.py` records both visual and strict results and
+`tools/analyze/analyze_editor_composite.py` records both visual and strict results and
 retains every strict failed pixel and magnified example. `--strict` requests the
 old strict exit status. Consolidated run
 [41810541646](https://github.com/jstzwj/MikuDanceStudio-NG/actions/runs/41810541646)

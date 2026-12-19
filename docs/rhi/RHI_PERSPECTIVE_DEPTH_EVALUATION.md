@@ -157,10 +157,10 @@ Color delta-1, full-scene history and MSAA remain separate acceptance gates.
 ## Reproduce
 
 ```powershell
-python tools/generate_sensitive_depth_matrices.py exports/perspective-depth/fixtures.bin --perspective
+python tools/build/generate_sensitive_depth_matrices.py exports/perspective-depth/fixtures.bin --perspective
 ./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --sensitive-depth-hardware exports/perspective-depth/fixtures.bin exports/perspective-depth/x64
 ./build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --sensitive-depth-hardware exports/perspective-depth/fixtures.bin exports/perspective-depth/x86
-python tools/analyze_sensitive_depth.py exports/perspective-depth/x64 exports/perspective-depth/x86
+python tools/analyze/analyze_sensitive_depth.py exports/perspective-depth/x64 exports/perspective-depth/x86
 
 ./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --accessory-native-hardware exports/rhi-real-dx11-reduction-normals-x64 exports/shadow-prefix-dx11-x64
 ./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --coplanar-depth-hardware exports/rhi-real-dx11-reduction-normals-x64 exports/shadow-prefix-dx11-x64

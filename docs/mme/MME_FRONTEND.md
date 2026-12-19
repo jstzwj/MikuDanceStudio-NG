@@ -21,7 +21,7 @@ Linux／macOS 使用相同 CMake 入口，指定本机 DXC；单配置生成器�
 源码验收依赖可用的 DX9 显示会话；实际绘制的原生对照仍属于后续 P5.4。
 
 原生测试默认从系统读取 `d3dx9_43.dll`。干净 CI 用
-`python tools/fetch_d3dx_oracle.py --output out/d3dx-oracle` 获取 SHA256 固定的
+`python tools/build/fetch_d3dx_oracle.py --output out/d3dx-oracle` 获取 SHA256 固定的
 Microsoft NuGet 包，通过 `-DMDS_D3DX_ORACLE=.../D3DX9_43.dll` 明确指定。
 必须一起提供 `D3DX9_43.dll` 和同包的 `D3DCompiler_43.dll`：D3DX 在创建编译器时
 动态加载后者，单独加载 D3DX 成功并不能证明编译器依赖完整。显式路径会验证并

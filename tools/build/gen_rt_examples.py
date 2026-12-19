@@ -13,7 +13,7 @@ meshes (text X format, triangles + explicit normals + UVs + materials), the
 checker texture, the .rtscene manifests consumed by mds_rt_examples and the
 .ray.txt lighting configuration consumed by mds_rt_render.
 
-Usage: python tools/gen_rt_examples.py [--root examples/RayTracing]
+Usage: python tools/build/gen_rt_examples.py [--root examples/RayTracing]
 """
 import argparse
 import math

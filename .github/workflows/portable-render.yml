@@ -58,7 +58,7 @@ jobs:
           ref: v1.3.296
           path: out/vulkan-headers
       - run: sudo apt-get update -qq && sudo apt-get install -y ninja-build spirv-tools libvulkan1 mesa-vulkan-drivers libxcb1-dev libwayland-dev wayland-protocols xvfb weston
-      - run: python tools/fetch_dxc.py --output out/dxc
+      - run: python tools/build/fetch_dxc.py --output out/dxc
       - name: Build production rendering modules
         run: |
           cmake -S cmake/portable-render -B out/p3 -G Ninja -DCMAKE_BUILD_TYPE=Release -DMDS_VULKAN_INCLUDE="$PWD/out/vulkan-headers/include" -DMDS_DXC="$PWD/out/dxc/bin/dxc" -DMDS_P3_DRIVER=software
@@ -109,7 +109,7 @@ jobs:
           name: p3-macos-dxc
           path: out/dxc
       - run: chmod +x out/dxc/bin/dxc && brew install spirv-tools
-      - run: python tools/fetch_moltenvk_probe.py --output out/moltenvk
+      - run: python tools/build/fetch_moltenvk_probe.py --output out/moltenvk
       - name: Build production rendering modules
         env:
           MDS_TEST_VULKAN_LIBRARY: ${{ github.workspace }}/out/moltenvk/libMoltenVK.dylib

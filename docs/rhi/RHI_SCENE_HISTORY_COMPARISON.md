@@ -150,7 +150,7 @@ measured depth/blend effects. Do not set `--vertex-byte` for this hardware profi
 
 ```powershell
 build-x64/build/Release/rhi_d3d11_real_batch_test.exe exports/rhi-real-dx11-history-x64-final/translucent/real_batch.capture exports/rhi-real-dx11-history-x64-final/translucent/history
-python tools/analyze_rhi_real_batch.py exports/rhi-real-dx11-history-x64-final/translucent/history --images
+python tools/analyze/analyze_rhi_real_batch.py exports/rhi-real-dx11-history-x64-final/translucent/history --images
 ```
 
 ## Next gate

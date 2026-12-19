@@ -139,8 +139,8 @@ color arithmetic is the changed diagnostic input.
 Private measurement CSV/JSON remain in `exports/lighting-rounding/{x64,x86}/`.
 Real batch images and verified clip captures remain in
 `exports/shadow-prefix-dx11-{x64,x86}/accessory-lighting-gpu/`.
-`tools/analyze_lighting_rounding.py` checks fixed inputs, float bits, holdout
-membership and GPU predictions. `tools/analyze_w_gpu_batch.py --lighting`
+`tools/analyze/analyze_lighting_rounding.py` checks fixed inputs, float bits, holdout
+membership and GPU predictions. `tools/analyze/analyze_w_gpu_batch.py --lighting`
 checks original resource versions, pipeline states, matrices, all captured
 geometry-policy vertex bits, native application images, and all 14 images.
 Successful isolated diagnostics do not accept a complete scene renderer.
@@ -149,9 +149,9 @@ Successful isolated diagnostics do not accept a complete scene renderer.
 cmake --build build-x86/build --config Release --target rhi_d3d9_replay_conversion_test
 ./build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --lighting-rounding exports/rhi-real-dx11-reduction-normals-x86 exports/lighting-rounding/x86
 ./build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --lighting-matrix-axes exports/rhi-real-dx11-reduction-normals-x86 exports/lighting-rounding/x86
-python tools/analyze_lighting_rounding.py exports/rhi-real-dx11-reduction-normals-x86 exports/lighting-rounding/x86
+python tools/analyze/analyze_lighting_rounding.py exports/rhi-real-dx11-reduction-normals-x86 exports/lighting-rounding/x86
 ./build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --accessory-lighting-gpu exports/rhi-real-dx11-reduction-normals-x86 exports/shadow-prefix-dx11-x86
-python tools/analyze_w_gpu_batch.py exports/rhi-real-dx11-reduction-normals-x86 exports/shadow-prefix-dx11-x86 3 --lighting
+python tools/analyze/analyze_w_gpu_batch.py exports/rhi-real-dx11-reduction-normals-x86 exports/shadow-prefix-dx11-x86 3 --lighting
 # Repeat with the x64 build and x64 input paths.
 ```
 

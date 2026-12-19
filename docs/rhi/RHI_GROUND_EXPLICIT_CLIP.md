@@ -130,7 +130,7 @@ unidentified.
 
 ## Audit, regression and reproduction
 
-`tools/analyze_ground_explicit_clip.py` independently reconstructs clipping and
+`tools/analyze/analyze_ground_explicit_clip.py` independently reconstructs clipping and
 fan geometry from the saved source float4 bytes. It verifies every uploaded
 geometry byte, guarded interior checks, raw images / thresholds against earlier
 evidence, application baselines, image hashes, per-pixel logs, monotonic ruler
@@ -153,9 +153,9 @@ run with fresh output folders:
 
 ```powershell
 build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --ground-explicit-lines exports/ground-rhi-prefix-x64 exports/ground-endpoint-final-x64 exports/new-explicit-line
-python tools/analyze_ground_explicit_clip.py lines exports/ground-rhi-prefix-x64 exports/ground-endpoint-final-x64 exports/new-explicit-line
+python tools/analyze/analyze_ground_explicit_clip.py lines exports/ground-rhi-prefix-x64 exports/ground-endpoint-final-x64 exports/new-explicit-line
 build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --ground-explicit-depth exports/ground-rhi-prefix-x86 exports/ground-depth-threshold-x64 exports/new-explicit-depth
-python tools/analyze_ground_explicit_clip.py depth exports/ground-rhi-prefix-x86 exports/ground-depth-threshold-x64 exports/new-explicit-depth
+python tools/analyze/analyze_ground_explicit_clip.py depth exports/ground-rhi-prefix-x86 exports/ground-depth-threshold-x64 exports/new-explicit-depth
 ```
 
 Repeat using the x86 executable and the same inputs. Private PMM captures and

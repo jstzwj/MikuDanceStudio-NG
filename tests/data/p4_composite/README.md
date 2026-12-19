@@ -31,7 +31,7 @@ To inspect a retained CI artifact without executing any UI or changing the
 comparison rules (requires Pillow):
 
 ```text
-python tools/analyze_editor_composite.py --capture out/p4-metal-prefix-ci/native-reference --output out/p4-composite-metal-analysis
+python tools/analyze/analyze_editor_composite.py --capture out/p4-metal-prefix-ci/native-reference --output out/p4-composite-metal-analysis
 ```
 
 The command returns 1 while either frame fails the frozen color criteria. Its

@@ -23,7 +23,7 @@ Matching strategy (ordered, first hit wins):
                    original string but no code literal carries it).
 
 Usage:
-  python tools/strcheck2.py [--exe PATH] [--repo PATH] [--json OUT]
+  python tools/archive/strcheck2.py [--exe PATH] [--repo PATH] [--json OUT]
 
 Defaults point at the canonical x64 binary and this repository.
 The generated report defaults to out/audits/strcheck2_result.json.

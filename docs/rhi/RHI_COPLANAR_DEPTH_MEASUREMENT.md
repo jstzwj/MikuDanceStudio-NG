@@ -106,7 +106,7 @@ x86 WARP was not measured in this depth experiment.
 
 ```powershell
 ./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --coplanar-depth-hardware exports/rhi-real-dx11-reduction-normals-x64 exports/shadow-prefix-dx11-x64
-python tools/analyze_coplanar_depth.py exports/shadow-prefix-dx11-x64/coplanar-depth-hardware/measurements.csv
+python tools/analyze/analyze_coplanar_depth.py exports/shadow-prefix-dx11-x64/coplanar-depth-hardware/measurements.csv
 ```
 
 Use the corresponding x86 paths, or `--coplanar-depth-warp` and the WARP

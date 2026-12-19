@@ -147,6 +147,6 @@ endif()
 
 set(MDS_RAY_SPIRV_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/ray_builtin_spirv.hpp")
 add_custom_command(OUTPUT "${MDS_RAY_SPIRV_HEADER}"
-    COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/embed_spirv.py"
+    COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/build/embed_spirv.py"
         --output "${MDS_RAY_SPIRV_HEADER}" ${MDS_RAY_SPIRV_MODULES}
-    DEPENDS ${MDS_RAY_SPIRV_FILES} "${PROJECT_SOURCE_DIR}/tools/embed_spirv.py" VERBATIM)
+    DEPENDS ${MDS_RAY_SPIRV_FILES} "${PROJECT_SOURCE_DIR}/tools/build/embed_spirv.py" VERBATIM)

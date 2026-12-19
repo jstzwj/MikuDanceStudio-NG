@@ -75,7 +75,7 @@ DX12 另有 debug layer 和隔离设备移除测试。
 Save As、回读和重新打开，并明确统计独立对照、上传校验和预览图像。
 
 ```powershell
-python tools/run_cpu_geometry_diagnostic.py `
+python tools/capture/run_cpu_geometry_diagnostic.py `
   --gui build-x64/build/Release/pmm_v1_relocation_gui_test.exe `
   --application build-x64/build/Release/MikuDanceStudio.exe `
   --fixture C:/path/MikuMikuDanceE_v932/UserFile/sample.pmm `

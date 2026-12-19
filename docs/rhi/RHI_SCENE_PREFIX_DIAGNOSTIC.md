@@ -146,14 +146,14 @@ explicitly unsupported portable pass, not claimed as an accepted DX11 image.
 ## Reproduction and evidence
 
 ```powershell
-python tools/run_scene_prefix_diagnostic.py `
+python tools/capture/run_scene_prefix_diagnostic.py `
   --gui build-x64/build/Release/pmm_v1_relocation_gui_test.exe `
   --application build-x64/build/Release/MikuDanceStudio.exe `
   --parity build-x64/build/Release/rhi_d3d9_parity_test.exe `
   --replay build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe `
   --fixture C:/Users/jstzw/Downloads/MikuMikuDanceE_v932/UserFile/sample.pmm `
   --output exports/new-scene-prefix-x64
-python tools/analyze_scene_prefix.py exports/new-scene-prefix-x64
+python tools/analyze/analyze_scene_prefix.py exports/new-scene-prefix-x64
 # Repeat with x86 paths and a fresh output directory.
 # Add --ground to capture the temporary ground-enabled fixture.
 ```
@@ -168,7 +168,7 @@ The current captures are `exports/scene-prefix-normal-{x64,x86}/`, with
 image pairs, summary and analysis JSON. First accessory controls are under
 the x64 archive's `first-controls/` and `first-controls-x86/`; their hash proof
 is `exports/scene-prefix-shared-input-architecture.json`. Ground evidence is
-`exports/scene-prefix-ground-fixture-{x64,x86}/`. `tools/analyze_scene_prefix.py`
+`exports/scene-prefix-ground-fixture-{x64,x86}/`. `tools/analyze/analyze_scene_prefix.py`
 independently audits every geometry/texture hash, prepared mip, state, matrix,
 pass label and saved image difference against the application recorder.
 

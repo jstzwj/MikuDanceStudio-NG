@@ -87,8 +87,8 @@ Evidence is retained in ignored `exports/ground-rhi-prefix-{x64,x86}/`: native
 states and bytes, every boundary image, per-draw isolated comparisons, summary
 and independently audited `candidate/analysis.json`. The generated tests and
 interfaces can be committed without these private assets. Reproduce with
-`tools/run_scene_prefix_diagnostic.py --ground` using the existing prefix
-runner arguments, then `tools/analyze_scene_prefix.py ARCHIVE`.
+`tools/capture/run_scene_prefix_diagnostic.py --ground` using the existing prefix
+runner arguments, then `tools/analyze/analyze_scene_prefix.py ARCHIVE`.
 
 The adapter contract is implemented; **real scene image acceptance remains
 failed**. Production renderer selection and whole-scene history capability

@@ -136,7 +136,7 @@ application path. Other scenes, hardware and MSAA are outside this measurement.
 ## Evidence and reproduction
 
 `tests/model_color_isolation_fixture.hpp` is invoked by the existing replay
-conversion executable. `tools/analyze_model_color_isolation.py` independently
+conversion executable. `tools/analyze/analyze_model_color_isolation.py` independently
 checks reference images, full-image metrics and hashes, all focus bytes, both
 branches of the range tree, source indices/vertices, compact geometry, saved
 SO repetitions, exact shared-UV bytes, mip controls and completion metadata.
@@ -151,9 +151,9 @@ After building `rhi_d3d9_replay_conversion_test`, use fresh folders:
 
 ```powershell
 build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --model-color-isolation exports/ground-rhi-prefix-x64 exports/center-stage-pmm-viewport-final-x64 exports/new-color42-x64
-python tools/analyze_model_color_isolation.py exports/ground-rhi-prefix-x64 exports/center-stage-pmm-viewport-final-x64 exports/new-color42-x64
+python tools/analyze/analyze_model_color_isolation.py exports/ground-rhi-prefix-x64 exports/center-stage-pmm-viewport-final-x64 exports/new-color42-x64
 build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --model-color-isolation exports/ground-rhi-prefix-x64 exports/center-stage-pmm-viewport-final-x64 exports/new-color42-x86
-python tools/analyze_model_color_isolation.py exports/ground-rhi-prefix-x64 exports/center-stage-pmm-viewport-final-x64 exports/new-color42-x86 --compare exports/new-color42-x64
+python tools/analyze/analyze_model_color_isolation.py exports/ground-rhi-prefix-x64 exports/center-stage-pmm-viewport-final-x64 exports/new-color42-x86 --compare exports/new-color42-x64
 ```
 
 The diagnostic returns zero for complete measurements, even with differing

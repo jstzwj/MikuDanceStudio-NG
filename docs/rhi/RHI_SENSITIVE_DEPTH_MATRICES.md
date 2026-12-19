@@ -7,7 +7,7 @@ triangle. It requires no private PMM, model, texture or application UI.
 
 ## Fixtures and separation
 
-`tools/generate_sensitive_depth_matrices.py` uses fixed seed 20261003. World
+`tools/build/generate_sensitive_depth_matrices.py` uses fixed seed 20261003. World
 has translations up to 12000; view undoes X/Y translation and combines several
 small nonzero Z coefficients with a compensating Z translation. Projection
 has a non-power-of-two depth scale and a compensating offset. The resulting
@@ -118,10 +118,10 @@ justify an arbitrary depth correction. Application drawing remains DX9.
 ## Reproduce
 
 ```powershell
-python tools/generate_sensitive_depth_matrices.py exports/sensitive-depth/fixtures.bin
+python tools/build/generate_sensitive_depth_matrices.py exports/sensitive-depth/fixtures.bin
 ./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --sensitive-depth-hardware exports/sensitive-depth/fixtures.bin exports/sensitive-depth/x64
 ./build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --sensitive-depth-hardware exports/sensitive-depth/fixtures.bin exports/sensitive-depth/x86
-python tools/analyze_sensitive_depth.py exports/sensitive-depth/x64 exports/sensitive-depth/x86
+python tools/analyze/analyze_sensitive_depth.py exports/sensitive-depth/x64 exports/sensitive-depth/x86
 ```
 
 Fixture binaries/JSON, thresholds, coefficients, clip captures and analysis

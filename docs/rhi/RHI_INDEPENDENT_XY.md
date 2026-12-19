@@ -101,9 +101,9 @@ After building `rhi_d3d9_replay_conversion_test`, use a fresh output directory:
 
 ```powershell
 build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --xy-independent exports/new-independent-x64
-python tools/analyze_independent_xy.py exports/new-independent-x64
+python tools/analyze/analyze_independent_xy.py exports/new-independent-x64
 build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --xy-independent exports/new-independent-x86
-python tools/analyze_independent_xy.py exports/new-independent-x86 --compare exports/new-independent-x64
+python tools/analyze/analyze_independent_xy.py exports/new-independent-x86 --compare exports/new-independent-x64
 ctest --test-dir build-x64/build -C Release --output-on-failure -R "^(rhi_independent_xy_controls|rhi_shared_clip_depth_hardware|rhi_d3d9_replay_conversion|rhi_model_replay)$"
 ```
 

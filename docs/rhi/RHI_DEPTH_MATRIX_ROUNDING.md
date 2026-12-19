@@ -126,7 +126,7 @@ as a native reference or production correction from these results.
 
 ```powershell
 ./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --transform-depth-hardware exports/rhi-real-dx11-reduction-normals-x64 exports/shadow-prefix-dx11-x64 9
-python tools/analyze_depth_matrix_controls.py exports/shadow-prefix-dx11-x64 --modes 9
+python tools/analyze/analyze_depth_matrix_controls.py exports/shadow-prefix-dx11-x64 --modes 9
 ```
 
 Run modes 7 through 16 for the full matrix. Use the corresponding x86 paths.

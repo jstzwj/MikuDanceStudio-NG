@@ -56,7 +56,7 @@ build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe `
   --model-batch23-causal exports/cpu-live-summary-audit-x86/prefix.118344.2 `
   exports/model23-causal-final-x64 583 255 5202
 
-python tools/analyze_batch_causality.py `
+python tools/analyze/analyze_batch_causality.py `
   --input exports/model23-causal-final-x86 `
   --compare exports/model23-causal-final-x64 `
   --failure exports/cpu-live-summary-audit-x86/cpu_history_failure.118344.full_scene.23.dx11.pixels.csv `

@@ -119,7 +119,7 @@ baseline or presented as an accepted native equivalent.
 
 ```powershell
 ./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --accessory-saved-hardware exports/rhi-real-dx11-reduction-normals-x64 exports/shadow-prefix-dx11-x64
-python tools/analyze_accessory_isolation.py exports/rhi-real-dx11-reduction-normals-x64 exports/shadow-prefix-dx11-x64
+python tools/analyze/analyze_accessory_isolation.py exports/rhi-real-dx11-reduction-normals-x64 exports/shadow-prefix-dx11-x64
 
 # Requires actual native DX9 availability; tests both backends under each control.
 ./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --accessory-native-hardware exports/rhi-real-dx11-reduction-normals-x64 exports/shadow-prefix-dx11-x64

@@ -27,7 +27,7 @@ add_subdirectory("${MDS_SOURCE}/cmake/cpu-simulation-tests" cpu)
 include("${MDS_SOURCE}/cmake/EditorCore.cmake")
 mds_add_editor_core()
 # Scene-open benchmark for the editor's PMM/accessory load path.
-add_executable(mds_open_bench "${MDS_SOURCE}/tools/editor_open_bench.cpp")
+add_executable(mds_open_bench "${MDS_SOURCE}/tools/programs/editor_open_bench.cpp")
 target_link_libraries(mds_open_bench PRIVATE mikudancestudio_editor_core)
 if(BUILD_TESTING AND TARGET mikudancestudio_scene_render)
     add_executable(mme_ray_scene_test EXCLUDE_FROM_ALL "${MDS_SOURCE}/tests/mme_ray_scene_test.cpp"
@@ -38,25 +38,25 @@ endif()
 # Portable CPU path tracer (reference implementation of the Unity
 # RayTracing-unity shading model; see docs/ray/RAY_TRACING_PATH_TRACER.md).
 if(TARGET mikudancestudio_editor_core AND TARGET mikudancestudio_scene_render)
-    add_executable(mds_rt_render "${MDS_SOURCE}/tools/rt_render.cpp")
+    add_executable(mds_rt_render "${MDS_SOURCE}/tools/programs/rt_render.cpp")
     target_link_libraries(mds_rt_render PRIVATE mikudancestudio_rt_scene
         mikudancestudio_editor_core mikudancestudio_scene_render
         mikudancestudio_ray_scene_passes)
-    add_executable(mds_rt_examples "${MDS_SOURCE}/tools/rt_examples.cpp")
+    add_executable(mds_rt_examples "${MDS_SOURCE}/tools/programs/rt_examples.cpp")
     target_link_libraries(mds_rt_examples PRIVATE mikudancestudio_editor_core
         mikudancestudio_scene_render mikudancestudio_ray_scene_passes)
-    add_executable(scheme3_cornell "${MDS_SOURCE}/tools/scheme3_cornell.cpp")
+    add_executable(scheme3_cornell "${MDS_SOURCE}/tools/programs/scheme3_cornell.cpp")
     target_link_libraries(scheme3_cornell PRIVATE mikudancestudio_graphics
         mikudancestudio_ray_scene_passes mikudancestudio_rhi)
     if(WIN32 AND MIKUDANCESTUDIO_RHI_D3D12)
-        add_executable(rt_preview_ab "${MDS_SOURCE}/tools/rt_preview_ab.cpp")
+        add_executable(rt_preview_ab "${MDS_SOURCE}/tools/programs/rt_preview_ab.cpp")
         target_link_libraries(rt_preview_ab PRIVATE mikudancestudio_editor_core
             mikudancestudio_scene_render mikudancestudio_ray_scene_passes
             mikudancestudio_rt_scene)
     endif()
     # P0 of docs/ray/SCHEME3_CPU_PARITY_PLAN.md: fixed-exposure CPU-vs-scheme-3
     # comparison with no preview clamp or denoise.
-    add_executable(rt_parity_ab "${MDS_SOURCE}/tools/rt_parity_ab.cpp")
+    add_executable(rt_parity_ab "${MDS_SOURCE}/tools/programs/rt_parity_ab.cpp")
     target_link_libraries(rt_parity_ab PRIVATE mikudancestudio_ray_scene_passes
         mikudancestudio_rt_scene mikudancestudio_rhi)
     target_compile_definitions(rt_parity_ab PRIVATE
@@ -73,7 +73,7 @@ if(TARGET mikudancestudio_editor_core AND TARGET mikudancestudio_scene_render)
     target_compile_definitions(mikudancestudio_rt_scene_rgb PRIVATE
         MDS_RT_SPECTRAL_MODE=MDS_RT_RGB)
     target_compile_features(mikudancestudio_rt_scene_rgb PUBLIC cxx_std_17)
-    add_executable(rt_parity_ab_rgb "${MDS_SOURCE}/tools/rt_parity_ab.cpp")
+    add_executable(rt_parity_ab_rgb "${MDS_SOURCE}/tools/programs/rt_parity_ab.cpp")
     target_link_libraries(rt_parity_ab_rgb PRIVATE mikudancestudio_rt_scene_rgb
         mikudancestudio_ray_scene_passes mikudancestudio_rt_scene
         mikudancestudio_rhi)
@@ -170,9 +170,9 @@ if(BUILD_TESTING)
         set(svgf_fixture "${MDS_SOURCE}/tests/shaders/rt_preview_svgf_fixture.hlsl")
         set(svgf_fixture_hlsl "${CMAKE_CURRENT_BINARY_DIR}/rt_preview_svgf_fixture_hlsl.hpp")
         add_custom_command(OUTPUT "${svgf_fixture_hlsl}"
-            COMMAND "${Python3_EXECUTABLE}" "${MDS_SOURCE}/tools/embed_hlsl.py"
+            COMMAND "${Python3_EXECUTABLE}" "${MDS_SOURCE}/tools/build/embed_hlsl.py"
                 --output "${svgf_fixture_hlsl}" "rt_preview_svgf_fixture=${svgf_fixture}"
-            DEPENDS "${svgf_fixture}" "${MDS_SOURCE}/tools/embed_hlsl.py" VERBATIM)
+            DEPENDS "${svgf_fixture}" "${MDS_SOURCE}/tools/build/embed_hlsl.py" VERBATIM)
         add_executable(rt_preview_svgf_test "${MDS_SOURCE}/tests/rt_preview_svgf_test.cpp"
             "${svgf_fixture_hlsl}")
         target_include_directories(rt_preview_svgf_test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
@@ -189,9 +189,9 @@ if(BUILD_TESTING)
                 COMMAND "${MDS_DXC}" -spirv -fspv-target-env=vulkan1.3 -fvk-use-dx-layout
                     -T cs_6_0 -E main -Ges -Gis -Fo "${svgf_fixture_spv}" "${svgf_fixture}"
                 COMMAND "${MDS_SPIRV_VAL}" --target-env vulkan1.3 --relax-block-layout "${svgf_fixture_spv}"
-                COMMAND "${Python3_EXECUTABLE}" "${MDS_SOURCE}/tools/embed_spirv.py"
+                COMMAND "${Python3_EXECUTABLE}" "${MDS_SOURCE}/tools/build/embed_spirv.py"
                     --output "${svgf_fixture_spirv}" "rt_preview_svgf_fixture=${svgf_fixture_spv}"
-                DEPENDS "${svgf_fixture}" "${MDS_SOURCE}/tools/embed_spirv.py"
+                DEPENDS "${svgf_fixture}" "${MDS_SOURCE}/tools/build/embed_spirv.py"
                 BYPRODUCTS "${svgf_fixture_spv}" VERBATIM)
             target_sources(rt_preview_svgf_test PRIVATE "${svgf_fixture_spirv}")
             target_compile_definitions(rt_preview_svgf_test PRIVATE MDS_SVGF_FIXTURE_SPIRV=1)

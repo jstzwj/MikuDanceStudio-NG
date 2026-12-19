@@ -678,7 +678,7 @@ add_executable(accessory_resource_test tests/accessory_resource_test.cpp)
 target_link_libraries(accessory_resource_test PRIVATE mikudancestudio_model_runtime)
 add_test(NAME accessory_resource COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_runtime_cpu_scene.py --test $<TARGET_FILE:accessory_resource_test>)
 set_tests_properties(accessory_resource PROPERTIES LABELS "headless;portable;p2;p4")
-add_test(NAME cp932_mapping COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/generate_cp932_table.py --check)
+add_test(NAME cp932_mapping COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/build/generate_cp932_table.py --check)
 set_tests_properties(cp932_mapping PROPERTIES LABELS "headless;portable;p2")
 if(WIN32)
     add_executable(text_encoding_native_test tests/text_encoding_native_test.cpp)
@@ -692,10 +692,10 @@ add_test(NAME model_runtime COMMAND model_runtime_test)
 set_tests_properties(model_runtime PROPERTIES LABELS "headless;portable;p1")
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_test(NAME model_runtime_cli COMMAND ${Python3_EXECUTABLE}
-    ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_model_runtime.py
+    ${CMAKE_CURRENT_SOURCE_DIR}/tools/analyze/check_model_runtime.py
     --program $<TARGET_FILE:mds_model_cli> --output ${CMAKE_CURRENT_BINARY_DIR}/p1)
 add_test(NAME model_runtime_dependencies COMMAND ${Python3_EXECUTABLE}
-    ${CMAKE_CURRENT_SOURCE_DIR}/tools/audit_model_runtime.py
+    ${CMAKE_CURRENT_SOURCE_DIR}/tools/analyze/audit_model_runtime.py
     --program $<TARGET_FILE:mds_model_cli>
     --manifest ${CMAKE_CURRENT_BINARY_DIR}/generated/model_runtime_targets.json
     --output ${CMAKE_CURRENT_BINARY_DIR}/p1-dependencies.json)
@@ -1068,7 +1068,7 @@ if(WIN32 AND MIKUDANCESTUDIO_RHI_D3D9)
     if(MIKUDANCESTUDIO_RHI_D3D11)
         find_package(Python3 COMPONENTS Interpreter REQUIRED)
         add_test(NAME rhi_d3d11_model_adapter COMMAND ${Python3_EXECUTABLE}
-            ${CMAKE_CURRENT_SOURCE_DIR}/tools/run_rhi_model_adapter.py
+            ${CMAKE_CURRENT_SOURCE_DIR}/tools/capture/run_rhi_model_adapter.py
             --executable $<TARGET_FILE:rhi_d3d11_real_batch_test>
             --output ${CMAKE_CURRENT_BINARY_DIR}/rhi-model-adapter-evidence)
         set_tests_properties(rhi_d3d11_model_adapter PROPERTIES SKIP_RETURN_CODE 77

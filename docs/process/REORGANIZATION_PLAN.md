@@ -250,7 +250,7 @@ MikuDanceStudio-NG/
 | `design/` | 界面原型与设计产物（HTML/CSS/截图，可丢弃，非构建输入） | 不参与构建；渲染截图放 `design/<feature>/prototype/renders/` |
 | `wiki/` | RHI 开发参考（**生成的**） | 改头文件后必须重新生成，不得手改产物 |
 | `assets/` `res/` `translations/` `recipes/` `profiles/` `licenses/` | 运行资源 / 资源模板 / 翻译 / vendor 配方 | — |
-| `examples/` | 示例场景的**作者源**（`tools/gen_rt_examples.py` 的输出目标） | `res/assets/examples/` 是编辑器"示例场景"菜单的**运行时副本**，两者不是重复，见 §12.1 |
+| `examples/` | 示例场景的**作者源**（`tools/build/gen_rt_examples.py` 的输出目标） | `res/assets/examples/` 是编辑器"示例场景"菜单的**运行时副本**，两者不是重复，见 §12.1 |
 
 ### 6.3 L2：只给 8 个有真实边界规则的目录写 `AGENTS.md`
 
@@ -489,7 +489,7 @@ MikuDanceStudio-NG/
 
 | # | 原计划 | 实际情况 | 处理 |
 |---|---|---|---|
-| 1 | W0 把 `Example/` 与 `res/assets/examples/` 去重 | **不能去重**。`src/frontend_qt/editor_files.cpp:154` 在"打开示例场景"菜单里读 `<assets>/examples/sphere_grid/01_sphere_grid.pmm`，而 `res/assets` 是测试与打包的资产根（`MDS_TEST_ASSETS`、`-–assets`）。`examples/` 是 `tools/gen_rt_examples.py` 的作者源，`res/assets/examples/` 是运行时副本，两者职责不同 | 两个都保留；只在文档里写明关系（§5、§6.2）。后续可用构建期复制替代手工同步（§12.3） |
+| 1 | W0 把 `Example/` 与 `res/assets/examples/` 去重 | **不能去重**。`src/frontend_qt/editor_files.cpp:154` 在"打开示例场景"菜单里读 `<assets>/examples/sphere_grid/01_sphere_grid.pmm`，而 `res/assets` 是测试与打包的资产根（`MDS_TEST_ASSETS`、`-–assets`）。`examples/` 是 `tools/build/gen_rt_examples.py` 的作者源，`res/assets/examples/` 是运行时副本，两者职责不同 | 两个都保留；只在文档里写明关系（§5、§6.2）。后续可用构建期复制替代手工同步（§12.3） |
 | 2 | W0 清理 `out/` 的 55 个一次性目录（41 GB） | 同一条工作树里有**并行工作流**正在写 `out/`（`out/review` 11:33、`out/worktrees` 11:37），且删除不可逆 | **延后**，等用户确认。本波不删任何 `out/` 内容 |
 | 3 | W0 把 `SVGF.md` 移到 `docs/architecture/` | `docs/` 的完整分层在 W1，先建目录再移动会产生两次提交 | 并入 W1 一次做完 |
 | 4 | 用 `cmake` configure 作为每波验证门槛 | 全新 configure 会卡在 `FetchContent_MakeAvailable(mds_media_headers)` 下载 `ffmpeg-7.1.1.tar.xz`（**本机无外网，卡死 10 分钟**） | 用 `-DFETCHCONTENT_SOURCE_DIR_MDS_MEDIA_HEADERS=out/tools/ffmpeg-7.1.1 -DFETCHCONTENT_FULLY_DISCONNECTED=ON` 离线 configure，**30 秒完成**；固定命令见 §12.4 |

@@ -76,7 +76,7 @@ input and viewport** match byte for byte. The existing architecture-specific
 archives have different vertex-buffer hashes and different viewports; they are
 not themselves evidence for an architecture-only color defect.
 
-`tools/analyze_accessory_color.py` checks archive geometry versions, 253 saved
+`tools/analyze/analyze_accessory_color.py` checks archive geometry versions, 253 saved
 state entries, matrices, selected indices, preceding policy-3 clip captures,
 CSV float bits against saved full images and the original application residual.
 Material/light values come from the archived snapshot; the old application log
@@ -90,7 +90,7 @@ pixel. No application activation is implied by successful control substitution.
 ```powershell
 cmake --build build-x86/build --config Release --target rhi_d3d9_replay_conversion_test
 ./build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --accessory-color exports/rhi-real-dx11-reduction-normals-x86 exports/shadow-prefix-dx11-x86 exports/accessory-color/x86
-python tools/analyze_accessory_color.py exports/rhi-real-dx11-reduction-normals-x86 exports/shadow-prefix-dx11-x86 exports/accessory-color/x86
+python tools/analyze/analyze_accessory_color.py exports/rhi-real-dx11-reduction-normals-x86 exports/shadow-prefix-dx11-x86 exports/accessory-color/x86
 # Repeat with the x64 executable and x64 input directories.
 # For the architecture control, run the x64 executable with both x86 inputs.
 ```

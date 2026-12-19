@@ -49,7 +49,7 @@ build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe `
   exports/cpu-accessory-control-audit-x64/prefix.98444 `
   exports/accessory-alpha-sampling-example-x64
 
-python tools/analyze_accessory_alpha.py exports/accessory-alpha-sampling-example-x64
+python tools/analyze/analyze_accessory_alpha.py exports/accessory-alpha-sampling-example-x64
 ```
 
 输出目录必须不存在；GPU 测试串行。构建 x86 后使用同一入口及同一捕获数据。
@@ -81,7 +81,7 @@ float32 目标逐项观察 UV、导数、采样、漫反射 Alpha、乘法、字
 已在测试工具中增加可选清屏颜色，下一轮显式指定同样的黑色背景；旧调用保留默认行为。
 首轮未完成证据原样保留，不覆盖或写成通过。
 
-`tools/analyze_accessory_alpha.py` 标记完成状态、检查重复数据，
+`tools/analyze/analyze_accessory_alpha.py` 标记完成状态、检查重复数据，
 分别拟合原始浮点比较、最近字节量化、向下字节量化候选；
 有第二个架构目录时可逐行对照。
 当前分析为 `exports/accessory-alpha-partial-analysis.json`，`complete=false`。
@@ -125,7 +125,7 @@ float 采样、UV 导数、材质 Alpha 插值和乘法的原结论成立。
 ### 候选规则检验
 
 以下均以**实测比较前的 float Alpha**预测，统计 225 行中不匹配的行数，
-包含三次重复；统计依据见 `tools/analyze_accessory_alpha.py`：
+包含三次重复；统计依据见 `tools/analyze/analyze_accessory_alpha.py`：
 
 | 候选 | DX9 不匹配行数 | DX11 不匹配行数 |
 |---|---:|---:|
@@ -156,7 +156,7 @@ float 采样、UV 导数、材质 Alpha 插值和乘法的原结论成立。
 ### 分析与剩余验证
 
 ```powershell
-python tools/analyze_accessory_alpha.py `
+python tools/analyze/analyze_accessory_alpha.py `
   exports/accessory-alpha-scan-retry-x64 --compare exports/accessory-alpha-scan-x86 `
   --output exports/accessory-alpha-scan-analysis.json
 ```
@@ -239,7 +239,7 @@ build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe `
   exports/cpu-accessory-control-audit-x64/prefix.98444 `
   exports/accessory-alpha-reference-fine-next-x64
 
-python tools/analyze_accessory_alpha.py `
+python tools/analyze/analyze_accessory_alpha.py `
   exports/accessory-alpha-scan-retry-x64 --compare exports/accessory-alpha-scan-x86 `
   --references exports/accessory-alpha-references-recovered-x64 `
   --compare-references exports/accessory-alpha-references-recovered-x86 `
@@ -295,7 +295,7 @@ build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe `
   exports/cpu-accessory-control-audit-x64/prefix.98444 `
   exports/accessory-alpha-reference-fine-x64
 
-python tools/analyze_accessory_alpha.py `
+python tools/analyze/analyze_accessory_alpha.py `
   exports/accessory-alpha-scan-retry-x64 --compare exports/accessory-alpha-scan-x86 `
   --references exports/accessory-alpha-reference-fine-x64 `
   --compare-references exports/accessory-alpha-reference-fine-x86 `

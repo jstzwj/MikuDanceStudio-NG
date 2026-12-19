@@ -122,7 +122,7 @@ a general portable algorithm matching all native coefficients.
 Both the original counterexample and the true eye measurement still exit 2,
 `BLOCKED`. Their separate `FLOAT ... status=MATCH reconstructedChannels=0`
 reports mean only that native float output explains native byte output.
-`tools/analyze_rhi_texture_preparation.py` independently checks artifact sizes,
+`tools/analyze/analyze_rhi_texture_preparation.py` independently checks artifact sizes,
 actual candidate difference counts and float-to-byte reconstruction, using only
 Python's standard library. Its `candidateAccepted` field remains false.
 
@@ -137,7 +137,7 @@ $env:MDS_TEXTURE_PROBE_PRESERVE = '1'
   --boundary exports/rhi-texture-boundary-x86
 # Expected current exit code: 2 (candidate BLOCKED).
 Remove-Item Env:MDS_TEXTURE_PROBE_PRESERVE
-python tools/analyze_rhi_texture_preparation.py exports/rhi-texture-boundary-x64
+python tools/analyze/analyze_rhi_texture_preparation.py exports/rhi-texture-boundary-x64
 # Analysis exit 0 means artifacts are valid; candidateAccepted is still false.
 ```
 

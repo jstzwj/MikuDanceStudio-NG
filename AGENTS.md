@@ -19,7 +19,7 @@ MikuMikuDance v9.32 的行为级移植（C++ / Win32 / DirectX 9），准备开�
 | `src/app/` `src/main/` `src/media/` `src/tools/` | 装配、入口、媒体/音频、CLI 入口 | — |
 | `include/mikudancestudio/` | 公共头（不含 RHI 头） | RHI 头在 `src/render/rhi/include/`，两个根共用 `mikudancestudio/` 前缀 |
 | `tests/` | 单元/集成/GPU/oracle 测试与 fixture | 约 615 个文件同目录，按 `<module>_*` 前缀检索 |
-| `tools/` | 构建期脚本、发布、采集、分析、基准 | 一次性脚本须在文件头写明结论 |
+| `tools/` | 按生命周期分 `build/ release/ capture/ analyze/ programs/ archive/` | 与 `scripts/`（仓库自检）不是一类；见 `tools/AGENTS.md` |
 | `cmake/` | 构建模块与入口项目 | 桌面入口是 `cmake/portable-editor`，不是根 `CMakeLists.txt` |
 | `docs/` | 文档 | 索引 `docs/README.md` 由 `scripts/gen_docs_index.py` 生成 |
 | `wiki/` | RHI 开发参考（生成物） | 改头文件后重新生成，不得手改产物 |

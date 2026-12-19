@@ -123,15 +123,15 @@ Z. The separate x86 one-channel color delta survives a solo-triangle control.
 ## Reproduce
 
 ```powershell
-python tools/generate_w_geometry.py exports/w-geometry/fixtures.bin
+python tools/build/generate_w_geometry.py exports/w-geometry/fixtures.bin
 ./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --w-gpu-geometry exports/w-geometry/fixtures.bin exports/w-gpu-geometry/x64
 ./build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --w-gpu-geometry exports/w-geometry/fixtures.bin exports/w-gpu-geometry/x86
-python tools/analyze_w_geometry.py --gpu --fixtures exports/w-geometry/fixtures.bin exports/w-gpu-geometry/x64 exports/w-gpu-geometry/x86
+python tools/analyze/analyze_w_geometry.py --gpu --fixtures exports/w-geometry/fixtures.bin exports/w-gpu-geometry/x64 exports/w-gpu-geometry/x86
 
 # Requires the previously captured private PMM evidence; repeat for x86 and policy 2.
 ./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --accessory-native-hardware exports/rhi-real-dx11-reduction-normals-x64 exports/shadow-prefix-dx11-x64
 ./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --accessory-w-gpu exports/rhi-real-dx11-reduction-normals-x64 exports/shadow-prefix-dx11-x64 1
-python tools/analyze_w_gpu_batch.py exports/rhi-real-dx11-reduction-normals-x64 exports/shadow-prefix-dx11-x64 1
+python tools/analyze/analyze_w_gpu_batch.py exports/rhi-real-dx11-reduction-normals-x64 exports/shadow-prefix-dx11-x64 1
 ```
 
 Synthetic captures/analysis remain ignored under `exports/w-gpu-geometry/`;

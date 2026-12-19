@@ -76,7 +76,7 @@ ctest --test-dir out/p54 -C Release -L mme-execution --output-on-failure
 Windows 的集中门禁使用 DX11／DX12 WARP，Linux 使用软件 Vulkan，macOS 使用原生 Metal。
 本地 Windows Vulkan 另行执行硬件离屏对照。CI 仅手动启动 `MME shader execution`，
 不构建 Qt、发行包或运行桌面交互，也不并入只编译 CPU 目标的 P5 门禁标签。
-三平台全部成功后，工作流用 `tools/check_mme_execution.py` 比较完整 RGBA8／binary16 原始附件并记录 SHA256；
+三平台全部成功后，工作流用 `tools/analyze/check_mme_execution.py` 比较完整 RGBA8／binary16 原始附件并记录 SHA256；
 单平台补跑可显式选择 `platform`，最终证据可以从相应运行的原始 artifact 重新合并核验。
 
 ## 适用范围

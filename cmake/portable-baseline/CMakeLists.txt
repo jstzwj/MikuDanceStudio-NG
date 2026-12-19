@@ -21,7 +21,7 @@ else()
     target_compile_options(mds_portable_baseline PRIVATE -ffp-contract=off)
 endif()
 add_test(NAME portable_baseline_contract COMMAND ${Python3_EXECUTABLE}
-    "${MDS_SOURCE}/tools/check_portable_baseline.py"
+    "${MDS_SOURCE}/tools/analyze/check_portable_baseline.py"
     --program $<TARGET_FILE:mds_portable_baseline>
     --output "${CMAKE_CURRENT_BINARY_DIR}/baseline")
 set_tests_properties(portable_baseline_contract PROPERTIES LABELS "headless;portable;baseline")
@@ -30,7 +30,7 @@ option(MDS_P0_VULKAN_PROBE "Build the independent no-window Vulkan capability pr
 if(MDS_P0_VULKAN_PROBE)
     find_path(MDS_P0_VULKAN_INCLUDE vulkan/vulkan.h
         HINTS "$ENV{VULKAN_SDK}/Include" REQUIRED)
-    add_executable(mds_platform_probe "${MDS_SOURCE}/tools/platform_probe.cpp")
+    add_executable(mds_platform_probe "${MDS_SOURCE}/tools/programs/platform_probe.cpp")
     target_compile_features(mds_platform_probe PRIVATE cxx_std_17)
     target_include_directories(mds_platform_probe PRIVATE "${MDS_P0_VULKAN_INCLUDE}")
     target_link_libraries(mds_platform_probe PRIVATE ${CMAKE_DL_LIBS})

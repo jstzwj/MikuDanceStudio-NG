@@ -24,6 +24,24 @@ TOKEN = re.compile(
 
 SKIP_DIRS = {"out", ".git", "third_party", "node_modules", "__pycache__", "tests"}
 
+# Paths built from these prefixes still name files relative to the repo root
+# (or to the including cmake file), so they are checked like literal paths.
+ROOT_VARS = {
+    "MDS_SOURCE",
+    "CMAKE_SOURCE_DIR",
+    "CMAKE_CURRENT_SOURCE_DIR",
+    "PROJECT_SOURCE_DIR",
+    "root",
+}
+LIST_DIR_VARS = {"CMAKE_CURRENT_LIST_DIR", "CMAKE_CURRENT_FUNCTION_LIST_DIR"}
+PREFIXED = re.compile(
+    r"\$\{(MDS_SOURCE|CMAKE_SOURCE_DIR|CMAKE_CURRENT_SOURCE_DIR|PROJECT_SOURCE_DIR|root"
+    r"|CMAKE_CURRENT_LIST_DIR|CMAKE_CURRENT_FUNCTION_LIST_DIR)\}/([\w./+-]+\.(?:"
+    + EXT
+    + r"))(?![\w])",
+    re.IGNORECASE,
+)
+
 # References that are deliberately not repo source paths: shader logical names
 # resolved by a cmake helper, external SDK headers, and prose inside messages.
 KNOWN = {
@@ -31,13 +49,27 @@ KNOWN = {
     ("cmake/Win32LegacyTests.cmake", "Color/outline.fx"),
     ("cmake/Win32LegacyTests.cmake", "ray.fx"),
     ("cmake/VulkanShaders.cmake", "vulkan/vulkan.h"),
+    ("cmake/portable-baseline/CMakeLists.txt", "vulkan/vulkan.h"),
+    # Root CMakeLists: names that appear in comments, in an external SDK header
+    # list, or that configure_file writes into the build tree.
+    ("CMakeLists.txt", "RaySpirvShaders.cmake"),
+    ("CMakeLists.txt", "HashGridCommon.h"),
+    ("CMakeLists.txt", "HashGridTypes.h"),
+    ("CMakeLists.txt", "SharcCommon.h"),
+    ("CMakeLists.txt", "SharcTypes.h"),
+    ("CMakeLists.txt", "d3dx_api.hpp"),
+    ("CMakeLists.txt", "mmhack_state.h"),
+    ("CMakeLists.txt", "generated/mikudancestudio/version.hpp"),
+    ("CMakeLists.txt", "generated/rhi_generic_shaders.hpp"),
+    ("CMakeLists.txt", "generated/rhi_model_shaders.hpp"),
+    ("CMakeLists.txt", "generated/version.rc"),
 }
 
 
 def cmake_files(root: Path) -> list[Path]:
     found = []
     for path in root.rglob("*"):
-        if path.is_dir() or path.suffix.lower() not in {".cmake", ""}:
+        if path.is_dir():
             continue
         if path.name != "CMakeLists.txt" and path.suffix.lower() != ".cmake":
             continue
@@ -75,6 +107,19 @@ def main() -> int:
         except OSError:
             continue
         rel_cmake = cmake_path.relative_to(root).as_posix()
+        # 1) Paths spelled as `${MDS_SOURCE}/...`: the variable only changes the base.
+        for match in PREFIXED.finditer(text):
+            var, tail = match.group(1), match.group(2).replace("\\", "/")
+            checked += 1
+            # A variable named in this repo points either at the repository root
+            # or at the directory owning the cmake file; accept either.
+            bases = [root, cmake_path.parent]
+            if var in LIST_DIR_VARS:
+                bases.reverse()
+            if not any((base / tail).is_file() for base in bases):
+                missing.setdefault(rel_cmake, []).append(f"${{{var}}}/{tail}")
+            text = text.replace(match.group(0), " " * len(match.group(0)))
+
         for match in TOKEN.finditer(text):
             token = match.group(0)
             if "$" in token or "@" in token or token.startswith(("-", "_")):

@@ -147,14 +147,14 @@ P6 再清理。
   `src/render/scene_passes/ray/ray_pt_pass.cpp`、`include/mikudancestudio/ray_pt_passes.hpp`。
 - 旧 GPU worker：`src/render/rt/rt_gpu.cpp`、`src/render/shaders/reference_pt.hlsl`。
 - 测试与工具：`tests/rt_scheme_ab_test.cpp`、`tests/rt_gpu_reference_test.cpp`、
-  `tools/rt_parity_ab.cpp`（`rt_parity_ab` 与 CPU-RGB 变体 `rt_parity_ab_rgb`；CTest
+  `tools/programs/rt_parity_ab.cpp`（`rt_parity_ab` 与 CPU-RGB 变体 `rt_parity_ab_rgb`；CTest
   `rt_parity_ab_baseline`、`rt_parity_ab_gate`）。
 
 ## 7. P0 执行记录（2026-12-17）
 
 ### 7.1 对照工具
 
-`tools/rt_parity_ab.cpp` 渲染同一份 `rt::RtScene` 探针：CPU 用 `rt::RenderRtScene`，方案 3 用
+`tools/programs/rt_parity_ab.cpp` 渲染同一份 `rt::RtScene` 探针：CPU 用 `rt::RenderRtScene`，方案 3 用
 `rt::RenderRtSceneScheme3`；两侧固定 `exposure=1`、相同弹射上限与 seed，**不**启用预览限幅、双边
 降噪或自动曝光匹配。指标：线性 RGB 均值、亮度比、逐通道比、显示域 MAD、覆盖率 alpha、三分区亮度、
 最亮 5% 均值、可选逐像素噪声。

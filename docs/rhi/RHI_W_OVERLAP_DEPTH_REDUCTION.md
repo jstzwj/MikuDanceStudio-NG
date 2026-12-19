@@ -169,7 +169,7 @@ color residual. All candidates remain diagnostic-only and production stays DX9.
 ```powershell
 cmake --build build-x64/build --config Release --target rhi_d3d9_replay_conversion_test
 ./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --w-overlap-depth exports/rhi-real-dx11-reduction-normals-x64 exports/shadow-prefix-dx11-x64 exports/w-overlap/x64
-python tools/analyze_w_overlap.py exports/rhi-real-dx11-reduction-normals-x64 exports/shadow-prefix-dx11-x64 exports/w-overlap/x64
+python tools/analyze/analyze_w_overlap.py exports/rhi-real-dx11-reduction-normals-x64 exports/shadow-prefix-dx11-x64 exports/w-overlap/x64
 # Repeat with the x86 build and corresponding x86 capture directories.
 ```
 

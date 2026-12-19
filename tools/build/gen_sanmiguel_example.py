@@ -18,7 +18,7 @@ vertices, so this tool
     still camera),
   * welds vertices, splits the result into `<stem>_NN.x` chunks that respect the
     runtime limits, and writes a per-face material list using the same PBR
-    encoding `tools/gen_rt_examples.py` documents,
+    encoding `tools/build/gen_rt_examples.py` documents,
   * packs each chunk into MMD's MSZIP container so the six accessories stay small,
   * copies the referenced textures to `tex/`, downscaled to `--texture-size` and
     re-encoded as palette PNG (the runtime decodes PNG/BMP/TGA only); textures
@@ -34,7 +34,7 @@ files (about 160 MB) from `raw.githubusercontent` instead of cloning the whole
 7 GB scene repository.
 
 Usage:
-  python tools/gen_sanmiguel_example.py --source <pbrt-v4-scenes checkout> \
+  python tools/build/gen_sanmiguel_example.py --source <pbrt-v4-scenes checkout> \
       --fetch --out examples/RayTracing [--texture-size 384] [--max-triangles N]
 """
 
@@ -1325,7 +1325,7 @@ def select_vegetation(instances, budget: int, planes):
 
 #: MMD writes a fresh document with the stock light: colour (0.602, 0.602, 0.602)
 #: and travel direction (-0.5, -1.0, 0.5), stored twice as six little-endian
-#: floats (RGB + direction). `tools/aim_cornell_mainlight.py` patches the same pair.
+#: floats (RGB + direction). `tools/analyze/aim_cornell_mainlight.py` patches the same pair.
 DEFAULT_LIGHT = (0.602, 0.602, 0.602, -0.5, -1.0, 0.5)
 
 
@@ -1357,7 +1357,7 @@ def write_manifest(out: Path, chunks, args):
               f"distance={fmt(CAMERA_DISTANCE, 3)} fov={CAMERA_FOV}")
     lines = [
         "# San Miguel courtyard, imported from mmp/pbrt-v4-scenes.",
-        "# Regenerate with tools/gen_sanmiguel_example.py.",
+        "# Regenerate with tools/build/gen_sanmiguel_example.py.",
         camera,
     ]
     lines += [f"accessory file=sanmiguel/{name} pos=0,0,0 scale={ACCESSORY_SCALE}"

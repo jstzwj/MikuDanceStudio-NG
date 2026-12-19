@@ -46,7 +46,7 @@ build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe `
 build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe `
   --model-specular-scope exports/specular-scope-example-x64
 
-python tools/analyze_specular_scope.py `
+python tools/analyze/analyze_specular_scope.py `
   --input exports/specular-scope-example-x86 `
   --compare exports/specular-scope-example-x64 `
   --output exports/specular-scope-example-analysis.json

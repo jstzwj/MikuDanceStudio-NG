@@ -204,7 +204,7 @@ new stop/retry protocol is an opt-in behavior.
 
 ### Real PMM verification and remaining gate
 
-`tools/run_application_swapchain.py` uses the existing GUI relocation harness
+`tools/capture/run_application_swapchain.py` uses the existing GUI relocation harness
 and real distribution `sample.pmm`, its three models and accessories. Two missing
 model references are graphically resolved to their original resources. Physics
 is frozen for comparison; no scene frame advance occurs between the four images

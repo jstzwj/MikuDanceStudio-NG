@@ -69,7 +69,7 @@ IK／物理仍由旧运行时求解，取其最终 CPU 几何。MME、PMX、材�
 不宣称已迁移 PMM 所有模型、描边、饰品、MSAA、自阴影和完整应用呈现。
 
 ```powershell
-python tools/run_cpu_geometry_diagnostic.py `
+python tools/capture/run_cpu_geometry_diagnostic.py `
   --gui build-x64/build/Release/pmm_v1_relocation_gui_test.exe `
   --application build-x64/build/Release/MikuDanceStudio.exe `
   --fixture C:/Users/jstzw/Downloads/MikuMikuDanceE_v932/UserFile/sample.pmm `
@@ -83,7 +83,7 @@ direct 需要相同应用／GUI／fixture／场景／材质／Mip 策略且通�
 每个过程必须覆盖模型前序 0–11，后缀顺序必须为 12–16。
 `mip_preparation.<PID>.csv` 记录独立来源、源／解码／提供者／准备版本、尺寸和完整层数；
 报告门禁检查相同源与提供者的准备版本跨回读一致。
-`tools/analyze_cpu_mip_materials.py` 复核全部 17 材质覆盖、阴影顺序、逐绘制报告和跨架构 Mip 版本。
+`tools/analyze/analyze_cpu_mip_materials.py` 复核全部 17 材质覆盖、阴影顺序、逐绘制报告和跨架构 Mip 版本。
 
 五个后缀批次可能在回读进程额外触发生命周期探针。验收要求至少完整的缩放／替换 × 两后端四条记录，
 且所有额外探针都必须 PASS、按 DX11／DX12 成对，不能固定为恰好四条，也不能忽略失败。

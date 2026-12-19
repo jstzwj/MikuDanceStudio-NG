@@ -120,7 +120,7 @@ depth bias, shader change or renderer activation follows from this sweep.
 ```powershell
 ./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --perspective-w-perturb exports/perspective-depth/fixtures.bin exports/w-perturb/x64
 ./build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --perspective-w-perturb exports/perspective-depth/fixtures.bin exports/w-perturb/x86
-python tools/analyze_w_perturb.py exports/w-perturb/x64 exports/w-perturb/x86
+python tools/analyze/analyze_w_perturb.py exports/w-perturb/x64 exports/w-perturb/x86
 ```
 
 Generate the perspective fixtures as described in the preceding reports.

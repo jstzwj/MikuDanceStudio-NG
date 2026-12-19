@@ -128,9 +128,9 @@ separate acceptance. No application switch is enabled by these timings.
 
 ```powershell
 build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --dx11-compatibility-lifecycle exports/ground-rhi-prefix-x64 exports/new-compatibility-x64
-python tools/analyze_dx11_compatibility.py exports/ground-rhi-prefix-x64 exports/new-compatibility-x64
+python tools/analyze/analyze_dx11_compatibility.py exports/ground-rhi-prefix-x64 exports/new-compatibility-x64
 build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --dx11-compatibility-lifecycle exports/ground-rhi-prefix-x64 exports/new-compatibility-x86
-python tools/analyze_dx11_compatibility.py exports/ground-rhi-prefix-x64 exports/new-compatibility-x86 --compare exports/new-compatibility-x64
+python tools/analyze/analyze_dx11_compatibility.py exports/ground-rhi-prefix-x64 exports/new-compatibility-x86 --compare exports/new-compatibility-x64
 ctest --test-dir build-x64/build -C Release --output-on-failure -R '^rhi_d3d11_compatibility_'
 ```
 

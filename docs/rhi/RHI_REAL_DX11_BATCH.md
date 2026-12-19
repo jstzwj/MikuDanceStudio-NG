@@ -148,7 +148,7 @@ must not be converted to tolerance-based success.
 
 ```powershell
 build-x64/build/Release/rhi_d3d11_real_batch_test.exe --vertex-byte --msaa --srgb-resolve exports/rhi-real-dx11-x64-final/model_textures_combined_add/real_batch.capture exports/rhi-real-dx11-x64-final/recheck
-python tools/analyze_rhi_real_batch.py exports/rhi-real-dx11-x64-final/recheck --images
+python tools/analyze/analyze_rhi_real_batch.py exports/rhi-real-dx11-x64-final/recheck --images
 ```
 
 The analyzer recomputes pixel/channel differences, maximum error and changed

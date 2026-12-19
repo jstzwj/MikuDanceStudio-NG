@@ -139,7 +139,7 @@ cmake --build build-x64/build --config Release --target MikuDanceStudio pmm_v1_r
 ctest --test-dir build-x64/build -C Release -R '^rhi_(history|d3d9_msaa_history_capability)$' --output-on-failure
 $env:MDS_PMM_GUI_FIXTURE='C:\Users\jstzw\Downloads\MikuMikuDanceE_v932\UserFile\sample.pmm'
 $env:MDS_PMM_RELOCATE_MODEL='Dammy_Bone.pmd'
-python tools/audit_real_d3d11_msaa_history.py --gui build-x64/build/Release/pmm_v1_relocation_gui_test.exe --application build-x64/build/Release/MikuDanceStudio.exe --dx9-test build-x64/build/Release/rhi_d3d9_parity_test.exe --probe build-x64/build/Release/rhi_d3d9_msaa_history_test.exe --evidence exports/rhi-real-dx11-msaa-audit-x64
+python tools/analyze/audit_real_d3d11_msaa_history.py --gui build-x64/build/Release/pmm_v1_relocation_gui_test.exe --application build-x64/build/Release/MikuDanceStudio.exe --dx9-test build-x64/build/Release/rhi_d3d9_parity_test.exe --probe build-x64/build/Release/rhi_d3d9_msaa_history_test.exe --evidence exports/rhi-real-dx11-msaa-audit-x64
 ```
 
 The last command deliberately returns **2** for the unclosed MSAA gate. Repeat

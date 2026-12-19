@@ -53,7 +53,7 @@ build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe `
   --model-batch23-stages exports/cpu-live-summary-audit-x86/prefix.118344.2 `
   exports/model23-stages-x86-anomaly3 583 255 5202
 
-python tools/analyze_saved_batch_precision.py `
+python tools/analyze/analyze_saved_batch_precision.py `
   --stages exports/model23-stages-x86-anomaly3 `
   --failure exports/cpu-live-summary-audit-x86/cpu_history_failure.118344.full_scene.23.dx11.pixels.csv `
   --output exports/model23-stages-x86-anomaly3/analysis.json

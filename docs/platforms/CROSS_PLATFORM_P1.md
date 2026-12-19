@@ -78,7 +78,7 @@ abs(actual - reference) <= 2e-5 * max(1, abs(reference))
 ```powershell
 cmake -S cmake/portable-baseline -B out/p1 -G "Visual Studio 17 2022" -A x64
 cmake --build out/p1 --config Release --target mds_model_cli model_runtime_test cpu_math_test
-python tools/generate_p1_fixture.py --output out/p1-input
+python tools/build/generate_p1_fixture.py --output out/p1-input
 out/p1/resources/portable/Release/mds_model_cli.exe `
   --model out/p1-input/public.pmx --motion out/p1-input/public.vmd `
   --frame 0 --frame 4 --frame 8 --frame 12 --output out/p1-input/snapshots.json
@@ -87,7 +87,7 @@ out/p1/resources/portable/Release/mds_model_cli.exe `
 Linux／macOS 可以使用相同 CMake 入口和 `Unix Makefiles`；单配置 CLI 路径为 `out/p1/resources/portable/mds_model_cli`。生成器和 CLI 参数相同。完整基础门禁可直接执行：
 
 ```sh
-python3 tools/run_portable_baseline.py --build-dir out/p1 --generator 'Unix Makefiles'
+python3 tools/capture/run_portable_baseline.py --build-dir out/p1 --generator 'Unix Makefiles'
 ```
 
 这是 CPU 链路，不需要 Conan、D3DX 或 Vulkan SDK。探测 GPU 是沿用 P0 执行器的可选能力，只有指定探测参数才启用。

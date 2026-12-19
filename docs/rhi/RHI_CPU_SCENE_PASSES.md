@@ -62,7 +62,7 @@ x86 为 `c392d7bb5ddf08c1d09bc03eac5386916ebce96fb54393f896e771f2c3db55f4`。
 命令示例（先 audit，通过后在新目录 direct，并提供匹配的 audit）：
 
 ```powershell
-python tools/run_cpu_geometry_diagnostic.py `
+python tools/capture/run_cpu_geometry_diagnostic.py `
   --gui build-x64/build/Release/pmm_v1_relocation_gui_test.exe `
   --application build-x64/build/Release/MikuDanceStudio.exe `
   --fixture C:/Users/jstzw/Downloads/MikuMikuDanceE_v932/UserFile/sample.pmm `
@@ -73,7 +73,7 @@ python tools/run_cpu_geometry_diagnostic.py `
 
 增加 `--translucent --switch-toon` 验证材质 13 的半透明和材质 12 的 Toon 切换。
 direct 准入包含应用、GUI 和 fixture 的 SHA-256、模型、材质、场景控制及 CPU 契约版本。
-`tools/analyze_cpu_scene_passes.py` 检查已通过报告、CPU 来源、单进程顺序、阴影材质覆盖和非空图像证据。
+`tools/analyze/analyze_cpu_scene_passes.py` 检查已通过报告、CPU 来源、单进程顺序、阴影材质覆盖和非空图像证据。
 
 失败记录保留：`cpu-prefix-shadow-final-opaque-direct-x64` 的图像全部一致，
 但未采集到实际播放样本，因此整组失败，补跑使用独立 `opaque-direct-retry-x64` 目录。

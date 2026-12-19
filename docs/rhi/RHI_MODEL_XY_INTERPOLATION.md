@@ -158,14 +158,14 @@ operation order and production activation remain separate decisions.
 
 ## Audit and reproduction
 
-`tools/analyze_model_transform.py` independently checks every matrix coefficient,
+`tools/analyze/analyze_model_transform.py` independently checks every matrix coefficient,
 CPU clip arithmetic, original vertex indices, shared UV bytes, permutations,
 screen/RHW conversion, actually submitted native vertices/matrices, GPU SO
 repetitions, float-image metrics and full-material byte hashes/reference/repeats.
 It retains the differing XYZRHW controls. The x64/x86 reduction results have
 **1054 matching evidence-artifact SHA-256 hashes** on the identical archive.
 
-`tools/analyze_scene_prefix.py --evidence` checks actual-application/native prefix
+`tools/analyze/analyze_scene_prefix.py --evidence` checks actual-application/native prefix
 reconstruction, complete candidate images, independent draw metrics, the
 test-only fused-X/Y policy and three final repetitions.
 
@@ -178,11 +178,11 @@ After building `rhi_d3d9_replay_conversion_test`, use fresh output folders:
 
 ```powershell
 build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --model-transform exports/ground-rhi-prefix-x64 exports/model-sampling-final-capture-x64 exports/new-transform-x64
-python tools/analyze_model_transform.py exports/ground-rhi-prefix-x64 exports/model-sampling-final-capture-x64 exports/new-transform-x64 --material-reference exports/center-stage-pmm-viewport-final-x64
+python tools/analyze/analyze_model_transform.py exports/ground-rhi-prefix-x64 exports/model-sampling-final-capture-x64 exports/new-transform-x64 --material-reference exports/center-stage-pmm-viewport-final-x64
 build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --model-transform exports/ground-rhi-prefix-x64 exports/model-sampling-final-capture-x64 exports/new-transform-x86
-python tools/analyze_model_transform.py exports/ground-rhi-prefix-x64 exports/model-sampling-final-capture-x64 exports/new-transform-x86 --material-reference exports/center-stage-pmm-viewport-final-x64 --compare exports/new-transform-x64
+python tools/analyze/analyze_model_transform.py exports/ground-rhi-prefix-x64 exports/model-sampling-final-capture-x64 exports/new-transform-x86 --material-reference exports/center-stage-pmm-viewport-final-x64 --compare exports/new-transform-x64
 build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --scene-prefix-fused-xy exports/ground-rhi-prefix-x64 exports/new-fused-prefix
-python tools/analyze_scene_prefix.py exports/ground-rhi-prefix-x64 --evidence exports/new-fused-prefix
+python tools/analyze/analyze_scene_prefix.py exports/ground-rhi-prefix-x64 --evidence exports/new-fused-prefix
 ```
 
 The reduction command returns zero for completed diagnostics with its altered

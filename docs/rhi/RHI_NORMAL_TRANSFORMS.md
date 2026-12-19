@@ -113,7 +113,7 @@ colors repeat bit-for-bit. Both uploaded normal matrices are checked against
 the declared arithmetic; referenced colors must be finite, in range and retain
 material alpha. Archive geometry hashes, original state/matrix correspondence,
 all control images and the preceding native images are independently checked by
-`tools/analyze_w_gpu_batch.py --normals`.
+`tools/analyze/analyze_w_gpu_batch.py --normals`.
 
 This reuses an existing real PMM application capture and runs fresh native
 batch controls; it does not claim a new whole-scene application run or acceptance
@@ -126,9 +126,9 @@ families remain separate boundaries.
 ```powershell
 cmake --build build-x64/build --config Release --target rhi_d3d9_replay_conversion_test
 ./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --normal-transforms exports/normal-transforms/x64
-python tools/analyze_normal_transforms.py exports/normal-transforms/x64
+python tools/analyze/analyze_normal_transforms.py exports/normal-transforms/x64
 ./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --accessory-normal-gpu exports/rhi-real-dx11-reduction-normals-x64 exports/shadow-prefix-dx11-x64
-python tools/analyze_w_gpu_batch.py exports/rhi-real-dx11-reduction-normals-x64 exports/shadow-prefix-dx11-x64 3 --normals
+python tools/analyze/analyze_w_gpu_batch.py exports/rhi-real-dx11-reduction-normals-x64 exports/shadow-prefix-dx11-x64 3 --normals
 # Repeat with x86 build and evidence paths.
 ```
 

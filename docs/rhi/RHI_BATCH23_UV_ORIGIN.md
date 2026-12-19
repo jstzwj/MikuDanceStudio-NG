@@ -68,7 +68,7 @@ build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe `
   --model-batch23-uv-origin exports/cpu-live-summary-audit-x86/prefix.118344.2 `
   exports/model23-uv-origin-x64 583 255 5202
 
-python tools/analyze_batch_uv_origin.py `
+python tools/analyze/analyze_batch_uv_origin.py `
   --input exports/model23-uv-origin-x86b --compare exports/model23-uv-origin-x64 `
   --output exports/model23-uv-origin-x86b/analysis.json
 ```
