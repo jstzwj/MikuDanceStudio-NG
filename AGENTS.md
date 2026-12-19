@@ -24,7 +24,7 @@ MikuMikuDance v9.32 的行为级移植（C++ / Win32 / DirectX 9），准备开�
 | `docs/` | 文档 | 索引 `docs/README.md` 由 `scripts/gen_docs_index.py` 生成 |
 | `wiki/` | RHI 开发参考（生成物） | 改头文件后重新生成，不得手改产物 |
 | `examples/` | 示例场景作者源 | 编辑器运行时副本在 `res/assets/examples/`，两者都要保留 |
-| `assets/` `res/` `translations/` `recipes/` `profiles/` `licenses/` `design/` | 运行资源、资源模板、翻译、vendor 配方、原型 | — |
+| `assets/` `res/` `translations/` `recipes/` `profiles/` `licenses/` | 运行资源、资源模板、翻译、vendor 配方 | — |
 
 ## 提交规范（强制）
 

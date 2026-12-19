@@ -79,6 +79,9 @@ def repo_paths(agents: Path) -> list[tuple[int, str]]:
             # A bare component such as `mikudancestudio/` names a prefix, not a path.
             if "/" not in token.rstrip("/"):
                 continue
+            # Build output and local artefacts are legitimately absent in a clean clone.
+            if token.startswith(("out/", "design/")):
+                continue
             found.append((number, token))
     return found
 

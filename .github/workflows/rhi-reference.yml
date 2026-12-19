@@ -5,16 +5,14 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/rhi-reference.yml'
-      - 'include/mikudancestudio/rhi*.hpp'
-      - 'include/mikudancestudio/vulkan_surface.hpp'
-      - 'include/mikudancestudio/screen_capture.hpp'
+      - 'src/render/rhi/include/mikudancestudio/**'
+      - 'wiki/tools/annotations.json'
       - 'wiki/**'
   pull_request:
     paths:
       - '.github/workflows/rhi-reference.yml'
-      - 'include/mikudancestudio/rhi*.hpp'
-      - 'include/mikudancestudio/vulkan_surface.hpp'
-      - 'include/mikudancestudio/screen_capture.hpp'
+      - 'src/render/rhi/include/mikudancestudio/**'
+      - 'wiki/tools/annotations.json'
       - 'wiki/**'
   workflow_dispatch:
 
