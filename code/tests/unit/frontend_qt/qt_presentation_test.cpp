@@ -373,9 +373,13 @@ int main(int argc, char** argv) {
 #ifdef __APPLE__
         // Exercise the production menu transaction on the same live session.
         for (auto selected : {rhi::Backend::Metal, rhi::Backend::Vulkan, backend}) {
-            if (selected != backend && qEnvironmentVariable("MDS_QT_TEST_BACKEND_SWITCH") != "1")
-                continue;
             if (!rhi::BackendAvailable(selected))
+                continue;
+            // Selecting the already-active backend keeps the viewport:
+            // ApplyBackend treats it as a no-op (menu refresh only); only a
+            // different backend recreates the window. Verify both transactions.
+            const bool sameBackend = selected == editor.RenderWindow()->Options().backend;
+            if (!sameBackend && qEnvironmentVariable("MDS_QT_TEST_BACKEND_SWITCH") != "1")
                 continue;
             QPointer<qt::Viewport> former = editor.RenderWindow();
             QAction* choice = nullptr;
@@ -386,7 +390,11 @@ int main(int argc, char** argv) {
             CHECK(choice && choice->isEnabled());
             choice->trigger();
             pump();
-            CHECK(former.isNull() && editor.RenderWindow()->Options().backend == selected);
+            if (sameBackend)
+                CHECK(!former.isNull() && editor.RenderWindow() == former.data() &&
+                      editor.RenderWindow()->Options().backend == selected);
+            else
+                CHECK(former.isNull() && editor.RenderWindow()->Options().backend == selected);
             CHECK(editor.RenderWindow()->Render(reason, true));
             CHECK(&live.Runtime() == liveRuntime && live.Runtime().Counters().frames == liveFrames);
             CHECK(live.Revision() == liveRevision && live.Runtime().Snapshot(0) == liveSnapshot);
