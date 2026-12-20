@@ -6,14 +6,14 @@ on:
     paths:
       - '.github/workflows/rhi-reference.yml'
       - 'src/render/rhi/include/mikudancestudio/**'
-      - 'wiki/tools/annotations.json'
-      - 'wiki/**'
+      - 'docs/wiki/tools/annotations.json'
+      - 'docs/wiki/**'
   pull_request:
     paths:
       - '.github/workflows/rhi-reference.yml'
       - 'src/render/rhi/include/mikudancestudio/**'
-      - 'wiki/tools/annotations.json'
-      - 'wiki/**'
+      - 'docs/wiki/tools/annotations.json'
+      - 'docs/wiki/**'
   workflow_dispatch:
 
 concurrency:
@@ -33,4 +33,4 @@ jobs:
         with:
           python-version: '3.12'
       - name: Verify RHI reference
-        run: python3 wiki/tools/gen_rhi_docs.py --check --strict --require-annotations
+        run: python3 docs/wiki/tools/gen_rhi_docs.py --check --strict --require-annotations

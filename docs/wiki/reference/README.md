@@ -1,6 +1,6 @@
 # RHI 参考索引
 
-> 由 `wiki/tools/gen_rhi_docs.py` 自动生成。
+> 由 `docs/wiki/tools/gen_rhi_docs.py` 自动生成。
 
 | 页面 | 内容 |
 | --- | --- |
@@ -18,4 +18,4 @@
 | [交互预览内部实现](preview_internal.md) | 应用内部的同设备预览接线，不属于公开 API；设备、借用上下文及帧租约有严格的线程和生命周期约束。 |
 | [诊断与回放](diagnostics.md) | 仅在 MIKUDANCESTUDIO_DIAG 或 CPU 渲染移植路径中启用的历史审计、DX9 快照和真实批次捕获。普通渲染不得依赖本组。 |
 
-交互式站点：`wiki/index.html`（可直接打开，或在仓库根目录运行 `python3 -m http.server 8080` 后访问 `/wiki/`）。
+交互式站点：`docs/wiki/index.html`（可直接打开，或在仓库根目录运行 `python3 -m http.server 8080` 后访问 `/docs/wiki/`）。

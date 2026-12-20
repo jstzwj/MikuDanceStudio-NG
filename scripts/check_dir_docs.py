@@ -26,7 +26,7 @@ L2_DIRS = [
     "tests",
     "tools",
     "cmake",
-    "wiki",
+    "docs/wiki",
 ]
 REQUIRED_SECTIONS = ["## 边界", "## 改完必须验证"]
 MAP_ROW = re.compile(r"^\| `([^`|]+)`")

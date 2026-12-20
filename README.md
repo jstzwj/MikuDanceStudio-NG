@@ -63,20 +63,20 @@ on the questions it left behind.
 
 ### RHI developer reference
 
-The complete public RHI reference lives in [`wiki/`](wiki/README.md). The
-interactive site (`wiki/index.html`) lists every public type by module on the
+The complete public RHI reference lives in [`docs/wiki/`](docs/wiki/README.md). The
+interactive site (`docs/wiki/index.html`) lists every public type by module on the
 left and shows the declaration, members, functions, parameters, call examples
 and source location on the right. The same data generates
-[`wiki/reference/`](wiki/reference/README.md) and the
+[`docs/wiki/reference/`](docs/wiki/reference/README.md) and the
 [project wiki](https://github.com/jstzwj/MikuDanceStudio-NG/wiki).
 
 **Every new rendering-related public type must be added to this reference.**
 For the RHI, declare it under `include/mikudancestudio/rhi*.hpp`; for a new
-rendering header, register it in `wiki/tools/gen_rhi_docs.py`. Add a Chinese
-summary and call example to `wiki/tools/annotations.json`, regenerate with
-`python3 wiki/tools/gen_rhi_docs.py`, and verify with
-`python3 wiki/tools/gen_rhi_docs.py --check --strict --require-annotations`.
-CI runs the same check whenever the RHI headers or `wiki/` change. The headers
+rendering header, register it in `docs/wiki/tools/gen_rhi_docs.py`. Add a Chinese
+summary and call example to `docs/wiki/tools/annotations.json`, regenerate with
+`python3 docs/wiki/tools/gen_rhi_docs.py`, and verify with
+`python3 docs/wiki/tools/gen_rhi_docs.py --check --strict --require-annotations`.
+CI runs the same check whenever the RHI headers or `docs/wiki/` change. The headers
 remain the source of truth.
 
 ## Where we are
@@ -132,7 +132,7 @@ details that matter to people who use MMD every day. Please include the platform
 rendering backend and steps to reproduce when reporting an issue.
 
 [Report an issue](https://github.com/jstzwj/MikuDanceStudio-NG/issues) ·
-[Documentation](docs/README.md) · [RHI reference](wiki/README.md) · [Translation guide](translations/README.md) ·
+[Documentation](docs/README.md) · [RHI reference](docs/wiki/README.md) · [Translation guide](translations/README.md) ·
 [Release guide](docs/process/RELEASES.md) · [Version](VERSION)
 
 ## With thanks

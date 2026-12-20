@@ -12,9 +12,9 @@
 > **维护规则（强制）**
 >
 > 以后所有在 `include/mikudancestudio/rhi*.hpp` 中新增的渲染相关类型，都必须陆续完善本 wiki：
-> 在 `wiki/tools/annotations.json` 补充中文摘要与调用示例，运行
-> `python3 wiki/tools/gen_rhi_docs.py`，并用
-> `python3 wiki/tools/gen_rhi_docs.py --check --strict --require-annotations` 验证生成结果。
+> 在 `docs/wiki/tools/annotations.json` 补充中文摘要与调用示例，运行
+> `python3 docs/wiki/tools/gen_rhi_docs.py`，并用
+> `python3 docs/wiki/tools/gen_rhi_docs.py --check --strict --require-annotations` 验证生成结果。
 > 头文件始终是契约的唯一事实来源；本 wiki 是它的可读说明。
 
 ## 快速开始
@@ -26,17 +26,17 @@
 ```sh
 # 仓库根目录
 python3 -m http.server 8080
-# 浏览器打开 http://localhost:8080/wiki/
+# 浏览器打开 http://localhost:8080/docs/wiki/
 ```
 
 也可以只服务本目录：
 
 ```sh
-python3 -m http.server 8080 --directory wiki
+python3 -m http.server 8080 --directory docs/wiki
 # 浏览器打开 http://localhost:8080/
 ```
 
-直接打开 `wiki/index.html` 同样可用；只是浏览器对 `file://` 的安全策略因浏览器而异。
+直接打开 `docs/wiki/index.html` 同样可用；只是浏览器对 `file://` 的安全策略因浏览器而异。
 
 ## 目录结构
 
@@ -100,20 +100,20 @@ python3 -m http.server 8080 --directory wiki
 4. **重新生成**：
 
    ```sh
-   python3 wiki/tools/gen_rhi_docs.py
+   python3 docs/wiki/tools/gen_rhi_docs.py
    ```
 
 5. **验证并提交**：
 
    ```sh
-   python3 wiki/tools/gen_rhi_docs.py --check --strict --require-annotations
+   python3 docs/wiki/tools/gen_rhi_docs.py --check --strict --require-annotations
    ```
 
    - `--check`：生成文件过期时失败；
    - `--strict`：某个公开声明既没有手写摘要、也没有头文件注释时失败；
    - `--require-annotations`：公开类型、自由函数或常量没有在 `annotations.json` 中写中文摘要时失败。
 
-   三项都通过后再提交 `wiki/` 下的生成产物。CI 使用同一条命令。
+   三项都通过后再提交 `docs/wiki/` 下的生成产物。CI 使用同一条命令。
 
 > 类型 key 的格式是相对 `mikudancestudio` 的限定名：`rhi::Device`、`rhi::TextureDesc::Mips`、
 > `render::ScreenCaptureKind`。`include/mikudancestudio` 之外的命名空间函数（例如
@@ -170,16 +170,16 @@ python3 -m http.server 8080 --directory wiki
 
 ```sh
 # 重新生成全部产物（data/、reference/、github-wiki/）
-python3 wiki/tools/gen_rhi_docs.py
+python3 docs/wiki/tools/gen_rhi_docs.py
 
 # 只检查，不写文件；过期时退出码非 0
-python3 wiki/tools/gen_rhi_docs.py --check
+python3 docs/wiki/tools/gen_rhi_docs.py --check
 
 # 在 --check 的基础上，要求每个公开声明都有说明
-python3 wiki/tools/gen_rhi_docs.py --strict
+python3 docs/wiki/tools/gen_rhi_docs.py --strict
 
 # 还要求每个公开类型/函数/常量都有手写中文摘要
-python3 wiki/tools/gen_rhi_docs.py --check --strict --require-annotations
+python3 docs/wiki/tools/gen_rhi_docs.py --check --strict --require-annotations
 ```
 
 ### CI 门禁
@@ -189,7 +189,7 @@ python3 wiki/tools/gen_rhi_docs.py --check --strict --require-annotations
 - `include/mikudancestudio/rhi*.hpp`
 - `include/mikudancestudio/vulkan_surface.hpp`
 - `include/mikudancestudio/screen_capture.hpp`
-- `wiki/**`
+- `docs/wiki/**`
 
 生成物过期、缺少说明或新增公开条目没有手写摘要时，PR 会直接失败。
 
@@ -259,7 +259,7 @@ graph.AddPass<ClearPass>("class_clear", target);
 推送到项目的 Wiki 仓库（推荐使用内置脚本）：
 
 ```sh
-GITHUB_TOKEN=你的令牌 bash wiki/tools/publish_github_wiki.sh
+GITHUB_TOKEN=你的令牌 bash docs/wiki/tools/publish_github_wiki.sh
 ```
 
 脚本会克隆 Wiki、覆盖 `github-wiki/*.md`、提交并推送；不会把令牌写入仓库。
@@ -267,7 +267,7 @@ GITHUB_TOKEN=你的令牌 bash wiki/tools/publish_github_wiki.sh
 
 ```sh
 git clone https://github.com/jstzwj/MikuDanceStudio-NG.wiki.git /tmp/mds-wiki
-cp wiki/github-wiki/*.md /tmp/mds-wiki/
+cp docs/wiki/github-wiki/*.md /tmp/mds-wiki/
 cd /tmp/mds-wiki
 git add .
 git commit -m "docs(wiki): publish RHI developer reference"
@@ -292,8 +292,8 @@ Wiki 页面使用 GitHub 的标题锚点；仓库内的 `reference/` 页面保�
 
 ## 相关文档
 
-- [RHI 架构](../docs/architecture/RHI_ARCHITECTURE.md)
-- [RHI 功能支持](../docs/rhi/RHI_FEATURE_SUPPORT.md)
-- [架构总览](../docs/architecture/ARCHITECTURE.md)
-- [文档索引](../docs/README.md)
-- [项目 README](../README.md)
+- [RHI 架构](../architecture/RHI_ARCHITECTURE.md)
+- [RHI 功能支持](../rhi/RHI_FEATURE_SUPPORT.md)
+- [架构总览](../architecture/ARCHITECTURE.md)
+- [文档索引](../README.md)
+- [项目 README](../../README.md)

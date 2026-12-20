@@ -22,6 +22,8 @@ END = "<!-- docs-index:end -->"
 
 # Reading order for the folder sections; anything else is appended alphabetically.
 ORDER = ["architecture", "rhi", "mme", "ray", "platforms", "porting", "process", "releases"]
+# Generated sites are linked from the curated table instead of this index body.
+EXCLUDE_DIRS = {"wiki"}
 
 
 def doc_groups() -> dict[str, list[Path]]:
@@ -33,6 +35,8 @@ def doc_groups() -> dict[str, list[Path]]:
             continue
         groups.setdefault("", []).append(path)
     for folder in sorted((p for p in DOCS.iterdir() if p.is_dir()), key=lambda p: p.name):
+        if folder.name in EXCLUDE_DIRS:
+            continue
         files = sorted(folder.glob("*.md"), key=lambda p: p.name)
         if files:
             groups[folder.name] = files

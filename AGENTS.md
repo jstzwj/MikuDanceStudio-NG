@@ -22,9 +22,23 @@ MikuMikuDance v9.32 的行为级移植（C++ / Win32 / DirectX 9），准备开�
 | `tools/` | 按生命周期分 `build/ release/ capture/ analyze/ programs/ archive/` | 与 `scripts/`（仓库自检）不是一类；见 `tools/AGENTS.md` |
 | `cmake/` | 构建模块与入口项目 | 桌面入口是 `cmake/portable-editor`，不是根 `CMakeLists.txt` |
 | `docs/` | 文档 | 索引 `docs/README.md` 由 `scripts/gen_docs_index.py` 生成 |
-| `wiki/` | RHI 开发参考（生成物） | 改头文件后重新生成，不得手改产物 |
+| `docs/wiki/` | RHI 开发参考（生成物） | 改头文件后重新生成，不得手改产物 |
 | `examples/` | 示例场景作者源 | 编辑器运行时副本在 `res/assets/examples/`，两者都要保留 |
 | `assets/` `res/` `translations/` `recipes/` `profiles/` `licenses/` | 运行资源、资源模板、翻译、vendor 配方 | — |
+
+## out/ 产物规则（强制）
+
+`out/` 是构建、打包与验证产物的落盘区，规则见 [out/AGENTS.md](out/AGENTS.md)，
+设计与清理流程见 [产物规则与清理方案](docs/process/OUT_ARTIFACTS.md)。三条底线：
+
+- 除白名单目录外不得在 `out/` 下创建任何东西；临时产物只放 `out/scratch/<任务名>/`；
+- 收工前必须删掉自己的临时目录，禁止把一次性脚本、截图、日志扔在 `out/` 根目录；
+- 禁止 `out/build-*` 之类的第二棵构建树，也不许把 git clone/worktree 放进 `out/`。
+
+```sh
+python scripts/clean_out.py --apply --task <任务名>   # 删自己的临时目录
+python scripts/check_out_layout.py --strict            # 必须通过
+```
 
 ## 提交规范（强制）
 
@@ -36,15 +50,15 @@ MikuMikuDance v9.32 的行为级移植（C++ / Win32 / DirectX 9），准备开�
 ## 文档维护（强制）
 
 - 新增或修改 `src/render/rhi/include/mikudancestudio/rhi*.hpp` 中的公开渲染类型时，必须同步更新
-  `wiki/tools/annotations.json`，运行 `python3 wiki/tools/gen_rhi_docs.py`，并保证
-  `python3 wiki/tools/gen_rhi_docs.py --check --strict --require-annotations` 通过。
-- 新增其他渲染相关头文件时，在 `wiki/tools/gen_rhi_docs.py` 的 `HEADER_ORDER` 与
+  `docs/wiki/tools/annotations.json`，运行 `python3 docs/wiki/tools/gen_rhi_docs.py`，并保证
+  `python3 docs/wiki/tools/gen_rhi_docs.py --check --strict --require-annotations` 通过。
+- 新增其他渲染相关头文件时，在 `docs/wiki/tools/gen_rhi_docs.py` 的 `HEADER_ORDER` 与
   `HEADER_GROUP` 中登记。
 - 新增类型必须在 `annotations.json` 中补充中文摘要；调用示例、注意事项和相关类型按需补充。
   摘要由 `--require-annotations` 强制检查。
-- 生成的 `wiki/data/`、`wiki/reference/`、`wiki/github-wiki/` 与
-  `wiki/tools/annotations.json` 必须一起提交；GitHub Wiki 用
-  `wiki/tools/publish_github_wiki.sh` 重新发布。
+- 生成的 `docs/wiki/data/`、`docs/wiki/reference/`、`docs/wiki/github-wiki/` 与
+  `docs/wiki/tools/annotations.json` 必须一起提交；GitHub Wiki 用
+  `docs/wiki/tools/publish_github_wiki.sh` 重新发布。
 
 ## RenderGraph 分层约束（强制）
 

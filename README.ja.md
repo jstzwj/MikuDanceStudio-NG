@@ -36,19 +36,19 @@ Rui は、自分でレンダリングエンジンを作る道も模索しまし�
 
 ### RHI 開発者リファレンス
 
-公開 RHI API の完全なリファレンスを [`wiki/`](wiki/README.md) で管理しています。
-インタラクティブ版は `wiki/index.html` です。
+公開 RHI API の完全なリファレンスを [`docs/wiki/`](docs/wiki/README.md) で管理しています。
+インタラクティブ版は `docs/wiki/index.html` です。
 左側にはモジュール別の型、右側には宣言・メンバー・関数・引数・呼び出し例・
 ソース位置を表示し、同じデータから
-[`wiki/reference/`](wiki/reference/README.md) とプロジェクト Wiki も生成します。
+[`docs/wiki/reference/`](docs/wiki/reference/README.md) とプロジェクト Wiki も生成します。
 
 **レンダリング関連の公開型を追加した場合は、必ずこのリファレンスも
 更新してください。** RHI の型は `include/mikudancestudio/rhi*.hpp` に宣言し、
-新しい描画ヘッダーを追加する場合は `wiki/tools/gen_rhi_docs.py` に登録します。
-`wiki/tools/annotations.json` に中国語の要約と使用例を追加し、
-`python3 wiki/tools/gen_rhi_docs.py` で再生成、
-`python3 wiki/tools/gen_rhi_docs.py --check --strict --require-annotations` で
-検証します。RHI ヘッダーまたは `wiki/` が変わると、CI も同じ検査を実行します。
+新しい描画ヘッダーを追加する場合は `docs/wiki/tools/gen_rhi_docs.py` に登録します。
+`docs/wiki/tools/annotations.json` に中国語の要約と使用例を追加し、
+`python3 docs/wiki/tools/gen_rhi_docs.py` で再生成、
+`python3 docs/wiki/tools/gen_rhi_docs.py --check --strict --require-annotations` で
+検証します。RHI ヘッダーまたは `docs/wiki/` が変わると、CI も同じ検査を実行します。
 契約の正は常にヘッダーです。
 
 ## 現在の進捗
@@ -82,7 +82,7 @@ cmake --build out/build --config Release --target dist --parallel 3
 
 動きの違うシーン、読み込めないエフェクト、より自然な翻訳、あるいはパッチ。その一つひとつが、開発を前に進めてくれます。小さく再現できる例があると、日々 MMD を使う人にとって大切な細部を守りやすくなります。不具合を報告する際は、プラットフォーム、描画バックエンド、再現手順を添えてください。
 
-[不具合の報告](https://github.com/jstzwj/MikuDanceStudio-NG/issues) · [ドキュメント](docs/README.md) · [RHI リファレンス](wiki/README.md) · [翻訳ガイド](translations/README.md) · [リリースガイド](docs/process/RELEASES.md) · [バージョン](VERSION)
+[不具合の報告](https://github.com/jstzwj/MikuDanceStudio-NG/issues) · [ドキュメント](docs/README.md) · [RHI リファレンス](docs/wiki/README.md) · [翻訳ガイド](translations/README.md) · [リリースガイド](docs/process/RELEASES.md) · [バージョン](VERSION)
 
 ## 感謝を込めて
 

@@ -3,7 +3,7 @@
 
 Usage:  python scripts/check_md_links.py [--root .] [--quiet]
 
-External URLs, pure anchors and links inside ``wiki/github-wiki/`` (GitHub wiki
+External URLs, pure anchors and links inside ``docs/wiki/github-wiki/`` (GitHub wiki
 page names have no extension) are skipped.  Links that are known to point at
 files which were never part of the repository are listed in
 ``scripts/md_link_allowlist.txt`` as ``path/to/file.md|target`` lines.
@@ -60,7 +60,7 @@ def is_allowed(rel_path: str, target: str, allowlist: set[tuple[str, str]]) -> b
     if (rel_path, target) in allowlist:
         return True
     # GitHub wiki pages are referenced by page name, not by file name.
-    if rel_path.startswith("wiki/github-wiki/") and WIKI_PAGE.match(target):
+    if rel_path.startswith("docs/wiki/github-wiki/") and WIKI_PAGE.match(target):
         return True
     return False
 

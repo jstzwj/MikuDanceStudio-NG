@@ -288,9 +288,9 @@ w   = w_z * w_n * w_l * b3(p - q)
   `mikudancestudio_ray_scene_passes`；不得进入 `mikudancestudio_graphics`，
   `render_graph.cpp` 不得 include。
 - **公共头文件**：新增 `include/mikudancestudio/ray_svgf_passes.hpp` 时，确认是否属于
-  `wiki/tools/gen_rhi_docs.py` 的覆盖范围；若需要，登记 `HEADER_ORDER` / `HEADER_GROUP`
-  并补 `wiki/tools/annotations.json` 中文摘要，跑
-  `python3 wiki/tools/gen_rhi_docs.py --check --strict --require-annotations`。
+  `docs/wiki/tools/gen_rhi_docs.py` 的覆盖范围；若需要，登记 `HEADER_ORDER` / `HEADER_GROUP`
+  并补 `docs/wiki/tools/annotations.json` 中文摘要，跑
+  `python3 docs/wiki/tools/gen_rhi_docs.py --check --strict --require-annotations`。
 - **着色器**：HLSL 放 `src/render/shaders/`（新增 `ray_svgf.hlsl` 或并入 `ray_stage3.hlsl`），
   经 `cmake/RaySpirvShaders.cmake` 构建期编译嵌入。
 - **格式化**：提交前 `python scripts/format_sources.py --check --staged`。

@@ -1,6 +1,6 @@
 # MikuDanceStudio NG · RHI 开发者参考
 
-> 本页由 `wiki/tools/gen_rhi_docs.py` 从 RHI 头文件自动生成，请勿手工编辑。新增或修改类型后重新运行生成器。
+> 本页由 `docs/wiki/tools/gen_rhi_docs.py` 从 RHI 头文件自动生成，请勿手工编辑。新增或修改类型后重新运行生成器。
 
 这是 MikuDanceStudio NG 的 RHI（渲染硬件接口）公开 API 参考。站点按模块列出所有公开类型、成员、函数和典型调用方式；数据由 `include/mikudancestudio/rhi*.hpp` 自动提取，并由维护者补充中文摘要与调用示例。
 
@@ -44,19 +44,19 @@ renderer.Unload(1);
 
 | 模块 | 内容 | 类型 |
 | --- | --- | --- |
-| [设备与能力](device) | Device & capabilities | 15 |
-| [资源描述](resources) | Resource descriptions | 28 |
-| [光栅与绘制](raster) | Raster state & draws | 14 |
-| [帧图与渲染通道](frame) | Frame graph & passes | 22 |
-| [材质与模型管线](material) | Materials & model pipeline | 30 |
-| [着色器程序](shader) | Shader programs | 28 |
-| [场景提交与预览](scene) | Scene submission & preview | 22 |
-| [窗口表面与交换链](surface) | Surfaces & swapchain | 15 |
-| [资产、图像与字节](assets) | Assets, images & bytes | 11 |
-| [平台后端](backend) | Platform backends | 25 |
-| [应用层图形接口](graphics) | Graphics API | 117 |
-| [交互预览内部实现](preview_internal) | Interactive preview internals | 2 |
-| [诊断与回放](diagnostics) | Diagnostics & replay | 4 |
+| [设备与能力](device.md) | Device & capabilities | 15 |
+| [资源描述](resources.md) | Resource descriptions | 28 |
+| [光栅与绘制](raster.md) | Raster state & draws | 14 |
+| [帧图与渲染通道](frame.md) | Frame graph & passes | 22 |
+| [材质与模型管线](material.md) | Materials & model pipeline | 30 |
+| [着色器程序](shader.md) | Shader programs | 28 |
+| [场景提交与预览](scene.md) | Scene submission & preview | 22 |
+| [窗口表面与交换链](surface.md) | Surfaces & swapchain | 15 |
+| [资产、图像与字节](assets.md) | Assets, images & bytes | 11 |
+| [平台后端](backend.md) | Platform backends | 25 |
+| [应用层图形接口](graphics.md) | Graphics API | 117 |
+| [交互预览内部实现](preview_internal.md) | Interactive preview internals | 2 |
+| [诊断与回放](diagnostics.md) | Diagnostics & replay | 4 |
 
 ## 阅读建议
 
@@ -79,8 +79,8 @@ renderer.Unload(1);
 ## 维护
 
 ```sh
-python3 wiki/tools/gen_rhi_docs.py
-python3 wiki/tools/gen_rhi_docs.py --check
+python3 docs/wiki/tools/gen_rhi_docs.py
+python3 docs/wiki/tools/gen_rhi_docs.py --check
 ```
 
 所有渲染相关新增类型都必须在本 wiki 中登记，并补充中文摘要与调用示例。

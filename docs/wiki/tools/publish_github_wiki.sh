@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Publish wiki/github-wiki/*.md to the repository's GitHub Wiki.
+# Publish docs/wiki/github-wiki/*.md to the repository's GitHub Wiki.
 #
 # GitHub only creates the .wiki.git repository after the wiki already has one
 # page. If the clone below fails, open the wiki in the browser, create the first
@@ -9,14 +9,14 @@
 # configure a git credential helper. The token is never written to the repo.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-SOURCE_DIR="${ROOT}/wiki/github-wiki"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+SOURCE_DIR="${ROOT}/docs/wiki/github-wiki"
 OWNER="${WIKI_OWNER:-jstzwj}"
 REPO="${WIKI_REPO:-MikuDanceStudio-NG}"
 WIKI_URL="https://github.com/${OWNER}/${REPO}.wiki.git"
 
 if [[ ! -d "${SOURCE_DIR}" ]]; then
-    echo "missing ${SOURCE_DIR}; run: python3 wiki/tools/gen_rhi_docs.py" >&2
+    echo "missing ${SOURCE_DIR}; run: python3 docs/wiki/tools/gen_rhi_docs.py" >&2
     exit 1
 fi
 

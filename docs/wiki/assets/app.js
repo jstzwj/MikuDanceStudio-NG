@@ -6,7 +6,7 @@
   const API = window.RHI_API;
   if (!API) {
     document.getElementById("main-content").textContent =
-      "缺少 data/rhi-api.js。请先运行 python3 wiki/tools/gen_rhi_docs.py。";
+      "缺少 data/rhi-api.js。请先运行 python3 docs/wiki/tools/gen_rhi_docs.py。";
     return;
   }
 
@@ -486,7 +486,7 @@
   function pageFooter(extra) {
     return `<footer class="page-footer">
       <span>MikuDanceStudio NG · RHI 开发者参考 ${extra ? "· " + esc(extra) : ""}</span>
-      <span><a href="${API.repo}/blob/main/wiki/README.md" target="_blank" rel="noopener">维护说明</a> · 生成器 <code>wiki/tools/gen_rhi_docs.py</code></span>
+      <span><a href="${API.repo}/blob/main/docs/wiki/README.md" target="_blank" rel="noopener">维护说明</a> · 生成器 <code>docs/wiki/tools/gen_rhi_docs.py</code></span>
     </footer>`;
   }
 
@@ -1125,11 +1125,11 @@ renderer.Collect();`;
         <p>本参考由头文件自动生成，并由维护者补充中文摘要与调用示例。<strong>以后所有渲染相关的新增类型都需要陆续完善本 wiki</strong>：</p>
         <ol>
           <li>在对应的 <code class="inline-code">include/mikudancestudio/rhi*.hpp</code> 中添加类型。</li>
-          <li>在 <code class="inline-code">wiki/tools/annotations.json</code> 中补充摘要（推荐）和调用示例。</li>
-          <li>运行 <code class="inline-code">python3 wiki/tools/gen_rhi_docs.py</code>，提交生成的 <code class="inline-code">wiki/data</code> 与 <code class="inline-code">wiki/reference</code>。</li>
-          <li>用 <code class="inline-code">python3 wiki/tools/gen_rhi_docs.py --check</code> 验证没有遗漏。</li>
+          <li>在 <code class="inline-code">docs/wiki/tools/annotations.json</code> 中补充摘要（推荐）和调用示例。</li>
+          <li>运行 <code class="inline-code">python3 docs/wiki/tools/gen_rhi_docs.py</code>，提交生成的 <code class="inline-code">docs/wiki/data</code> 与 <code class="inline-code">docs/wiki/reference</code>。</li>
+          <li>用 <code class="inline-code">python3 docs/wiki/tools/gen_rhi_docs.py --check</code> 验证没有遗漏。</li>
         </ol>
-        <p class="small muted">详细说明见 <a href="${API.repo}/blob/main/wiki/README.md" target="_blank" rel="noopener">wiki/README.md</a>。</p>
+        <p class="small muted">详细说明见 <a href="${API.repo}/blob/main/docs/wiki/README.md" target="_blank" rel="noopener">docs/wiki/README.md</a>。</p>
       </div>
     </section>`;
     body += pageFooter("概览");

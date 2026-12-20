@@ -49,7 +49,7 @@ stale, so the numbers cannot silently drift again.
 | 2,657 | `src/render/rhi/rhi_d3d11.cpp` |
 | 2,553 | `src/editor/editor_session.cpp` |
 | 2,226 | `src/render/graphics/render_graph.cpp` |
-| 2,146 | `src/frontend_qt/viewport.cpp` |
+| 2,154 | `src/frontend_qt/viewport.cpp` |
 | 2,119 | `src/render/frame_scene.cpp` |
 | 2,045 | `include/mikudancestudio/mmd_control_specs.hpp` |
 | 2,038 | `src/window/command_file_menu.cpp` |

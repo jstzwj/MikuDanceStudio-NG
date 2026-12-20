@@ -1,7 +1,11 @@
 # Build directories
 build/
 build-*/
-out/
+# out/ holds build and verification output. Only the rules are tracked, so a
+# clean checkout still carries them; everything else stays ignored.
+out/*
+!out/AGENTS.md
+!out/README.md
 dist/
 .cache/
 

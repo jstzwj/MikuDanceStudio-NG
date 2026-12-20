@@ -15,7 +15,7 @@
 
 ## 改完必须验证
 
-- `python wiki/tools/gen_rhi_docs.py --check --strict --require-annotations`
+- `python docs/wiki/tools/gen_rhi_docs.py --check --strict --require-annotations`
 - 构建 `mikudancestudio_rhi` 与 `rhi_*_test`
 
 ## 已知坑

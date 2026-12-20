@@ -792,7 +792,7 @@ rhi_d3d11.cpp / rhi_d3d12.cpp / rhi_metal.mm / vulkan/*    原生 API 仅限此�
   耗时约 12 s。膨胀后的验收链条现在是：
   `rt_scheme_ab`（合成场景契约 + 目录 parity + 纹理/环境/聚光灯/不透明度/预览/桥）
   + `rt_preview_ab_scene`（真实编辑器场景结构 + 亮度窗口）。
-- `python wiki/tools/gen_rhi_docs.py --check --strict --require-annotations` 通过。
+- `python docs/wiki/tools/gen_rhi_docs.py --check --strict --require-annotations` 通过。
 
 **执行记录（2026-12-17，第二十轮）：NEE 只取漫反射份额**
 
@@ -1187,7 +1187,7 @@ rhi_d3d11.cpp / rhi_d3d12.cpp / rhi_metal.mm / vulkan/*    原生 API 仅限此�
 
 - D3D12 的 ray query 必须 `cs_6_5` DXIL；现有 `ShaderModule` 结构放不下。
 - 方案：`rhi::ShaderModule::dxil` + `graphics::ComputeProgramDesc::dxil`，D3D11 忽略该字段。
-- 属于公开类型变更：同步 `wiki/tools/annotations.json`，重新生成 `wiki/data`、`wiki/reference`、`wiki/github-wiki`。
+- 属于公开类型变更：同步 `docs/wiki/tools/annotations.json`，重新生成 `docs/wiki/data`、`docs/wiki/reference`、`docs/wiki/github-wiki`。
 
 ### 6.4 异步 compute 契约
 
@@ -1239,7 +1239,7 @@ python scripts/check_rhi_boundary.py --check
 ## 8. 文档与流程义务
 
 - **公开类型变更**（`BufferDesc::stride`、`ShaderModule::dxil`、`graphics::ComputeProgramDesc::dxil`）：
-  更新 `wiki/tools/annotations.json`，运行 `python3 wiki/tools/gen_rhi_docs.py`，
+  更新 `docs/wiki/tools/annotations.json`，运行 `python3 docs/wiki/tools/gen_rhi_docs.py`，
   并保证 `--check --strict --require-annotations` 通过；生成产物一起提交。
 - **格式**：提交 C/C++ 前运行 `python scripts/format_sources.py --check --staged`。
 - **提交信息**：禁止 `Co-Authored-By` 或任何 AI 署名尾注。

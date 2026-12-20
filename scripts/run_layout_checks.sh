@@ -14,6 +14,7 @@ checks=(
   "gen_directory_tree.py --check"
   "source_size_report.py --check"
   "check_rhi_boundary.py"
+  "check_out_layout.py"
 )
 
 status=0
