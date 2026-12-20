@@ -7,7 +7,7 @@ MikuMikuDance v9.32 的行为级移植（C++ / Win32 / DirectX 9），准备开�
 新增文件前先看 [新代码放哪](docs/process/WHERE_TO_PUT_CODE.md)。
 
 顶层按用途分四个容器：`code/`（构建与测试的全部输入）、`docs/`（文档、RHI 参考站
-`docs/wiki/`、界面原型 `design/`）、`res/`（程序运行时加载的资源）、`out/`（构建产物，未入库）。
+`docs/wiki/`、界面原型 docs/design）、`res/`（程序运行时加载的资源）、`out/`（构建产物，未入库）。
 根目录只留项目元信息文件。
 
 | 目录 | 职责 | 动之前必须知道 |
@@ -29,8 +29,10 @@ MikuMikuDance v9.32 的行为级移植（C++ / Win32 / DirectX 9），准备开�
 | `docs/wiki/` | RHI 开发参考（生成物） | 改头文件后重新生成，不得手改产物 |
 | `res/assets/` `res/effects/` `res/translations/` `res/licenses/` | 运行资源、MME 示例效果、翻译、许可证 | 原顶层的 assets/effects、translations、licenses 已并入 |
 | `res/examples/` | 示例场景作者源 | 编辑器运行时副本在 `res/assets/examples/`，两者都要保留 |
-| `design/` | 界面原型与设计稿（未入库，不参与构建） | UI 并行工作流在用；后续计划并入 docs/design（尚未创建） |
 | `code/third_party/` `code/recipes/` `code/profiles/` `code/requirements/` | vendor 源码、Bullet 配方、conan profile、pip 清单 | — |
+
+界面原型与设计稿放在 docs/design（UI 并行工作流产出，未入库，不参与构建；原型与渲染截图在
+docs/design/<feature>/）。
 
 ## out/ 产物规则（强制）
 

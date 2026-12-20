@@ -83,7 +83,7 @@ def repo_paths(agents: Path) -> list[tuple[int, str]]:
             if "/" not in token.rstrip("/"):
                 continue
             # Build output and local artefacts are legitimately absent in a clean clone.
-            if token.startswith(("out/", "design/")):
+            if token.startswith(("out/",)):
                 continue
             found.append((number, token))
     return found
