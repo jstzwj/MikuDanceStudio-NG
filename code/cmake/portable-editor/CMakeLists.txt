@@ -3,6 +3,7 @@ project(MikuDanceStudioPortableEditor LANGUAGES CXX)
 include(CTest)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 get_filename_component(MDS_SOURCE "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
+include("${MDS_SOURCE}/cmake/MsvcShowIncludes.cmake")
 # M7 private RHI includes for internal targets only.
 include_directories("${MDS_SOURCE}/src/render/rhi/include")
 include_directories("${MDS_SOURCE}/src/render/rhi/include/mikudancestudio")
@@ -103,14 +104,14 @@ if(TARGET mikudancestudio_editor_core AND TARGET mikudancestudio_scene_render)
                      COMMAND rt_preview_ab "${MDS_SOURCE}/../res/examples/RayTracing/03_cornell_box.pmm" 160 96)
             set_tests_properties(rt_preview_ab_scene PROPERTIES
                 ENVIRONMENT "MDS_PREVIEW_AB_CHECK=1;MDS_PREVIEW_AB_ADVANCES=2"
-                WORKING_DIRECTORY "${MDS_SOURCE}"
+                WORKING_DIRECTORY "${MDS_SOURCE}/.."
                 LABELS "gpu;slow")
             add_test(NAME rt_preview_camera_reuse
                      COMMAND rt_preview_ab --camera-reuse
                              "${MDS_SOURCE}/../res/examples/RayTracing/03_cornell_box.pmm" 160 96
                              "${MDS_SOURCE}/../res/examples/RayTracing/03_cornell_box_mainlight.ray.txt")
             set_tests_properties(rt_preview_camera_reuse PROPERTIES
-                WORKING_DIRECTORY "${MDS_SOURCE}"
+                WORKING_DIRECTORY "${MDS_SOURCE}/.."
                 LABELS "gpu;rt" TIMEOUT 180)
             list(APPEND parity_emission_backends dx12)
         endif()
@@ -123,21 +124,21 @@ if(TARGET mikudancestudio_editor_core AND TARGET mikudancestudio_scene_render)
                          COMMAND rt_parity_ab --backend ${backend} --probe ${probe}
                                  --gate --samples 32)
                 set_tests_properties(rt_parity_ab_${probe}_${backend} PROPERTIES
-                    WORKING_DIRECTORY "${MDS_SOURCE}" LABELS "gpu;rt;parity" RUN_SERIAL TRUE TIMEOUT 180)
+                    WORKING_DIRECTORY "${MDS_SOURCE}/.." LABELS "gpu;rt;parity" RUN_SERIAL TRUE TIMEOUT 180)
             endforeach()
         endforeach()
         # P0 parity baseline: records the CPU-vs-scheme-3 gap, never fails on a
         # transport difference (exit 2 = a probe could not be rendered).
         add_test(NAME rt_parity_ab_baseline COMMAND rt_parity_ab)
         set_tests_properties(rt_parity_ab_baseline PROPERTIES
-            WORKING_DIRECTORY "${MDS_SOURCE}"
+            WORKING_DIRECTORY "${MDS_SOURCE}/.."
             LABELS "gpu;rt;parity" TIMEOUT 900)
         # P1 parity gate: exit 1 means a probe left its window. Exit 2 passes
         # through SKIP_RETURN_CODE so a host without a scheme-3 backend skips
         # instead of failing.
         add_test(NAME rt_parity_ab_gate COMMAND rt_parity_ab --gate --samples 32)
         set_tests_properties(rt_parity_ab_gate PROPERTIES
-            WORKING_DIRECTORY "${MDS_SOURCE}"
+            WORKING_DIRECTORY "${MDS_SOURCE}/.."
             LABELS "gpu;rt;parity;slow" TIMEOUT 1800 SKIP_RETURN_CODE 2)
         # Fast subset covering every transport family (docs P0 acceptance item).
         # ~90 s here; the cost is dominated by one offscreen device per probe, not
@@ -145,7 +146,7 @@ if(TARGET mikudancestudio_editor_core AND TARGET mikudancestudio_scene_render)
         add_test(NAME rt_parity_ab_quick COMMAND rt_parity_ab --quick --gate --samples 8
                  --width 32 --height 24)
         set_tests_properties(rt_parity_ab_quick PROPERTIES
-            WORKING_DIRECTORY "${MDS_SOURCE}"
+            WORKING_DIRECTORY "${MDS_SOURCE}/.."
             LABELS "gpu;rt;parity" TIMEOUT 300 SKIP_RETURN_CODE 2)
     endif()
 endif()
@@ -226,7 +227,7 @@ if(BUILD_TESTING)
                     --width 96 --height 54 --samples 4)
         set_tests_properties(rt_render_example PROPERTIES
             LABELS "graphics;rt;example" TIMEOUT 300
-            WORKING_DIRECTORY "${MDS_SOURCE}")
+            WORKING_DIRECTORY "${MDS_SOURCE}/..")
     endif()
     if(TARGET mikudancestudio_graphics AND TARGET mikudancestudio_ray_scene_passes)
         add_executable(graphics_pm_rt_path_test

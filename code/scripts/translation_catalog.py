@@ -10,7 +10,8 @@ import re
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[2]
-DIRECTORY = ROOT / 'translations'
+# Runtime resources live under res/translations since the repository layout change.
+DIRECTORY = ROOT / 'res/translations'
 HEADER = DIRECTORY / 'messages.hpp'
 
 

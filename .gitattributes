@@ -10,8 +10,8 @@ code/src/**/*.inc text eol=lf
 code/src/**/*.mm text eol=lf
 code/tests/*.cpp text eol=lf
 code/tests/*.hpp text eol=lf
-res/res/translations/*.ts text eol=lf
-res/res/translations/*.hpp text eol=lf
+res/translations/*.ts text eol=lf
+res/translations/*.hpp text eol=lf
 
 # Preserve upstream license files byte for byte, including their whitespace.
 res/licenses/Qt/*.txt -text -whitespace

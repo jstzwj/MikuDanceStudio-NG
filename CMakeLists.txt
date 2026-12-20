@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.21)
 
 include(code/cmake/Version.cmake)
 project(MikuDanceStudio VERSION "${MDS_VERSION}" LANGUAGES CXX)
+include(code/cmake/MsvcShowIncludes.cmake)
 # M7: RHI headers are private to internal targets; public Graphics consumers
 # must not receive this include directory through any target interface.
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/code/src/render/rhi/include)

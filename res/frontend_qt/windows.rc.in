@@ -1,5 +1,5 @@
 // The shell reads this resource without starting Qt or loading its image plugins.
-100 ICON "@root@/res/assets/app.ico"
+100 ICON "@root@/../res/assets/app.ico"
 
 #include <winver.h>
 1 VERSIONINFO

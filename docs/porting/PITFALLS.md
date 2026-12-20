@@ -318,9 +318,10 @@ LINK : fatal error LNK1168: 无法打开 xxx_test.exe 进行写入
 
 **根因**
 
-- Ninja 的 MSVC 依赖信息来自 `/showIncludes` 的固定英文前缀；工具链输出被
-  本地化成 `注意: 包含文件:` 后，CMake 生成的 `.ninja_deps` 不含头文件依赖，
-  头文件时间戳变化不会触发重编。
+- Ninja 的 MSVC 依赖信息来自 `/showIncludes` 前缀；工具链输出被本地化成
+  `注意: 包含文件:` 后，CMake 生成的前缀编码与控制台代码页不一致，Ninja 匹配
+  不上，`.ninja_deps` 不含头文件依赖，头文件时间戳变化不会触发重编（见下方
+  2026-12-20 补充）。
 - LNK1168 来自杀毒软件（Windows Defender 实时防护）在链接器写完 PE 后抢占
   文件句柄；多个目标并行链接时更容易撞上。
 
@@ -335,14 +336,24 @@ Get-Item out/build-s1/CMakeFiles/mikudancestudio_rhi.dir/src/render/rhi/rhi_null
 
 **处理**
 
-- 构建前设置 `VSLANG=1033` 强制英文工具链输出，或改动公开头文件后删除对应
-  目标的 `.obj` 目录再构建；发布/提交前的全量验证建议直接 clean 构建。
+- 用修好 `/showIncludes` 前缀的根 `CMakeLists.txt` 重新 configure 构建树（见下方
+  补充）；改动公开头文件后删除对应目标的 `.obj` 目录再构建；发布/提交前的
+  全量验证建议直接 clean 构建。
 - 给构建目录加 Defender 排除：`Add-MpPreference -ExclusionPath <out 目录>`
   （需要管理员权限）；无权限时对失败目标重试或 `-j 1` 串行链接。
 
 **补充（2026-12-20，中文 Build Tools 14.44）**：该机器上 `set VSLANG=1033` 后
 `cl /showIncludes` 仍输出 `注意: 包含文件:`，`VSLANG` 不改变本地化资源，所以“设
-VSLANG”这条路在本机无效。可靠做法只有删除目标的对象目录重建：
+VSLANG”这条路在本机无效。真正的根因是 `cl.exe` 以 UTF-8 输出该前缀，而 CMake
+3.31 的编译器探测按控制台输出代码页（本机 CP936）解码，写进
+`CMakeFiles/rules.ninja` 的 `msvc_deps_prefix` 变成 `娉ㄦ剰: 鍖呭惈鏂囦欢:` 这类
+乱码，Ninja 匹配不上，所有对象都记录为 `#deps 0`。
+
+根 `CMakeLists.txt` 现在在 `project()` 之后用 `ENCODING UTF8` 重新探测 C++ 编译器的
+`/showIncludes` 前缀并写入 `CMAKE_CL_SHOWINCLUDES_PREFIX`；重新 configure 后
+`ninja -C out/build -t deps <obj>` 能列出头文件依赖，改头文件会触发依赖它的
+`.cpp` 重编。旧的、带 `#deps 0` 对象的新构建树不会因此自动重编历史对象，编辑过
+公共头后仍需删除受影响目标的对象目录重建（或直接 clean 构建）：
 
 ```powershell
 Remove-Item -Recurse -Force out\build\CMakeFiles\<target>.dir
@@ -350,7 +361,10 @@ Remove-Item -Recurse -Force out\build\CMakeFiles\<target>.dir
 
 表现可以很隐蔽：修改 `editor_window.hpp` 后只有直接改过的 `.cpp` 重编，其余目标链接旧
 对象，运行期在 `EditorWindow::RefreshScopes` 里以 `0xFA`（`int side_ = 250` 被当成指针）
-崩溃。判定方法与上面的 RHI 例子相同：比头文件和 `.obj` 的时间戳。
+崩溃；2026-12-20 15:34 构建的 `out/dist/MikuDanceStudioNG.exe` 启动即因
+`std::length_error` → `std::terminate` → `abort`（0xC0000409）闪退，干净重建后恢复。
+判定方法与上面的 RHI 例子相同：比头文件和 `.obj` 的时间戳，或直接检查
+`ninja -C out/build -t deps <obj>` 是否为 `#deps 0`。
 
 **证据**
 
