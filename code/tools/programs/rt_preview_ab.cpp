@@ -50,6 +50,29 @@ bool ExtractFrame(const rhi::RenderFrame& frame, Frame& out) {
     return false;
 }
 
+// T-013: debug PNG dumps must not land at the out/ root. Default to the
+// whitelisted scratch area (deleted with the task); callers that want to keep
+// the images can point MDS_PREVIEW_AB_OUT_DIR at out/evidence/<task>.
+std::string PreviewOutputDir() {
+    const char* value = std::getenv("MDS_PREVIEW_AB_OUT_DIR");
+    return value && *value ? std::string(value) : std::string("out/scratch/rt-preview-ab");
+}
+
+bool EnsurePreviewOutputDir(const std::string& dir) {
+    std::error_code error;
+    std::filesystem::create_directories(std::filesystem::u8path(dir), error);
+    if (error) {
+        std::fprintf(stderr, "rt_preview_ab: cannot create output directory '%s': %s\n",
+                     dir.c_str(), error.message().c_str());
+        return false;
+    }
+    return true;
+}
+
+std::string PreviewOutputPath(const std::string& dir, const char* name) {
+    return (std::filesystem::u8path(dir) / name).u8string();
+}
+
 double Mean(const Frame& frame, double x0, double x1, double y0, double y1) {
     if (frame.rgba.empty())
         return 0.0;
@@ -409,8 +432,13 @@ int Run(const std::filesystem::path& scenePath, std::uint32_t width, std::uint32
             std::printf("minimal scheme3: mean=%.1f center=%.1f linear=%.5f\n",
                         Mean(fb, 0, 1, 0, 1), Mean(fb, 0.42, 0.58, 0.30, 0.45), linB / count);
             std::printf("minimal MAD=%.1f/255\n", Mad(fa, fb));
-            rt::WriteRtPng("out/rt_min_scheme2.png", fa.width, fa.height, fa.rgba, reason);
-            rt::WriteRtPng("out/rt_min_scheme3.png", fb.width, fb.height, fb.rgba, reason);
+            const std::string outputDir = PreviewOutputDir();
+            if (EnsurePreviewOutputDir(outputDir)) {
+                rt::WriteRtPng(PreviewOutputPath(outputDir, "rt_min_scheme2.png"), fa.width,
+                               fa.height, fa.rgba, reason);
+                rt::WriteRtPng(PreviewOutputPath(outputDir, "rt_min_scheme3.png"), fb.width,
+                               fb.height, fb.rgba, reason);
+            }
             std::size_t bright = 0;
             for (std::size_t i = 0; i + 3 < fb.rgba.size(); i += 4) {
                 const int luma = (fb.rgba[i] + fb.rgba[i + 1] + fb.rgba[i + 2]) / 3;
@@ -579,10 +607,13 @@ int Run(const std::filesystem::path& scenePath, std::uint32_t width, std::uint32
                 Mean(bridged, 0.78, 0.90, 0.30, 0.70), Mean(bridged, 0.42, 0.58, 0.30, 0.45));
     std::printf("MAD=%.1f/255\n", Mad(legacy, bridged));
 
-    rt::WriteRtPng("out/rt_preview_ab_scheme2.png", legacy.width, legacy.height, legacy.rgba,
-                   reason);
-    rt::WriteRtPng("out/rt_preview_ab_scheme3.png", bridged.width, bridged.height, bridged.rgba,
-                   reason);
+    const std::string outputDir = PreviewOutputDir();
+    if (EnsurePreviewOutputDir(outputDir)) {
+        rt::WriteRtPng(PreviewOutputPath(outputDir, "rt_preview_ab_scheme2.png"), legacy.width,
+                       legacy.height, legacy.rgba, reason);
+        rt::WriteRtPng(PreviewOutputPath(outputDir, "rt_preview_ab_scheme3.png"), bridged.width,
+                       bridged.height, bridged.rgba, reason);
+    }
 
     if (std::getenv("MDS_PREVIEW_AB_CHECK")) {
         // The editor preview now defaults to scheme 3. Glass/gloss stages still
@@ -616,7 +647,9 @@ int main(int argc, char** argv) {
         std::fprintf(stderr,
                      "usage: rt_preview_ab <scene.pmm> [width] [height]\n"
                      "       rt_preview_ab --camera-reuse <scene.pmm> <width> <height> "
-                     "<config.ray.txt>\n");
+                     "<config.ray.txt>\n"
+                     "       (PNG dumps default to out/scratch/rt-preview-ab; set "
+                     "MDS_PREVIEW_AB_OUT_DIR to override)\n");
         return 2;
     }
     const int sceneArg = cameraReuse ? 2 : 1;
