@@ -10,7 +10,7 @@
     } while (false)
 int main() try {
     std::ifstream file(std::string(MDS_TEST_SOURCE_DIR) +
-                       "/assets/effects/portable/LegacyMaterial.fx");
+                       "/res/effects/portable/LegacyMaterial.fx");
     const std::string source{std::istreambuf_iterator<char>(file),
                              std::istreambuf_iterator<char>()};
     CHECK(!source.empty());
@@ -161,7 +161,7 @@ int main() try {
     CHECK(!MmeLegacyShader(program, program.passes[0], hlsl, inputs, reason));
     CHECK(reason == "MME_legacy_pixel_output_layout");
     std::ifstream sceneFile(std::string(MDS_TEST_SOURCE_DIR) +
-                            "/assets/effects/portable/LegacyScene.fx");
+                            "/res/effects/portable/LegacyScene.fx");
     const std::string scene{std::istreambuf_iterator<char>(sceneFile),
                             std::istreambuf_iterator<char>()};
     CHECK(MmeLegacyImportScene(scene, program, reason));
@@ -175,7 +175,7 @@ int main() try {
     badScene.replace(draw, 12, "Draw=Geometry;");
     CHECK(!MmeLegacyImportScene(badScene, program, reason));
     std::ifstream sharedFile(std::string(MDS_TEST_SOURCE_DIR) +
-                             "/assets/effects/portable/LegacySharedMaterial.fx");
+                             "/res/effects/portable/LegacySharedMaterial.fx");
     const std::string shared{std::istreambuf_iterator<char>(sharedFile),
                              std::istreambuf_iterator<char>()};
     CHECK(MmeLegacyImport(shared, program, reason));
@@ -183,8 +183,7 @@ int main() try {
     for (const auto* name : {"DefaultEffectScene.fx", "NestedScene.fx", "LegacyChildMaterial.fx",
                              "LegacyLeafMaterial.fx", "LegacyMrtMaterial.fx", "LegacyMrtScene.fx",
                              "LegacyMaterialMap.fx", "LegacyMaterialMapScene.fx"}) {
-        std::ifstream fixture(std::string(MDS_TEST_SOURCE_DIR) + "/assets/effects/portable/" +
-                              name);
+        std::ifstream fixture(std::string(MDS_TEST_SOURCE_DIR) + "/res/effects/portable/" + name);
         const std::string text{std::istreambuf_iterator<char>(fixture),
                                std::istreambuf_iterator<char>()};
         const bool scene = std::string(name).find("Scene") != std::string::npos;

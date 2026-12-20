@@ -203,8 +203,20 @@ int main() {
     CHECK(reason == "graphics_scene_save_empty_path");
     CHECK(!scene->SaveScene("/missing/dir/scene.pmm", reason));
     CHECK(reason == "graphics_scene_save_path_not_found");
-    CHECK(!scene->SaveScene("/tmp", reason));
+    // A real directory under the cross-platform temp root. "/tmp" resolves to
+    // "\tmp" on Windows, where it may be missing or a regular file instead.
+    // Windows CRT reports EACCES when fopen opens a directory; POSIX reports
+    // EISDIR, so accept the platform's directory rejection code.
+    const auto directoryPath =
+        std::filesystem::temp_directory_path() / "mds_scene_save_directory_probe";
+    std::filesystem::create_directories(directoryPath);
+    CHECK(!scene->SaveScene(directoryPath, reason));
+#ifdef _WIN32
+    CHECK(reason == "graphics_scene_save_permission_denied");
+#else
     CHECK(reason == "graphics_scene_save_is_directory");
+#endif
+    std::filesystem::remove(directoryPath);
     if (std::filesystem::exists("/sys")) {
         CHECK(!scene->SaveScene("/sys/mds_scene.pmm", reason));
         CHECK(reason == "graphics_scene_save_permission_denied" ||
@@ -437,10 +449,10 @@ int main() {
             std::fclose(cameraFile);
             const auto* cameraRuntime = detail::GraphicsSceneRuntime(*cameraScene);
             CHECK(cameraRuntime != nullptr);
-            const auto expected0 = detail::EvaluateVmdCamera(
-                cameraMotion, 0, format::PmmCameraInterpolation::Seek);
-            const auto expected60 = detail::EvaluateVmdCamera(
-                cameraMotion, 60, format::PmmCameraInterpolation::Seek);
+            const auto expected0 =
+                detail::EvaluateVmdCamera(cameraMotion, 0, format::PmmCameraInterpolation::Seek);
+            const auto expected60 =
+                detail::EvaluateVmdCamera(cameraMotion, 60, format::PmmCameraInterpolation::Seek);
             const auto compareCamera = [](const format::PmmEvaluatedCamera& actual,
                                           const format::PmmEvaluatedCamera& expected) {
                 for (int i = 0; i < 3; ++i)

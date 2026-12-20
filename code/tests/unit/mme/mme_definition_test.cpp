@@ -12,8 +12,7 @@ int main() try {
     std::string reason;
     MmeLegacyProgram result;
     for (const auto* fixture : {"LegacyMaterial.fx", "LegacyScene.fx"}) {
-        std::ifstream file(std::string(MDS_TEST_SOURCE_DIR) + "/assets/effects/portable/" +
-                           fixture);
+        std::ifstream file(std::string(MDS_TEST_SOURCE_DIR) + "/res/effects/portable/" + fixture);
         const std::string source{std::istreambuf_iterator<char>(file), {}};
         Check(!source.empty() && MmeLegacyDescribe(source, result, reason), fixture + reason);
         Check(!result.techniques.empty(), "preserve technique order");

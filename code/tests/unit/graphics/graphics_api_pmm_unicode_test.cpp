@@ -11,8 +11,7 @@ using namespace mikudancestudio::graphics;
 int main() {
     const char* pmm = std::getenv("MDS_TEST_PMM_UNICODE");
     const char* assets = std::getenv("MDS_TEST_ASSETS");
-    if (!pmm || !assets || !std::filesystem::exists(pmm) ||
-        !std::filesystem::exists(assets)) {
+    if (!pmm || !assets || !std::filesystem::exists(pmm) || !std::filesystem::exists(assets)) {
         std::printf("graphics_api_pmm_unicode skipped: inputs not found\n");
         return 77;
     }
@@ -70,8 +69,7 @@ int main() {
         std::printf("graphics_api_pmm_unicode loop not set\n");
         return 1;
     }
-    const auto unicodePath =
-        std::filesystem::path(pmm).parent_path() / "保存 (1) [a,b].pmm";
+    const auto unicodePath = std::filesystem::path(pmm).parent_path() / "保存 (1) [a,b].pmm";
     if (!scene->SaveScene(unicodePath, reason)) {
         std::printf("graphics_api_pmm_unicode save: %s\n", reason.c_str());
         return 1;
@@ -86,9 +84,18 @@ int main() {
                                std::istreambuf_iterator<char>());
         std::string secondBytes((std::istreambuf_iterator<char>(second)),
                                 std::istreambuf_iterator<char>());
-        std::filesystem::remove(unicodePath2);
         if (firstBytes.empty() || firstBytes != secondBytes) {
             std::printf("graphics_api_pmm_unicode save not deterministic\n");
+            return 1;
+        }
+    }
+    // Windows refuses to delete a file while the ifstream above still holds it;
+    // remove only after both streams have closed.
+    {
+        std::error_code removeError;
+        std::filesystem::remove(unicodePath2, removeError);
+        if (removeError) {
+            std::printf("graphics_api_pmm_unicode cleanup: %s\n", removeError.message().c_str());
             return 1;
         }
     }
@@ -107,8 +114,7 @@ int main() {
     }
     if (originalCamera.position != savedCamera.position ||
         originalCamera.rotation != savedCamera.rotation ||
-        originalCamera.distance != savedCamera.distance ||
-        originalCamera.fov != savedCamera.fov) {
+        originalCamera.distance != savedCamera.distance || originalCamera.fov != savedCamera.fov) {
         std::printf("graphics_api_pmm_unicode saved camera differs\n");
         return 1;
     }
@@ -123,7 +129,7 @@ int main() {
     std::uint32_t originalStart = 0, originalEnd = 0;
     std::uint32_t savedStart = 0, savedEnd = 0;
     if (scene->PlaybackRange(originalStart, originalEnd) !=
-        unicodeSavedScene->PlaybackRange(savedStart, savedEnd) ||
+            unicodeSavedScene->PlaybackRange(savedStart, savedEnd) ||
         originalStart != savedStart || originalEnd != savedEnd) {
         std::printf("graphics_api_pmm_unicode saved playback range differs\n");
         return 1;
@@ -140,8 +146,7 @@ int main() {
     GraphicsFence savedFence;
     RenderTargetReadback savedReadback;
     if (!host->SubmitFrame(savedFrame, &savedFence, reason) || !savedFence.Wait(10000) ||
-        !host->ReadTarget(savedFrame, savedReadback, reason) ||
-        savedReadback.bytes.empty()) {
+        !host->ReadTarget(savedFrame, savedReadback, reason) || savedReadback.bytes.empty()) {
         std::printf("graphics_api_pmm_unicode saved render failed: %s\n", reason.c_str());
         return 1;
     }
@@ -153,26 +158,37 @@ int main() {
         accessoryDescription.height = 96;
         auto accessoryScene = GraphicsScene::Load(accessoryDescription, reason);
         if (accessoryScene) {
-            if (!accessoryScene->Seek(0, reason)) return 1;
+            if (!accessoryScene->Seek(0, reason))
+                return 1;
             SceneFrame accessoryFrame;
-            if (!accessoryScene->Build(accessoryFrame, reason)) return 1;
+            if (!accessoryScene->Build(accessoryFrame, reason))
+                return 1;
             GraphicsFence accessoryFence;
             RenderTargetReadback accessoryReadback;
-            if (!host->SubmitFrame(accessoryFrame, &accessoryFence, reason)) return 1;
-            if (!accessoryFence.Wait(10000)) return 1;
-            if (!host->ReadTarget(accessoryFrame, accessoryReadback, reason)) return 1;
+            if (!host->SubmitFrame(accessoryFrame, &accessoryFence, reason))
+                return 1;
+            if (!accessoryFence.Wait(10000))
+                return 1;
+            if (!host->ReadTarget(accessoryFrame, accessoryReadback, reason))
+                return 1;
         }
         GraphicsSceneDesc reloadedDescription = unicodeSaved;
         auto reloaded = GraphicsScene::Load(reloadedDescription, reason);
-        if (!reloaded) return 1;
-        if (!reloaded->Seek(0, reason)) return 1;
+        if (!reloaded)
+            return 1;
+        if (!reloaded->Seek(0, reason))
+            return 1;
         SceneFrame reloadedFrame;
-        if (!reloaded->Build(reloadedFrame, reason)) return 1;
+        if (!reloaded->Build(reloadedFrame, reason))
+            return 1;
         GraphicsFence reloadedFence;
         RenderTargetReadback reloadedReadback;
-        if (!host->SubmitFrame(reloadedFrame, &reloadedFence, reason)) return 1;
-        if (!reloadedFence.Wait(10000)) return 1;
-        if (!host->ReadTarget(reloadedFrame, reloadedReadback, reason)) return 1;
+        if (!host->SubmitFrame(reloadedFrame, &reloadedFence, reason))
+            return 1;
+        if (!reloadedFence.Wait(10000))
+            return 1;
+        if (!host->ReadTarget(reloadedFrame, reloadedReadback, reason))
+            return 1;
         if (reloadedReadback.bytes != savedReadback.bytes) {
             std::printf("graphics_api_pmm_unicode accessory-after-load differs\n");
             return 1;
