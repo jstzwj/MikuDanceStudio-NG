@@ -150,8 +150,9 @@ MikuDanceStudio-NG/
 │  │  ├─ README.md
 │  │  └─ index.html
 │  └─ README.md
-├─ res/  (275 个文件，8 个子目录)
-│  ├─ assets/  (42 个文件，1 个子目录)
+├─ res/  (279 个文件，8 个子目录)
+│  ├─ assets/  (46 个文件，2 个子目录)
+│  │  ├─ entry/  (4 个文件，1 个子目录)
 │  │  └─ examples/  (22 个文件，1 个子目录)
 │  ├─ effects/  (42 个文件，5 个子目录)
 │  │  ├─ editor/  (4 个文件)

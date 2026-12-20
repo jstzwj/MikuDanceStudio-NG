@@ -3,7 +3,7 @@
 # reason is visible without downloading the job log.
 set -uo pipefail
 
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 
 checks=(
   "check_build_paths.py --root ."
