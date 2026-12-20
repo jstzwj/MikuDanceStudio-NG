@@ -63,8 +63,8 @@ MikuDanceStudio-NG/
 ├─ .vscode/  (2 个文件)
 │  ├─ extensions.json
 │  └─ settings.json
-├─ code/  (2038 个文件，10 个子目录)
-│  ├─ cmake/  (40 个文件，9 个子目录)
+├─ code/  (2055 个文件，10 个子目录)
+│  ├─ cmake/  (42 个文件，9 个子目录)
 │  │  ├─ cpu-simulation-tests/  (1 个文件)
 │  │  ├─ native-video-oracle/  (1 个文件)
 │  │  ├─ portable-baseline/  (1 个文件)
@@ -86,13 +86,13 @@ MikuDanceStudio-NG/
 │  │  ├─ build.txt
 │  │  └─ format.txt
 │  ├─ scripts/  (32 个文件)
-│  ├─ src/  (547 个文件，16 个子目录)
+│  ├─ src/  (559 个文件，16 个子目录)
 │  │  ├─ app/  (31 个文件)
 │  │  ├─ cli/  (7 个文件)
 │  │  ├─ editor/  (19 个文件)
 │  │  ├─ exports/  (3 个文件)
 │  │  ├─ features/  (2 个文件)
-│  │  ├─ frontend_qt/  (86 个文件)
+│  │  ├─ frontend_qt/  (98 个文件，1 个子目录)
 │  │  ├─ io/  (45 个文件)
 │  │  ├─ main/  (3 个文件)
 │  │  ├─ math/  (5 个文件，1 个子目录)
@@ -103,11 +103,11 @@ MikuDanceStudio-NG/
 │  │  ├─ platform/  (1 个文件)
 │  │  ├─ render/  (222 个文件，7 个子目录)
 │  │  └─ window/  (62 个文件)
-│  ├─ tests/  (649 个文件，4 个子目录)
+│  ├─ tests/  (652 个文件，4 个子目录)
 │  │  ├─ data/  (33 个文件，4 个子目录)
 │  │  ├─ scripts/  (47 个文件)
 │  │  ├─ support/  (149 个文件)
-│  │  ├─ unit/  (419 个文件，13 个子目录)
+│  │  ├─ unit/  (422 个文件，13 个子目录)
 │  │  └─ AGENTS.md
 │  ├─ third_party/  (65 个文件，2 个子目录)
 │  │  ├─ mmeffect/  (64 个文件，3 个子目录)

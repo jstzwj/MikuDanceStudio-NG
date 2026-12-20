@@ -45,11 +45,12 @@ stale, so the numbers cannot silently drift again.
 |---:|---|
 | 3,704 | `code/src/render/rhi/rhi_d3d12.cpp` |
 | 3,630 | `code/tests/unit/editor/editor_auxiliary_oracle_test.cpp` |
+| 2,825 | `code/src/frontend_qt/velvet/velvet_widgets.cpp` |
 | 2,732 | `code/src/io/pmm_load_v2.cpp` |
 | 2,657 | `code/src/render/rhi/rhi_d3d11.cpp` |
 | 2,553 | `code/src/editor/editor_session.cpp` |
 | 2,226 | `code/src/render/graphics/render_graph.cpp` |
-| 2,154 | `code/src/frontend_qt/viewport.cpp` |
+| 2,184 | `code/src/frontend_qt/viewport.cpp` |
 | 2,119 | `code/src/render/frame_scene.cpp` |
 | 2,045 | `code/include/mikudancestudio/mmd_control_specs.hpp` |
 | 2,038 | `code/src/window/command_file_menu.cpp` |
