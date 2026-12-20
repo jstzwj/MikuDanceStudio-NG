@@ -127,6 +127,11 @@ function(mds_add_qt_editor)
         PREFIX "/icons" BASE "${root}/../res/assets"
         FILES "${root}/../res/assets/app.ico")
     if(WIN32)
+        # W-31 (SC-04): ship the editor as a GUI-subsystem executable so an
+        # interactive launch does not open a console window. Qt 6.8 links
+        # Qt6::EntryPointPrivate automatically; main.cpp is unchanged and
+        # redirected stdout/stderr still work.
+        set_target_properties(MikuDanceStudioNG PROPERTIES WIN32_EXECUTABLE TRUE)
         configure_file("${root}/../res/frontend_qt/windows.rc.in"
             "${CMAKE_CURRENT_BINARY_DIR}/generated/qt-editor-icon.rc" @ONLY)
         target_sources(MikuDanceStudioNG PRIVATE "${root}/../res/frontend_qt/windows.manifest"
@@ -469,7 +474,11 @@ function(mds_add_qt_editor)
         target_link_libraries(qt_editor_render_test PRIVATE mikudancestudio_frontend_qt)
         add_test(NAME qt_editor_render COMMAND ${Python3_EXECUTABLE} "${root}/tests/scripts/test_runtime_cpu_scene.py"
             --passes $<TARGET_FILE:qt_editor_render_test> --assets "${root}/../res/assets")
-        set_tests_properties(qt_editor_render PROPERTIES LABELS "p4;offscreen;qt;gpu" TIMEOUT 120 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+        # W119 acceptance recheck: a normal direct run takes ~123-141 s and
+        # passes (deterministic PNG, isolated scene, cancellation, save/reopen);
+        # the 120 s CTest limit was too tight, not a render regression. Only
+        # this test's timeout is raised.
+        set_tests_properties(qt_editor_render PROPERTIES LABELS "p4;offscreen;qt;gpu" TIMEOUT 240 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
         if(MIKUDANCESTUDIO_RHI_METAL)
             qt_add_executable(qt_metal_present_test "${root}/tests/unit/frontend_qt/qt_metal_present_test.cpp")
             target_link_libraries(qt_metal_present_test PRIVATE mikudancestudio_frontend_qt)
