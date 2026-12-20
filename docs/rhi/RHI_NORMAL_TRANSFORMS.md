@@ -10,7 +10,7 @@ The application continues to render with its existing DX9 path.
 
 ## Inputs and observation boundaries
 
-`tests/support/normal_transform_fixture.hpp` fixes twelve transform pairs before
+`code/tests/support/normal_transform_fixture.hpp` fixes twelve transform pairs before
 measurement. They include translated uniform/nonuniform scales, an asymmetric
 dyadic shear, decimal coefficients, world rotations, signed/permuted views,
 near-unit diagonal views and general X/Y view rotations. Transform IDs 0-5
@@ -75,7 +75,7 @@ image-difference allowance is used.
 
 ## Real PMM diagnostic adapter
 
-`tests/support/d3d11_normal_candidate_shader.hpp` shares its fused-dot HLSL with the
+`code/tests/support/d3d11_normal_candidate_shader.hpp` shares its fused-dot HLSL with the
 fixed-matrix probe. `CreateD3D11NormalCandidateDevice` exists only in the
 diagnostic executable's separate adapter copy. It combines:
 
@@ -113,7 +113,7 @@ colors repeat bit-for-bit. Both uploaded normal matrices are checked against
 the declared arithmetic; referenced colors must be finite, in range and retain
 material alpha. Archive geometry hashes, original state/matrix correspondence,
 all control images and the preceding native images are independently checked by
-`tools/analyze/analyze_w_gpu_batch.py --normals`.
+`code/tools/analyze/analyze_w_gpu_batch.py --normals`.
 
 This reuses an existing real PMM application capture and runs fresh native
 batch controls; it does not claim a new whole-scene application run or acceptance
@@ -125,10 +125,10 @@ families remain separate boundaries.
 
 ```powershell
 cmake --build build-x64/build --config Release --target rhi_d3d9_replay_conversion_test
-./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --normal-transforms exports/normal-transforms/x64
-python tools/analyze/analyze_normal_transforms.py exports/normal-transforms/x64
-./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --accessory-normal-gpu exports/rhi-real-dx11-reduction-normals-x64 exports/shadow-prefix-dx11-x64
-python tools/analyze/analyze_w_gpu_batch.py exports/rhi-real-dx11-reduction-normals-x64 exports/shadow-prefix-dx11-x64 3 --normals
+./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --normal-transforms code/exports/normal-transforms/x64
+python code/tools/analyze/analyze_normal_transforms.py code/exports/normal-transforms/x64
+./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --accessory-normal-gpu code/exports/rhi-real-dx11-reduction-normals-x64 code/exports/shadow-prefix-dx11-x64
+python code/tools/analyze/analyze_w_gpu_batch.py code/exports/rhi-real-dx11-reduction-normals-x64 code/exports/shadow-prefix-dx11-x64 3 --normals
 # Repeat with x86 build and evidence paths.
 ```
 
@@ -137,13 +137,13 @@ and fails on any matrix, normal, reciprocal, facing, color or repeat mismatch.
 It needs no private PMM/model fixture. The analysis script retains a coordinate
 and float-bit record for every mismatch rather than relaxing comparisons.
 
-Ignored evidence is stored in `exports/normal-transforms/{x64,x86}/` and
-`exports/shadow-prefix-dx11-{x64,x86}/accessory-normal-gpu/`. The former contains
+Ignored evidence is stored in `code/exports/normal-transforms/{x64,x86}/` and
+`code/exports/shadow-prefix-dx11-{x64,x86}/accessory-normal-gpu/`. The former contains
 matrix inputs, signed-axis responses, programmable/SO values, native shader
 listings, manifest and analysis JSON. The latter contains fourteen native and
 candidate image pairs, held clip captures, actual shader color captures, normal
-matrices and analysis JSON. Logs are `exports/normal-transforms-*.log` and
-`exports/normal-batch-*.log`.
+matrices and analysis JSON. Logs are `code/exports/normal-transforms-*.log` and
+`code/exports/normal-batch-*.log`.
 
 The final focused regression passes **12/12 CTests on x64 and 12/12 on x86**,
 including the complete asset-free transform test, fixed-matrix normal test,
@@ -151,7 +151,7 @@ lighting order, shared color/depth, explicit Z, viewport and replay checks.
 Both image analyzers also pass all fourteen controls. Ten independent-probe
 artifacts (three CSV files, manifest, five native shader listings and analysis
 JSON) are byte-identical across architectures; SHA-256 comparisons are recorded
-in `exports/normal-transforms-architecture.json`. The real batch viewports and
+in `code/exports/normal-transforms-architecture.json`. The real batch viewports and
 complete private geometry archives are separate architecture captures and are
 not claimed identical.
 

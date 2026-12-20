@@ -71,7 +71,7 @@ and source location on the right. The same data generates
 [project wiki](https://github.com/jstzwj/MikuDanceStudio-NG/wiki).
 
 **Every new rendering-related public type must be added to this reference.**
-For the RHI, declare it under `include/mikudancestudio/rhi*.hpp`; for a new
+For the RHI, declare it under `code/include/mikudancestudio/rhi*.hpp`; for a new
 rendering header, register it in `docs/wiki/tools/gen_rhi_docs.py`. Add a Chinese
 summary and call example to `docs/wiki/tools/annotations.json`, regenerate with
 `python3 docs/wiki/tools/gen_rhi_docs.py`, and verify with
@@ -115,7 +115,7 @@ for DXC, Vulkan, Metal and Linux system dependencies.
 ```sh
 git clone https://github.com/jstzwj/MikuDanceStudio-NG.git
 cd MikuDanceStudio-NG
-cmake -S cmake/portable-editor -B out/build -DCMAKE_PREFIX_PATH=/path/to/Qt/6.8.3/platform
+cmake -S code/cmake/portable-editor -B out/build -DCMAKE_PREFIX_PATH=/path/to/Qt/6.8.3/platform
 cmake --build out/build --config Release --target dist --parallel 3
 ```
 
@@ -132,7 +132,7 @@ details that matter to people who use MMD every day. Please include the platform
 rendering backend and steps to reproduce when reporting an issue.
 
 [Report an issue](https://github.com/jstzwj/MikuDanceStudio-NG/issues) ·
-[Documentation](docs/README.md) · [RHI reference](docs/wiki/README.md) · [Translation guide](translations/README.md) ·
+[Documentation](docs/README.md) · [RHI reference](docs/wiki/README.md) · [Translation guide](res/translations/README.md) ·
 [Release guide](docs/process/RELEASES.md) · [Version](VERSION)
 
 ## With thanks
@@ -151,6 +151,6 @@ maintainers of Qt, Bullet Physics and the open-source tools this project uses.
 
 MikuDanceStudio's own code is available under the [MIT License](LICENSE).
 Original MMD resources retain their original terms; see the preserved
-[permission statement](licenses/MikuMikuDance.txt) and
+[permission statement](res/licenses/MikuMikuDance.txt) and
 [resource provenance](res/README.md). Third-party components retain their
 respective licenses.

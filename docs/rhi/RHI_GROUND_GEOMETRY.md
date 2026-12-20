@@ -33,7 +33,7 @@ selection vertices (20 bytes) and HUD vertices (28 bytes).
 
 ## Generated tests
 
-`tests/support/ground_replay_fixture.hpp` generates redistributable grid lines and a
+`code/tests/support/ground_replay_fixture.hpp` generates redistributable grid lines and a
 plane, with no PMM, model or font asset dependency. It exercises indexed and
 nonindexed lines and triangles, nonzero starts, out-of-range sentinels outside
 the requested range, texture and topology transitions, depth occlusion,
@@ -49,7 +49,7 @@ validation. A separate formats-only build with the DX11 adapter disabled passes
 the converter, stream validator and Null layout checks. Linux/macOS execution
 was not performed during this step; the portable stream validator already
 belongs to their existing CI test graph. Evidence logs are
-`exports/ground-focused-{x64,x86}.log` and `exports/ground-cpu.log`.
+`code/exports/ground-focused-{x64,x86}.log` and `code/exports/ground-cpu.log`.
 
 The portable `rhi_model_replay` test covers list arity, unsupported topology,
 mixed ranges, nonindexed draws without any index resource, missing/old vertex
@@ -83,12 +83,12 @@ history. No depth bias, changed viewport or tolerance hides these failures.
 The earlier no-ground x64 viewport-sensitive failures remain separately
 documented in [the prefix investigation](RHI_SCENE_PREFIX_DIAGNOSTIC.md).
 
-Evidence is retained in ignored `exports/ground-rhi-prefix-{x64,x86}/`: native
+Evidence is retained in ignored `code/exports/ground-rhi-prefix-{x64,x86}/`: native
 states and bytes, every boundary image, per-draw isolated comparisons, summary
 and independently audited `candidate/analysis.json`. The generated tests and
 interfaces can be committed without these private assets. Reproduce with
-`tools/capture/run_scene_prefix_diagnostic.py --ground` using the existing prefix
-runner arguments, then `tools/analyze/analyze_scene_prefix.py ARCHIVE`.
+`code/tools/capture/run_scene_prefix_diagnostic.py --ground` using the existing prefix
+runner arguments, then `code/tools/analyze/analyze_scene_prefix.py ARCHIVE`.
 
 The adapter contract is implemented; **real scene image acceptance remains
 failed**. Production renderer selection and whole-scene history capability

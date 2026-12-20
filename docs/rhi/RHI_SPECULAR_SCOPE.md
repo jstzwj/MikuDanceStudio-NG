@@ -6,7 +6,7 @@
 
 ## 预设输入
 
-`tests/support/model_specular_scope_fixture.hpp` 直接生成三角形、法线、材质和灯光。矩阵及法线在任何测量前固定，没有根据原生结果选取或调整系数。
+`code/tests/support/model_specular_scope_fixture.hpp` 直接生成三角形、法线、材质和灯光。矩阵及法线在任何测量前固定，没有根据原生结果选取或调整系数。
 
 | 组 | world | view | 用途 |
 |---|---|---|---|
@@ -41,15 +41,15 @@
 
 ```powershell
 build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe `
-  --model-specular-scope exports/specular-scope-example-x86
+  --model-specular-scope code/exports/specular-scope-example-x86
 
 build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe `
-  --model-specular-scope exports/specular-scope-example-x64
+  --model-specular-scope code/exports/specular-scope-example-x64
 
-python tools/analyze/analyze_specular_scope.py `
-  --input exports/specular-scope-example-x86 `
-  --compare exports/specular-scope-example-x64 `
-  --output exports/specular-scope-example-analysis.json
+python code/tools/analyze/analyze_specular_scope.py `
+  --input code/exports/specular-scope-example-x86 `
+  --compare code/exports/specular-scope-example-x64 `
+  --output code/exports/specular-scope-example-analysis.json
 ```
 
 输出目录可以重复使用，测试只重写自己的固定名称证据文件。`scope.csv` 保存完整图像哈希、逐位差异数量及门禁；`vertices.csv` 保存所有顶点通道及位模式；`inputs.csv` 保存矩阵和生成顶点。没有候选零差异、发生退化或重现门禁失败时，测试及分析器以非零退出码拒绝资格。
@@ -73,8 +73,8 @@ ctest --test-dir build-x64/build -C Release -R '^rhi_specular_scope_hardware$' -
 
 局部视线关闭的 80 组中，基线与候选的顶点和图像完全相同。所有三次重复一致；两个架构的三份 CSV、两份 HLSL、两份反汇编共七份文件逐字节相同。候选资格为 `candidateQualified=true`。
 
-证据目录为 `exports/specular-scope-generated-x86/` 和 `build-x64/build/specular-scope-evidence/`，跨架构分析为 `exports/specular-scope-analysis.json`；CTest 日志为 `exports/specular-scope-generated-x64.log`。分析器另通过缺少重复记录、缺少顶点记录、顶点明细与零差异汇总矛盾三项负例检查，见 `exports/specular-scope-negative-checks.json`。
+证据目录为 `code/exports/specular-scope-generated-x86/` 和 `build-x64/build/specular-scope-evidence/`，跨架构分析为 `code/exports/specular-scope-analysis.json`；CTest 日志为 `code/exports/specular-scope-generated-x64.log`。分析器另通过缺少重复记录、缺少顶点记录、顶点明细与零差异汇总矛盾三项负例检查，见 `code/exports/specular-scope-negative-checks.json`。
 
-相关回归在 x64/x86 各 6/6 通过，覆盖 DX9 转换的无界面、硬件及 WARP 控制，共享裁剪深度、法线精度和纹理 FMA 独立控制。日志为 `exports/specular-scope-regression-x64.log` 和 `exports/specular-scope-regression-x86.log`。另通过 Python 编译、工作区 `git diff --check` 和新增文件空白检查。
+相关回归在 x64/x86 各 6/6 通过，覆盖 DX9 转换的无界面、硬件及 WARP 控制，共享裁剪深度、法线精度和纹理 FMA 独立控制。日志为 `code/exports/specular-scope-regression-x64.log` 和 `code/exports/specular-scope-regression-x86.log`。另通过 Python 编译、工作区 `git diff --check` 和新增文件空白检查。
 
 候选资格仅适用于所测适配器和输入。`imageAcceptance=false`、`productionActivation=false` 保留完整场景的验收边界；这项测试不会修改默认 DX9 呈现路径或共享生产着色公式。

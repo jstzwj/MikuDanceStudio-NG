@@ -10,9 +10,9 @@
 
 输入来自已完成的三个保存目录：
 
-- `exports/accessory-alpha-scan-retry-x64/constant_alpha.csv`
-- `exports/accessory-alpha-references-recovered-x64/reference_scan.csv`
-- `exports/accessory-alpha-reference-fine-x64/reference_scan.csv`
+- `code/exports/accessory-alpha-scan-retry-x64/constant_alpha.csv`
+- `code/exports/accessory-alpha-references-recovered-x64/reference_scan.csv`
+- `code/exports/accessory-alpha-reference-fine-x64/reference_scan.csv`
 
 分析使用**实际片元 float Alpha**，同时预测未启用测试时的 Alpha 字节，
 以及 GreaterEqual、Equal、NotEqual 判定；不拿目标字节代替预测公式。
@@ -26,7 +26,7 @@
 脚本只按训练错误冻结候选清单，随后计算预留错误，验证结果不改变清单。
 后续独立几何与新参考值的观测则在清单冻结后实际取得。
 
-`tools/analyze/fit_accessory_alpha_conversion.py` 枚举 11,109 个具名候选，依次检验：
+`code/tools/analyze/fit_accessory_alpha_conversion.py` 枚举 11,109 个具名候选，依次检验：
 
 1. 输入表示：double、float32、IEEE half，保留完整指数的有限尾数，或固定小数位。
 2. 乘 255：double／float32／half、有限尾数或固定小数位的截断及最近偶数舍入。
@@ -68,7 +68,7 @@ byte = clamp(round_to_nearest_even(a12 * 255), 0, 255)
 在参考值 **3、7、31、63、191、253** 下搜索候选预测不同或与当前公式不同的 Alpha。
 将已保存输入与新输入的预测向量一并考虑，区分“在旧数据上相同、在新数据上不同”的候选。
 得到四个预测类别的代表（8994、9344、9388、9431），选定 10 个 float32 输入。
-计划在 `exports/accessory-alpha-candidate-analysis-v2/probe_inputs.csv` 中保存输入位模式；
+计划在 `code/exports/accessory-alpha-candidate-analysis-v2/probe_inputs.csv` 中保存输入位模式；
 没有基于之后的 GPU 结果调整输入。
 
 其中参考值 191 和 253 的四个输入实际区分候选的预测字节；
@@ -77,7 +77,7 @@ byte = clamp(round_to_nearest_even(a12 * 255), 0, 255)
 
 ## 独立几何的 x64／x86 实测
 
-新增 `tests/support/alpha_conversion_independent_fixture.hpp`，完全不加载 PMM：
+新增 `code/tests/support/alpha_conversion_independent_fixture.hpp`，完全不加载 PMM：
 
 - 几何 0：程序生成的三角形，单位矩阵，64×64 视口。
 - 几何 1：程序生成的双三角形四边形，偏移视口 `(17,11,80,96)`，
@@ -91,12 +91,12 @@ Alpha 的预测依据实际片元值，而不是假定顶点常量不会因插�
 两个几何 × 10 输入 × 3 比较 × 3 次重复 = **每个架构 180 行**。
 计错误时只取第 0 次，即 60 条比较观察；三次重复另外严格校验。
 
-硬件探针 `exports/alpha-conversion-independent-probe-x64.log` 通过。
-`exports/alpha-conversion-independent-{x64,x86}` 均完整完成，
+硬件探针 `code/exports/alpha-conversion-independent-probe-x64.log` 通过。
+`code/exports/alpha-conversion-independent-{x64,x86}` 均完整完成，
 整份 CSV 跨架构相同，每组重复三次一致；专用设备复用模式记录在 summary。
 该模式用于减少扫描中的设备创建，不视为连续设备创建稳定性的通过证据。
 
-`tools/analyze/validate_alpha_conversion_candidates.py` 首先验证输入位模式、参考值、
+`code/tools/analyze/validate_alpha_conversion_candidates.py` 首先验证输入位模式、参考值、
 两个几何、全部比较与重复严格匹配冻结的测试计划，然后才计算错误。
 
 - 候选 8994：独立字节错误 0、独立比较错误 0。
@@ -115,29 +115,29 @@ Alpha 的预测依据实际片元值，而不是假定顶点常量不会因插�
 GPU 程序必须串行。CPU 筛选不依赖 Win32 或 GPU。
 
 ```powershell
-python tools/analyze/fit_accessory_alpha_conversion.py exports exports/alpha-fit-example
+python code/tools/analyze/fit_accessory_alpha_conversion.py exports code/exports/alpha-fit-example
 
 build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe `
   --alpha-conversion-independent `
-  exports/alpha-fit-example/probe_inputs.csv exports/alpha-independent-example-x64
+  code/exports/alpha-fit-example/probe_inputs.csv code/exports/alpha-independent-example-x64
 
 build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe `
   --alpha-conversion-independent `
-  exports/alpha-fit-example/probe_inputs.csv exports/alpha-independent-example-x86
+  code/exports/alpha-fit-example/probe_inputs.csv code/exports/alpha-independent-example-x86
 
-python tools/analyze/validate_alpha_conversion_candidates.py `
-  exports/alpha-fit-example/analysis.json `
-  exports/alpha-independent-example-x64 exports/alpha-independent-example-x86 `
-  exports/alpha-independent-example-analysis.json `
-  --real-evidence exports/accessory-alpha-scan-retry-x64
+python code/tools/analyze/validate_alpha_conversion_candidates.py `
+  code/exports/alpha-fit-example/analysis.json `
+  code/exports/alpha-independent-example-x64 code/exports/alpha-independent-example-x86 `
+  code/exports/alpha-independent-example-analysis.json `
+  --real-evidence code/exports/accessory-alpha-scan-retry-x64
 ```
 
 实际完整证据：
 
-- `exports/accessory-alpha-candidate-analysis-v2/analysis.json` 与 `candidate_errors.csv`
-- `exports/alpha-conversion-independent-x64/independent.csv`
-- `exports/alpha-conversion-independent-x86/independent.csv`
-- `exports/alpha-conversion-validation-reviewed.json`
+- `code/exports/accessory-alpha-candidate-analysis-v2/analysis.json` 与 `candidate_errors.csv`
+- `code/exports/alpha-conversion-independent-x64/independent.csv`
+- `code/exports/alpha-conversion-independent-x86/independent.csv`
+- `code/exports/alpha-conversion-validation-reviewed.json`
 
 结果含源文件 SHA-256，便于核查输入。捕获数据继续放在忽略目录。
 数值筛选和 GPU 测量程序返回成功仅表示其范围内完成，`productionActivation=0`、

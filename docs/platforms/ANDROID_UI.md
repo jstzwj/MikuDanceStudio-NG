@@ -36,7 +36,7 @@ importing an external workspace.
   theme explicitly retains this contract for the pinned Qt version. No fixed
   status-bar height or duplicate QWidget padding is applied.
 
-`tests/scripts/test_android_ui.py` touches the centers of Android accessibility bounds,
+`code/tests/scripts/test_android_ui.py` touches the centers of Android accessibility bounds,
 opens File / Preferences, checks language and dialog controls, closes the dialog
 and activates Go. It neither sends Qt test mouse events nor compensates touch
 coordinates. Run it only against an owned emulator, selected with ANDROID_SERIAL.
@@ -81,7 +81,7 @@ incorrectly rotates the scene on portrait-native displays. Both capability query
 and swapchain creation reject surfaces lacking identity-transform support instead
 of presenting an incorrectly oriented frame. Offscreen rendering is unaffected.
 
-`tests/scripts/test_android_presentation.py` checks the red/green world axes in actual
+`code/tests/scripts/test_android_presentation.py` checks the red/green world axes in actual
 screenshots, forces both landscape orientations and confirms the display really
 changed rotation. It repeats the check after background/resume and a cold window
 replacement. The native
@@ -179,7 +179,7 @@ never recursively picks a model by basename. Existing explicit search roots
 and reselection retain their precedence. Optional `--project` and `--model` device paths allow private
 local fixtures; they are never copied into source or release assets.
 
-`tools/build/build_android_test_ime.py` builds an emulator-only helper with a real
+`code/tools/build/build_android_test_ime.py` builds an emulator-only helper with a real
 InputMethodService and read-only AccessibilityService. It checks composition,
 Japanese/Chinese commits, combining marks and Emoji through InputConnection.
 The read-only service disables accessibility node caching and asynchronous

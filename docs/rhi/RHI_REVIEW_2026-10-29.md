@@ -17,12 +17,12 @@
 
 ## 1. 已落实：单帧渲染选择，停止常态双重场景绘制
 
-本项初次审查时，[frame_scene.cpp](../../src/render/frame_scene.cpp) 先执行 DX9 场景，
+本项初次审查时，[frame_scene.cpp](../../code/src/render/frame_scene.cpp) 先执行 DX9 场景，
 随后才调用 `ViewportRenderer().Render()`。接续批次已将帧准备与绘制分开，正常 RHI 帧
 不再进入 DX9 场景；失败时上传同帧 CPU 几何并回退。实现、计数、隐藏窗口门禁与范围见
 [帧渲染选择](RHI_FRAME_OWNERSHIP.md)。
-[editor_viewport.cpp](../../src/render/editor_viewport.cpp) 在 MME、背景、录制、全屏、
-线框、立体及物理调试等情况下回退；[editor_scene.cpp](../../src/render/editor_scene.cpp)
+[editor_viewport.cpp](../../code/src/render/editor_viewport.cpp) 在 MME、背景、录制、全屏、
+线框、立体及物理调试等情况下回退；[editor_scene.cpp](../../code/src/render/editor_scene.cpp)
 还会因附件阴影或特殊模型显示状态回退。
 
 选中 DX11／DX12／Vulkan 后，编辑器仍依赖 DX9 初始化和部分原有绘制准备，
@@ -34,10 +34,10 @@
 ## 2. 已落实：动画几何复用与 Vulkan 按资源完成回收
 
 初次审查时，新几何版本逐次创建物理缓冲，Vulkan 的更新与销毁还等待最新提交。
-接续批次已在 [rhi_scene_renderer.cpp](../../src/render/rhi/rhi_scene_renderer.cpp) 建立有界缓冲池，
+接续批次已在 [rhi_scene_renderer.cpp](../../code/src/render/rhi/rhi_scene_renderer.cpp) 建立有界缓冲池，
 保留逻辑版本不可变与失败回滚，按该槽的 completion token 复用物理存储。
 
-[vulkan/vulkan_device.cpp](../../src/render/vulkan/vulkan_device.cpp) 现在跟踪缓冲、采样纹理、附件与图像复制
+[vulkan/vulkan_device.cpp](../../code/src/render/vulkan/vulkan_device.cpp) 现在跟踪缓冲、采样纹理、附件与图像复制
 最后使用的 timeline；`Destroy` 使句柄立即失效，原生存储延迟释放，`Upload` 拒绝忙碌资源。
 两者不等待无关的最新提交。帧与 transfer 命令池各自按自身完成边界复用，纹理上传和回读
 仍同步完成；缩放／reset／设备析构仍保留必要等待。
@@ -54,11 +54,11 @@ GPU 时间戳、常量细分、子分配器与异步纹理上传继续保留为�
 
 ## 3. 通用效果：着色器与资源绑定契约尚缺
 
-证据：[rhi.hpp](../../src/render/rhi/include/mikudancestudio/rhi.hpp) 的 `Device` 暴露
+证据：[rhi.hpp](../../code/src/render/rhi/include/mikudancestudio/rhi.hpp) 的 `Device` 暴露
 `SetFixedPipeline/SetModelPipeline`，没有通用 ShaderModule、PipelineLayout 或
-绑定布局接口。[rhi_model_pipeline.hpp](../../src/render/rhi/include/mikudancestudio/rhi_model_pipeline.hpp)
+绑定布局接口。[rhi_model_pipeline.hpp](../../code/src/render/rhi/include/mikudancestudio/rhi_model_pipeline.hpp)
 将材质、内置阴影和后处理模式集中在 `ModelPipeline`；
-[rhi_model_replay.hpp](../../src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp)
+[rhi_model_replay.hpp](../../code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp)
 及 `SceneRenderer` 使用三个材质纹理槽和独立阴影绑定。
 
 当前共享 HLSL／SPIR-V 已存在，但“后端有着色器”不等于能执行任意 `.fx`。
@@ -71,16 +71,16 @@ GPU 时间戳、常量细分、子分配器与异步纹理上传继续保留为�
 
 ## 4. 能力查询不够细，格式与附件范围仍小
 
-证据：[rhi.hpp](../../src/render/rhi/include/mikudancestudio/rhi.hpp) 的基础 `Capabilities` 只有
+证据：[rhi.hpp](../../code/src/render/rhi/include/mikudancestudio/rhi.hpp) 的基础 `Capabilities` 只有
 四个布尔字段，`ModelCapabilities` 针对内置模型；
-[rhi_backend.cpp](../../src/render/rhi/rhi_backend.cpp) 的 `BackendAvailable` 只报告编译可用。
+[rhi_backend.cpp](../../code/src/render/rhi/rhi_backend.cpp) 的 `BackendAvailable` 只报告编译可用。
 缺少格式 × 用途 × 采样数 × 回读的统一查询，部分不支持情况只能在创建或执行时获知。
 例如 DX12 和 Vulkan 的 `ReadRenderTexture` 显式拒绝 D24S8。
 
-[rhi_render_pass.hpp](../../src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp) 每 Pass 只有一个
+[rhi_render_pass.hpp](../../code/src/render/rhi/include/mikudancestudio/rhi_render_pass.hpp) 每 Pass 只有一个
 颜色附件；`ValidRenderTextureDesc` 限定单 mip／单层／单采样、最大 4096，
 格式只有 RGBA8、R32Float 和 D24S8，并拒绝深度采样。
-[rhi_frame_passes.cpp](../../src/render/rhi/rhi_frame_passes.cpp) 的普通目标纹理及后处理
+[rhi_frame_passes.cpp](../../code/src/render/rhi/rhi_frame_passes.cpp) 的普通目标纹理及后处理
 路径进一步要求 RGBA8。当前 R32 阴影颜色图不等于通用深度纹理采样。
 
 建议先补带明确原因的格式／用途和限制查询，让效果可用性在分配前确定；
@@ -93,9 +93,9 @@ resolve、初始化和读写规则。浮点颜色目标还需要与当前 UNORM 
 
 ## 5. Pass 依赖已经正确表达，尚无通用图编译与子资源视图
 
-证据：[rhi_frame_passes.hpp](../../src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp) 的
+证据：[rhi_frame_passes.hpp](../../code/src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp) 的
 `RenderFrame` 是顺序执行的绘制 Pass 列表；
-[rhi_render_pass.cpp](../../src/render/rhi/rhi_render_pass.cpp) 已拒绝反馈读写、
+[rhi_render_pass.cpp](../../code/src/render/rhi/rhi_render_pass.cpp) 已拒绝反馈读写、
 未初始化读取、无效 Load／Discard 和过期句柄。原生后端已有单队列 barrier，
 不应将这些已有能力列为缺失。
 

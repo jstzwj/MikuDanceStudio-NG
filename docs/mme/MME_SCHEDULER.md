@@ -1,6 +1,6 @@
 # P5.3：脚本、分配及跨效果目标调度
 
-公共接口是 [`mme_schedule.hpp`](../../include/mikudancestudio/mme_schedule.hpp)。它消费 P5.1 的
+公共接口是 [`mme_schedule.hpp`](../../code/include/mikudancestudio/mme_schedule.hpp)。它消费 P5.1 的
 不可变定义、P5.2 的实例／参数事务，以及宿主冻结的对象、材质条件和语义上下文；不需要原生
 SAS、COM、窗口或 GPU。输出是完整有序的 CPU 执行计划和资源依赖图。
 
@@ -103,12 +103,12 @@ GPU 能力与回读资格仍由 P5.4 后端检查，不能由本批 CPU 格式�
 
 ## 验证入口
 
-公开 CC0 夹具见 [`assets/effects/schedule`](../../assets/effects/schedule/README.md)：
+公开 CC0 夹具见 [`res/effects/schedule`](../../res/effects/schedule/README.md)：
 材质 → ChildMap → ParentMap → 读者材质 → 内层场景 → 外层两次 Buffer。
 测试从原始 FX 经 P5.1 预处理生成定义，独立断言顺序，并实际重放 Null 资源操作。
 
 ```sh
-cmake -S cmake/portable-mme -B out/build-mme -DMDS_DXC=/absolute/path/to/dxc
+cmake -S code/cmake/portable-mme -B out/build-mme -DMDS_DXC=/absolute/path/to/dxc
 cmake --build out/build-mme --config Release --target mme_schedule_test mme_assignment_test mme_targets_test
 ctest --test-dir out/build-mme -C Release -R '^mme_(schedule|assignment|targets)$' --output-on-failure
 ```

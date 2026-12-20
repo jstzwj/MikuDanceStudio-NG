@@ -5,13 +5,13 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/rhi-reference.yml'
-      - 'src/render/rhi/include/mikudancestudio/**'
+      - 'code/src/render/rhi/include/mikudancestudio/**'
       - 'docs/wiki/tools/annotations.json'
       - 'docs/wiki/**'
   pull_request:
     paths:
       - '.github/workflows/rhi-reference.yml'
-      - 'src/render/rhi/include/mikudancestudio/**'
+      - 'code/src/render/rhi/include/mikudancestudio/**'
       - 'docs/wiki/tools/annotations.json'
       - 'docs/wiki/**'
   workflow_dispatch:

@@ -2,7 +2,7 @@
 
 应用内部的同设备预览接线，不属于公开 API；设备、借用上下文及帧租约有严格的线程和生命周期约束。
 
-头文件：`src/render/rt/rt_resident_preview.hpp`
+头文件：`code/src/render/rt/rt_resident_preview.hpp`
 
 ## 类型
 
@@ -22,7 +22,7 @@
 class ResidentScheme3Preview
 ```
 
-来源：[`src/render/rt/rt_resident_preview.hpp:10`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rt/rt_resident_preview.hpp#L10)
+来源：[`code/src/render/rt/rt_resident_preview.hpp:10`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rt/rt_resident_preview.hpp#L10)
 
 **方法**
 
@@ -109,7 +109,7 @@ residentScheme3Preview.Collect();
 struct Result
 ```
 
-来源：[`src/render/rt/rt_resident_preview.hpp:17`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rt/rt_resident_preview.hpp#L17)
+来源：[`code/src/render/rt/rt_resident_preview.hpp:17`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rt/rt_resident_preview.hpp#L17)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -134,7 +134,7 @@ struct Result
 using ResidentPreviewDispatch = std::function<bool(const std::function<bool(ResidentScheme3Preview&)>&)>;
 ```
 
-来源：[`src/render/rt/rt_resident_preview.hpp:34`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rt/rt_resident_preview.hpp#L34)
+来源：[`code/src/render/rt/rt_resident_preview.hpp:34`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rt/rt_resident_preview.hpp#L34)
 
 ---
 
@@ -170,6 +170,6 @@ bool TraceSceneFrameResident(const SceneRenderList&, const SceneDisplayOptions&,
 auto result = TraceSceneFrameResident(sceneRenderList, sceneDisplayOptions, path, renderFrame, string, backendOptions, flag, referencePreview, restart, cameraOnly, residentPreviewDispatch, previewWidth, previewHeight);
 ```
 
-来源：[`src/render/rt/rt_resident_preview.hpp:41`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rt/rt_resident_preview.hpp#L41)
+来源：[`code/src/render/rt/rt_resident_preview.hpp:41`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rt/rt_resident_preview.hpp#L41)
 
 ---

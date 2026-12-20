@@ -122,7 +122,7 @@ a general portable algorithm matching all native coefficients.
 Both the original counterexample and the true eye measurement still exit 2,
 `BLOCKED`. Their separate `FLOAT ... status=MATCH reconstructedChannels=0`
 reports mean only that native float output explains native byte output.
-`tools/analyze/analyze_rhi_texture_preparation.py` independently checks artifact sizes,
+`code/tools/analyze/analyze_rhi_texture_preparation.py` independently checks artifact sizes,
 actual candidate difference counts and float-to-byte reconstruction, using only
 Python's standard library. Its `candidateAccepted` field remains false.
 
@@ -130,19 +130,19 @@ Reproduce without external assets:
 
 ```powershell
 & build-x64/build/Release/rhi_texture_preparation_d3d9_test.exe `
-  --boundary exports/rhi-texture-boundary-x64
+  --boundary code/exports/rhi-texture-boundary-x64
 # Expected current exit code: 2 (candidate BLOCKED).
 $env:MDS_TEXTURE_PROBE_PRESERVE = '1'
 & build-x86/build/Release/rhi_texture_preparation_d3d9_test.exe `
-  --boundary exports/rhi-texture-boundary-x86
+  --boundary code/exports/rhi-texture-boundary-x86
 # Expected current exit code: 2 (candidate BLOCKED).
 Remove-Item Env:MDS_TEXTURE_PROBE_PRESERVE
-python tools/analyze/analyze_rhi_texture_preparation.py exports/rhi-texture-boundary-x64
+python code/tools/analyze/analyze_rhi_texture_preparation.py code/exports/rhi-texture-boundary-x64
 # Analysis exit 0 means artifacts are valid; candidateAccepted is still false.
 ```
 
-Evidence is in `exports/rhi-texture-boundary-x64`, `...-x86` and
-`exports/rhi-texture-filter-diagnostic-x64`, `...-x86`. Each retains native
+Evidence is in `code/exports/rhi-texture-boundary-x64`, `...-x86` and
+`code/exports/rhi-texture-filter-diagnostic-x64`, `...-x86`. Each retains native
 RGBA bytes, candidate bytes, little-endian native RGBA32F channels and reports.
 The boundary directories also retain the generated original BMP and the
 constant/impulse response reports. After these diagnostic changes, both
@@ -155,7 +155,7 @@ After the conversion correction, both full Windows architectures rebuilt and
 passed the original-scene preparation GUI rejection test. The eligible material
 10 comparison still has zero differing target pixels, while material 6 remains
 `BLOCKED_PREPARATION`, one differing channel, `preparedAccepted=0`. Evidence is
-under `exports/rhi-texture-filter-gui-x64` and `...-x86`.
+under `code/exports/rhi-texture-filter-gui-x64` and `...-x86`.
 
 The updated standalone **five-test** resource suite passed locally, on the user's
 Linux server (same preparation-resource-check directory), and on all three
@@ -163,7 +163,7 @@ platforms in [CI run 36729493111](https://github.com/jstzwj/MikuDanceStudio/acti
 No resource tests were skipped. The isolated validation commit is
 `b9a22851bd7543e69e97ec3aaffc1b7a1d017a2e`, recorded in
 `out/resource-ci/filter-arithmetic-remote-run.json`; logs are in
-`exports/rhi-filter-arithmetic-resource-ci.log`. This branch validates the
+`code/exports/rhi-filter-arithmetic-resource-ci.log`. This branch validates the
 portable resource dependencies; the complete formats job is intentionally skipped
 on this validation branch. Existing unrelated work and the main branch were not published.
 
@@ -204,14 +204,14 @@ suite, not a native macOS renderer or the complete Windows application.
 
 Local evidence directories:
 
-- `exports/rhi-texture-preparation-x64` and `...-x86`: default/software-VP
+- `code/exports/rhi-texture-preparation-x64` and `...-x86`: default/software-VP
   reports, candidate bytes and native bytes.
-- `exports/rhi-texture-preparation-hardware-x64` and `...-x86`: hardware VP.
-- `exports/rhi-texture-preparation-preserve-x86`: FPU-preserved native report.
-- `exports/rhi-texture-preparation-gui-x64` and `...-x86`: original-scene audit,
+- `code/exports/rhi-texture-preparation-hardware-x64` and `...-x86`: hardware VP.
+- `code/exports/rhi-texture-preparation-preserve-x86`: FPU-preserved native report.
+- `code/exports/rhi-texture-preparation-gui-x64` and `...-x86`: original-scene audit,
   material snapshot and same-frame eligible-batch report.
-- `exports/rhi-texture-preparation-v2-x64` and `...-x86`: v2 material snapshots.
-- `exports/rhi-preparation-resource-ci.log`: three-platform CI logs.
+- `code/exports/rhi-texture-preparation-v2-x64` and `...-x86`: v2 material snapshots.
+- `code/exports/rhi-preparation-resource-ci.log`: three-platform CI logs.
 
 Example native measurement, from the repository root:
 
@@ -219,7 +219,7 @@ Example native measurement, from the repository root:
 $env:MDS_TEXTURE_PROBE_PRESERVE = '1' # optional, isolated probe only
 & build-x86/build/Release/rhi_texture_preparation_d3d9_test.exe `
   'C:/Users/jstzw/Downloads/MikuMikuDanceE_v932/UserFile/Model/eyeM2.bmp' `
-  exports/rhi-texture-preparation-preserve-x86
+  code/exports/rhi-texture-preparation-preserve-x86
 # Expected current exit code: 2, BLOCKED, one differing green channel.
 ```
 

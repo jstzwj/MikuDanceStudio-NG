@@ -34,7 +34,7 @@ jobs:
           fail-on-cache-miss: true
       - name: Fetch pinned DXC
         if: runner.os != 'macOS'
-        run: python tools/build/fetch_dxc.py --output out/dxc
+        run: python code/tools/build/fetch_dxc.py --output out/dxc
       - name: Install Linux offscreen tools
         if: runner.os == 'Linux'
         run: sudo apt-get update -qq && sudo apt-get install -y ninja-build spirv-tools libvulkan1 mesa-vulkan-drivers ccache
@@ -53,13 +53,13 @@ jobs:
           path: |
             ~/.cache/ccache
             ~/Library/Caches/ccache
-          key: mme-execution-${{ runner.os }}-${{ hashFiles('cmake/Metal.cmake') }}-${{ github.sha }}
-          restore-keys: mme-execution-${{ runner.os }}-${{ hashFiles('cmake/Metal.cmake') }}-
+          key: mme-execution-${{ runner.os }}-${{ hashFiles('code/cmake/Metal.cmake') }}-${{ github.sha }}
+          restore-keys: mme-execution-${{ runner.os }}-${{ hashFiles('code/cmake/Metal.cmake') }}-
       - name: Build isolated production assembler and four-backend gates
         shell: pwsh
         run: |
           $dxcPath = if ($IsWindows) { "$PWD/out/dxc/dxc.exe" } else { "$PWD/out/dxc/bin/dxc" }
-          $configure = @('-S','cmake/portable-mme-render','-B','out/p54','-G','Ninja','-DCMAKE_BUILD_TYPE=Release',"-DMDS_DXC=$dxcPath")
+          $configure = @('-S','code/cmake/portable-mme-render','-B','out/p54','-G','Ninja','-DCMAKE_BUILD_TYPE=Release',"-DMDS_DXC=$dxcPath")
           if (!$IsWindows) { $configure += '-DCMAKE_CXX_COMPILER_LAUNCHER=ccache' }
           if ($IsLinux) { $configure += "-DMDS_VULKAN_INCLUDE=$PWD/out/vulkan-headers/include" }
           if ($IsMacOS) { $configure += @('-DCMAKE_OSX_DEPLOYMENT_TARGET=13.0','-DCMAKE_OBJCXX_COMPILER_LAUNCHER=ccache') }
@@ -93,7 +93,7 @@ jobs:
           pattern: mme-execution-*
           path: out/mme-evidence
       - name: Compare full RGBA8 and native HDR readbacks across all four backends
-        run: python tools/analyze/check_mme_execution.py --input out/mme-evidence --output out/mme-comparison.json
+        run: python code/tools/analyze/check_mme_execution.py --input out/mme-evidence --output out/mme-comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:

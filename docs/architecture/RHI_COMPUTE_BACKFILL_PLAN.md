@@ -1,7 +1,7 @@
 # RHI 计算后端补齐执行计划
 
 > 状态：**S1–S4 已完成，S5（Metal compute）未开始，S6 进行中**（2026-12-18）——
-> 方案 3 已是默认 GPU 光追路径；方案 2 的 worker（`src/render/rt/rt_gpu.cpp`）**仍保留**，
+> 方案 3 已是默认 GPU 光追路径；方案 2 的 worker（`code/src/render/rt/rt_gpu.cpp`）**仍保留**，
 > 既是方案 3 拒绝场景的回退，也是 `rt_gpu_reference_test` 的对照基线，删除待 Hi-Z 抽取后执行
 > 范围：`rhi::Device` 的 compute 与光追能力，D3D11 / D3D12 / Metal 后端
 > 关联文档：[RHI 设计总览](RHI_DESIGN_OVERVIEW.md)、[RHI 功能支持](../rhi/RHI_FEATURE_SUPPORT.md)、
@@ -12,7 +12,7 @@
 
 - **不变量**：RHI 是唯一的后端边界。上层（编辑器、工具、`rt::RenderRtSceneGpu` 的执行器）**只允许**调用
   `rhi::Device` 或 `graphics::Graphics` / `RenderGraph`；原生图形 API 只能出现在 RHI 实现文件里。
-- **历史违规点（已清除）**：原 `src/render/rt/rt_gpu.cpp` 的 `D3D11Worker` / `D3D12Worker` 曾直接 include 并调用
+- **历史违规点（已清除）**：原 `code/src/render/rt/rt_gpu.cpp` 的 `D3D11Worker` / `D3D12Worker` 曾直接 include 并调用
   `d3d11.h` / `d3d12.h`。Vulkan 分支已合规（只用 `rhi::Device`）。
 - **根因**：RHI 在 D3D11 / D3D12 / Metal 上没有 compute 实现（能力位如实报 `false`），方案 2 为拿到 GPU
   路径绕过了 RHI。
@@ -47,7 +47,7 @@ rhi_d3d11.cpp / rhi_d3d12.cpp / rhi_metal.mm / vulkan/*    原生 API 仅限此�
 
 ### 1.2 违规点
 
-`rt_gpu.cpp` 直接使用原生 D3D（[rt_gpu.cpp:11-24](../../src/render/rt/rt_gpu.cpp#L11-L24)）：
+`rt_gpu.cpp` 直接使用原生 D3D（[rt_gpu.cpp:11-24](../../code/src/render/rt/rt_gpu.cpp#L11-L24)）：
 
 - `D3D11Worker`：`D3D11CreateDevice`、`CreateComputeShader`、`CSSetUnorderedAccessViews`、`Dispatch`
 - `D3D12Worker`：`D3D12CreateDevice`、根签名、PSO、`BuildRaytracingAccelerationStructure`、copy 回读
@@ -79,25 +79,25 @@ rhi_d3d11.cpp / rhi_d3d12.cpp / rhi_metal.mm / vulkan/*    原生 API 仅限此�
 
 | 事实 | 位置 |
 |---|---|
-| compute / AS 虚接口已声明，默认返回“不支持” | [rhi.hpp:558-584](../../src/render/rhi/include/mikudancestudio/rhi.hpp#L558-L584) |
-| D3D11 能力位 `compute=false` | [rhi_d3d11.cpp:647](../../src/render/rhi/rhi_d3d11.cpp#L647) |
-| D3D12 能力位 `compute=false` | [rhi_d3d12.cpp:355](../../src/render/rhi/rhi_d3d12.cpp#L355) |
-| Metal 能力位 `compute=false` | [rhi_metal.mm:197](../../src/render/rhi/rhi_metal.mm#L197) |
-| `BufferDesc` 无 stride 字段 | [rhi.hpp:364-369](../../src/render/rhi/include/mikudancestudio/rhi.hpp#L364-L369) |
-| `ShaderModule` 只有 `hlsl` / `spirv`，无 DXIL | [rhi_shader.hpp:55-61](../../src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L55-L61) |
-| D3D11 `CreateBuffer` 只接受 Vertex/Index | [rhi_d3d11.cpp:680-690](../../src/render/rhi/rhi_d3d11.cpp#L680-L690) |
-| D3D12 `CreateBuffer` 只接受 Vertex/Index | [rhi_d3d12.cpp:648-653](../../src/render/rhi/rhi_d3d12.cpp#L648-L653) |
-| Metal `CreateBuffer` 只到 Uniform | [rhi_metal.mm:358-361](../../src/render/rhi/rhi_metal.mm#L358-L361) |
-| graphics 层 usage 映射（Structured→Storage） | [graphics_context.cpp:153-160](../../src/render/graphics/graphics_context.cpp#L153-L160) |
-| 方案 2 的执行器选择 | [rt_gpu.cpp:833-870](../../src/render/rt/rt_gpu.cpp#L833-L870) |
+| compute / AS 虚接口已声明，默认返回“不支持” | [rhi.hpp:558-584](../../code/src/render/rhi/include/mikudancestudio/rhi.hpp#L558-L584) |
+| D3D11 能力位 `compute=false` | [rhi_d3d11.cpp:647](../../code/src/render/rhi/rhi_d3d11.cpp#L647) |
+| D3D12 能力位 `compute=false` | [rhi_d3d12.cpp:355](../../code/src/render/rhi/rhi_d3d12.cpp#L355) |
+| Metal 能力位 `compute=false` | [rhi_metal.mm:197](../../code/src/render/rhi/rhi_metal.mm#L197) |
+| `BufferDesc` 无 stride 字段 | [rhi.hpp:364-369](../../code/src/render/rhi/include/mikudancestudio/rhi.hpp#L364-L369) |
+| `ShaderModule` 只有 `hlsl` / `spirv`，无 DXIL | [rhi_shader.hpp:55-61](../../code/src/render/rhi/include/mikudancestudio/rhi_shader.hpp#L55-L61) |
+| D3D11 `CreateBuffer` 只接受 Vertex/Index | [rhi_d3d11.cpp:680-690](../../code/src/render/rhi/rhi_d3d11.cpp#L680-L690) |
+| D3D12 `CreateBuffer` 只接受 Vertex/Index | [rhi_d3d12.cpp:648-653](../../code/src/render/rhi/rhi_d3d12.cpp#L648-L653) |
+| Metal `CreateBuffer` 只到 Uniform | [rhi_metal.mm:358-361](../../code/src/render/rhi/rhi_metal.mm#L358-L361) |
+| graphics 层 usage 映射（Structured→Storage） | [graphics_context.cpp:153-160](../../code/src/render/graphics/graphics_context.cpp#L153-L160) |
+| 方案 2 的执行器选择 | [rt_gpu.cpp:833-870](../../code/src/render/rt/rt_gpu.cpp#L833-L870) |
 
 ### 2.3 测试覆盖
 
 | 测试 | 覆盖 | 文件 |
 |---|---|---|
-| `rhi_compute_contract` | 仅 Null 后端 | [rhi_compute_contract_test.cpp](../../tests/unit/rhi/rhi_compute_contract_test.cpp) |
-| `graphics_compute` | 仅 Vulkan（依赖 SPIR-V fixture） | [graphics_compute_test.cpp](../../tests/unit/graphics/graphics_compute_test.cpp) |
-| `rt_gpu_reference` | Vulkan / D3D11 / D3D12（方案 2 自有执行器） | [rt_gpu_reference_test.cpp](../../tests/unit/rt/rt_gpu_reference_test.cpp) |
+| `rhi_compute_contract` | 仅 Null 后端 | [rhi_compute_contract_test.cpp](../../code/tests/unit/rhi/rhi_compute_contract_test.cpp) |
+| `graphics_compute` | 仅 Vulkan（依赖 SPIR-V fixture） | [graphics_compute_test.cpp](../../code/tests/unit/graphics/graphics_compute_test.cpp) |
+| `rt_gpu_reference` | Vulkan / D3D11 / D3D12（方案 2 自有执行器） | [rt_gpu_reference_test.cpp](../../code/tests/unit/rt/rt_gpu_reference_test.cpp) |
 
 ---
 
@@ -115,7 +115,7 @@ rhi_d3d11.cpp / rhi_d3d12.cpp / rhi_metal.mm / vulkan/*    原生 API 仅限此�
 > 进度：D3D11 相关判据由 S1 满足；D3D12 / Metal 判据随 S2 / S4 / S5 完成。
 > `[x]` 只标记当前确实成立的部分。
 
-- [x] 所有 `src/`、`include/`、`tools/` 下的代码不再 include `d3d11.h` / `d3d12.h`（RHI 实现与测试白名单除外），
+- [x] 所有 `code/src/`、`code/include/`、`code/tools/` 下的代码不再 include `d3d11.h` / `d3d12.h`（RHI 实现与测试白名单除外），
       由边界检查脚本在 CI 强制。（`rhi_boundary --strict` 通过，baseline 为空）
 - [x] `rhi_compute_contract` 在 D3D11（硬件 + WARP）与 D3D12（硬件 + WARP）通过。
       （已通过）
@@ -140,7 +140,7 @@ rhi_d3d11.cpp / rhi_d3d12.cpp / rhi_metal.mm / vulkan/*    原生 API 仅限此�
 
 1. 公开类型（需 wiki 同步）
    - `rhi::BufferDesc` 增加 `std::uint32_t stride = 0;`（structured buffer 的元素步长；0 表示原始字节视图）
-   - `graphics::BufferDesc` 增加同名字段并透传（[graphics_context.cpp:226-237](../../src/render/graphics/graphics_context.cpp#L226-L237)）
+   - `graphics::BufferDesc` 增加同名字段并透传（[graphics_context.cpp:226-237](../../code/src/render/graphics/graphics_context.cpp#L226-L237)）
 2. `CreateBuffer`
    - 支持 `BufferUsage::Uniform` / `BufferUsage::Storage`
    - `Storage` 用 `D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_SHADER_RESOURCE` + `StructureByteStride = stride`
@@ -190,8 +190,8 @@ rhi_d3d11.cpp / rhi_d3d12.cpp / rhi_metal.mm / vulkan/*    原生 API 仅限此�
    或读写 `RWStructuredBuffer`（u#），原生命名空间由反射决定，调用方仍只看到 slot。
 4. `BufferDesc::stride == 0` 的 storage buffer 建为 raw byte 视图（`ByteAddressBuffer`）；
    结构化绑定时以 `compute_buffer_stride_required` 拒绝，不猜元素步长。
-5. 边界检查 `scripts/check_rhi_boundary.py` 与其 CTest（`rhi_boundary`）在 S1 落地。
-   当前只把 `src/render/rt/rt_gpu.cpp` 记为 baseline，`--strict` 已经会红，供 S3 收口。
+5. 边界检查 `code/scripts/check_rhi_boundary.py` 与其 CTest（`rhi_boundary`）在 S1 落地。
+   当前只把 `code/src/render/rt/rt_gpu.cpp` 记为 baseline，`--strict` 已经会红，供 S3 收口。
 
 验证结果：
 
@@ -242,7 +242,7 @@ rhi_d3d11.cpp / rhi_d3d12.cpp / rhi_metal.mm / vulkan/*    原生 API 仅限此�
 1. 描述符模型用固定表：CBV / SRV / UAV / Sampler 各 16 个描述符，
    `slot` 同时是描述符表下标与着色器寄存器下标；未使用的表项在初始化时写成
    null 描述符（CBV 指向 256 字节零常量缓冲），因此程序之间不会留下悬空表项。
-2. 反射校验与 D3D11 共用新的内部头 `src/render/rhi/rhi_compute_d3d.hpp`
+2. 反射校验与 D3D11 共用新的内部头 `code/src/render/rhi/rhi_compute_d3d.hpp`
    （`CompileD3DCompute` / `ResolveD3DComputeBindings`），两端对 slot、命名空间与
    错误的判断完全一致；D3D11 已改用它，原有契约测试保持通过。
 3. 同步 dispatch 用设备自有的直接队列 allocator/list，提交后等待 fence（与 Vulkan
@@ -275,7 +275,7 @@ rhi_d3d11.cpp / rhi_d3d12.cpp / rhi_metal.mm / vulkan/*    原生 API 仅限此�
 2. `OpenWorker` 只按 `rhi::BackendOptions` 创建 `rhi::CreateOffscreenBackendDevice`，用统一 Worker 实现：
    `CreateBuffer` + `PrepareComputeProgram` + `DispatchCompute` + `ReadBuffer`
 3. 保留现有分块/批次/取消/跨帧累积逻辑（`DispatchFilm`、`GpuState`、相机快路径）
-4. 新增边界检查：`scripts/check_rhi_boundary.py` + CTest，扫描白名单外的原生头 include
+4. 新增边界检查：`code/scripts/check_rhi_boundary.py` + CTest，扫描白名单外的原生头 include
 5. 若 RHI 的 offscreen 设备在 `inFrame` 语义上与 worker 线程冲突，调整 Worker 生命周期（每帧 Begin/End 或独立设备）
 
 **验收**
@@ -305,7 +305,7 @@ rhi_d3d11.cpp / rhi_d3d12.cpp / rhi_metal.mm / vulkan/*    原生 API 仅限此�
    选项行和太阳方向。`rt_gpu_reference_test` 的 `cached camera preview` 断言由红转绿。
 5. `rt_gpu_reference_test` 纳入 CTest（`rt_gpu_reference_dx11` / `_dx12`，
    `SKIP_RETURN_CODE 77`，超时 1800 s），并打印整幅 RGBA8 的内容哈希作为 A/B 证据。
-6. `scripts/check_rhi_boundary.py` 的 baseline 清空，CTest 改为 `--strict`。
+6. `code/scripts/check_rhi_boundary.py` 的 baseline 清空，CTest 改为 `--strict`。
 
 验证结果：
 
@@ -320,7 +320,7 @@ rhi_d3d11.cpp / rhi_d3d12.cpp / rhi_metal.mm / vulkan/*    原生 API 仅限此�
   的 `cached camera preview` 断言守住。
 - `rhi_compute_contract`（5 后端）与 `graphics_compute`（D3D11/D3D12 + 100 帧异步交替）
   继续通过。
-- `rhi_boundary --strict` 通过：`src/render/rt/` 下已无任何原生 D3D include。
+- `rhi_boundary --strict` 通过：`code/src/render/rt/` 下已无任何原生 D3D include。
 - 全量 `ctest`：505 个测试中 463 通过、42 失败；失败集合与 S2（已对照 HEAD baseline）
   **完全相同**，没有新增失败。两个新增的 `rt_gpu_reference_dx11/dx12` 均通过
   （并行整套运行时各约 28 分钟，超时设为 3600 s）。证据：`out/evidence/s3/ctest-full.log`。
@@ -364,7 +364,7 @@ rhi_d3d11.cpp / rhi_d3d12.cpp / rhi_metal.mm / vulkan/*    原生 API 仅限此�
 1. 公开类型：`rhi::ShaderModule::dxil`、`graphics::ComputeProgramDesc::dxil` 透传；
    `ShaderBinding::readOnly`（rhi 与 graphics 两端）作为 DXIL 的命名空间提示，因为
    DXIL 没有 `D3DReflect`。D3D11 明确拒绝 DXIL（`compute_dxil_not_supported`）。
-   契约测试新增 DXIL 步骤：构建期用 dxc 把 `tests/data/shaders/dxil_contract.hlsl` 编成
+   契约测试新增 DXIL 步骤：构建期用 dxc 把 `code/tests/data/shaders/dxil_contract.hlsl` 编成
    `cs_6_0` 夹具，D3D12 上真实执行“读 t0、写 u1、常量 b2”并回读校验，D3D11 上断言
    `compute_dxil_not_supported`。
    同一夹具也接入 `graphics_compute`：D3D12 上用公开的
@@ -381,7 +381,7 @@ rhi_d3d11.cpp / rhi_d3d12.cpp / rhi_metal.mm / vulkan/*    原生 API 仅限此�
    `ray_query_device5_unavailable` 返回。D3D11 显式返回 `ray_query_not_supported`。
 6. 方案 2：D3D12 在 rayQuery 可用时使用内嵌 `reference_query_dxil`（cs_6_5），
    否则继续 compute-BVH；执行器名字会显示 `D3D12 Ray Query`。
-7. 方案 3/4 的 pass：新增 `cmake/RayPassDxil.cmake`，用 dxc 把
+7. 方案 3/4 的 pass：新增 `code/cmake/RayPassDxil.cmake`，用 dxc 把
    `ray_rt_passes.hlsl`（两个入口）与 `ray_pt_passes.hlsl` 编成 cs_6_5 DXIL，
    生成 `MIKUDANCESTUDIO_RAY_DXIL`；pass 在 D3D12 上选 DXIL、在 Vulkan 上选 SPIR-V，
    缺失时返回 `ray_rt_requires_ray_query_backend` / `ray_pt_requires_ray_query_backend`。
@@ -431,7 +431,7 @@ rhi_d3d11.cpp / rhi_d3d12.cpp / rhi_metal.mm / vulkan/*    原生 API 仅限此�
 
 **状态：未开始（本机环境阻塞，2026-12-14）**
 
-- Metal 后端只在 macOS 上构建：`MIKUDANCESTUDIO_RHI_METAL` 默认 OFF，`src/render/rhi/rhi_metal.mm`
+- Metal 后端只在 macOS 上构建：`MIKUDANCESTUDIO_RHI_METAL` 默认 OFF，`code/src/render/rhi/rhi_metal.mm`
   不在 Windows 构建里编译；本机没有 Xcode / Metal 工具链，写出的实现无法编译或测试。
 - 因此 S5 需要 macOS（或 macOS CI runner）才能落地；在 Windows 上继续只能产出未经验证的代码，
   风险高于收益。
@@ -450,11 +450,11 @@ rhi_d3d11.cpp / rhi_d3d12.cpp / rhi_metal.mm / vulkan/*    原生 API 仅限此�
 
 现状盘点（方案 3 的消费者）：
 
-- 公开头 `include/mikudancestudio/ray_pt_passes.hpp`（`RayPTSceneResources` /
+- 公开头 `code/include/mikudancestudio/ray_pt_passes.hpp`（`RayPTSceneResources` /
   `RayTracedPathTracePass`）
-- 实现 `src/render/scene_passes/ray/ray_pt_pass.cpp`
-- 唯一测试 `tests/unit/graphics/graphics_pm_rt_path_test.cpp`
-- 文档 `examples/RayTracing/README.md`
+- 实现 `code/src/render/scene_passes/ray/ray_pt_pass.cpp`
+- 唯一测试 `code/tests/unit/graphics/graphics_pm_rt_path_test.cpp`
+- 文档 `res/examples/RayTracing/README.md`
 
 | 选项 | 影响 | 成本 |
 |---|---|---|
@@ -467,11 +467,11 @@ rhi_d3d11.cpp / rhi_d3d12.cpp / rhi_metal.mm / vulkan/*    原生 API 仅限此�
 
 **执行记录（2026-12-16）：方案 3 补齐 compute-BVH 回退**
 
-- 着色器 `src/render/shaders/ray_pt_passes.hlsl` 改为双变体：`MDS_RAY_QUERY` 下走
+- 着色器 `code/src/render/shaders/ray_pt_passes.hlsl` 改为双变体：`MDS_RAY_QUERY` 下走
   `TraceRayInline`，否则走新增的软件 BVH 遍历（`SlabHit` + Möller–Trumbore），
   射线类型换成可移植的 `RaySpec`；`[[vk::binding]]` 收进 `BIND(n)` 宏，D3D 的
   `cs_5_0` 编译不再看到 Vulkan 属性。
-- CPU 侧新增 `src/render/scene_passes/ray/ray_scene_bvh.hpp`（中位数划分、叶节点 4 面），
+- CPU 侧新增 `code/src/render/scene_passes/ray/ray_scene_bvh.hpp`（中位数划分、叶节点 4 面），
   由 `RayPTSceneResources::Build` 在无 ray query 时构建并上传为 slot 9 的 structured buffer；
   `Build` 增加 `RayPTTraversal{Auto,RayQuery,ComputeBvh}` 参数，`UsesRayQuery()` 决定
   `Setup` 走 `DispatchRayQuery` 还是 `DispatchCompute`（RenderGraph 与 RHI 均无改动）。
@@ -486,7 +486,7 @@ rhi_d3d11.cpp / rhi_d3d12.cpp / rhi_metal.mm / vulkan/*    原生 API 仅限此�
 - 已知限制：D3D12 的同步 compute 有 60 s 提交等待（`compute_dispatch_timeout`），
   在 WARP 上 640×480×16spp 约 40 s 已接近上限，更大 dispatch 需分块或异步队列。
 
-**A/B 契约测试**：`tests/unit/rt/rt_scheme_ab_test.cpp`（CTest `rt_scheme_ab`，约 40 s）
+**A/B 契约测试**：`code/tests/unit/rt/rt_scheme_ab_test.cpp`（CTest `rt_scheme_ab`，约 40 s）
 
 - 同一 Cornell 场景分别走方案 2（`RenderRtSceneGpu`，D3D12 compute）与方案 3
   （强制 `ComputeBvh`，D3D12 RenderGraph pass）；
@@ -522,7 +522,7 @@ rhi_d3d11.cpp / rhi_d3d12.cpp / rhi_metal.mm / vulkan/*    原生 API 仅限此�
   按样本数加权混合（着色器用 `gBvhInfo.w` 表示已累积样本数），种子随累积数递增保证样本独立；
   `ResetPreview()` 在相机/场景变化时复位，`AccumulatedSamples()` 暴露进度。
 - 新增生产桥 `rt::RenderRtSceneScheme3()`（声明在 `rt_scene.hpp`，实现于
-  `src/render/rt/rt_scheme3.cpp`，编入 `mikudancestudio_ray_scene_passes`）：
+  `code/src/render/rt/rt_scheme3.cpp`，编入 `mikudancestudio_ray_scene_passes`）：
   把 `RtScene` 的三角形/材质/相机/天空/面光源转换成方案 3 资源并走 RenderGraph，
   签名与 `RenderRtSceneGpu` 一致（含 `linear` 输出与 `cancelled`）。
   纹理、环境贴图、聚光灯、色散、分数不透明度、双面光源等暂不支持的特性返回
@@ -531,7 +531,7 @@ rhi_d3d11.cpp / rhi_d3d12.cpp / rhi_metal.mm / vulkan/*    原生 API 仅限此�
   仍绑在旧 runtime 上（表现为 `unknown_compute_program`）。
 - `rt_scheme_ab` 扩展：桥的输出与 pass 级渲染逐像素一致（MAD `0.0/255`），
   并验证渐进预览（8spp→32spp 墙面粗糙度 `14.18`→`11.36`，样本计数 32）。
-- `tools/programs/rt_render.cpp --gpu` 已改为优先 `RenderRtSceneScheme3`，失败时打印
+- `code/tools/programs/rt_render.cpp --gpu` 已改为优先 `RenderRtSceneScheme3`，失败时打印
   `scheme3 unavailable (<reason>)` 并回退旧 worker；实测纹理场景走回退
   （`scheme3_unsupported_textures`），无纹理场景走方案 3。
 - 结论：删除方案 2 的真正前置是**给方案 3 补材质纹理/环境贴图/聚光灯**。
@@ -564,7 +564,7 @@ rhi_d3d11.cpp / rhi_d3d12.cpp / rhi_metal.mm / vulkan/*    原生 API 仅限此�
   聚光灯、色散、分数不透明度、双面光源仍返回 `scheme3_unsupported_*`。
 - `rt_scheme_ab` 新增环境校验：全 6.0 白色 equirect 经桥渲染成功，
   与无环境图 MAD `172/255`（开口方向被环境照亮），全套检查通过。
-- **首个真实消费者落地**：`mds_rt_render --gpu examples/RayTracing/03_cornell_box.pmm`
+- **首个真实消费者落地**：`mds_rt_render --gpu res/examples/RayTracing/03_cornell_box.pmm`
   现在走 `RayTracing (GPU, scheme3 ray-query)`（3.3 s，240×135×8spp），
   不再回退旧 worker。
 - 下一步：聚光灯与分数不透明度，然后切换 `rt_scene_frame` 并删除 `rt_gpu.cpp`。
@@ -601,7 +601,7 @@ rhi_d3d11.cpp / rhi_d3d12.cpp / rhi_metal.mm / vulkan/*    原生 API 仅限此�
 
 **执行记录（2026-12-16，第八轮）：编辑器预览无头 A/B 与发现**
 
-- 新增 `tools/programs/rt_preview_ab.cpp`：打开 PMM → `SceneFrameProducer::ExtractScene` →
+- 新增 `code/tools/programs/rt_preview_ab.cpp`：打开 PMM → `SceneFrameProducer::ExtractScene` →
   同一份 `SceneRenderList` 分别以 `MDS_RT_SCHEME3_PREVIEW=0/1` 调 `TraceSceneFrame`，
   从返回的 `rhi::RenderFrame` 资源里取回 RGBA 并对比。本机无 GUI 会话时用它验证
   编辑器预览路径（`LOCAL_VISUAL_REGRESSION.md` 面向 Linux/Xwayland，不适用本机）。
@@ -787,7 +787,7 @@ rhi_d3d11.cpp / rhi_d3d12.cpp / rhi_metal.mm / vulkan/*    原生 API 仅限此�
 - `rt_preview_ab` 增加 `MDS_PREVIEW_AB_CHECK` 验收模式：要求两侧均值比在
   `0.6..1.6`、MAD ≤ 40，否则返回非零。这是“已接受玻璃/高光差异”的可机读边界，
   用来守护默认值而不是要求逐像素一致。
-- CMake 注册 `rt_preview_ab_scene`（`examples/RayTracing/03_cornell_box.pmm`，
+- CMake 注册 `rt_preview_ab_scene`（`res/examples/RayTracing/03_cornell_box.pmm`，
   160×96）：`100% tests passed`，`preview A/B check passed: ratio=1.29 MAD=21.2`，
   耗时约 12 s。膨胀后的验收链条现在是：
   `rt_scheme_ab`（合成场景契约 + 目录 parity + 纹理/环境/聚光灯/不透明度/预览/桥）
@@ -907,15 +907,15 @@ rhi_d3d11.cpp / rhi_d3d12.cpp / rhi_metal.mm / vulkan/*    原生 API 仅限此�
   `scheme3 11.3 / 35.1`，比值 **0.46**（方案 3 亮 2.2×）；断言比值在
   `[0.35, 0.95]`，用于把当前关系钉住，任何后续介质改动都会立刻反映出来。
 - 删除方案 2 的清单（供决策后执行）：
-  - 代码：`src/render/rt/rt_gpu.cpp`（worker）、`src/render/shaders/reference_pt.hlsl`、
-    CMake 里的 DXBC 编译规则、`include/mikudancestudio/rt_scene.hpp` 的
+  - 代码：`code/src/render/rt/rt_gpu.cpp`（worker）、`code/src/render/shaders/reference_pt.hlsl`、
+    CMake 里的 DXBC 编译规则、`code/include/mikudancestudio/rt_scene.hpp` 的
     `RenderRtSceneGpu` / `GpuPreview` / `AdvanceGpuPreview` / `CanAdvanceGpuPreviewCamera`。
   - Shim 方案：`RenderRtSceneGpu` 改为「先走方案 3 桥，失败回落 CPU」，
     `AdvanceGpuPreview` 同理；`CanAdvanceGpuPreviewCamera` 返回方案 3 预览是否已建。
   - 测试：`rt_gpu_reference_test` 改为「方案 3 vs CPU 参考」的 GPU/HDR 对照；
     `rt_scheme_ab` 的主对照从方案 2 换成 CPU（CPU 参考块已就位）；
     `rt_preview_ab` 只保留方案 3 与默认路径。
-  - 工具：`tools/programs/rt_render.cpp` 去掉方案 2 回落提示。
+  - 工具：`code/tools/programs/rt_render.cpp` 去掉方案 2 回落提示。
 - 等待用户基于渲染图的决策（接受差异 → 进入删除阶段，或继续向旧模型靠拢）。
 
 **执行记录（2026-12-17，第二十八轮）：玻璃“发白/发亮”的根因**
@@ -1061,7 +1061,7 @@ rhi_d3d11.cpp / rhi_d3d12.cpp / rhi_metal.mm / vulkan/*    原生 API 仅限此�
   2. `rt_scheme3.cpp` 一次性渲染检测**无结构画面**（方差 < 1）时重建 compute BVH 重渲；
   3. 分批累积改为**按面积自适应**（每批约 200 万像素·采样），640×480 下约 6 spp/批，
      避免软件设备看门狗触发的 `compute_dispatch_failed`。
-- 默认改回方案 3：`rt_scene_frame.cpp`（编辑器/场景渲染）与 `tools/programs/rt_render.cpp`
+- 默认改回方案 3：`rt_scene_frame.cpp`（编辑器/场景渲染）与 `code/tools/programs/rt_render.cpp`
   （`mds_rt_render --gpu`）默认走方案 3，`MDS_RT_SCHEME3_PREVIEW=0` / `MDS_RT_SCHEME3=0`
   可退回 worker；worker 代码保留作为回退，未删除。
 - 验证：7 个示例场景全部 `scheme3 compute-bvh` 且有结构（std 48–103，无天空帧）；
@@ -1070,13 +1070,13 @@ rhi_d3d11.cpp / rhi_d3d12.cpp / rhi_metal.mm / vulkan/*    原生 API 仅限此�
 
 **执行记录（2026-12-17，第四十轮）：删除收尾**
 
-- 删除 `src/render/rt/rt_gpu.cpp`（1950 行 worker）、`src/render/shaders/reference_pt.hlsl`、
-  `cmake/ReferenceDxbc.cmake`、`cmake/ReferenceDxil.cmake`；`CMakeLists.txt` 移除
+- 删除 `code/src/render/rt/rt_gpu.cpp`（1950 行 worker）、`code/src/render/shaders/reference_pt.hlsl`、
+  `code/cmake/ReferenceDxbc.cmake`、`code/cmake/ReferenceDxil.cmake`；`CMakeLists.txt` 移除
   `ReferenceDxil.cmake` 的 include 与参考着色器生成块；`RaySpirvShaders.cmake` 移除
   `reference_compute_cs` / `reference_query_cs` 变体。
-- `DispatchHiZ`（Qt 视口 RT 遮挡裁剪用）抽到独立的 `src/render/rt/rt_hiz.cpp`，
+- `DispatchHiZ`（Qt 视口 RT 遮挡裁剪用）抽到独立的 `code/src/render/rt/rt_hiz.cpp`，
   只保留 Hi-Z 计算所需的设备与管线代码，行为不变。
-- `tests/unit/rt/rt_gpu_reference_test.cpp` 退役；`rt_scheme_ab` / `rt_preview_ab` 不再依赖旧 worker。
+- `code/tests/unit/rt/rt_gpu_reference_test.cpp` 退役；`rt_scheme_ab` / `rt_preview_ab` 不再依赖旧 worker。
 - 全量增量构建通过；`rt_preview_ab_scene` 通过；`rt_scheme_ab` 通过（58 s，
   CPU 基线 overall 76.4 / scheme3 73.8，MAD 19.4）。
 - 环境性失败（与本次改动无关）：`rhi_mrt_hdr_dx12-debug` 在 Basic Render Driver 上
@@ -1118,7 +1118,7 @@ rhi_d3d11.cpp / rhi_d3d12.cpp / rhi_metal.mm / vulkan/*    原生 API 仅限此�
 
 - 尝试直接删除 `rt_gpu.cpp` / `reference_pt.hlsl` / DXBC 规则 / `rt_gpu_reference_test`，
   构建暴露出隐藏依赖：**`DispatchHiZ` 与 worker 共用同一个文件的设备与管线机制**
-  （HiZ 计算是 Qt 视口的 RT 遮挡裁剪用的，`src/frontend_qt/viewport.cpp` 与
+  （HiZ 计算是 Qt 视口的 RT 遮挡裁剪用的，`code/src/frontend_qt/viewport.cpp` 与
   `ray_default_scene_test` 都在调用）。直接删除会导致 `ray_default_scene_test`
   链接失败（`DispatchHiZ` 未定义）。
 - 因此本轮改为**先撤销文件级删除**：保留 worker 源码，它现在是方案 3 拒绝场景的回退
@@ -1224,7 +1224,7 @@ rhi_d3d11.cpp / rhi_d3d12.cpp / rhi_metal.mm / vulkan/*    原生 API 仅限此�
 
 ```bash
 ctest --test-dir <build> -R "rhi_compute_contract|graphics_compute|rt_gpu_reference" --output-on-failure
-python scripts/check_rhi_boundary.py --check
+python code/scripts/check_rhi_boundary.py --check
 ```
 
 像素 A/B 方法：
@@ -1241,7 +1241,7 @@ python scripts/check_rhi_boundary.py --check
 - **公开类型变更**（`BufferDesc::stride`、`ShaderModule::dxil`、`graphics::ComputeProgramDesc::dxil`）：
   更新 `docs/wiki/tools/annotations.json`，运行 `python3 docs/wiki/tools/gen_rhi_docs.py`，
   并保证 `--check --strict --require-annotations` 通过；生成产物一起提交。
-- **格式**：提交 C/C++ 前运行 `python scripts/format_sources.py --check --staged`。
+- **格式**：提交 C/C++ 前运行 `python code/scripts/format_sources.py --check --staged`。
 - **提交信息**：禁止 `Co-Authored-By` 或任何 AI 署名尾注。
 - **分层**：RT pass 属用户层，不得向 `render_graph.cpp` 增加固定 pass 或固定管线入口。
 - **文档更新**：`RHI_FEATURE_SUPPORT.md`、`PHASE4_MODERN_EXECUTION.md`、`RENDER_GRAPH_RAYTRACING.md`、
@@ -1277,17 +1277,17 @@ python scripts/check_rhi_boundary.py --check
 
 | 主题 | 文件:行 |
 |---|---|
-| RHI compute/AS 虚接口 | `src/render/rhi/include/mikudancestudio/rhi.hpp:558-584` |
-| 能力位（D3D11 / D3D12 / Metal） | `src/render/rhi/rhi_d3d11.cpp:647`、`src/render/rhi/rhi_d3d12.cpp:355`、`src/render/rhi/rhi_metal.mm:197` |
-| `BufferDesc` | `src/render/rhi/include/mikudancestudio/rhi.hpp:364-369` |
-| `ShaderModule` | `src/render/rhi/include/mikudancestudio/rhi_shader.hpp:55-61` |
-| `CreateBuffer` 限制 | `src/render/rhi/rhi_d3d11.cpp:680-690`、`src/render/rhi/rhi_d3d12.cpp:648-653`、`src/render/rhi/rhi_metal.mm:358-361` |
-| graphics → RHI usage 映射 | `src/render/graphics/graphics_context.cpp:153-160` |
-| 方案 2 原生执行器 | `src/render/rt/rt_gpu.cpp:11-24`、`:420-870` |
-| 方案 2 产物交付 | `src/render/rt/rt_scene_frame.cpp:482-505` |
-| 方案 2 预览线程 | `src/frontend_qt/viewport.cpp:783-812` |
-| 既有 compute 测试 | `tests/unit/rhi/rhi_compute_contract_test.cpp`、`tests/unit/graphics/graphics_compute_test.cpp` |
-| 像素断言 | `tests/unit/rt/rt_gpu_reference_test.cpp:55-56`、`:65-66`、`:788` |
+| RHI compute/AS 虚接口 | `code/src/render/rhi/include/mikudancestudio/rhi.hpp:558-584` |
+| 能力位（D3D11 / D3D12 / Metal） | `code/src/render/rhi/rhi_d3d11.cpp:647`、`code/src/render/rhi/rhi_d3d12.cpp:355`、`code/src/render/rhi/rhi_metal.mm:197` |
+| `BufferDesc` | `code/src/render/rhi/include/mikudancestudio/rhi.hpp:364-369` |
+| `ShaderModule` | `code/src/render/rhi/include/mikudancestudio/rhi_shader.hpp:55-61` |
+| `CreateBuffer` 限制 | `code/src/render/rhi/rhi_d3d11.cpp:680-690`、`code/src/render/rhi/rhi_d3d12.cpp:648-653`、`code/src/render/rhi/rhi_metal.mm:358-361` |
+| graphics → RHI usage 映射 | `code/src/render/graphics/graphics_context.cpp:153-160` |
+| 方案 2 原生执行器 | `code/src/render/rt/rt_gpu.cpp:11-24`、`:420-870` |
+| 方案 2 产物交付 | `code/src/render/rt/rt_scene_frame.cpp:482-505` |
+| 方案 2 预览线程 | `code/src/frontend_qt/viewport.cpp:783-812` |
+| 既有 compute 测试 | `code/tests/unit/rhi/rhi_compute_contract_test.cpp`、`code/tests/unit/graphics/graphics_compute_test.cpp` |
+| 像素断言 | `code/tests/unit/rt/rt_gpu_reference_test.cpp:55-56`、`:65-66`、`:788` |
 | 路线图缺口 | `docs/PHASE4_MODERN_EXECUTION.md:41` |
 
 ## 附录 B：术语

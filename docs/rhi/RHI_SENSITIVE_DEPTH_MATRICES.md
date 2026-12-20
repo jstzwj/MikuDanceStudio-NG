@@ -7,7 +7,7 @@ triangle. It requires no private PMM, model, texture or application UI.
 
 ## Fixtures and separation
 
-`tools/build/generate_sensitive_depth_matrices.py` uses fixed seed 20261003. World
+`code/tools/build/generate_sensitive_depth_matrices.py` uses fixed seed 20261003. World
 has translations up to 12000; view undoes X/Y translation and combines several
 small nonzero Z coefficients with a compensating Z translation. Projection
 has a non-power-of-two depth scale and a compensating offset. The resulting
@@ -118,20 +118,20 @@ justify an arbitrary depth correction. Application drawing remains DX9.
 ## Reproduce
 
 ```powershell
-python tools/build/generate_sensitive_depth_matrices.py exports/sensitive-depth/fixtures.bin
-./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --sensitive-depth-hardware exports/sensitive-depth/fixtures.bin exports/sensitive-depth/x64
-./build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --sensitive-depth-hardware exports/sensitive-depth/fixtures.bin exports/sensitive-depth/x86
-python tools/analyze/analyze_sensitive_depth.py exports/sensitive-depth/x64 exports/sensitive-depth/x86
+python code/tools/build/generate_sensitive_depth_matrices.py code/exports/sensitive-depth/fixtures.bin
+./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --sensitive-depth-hardware code/exports/sensitive-depth/fixtures.bin code/exports/sensitive-depth/x64
+./build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --sensitive-depth-hardware code/exports/sensitive-depth/fixtures.bin code/exports/sensitive-depth/x86
+python code/tools/analyze/analyze_sensitive_depth.py code/exports/sensitive-depth/x64 code/exports/sensitive-depth/x86
 ```
 
 Fixture binaries/JSON, thresholds, coefficients, clip captures and analysis
-remain ignored under `exports/sensitive-depth`. This test is explicitly invoked
+remain ignored under `code/exports/sensitive-depth`. This test is explicitly invoked
 and fails if hardware setup or measurements fail; it never silently skips.
 
-Evidence logs are `exports/sensitive-depth-{x64,x86}.log`,
+Evidence logs are `code/exports/sensitive-depth-{x64,x86}.log`,
 `sensitive-analysis-{x64,x86,combined}.log` and `sensitive-build-{x64,x86}.log`.
 Both builds and twelve focused regression CTests pass, recorded in
-`exports/sensitive-focused-{x64,x86}.log`. Those regressions do not override
+`code/exports/sensitive-focused-{x64,x86}.log`. Those regressions do not override
 the original-input depth mismatches or real-PMM image gates.
 
 The subsequent [perspective and real-PMM retest](RHI_PERSPECTIVE_DEPTH_EVALUATION.md)

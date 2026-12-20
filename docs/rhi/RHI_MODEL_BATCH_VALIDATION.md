@@ -88,8 +88,8 @@ The x64 and x86 comparisons each cover 2,073,600 target pixels, with 8x MSAA.
 The accepted batch changes 11 pixels on the x64 canvas (1032x774) and 8 on the
 x86 canvas (825x618). These are per-architecture same-frame comparisons;
 different viewport sizes are not claimed to produce identical cross-architecture
-images. Reports are retained under `exports/rhi-model-x64-final`,
-`exports/rhi-model-x86-final` and `exports/rhi-materials-v2-x64/x86`.
+images. Reports are retained under `code/exports/rhi-model-x64-final`,
+`code/exports/rhi-model-x86-final` and `code/exports/rhi-materials-v2-x64/x86`.
 
 `rhi_d3d9` also checks invalid ranges, callback failure and state restoration,
 including preventing duplicate submission. Windows x64 passed the eight
@@ -109,7 +109,7 @@ scene fixture, bone dependency classification and render snapshot.
 ## macOS resource CI
 
 The existing portable workflow now has a dedicated three-platform `resources`
-job using `cmake/rhi-resource-tests`. It always runs `rhi_null`, `rhi_image` and
+job using `code/cmake/rhi-resource-tests`. It always runs `rhi_null`, `rhi_image` and
 `rhi_assets`, including asset ID lookup, file/embedded equality, upload/reuse,
 revision replacement, stale handles and reupload after device rebuild.
 
@@ -120,7 +120,7 @@ passed on **macos-latest (AppleClang 21), ubuntu-latest and windows-latest**:
 three tests each, no skipped resource tests. The full formats job is
 intentionally skipped on this dependency-only validation branch; regular
 `next` pushes and pull requests retain both jobs. The macOS log is retained
-in `exports/rhi-resource-macos-ci.log`.
+in `code/exports/rhi-resource-macos-ci.log`.
 
 The first batch can now optionally resolve, decode, upload and cache its Toon
 through the portable material resource contract. The borrowed-texture results

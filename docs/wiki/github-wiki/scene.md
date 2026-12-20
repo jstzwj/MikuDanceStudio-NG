@@ -2,7 +2,7 @@
 
 场景层：Prepare/Submit/Collect、窗口预览控制器，以及屏幕纹理历史等场景级产物。
 
-头文件：`src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp`, `src/render/rhi/include/mikudancestudio/rhi_scene_preview.hpp`, `src/render/rhi/include/mikudancestudio/rhi_scene_renderer.hpp`, `src/render/rhi/include/mikudancestudio/rhi_screen_texture.hpp`, `src/render/rhi/include/mikudancestudio/screen_capture.hpp`
+头文件：`code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp`, `code/src/render/rhi/include/mikudancestudio/rhi_scene_preview.hpp`, `code/src/render/rhi/include/mikudancestudio/rhi_scene_renderer.hpp`, `code/src/render/rhi/include/mikudancestudio/rhi_screen_texture.hpp`, `code/src/render/rhi/include/mikudancestudio/screen_capture.hpp`
 
 ## 类型
 
@@ -41,7 +41,7 @@
 enum class FrameOutput
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_scene_renderer.hpp:6`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_scene_renderer.hpp#L6)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi_scene_renderer.hpp:6`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi_scene_renderer.hpp#L6)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -60,7 +60,7 @@ enum class FrameOutput
 struct ModelReplayDraw
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp:48`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp#L48)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp:48`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp#L48)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -94,7 +94,7 @@ struct ModelReplayDraw
 struct ModelReplayEvent
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp:82`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp#L82)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp:82`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp#L82)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -116,7 +116,7 @@ struct ModelReplayEvent
 enum class ModelReplayOp
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp:76`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp#L76)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp:76`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp#L76)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -137,7 +137,7 @@ enum class ModelReplayOp
 struct ModelReplayResource
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp:22`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp#L22)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp:22`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp#L22)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -160,7 +160,7 @@ struct ModelReplayResource
 struct ModelReplayResult
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp:104`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp#L104)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp:104`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp#L104)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -187,7 +187,7 @@ CPU 重放流：目标描述、身份、清屏、已知初始化区域、完整�
 struct ModelReplayStream
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp:89`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp#L89)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp:89`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp#L89)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -211,7 +211,7 @@ struct ModelReplayStream
 class PreparedModelFrame
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_scene_renderer.hpp:21`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_scene_renderer.hpp#L21)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi_scene_renderer.hpp:21`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi_scene_renderer.hpp#L21)
 
 **方法**
 
@@ -281,7 +281,7 @@ PreparedModelFrame instance(preparedModelFrame);
 struct PreviewDrawTimings
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_scene_preview.hpp:13`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_scene_preview.hpp#L13)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi_scene_preview.hpp:13`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi_scene_preview.hpp#L13)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -303,7 +303,7 @@ struct PreviewDrawTimings
 enum class PreviewState
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_scene_preview.hpp:5`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_scene_preview.hpp#L5)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi_scene_preview.hpp:5`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi_scene_preview.hpp#L5)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -327,7 +327,7 @@ enum class PreviewState
 struct RenderTargetReference
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp:33`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp#L33)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp:33`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp#L33)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -349,7 +349,7 @@ struct RenderTargetReference
 struct ReplayResourceKey
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp:11`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp#L11)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp:11`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp#L11)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -378,7 +378,7 @@ struct ReplayResourceKey
 enum class ReplayResourceKind
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp:17`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp#L17)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp:17`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp#L17)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -398,7 +398,7 @@ enum class ReplayResourceKind
 struct ReplayShader
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp:42`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp#L42)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp:42`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp#L42)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -419,7 +419,7 @@ struct ReplayShader
 struct ReplayShaderTextureBinding
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp:37`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp#L37)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp:37`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp#L37)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -441,7 +441,7 @@ struct ReplayShaderTextureBinding
 class ScenePreviewController
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_scene_preview.hpp:20`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_scene_preview.hpp#L20)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi_scene_preview.hpp:20`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi_scene_preview.hpp#L20)
 
 **打开预览并绘制一帧**
 
@@ -690,7 +690,7 @@ auto result = scenePreviewController.Options();
 class SceneRenderer
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_scene_renderer.hpp:37`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_scene_renderer.hpp#L37)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi_scene_renderer.hpp:37`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi_scene_renderer.hpp#L37)
 
 **Prepare → Submit → Collect**
 
@@ -890,7 +890,7 @@ auto result = sceneRenderer.Stats();
 struct SceneRendererStats
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_scene_renderer.hpp:12`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_scene_renderer.hpp#L12)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi_scene_renderer.hpp:12`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi_scene_renderer.hpp#L12)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -926,7 +926,7 @@ PMM/MMD 原始屏幕捕获模式：`Disabled`、`FullFrame`、`CropFourByThree`�
 enum class ScreenCaptureKind : std::int32_t
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/screen_capture.hpp:5`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/screen_capture.hpp#L5)
+来源：[`code/src/render/rhi/include/mikudancestudio/screen_capture.hpp:5`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/screen_capture.hpp#L5)
 
 继承/实现：`std`, `::`, `int32_t`
 
@@ -949,7 +949,7 @@ enum class ScreenCaptureKind : std::int32_t
 struct ScreenCaptureRect
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/screen_capture.hpp:11`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/screen_capture.hpp#L11)
+来源：[`code/src/render/rhi/include/mikudancestudio/screen_capture.hpp:11`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/screen_capture.hpp#L11)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -970,7 +970,7 @@ struct ScreenCaptureRect
 struct ScreenTextureConsumer
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_screen_texture.hpp:5`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_screen_texture.hpp#L5)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi_screen_texture.hpp:5`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi_screen_texture.hpp#L5)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -991,7 +991,7 @@ struct ScreenTextureConsumer
 class ScreenTextureHistory
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_screen_texture.hpp:11`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_screen_texture.hpp#L11)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi_screen_texture.hpp:11`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi_screen_texture.hpp#L11)
 
 **申请屏幕历史纹理**
 
@@ -1081,7 +1081,7 @@ ModelReplayResult ComposeModelReplay(const ModelReplayStream& prefix, const Mode
 auto result = ComposeModelReplay(prefix, suffix, output);
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp:126`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp#L126)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp:126`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp#L126)
 
 ---
 
@@ -1104,7 +1104,7 @@ int RunIndependentRhiPreview(int argc, wchar_t** argv)
 auto result = RunIndependentRhiPreview(argc, argv);
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_preview_host.hpp:5`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_preview_host.hpp#L5)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi_preview_host.hpp:5`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi_preview_host.hpp#L5)
 
 ---
 
@@ -1127,7 +1127,7 @@ inline ScreenCaptureRect ScreenSourceRect(ScreenCaptureRect source, ScreenCaptur
 auto result = ScreenSourceRect(source, mode);
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/screen_capture.hpp:15`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/screen_capture.hpp#L15)
+来源：[`code/src/render/rhi/include/mikudancestudio/screen_capture.hpp:15`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/screen_capture.hpp#L15)
 
 ---
 
@@ -1149,6 +1149,6 @@ ModelReplayResult ValidateModelReplay(const ModelReplayStream&)
 auto result = ValidateModelReplay(modelReplayStream);
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp:113`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp#L113)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp:113`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp#L113)
 
 ---

@@ -105,8 +105,8 @@ x86 WARP was not measured in this depth experiment.
 ## Reproduce and evidence
 
 ```powershell
-./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --coplanar-depth-hardware exports/rhi-real-dx11-reduction-normals-x64 exports/shadow-prefix-dx11-x64
-python tools/analyze/analyze_coplanar_depth.py exports/shadow-prefix-dx11-x64/coplanar-depth-hardware/measurements.csv
+./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --coplanar-depth-hardware code/exports/rhi-real-dx11-reduction-normals-x64 code/exports/shadow-prefix-dx11-x64
+python code/tools/analyze/analyze_coplanar_depth.py code/exports/shadow-prefix-dx11-x64/coplanar-depth-hardware/measurements.csv
 ```
 
 Use the corresponding x86 paths, or `--coplanar-depth-warp` and the WARP
@@ -115,15 +115,15 @@ in the repository and the diagnostic is not an automatically skipped CTest.
 
 Evidence remains ignored:
 
-- `exports/coplanar-depth-{hardware-x64,hardware-x86,warp-x64}.log`.
+- `code/exports/coplanar-depth-{hardware-x64,hardware-x86,warp-x64}.log`.
 - `measurements.csv` / `measurements.json` under each reference capture's
   `coplanar-depth-{hardware,warp}/` directory.
 - Original-order native/DX11 pair RGBA files in the same directories.
-- `exports/coplanar-analysis-{hardware-x64,hardware-x86,warp-x64}.log`.
+- `code/exports/coplanar-analysis-{hardware-x64,hardware-x86,warp-x64}.log`.
 
 Both test builds pass. Eight focused CTests pass across x64/x86 (conversion,
 resource/version validation and viewport Hardware/WARP), recorded in
-`exports/coplanar-focused-{x64,x86}.log`. Those checks do not override the
+`code/exports/coplanar-focused-{x64,x86}.log`. Those checks do not override the
 nonzero native pair images above.
 
 The subsequent [transform/depth-plane isolation](RHI_DEPTH_TRANSFORM_ISOLATION.md)

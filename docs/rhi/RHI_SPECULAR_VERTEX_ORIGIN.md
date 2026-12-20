@@ -6,7 +6,7 @@
 
 ## 测量方法和门禁
 
-入口为 `--model-batch23-spec-origin`，诊断实现位于 `tests/support/model_specular_origin_fixture.hpp`。保存批次缩减为三角形 1362，原索引 `8049,8064,7452`，保持矩阵、法线、材质和灯光；关闭深度、模板、混合及 Alpha 测试，单独观察高光。诊断 PS 保留原有语义链接，输出 `COLOR1` 到 float32 目标。
+入口为 `--model-batch23-spec-origin`，诊断实现位于 `code/tests/support/model_specular_origin_fixture.hpp`。保存批次缩减为三角形 1362，原索引 `8049,8064,7452`，保持矩阵、法线、材质和灯光；关闭深度、模板、混合及 Alpha 测试，单独观察高光。诊断 PS 保留原有语义链接，输出 `COLOR1` 到 float32 目标。
 
 DX11 通过 stream output 直接读取共享 measured VS 的 `COLOR1`，没有将高光重新编码进 UV 或漫反射。DX9 固定功能顶点处理没有对应的寄存器捕获接口，因此采用两种可观测输出，并要求它们通过原图重现门禁：
 
@@ -79,17 +79,17 @@ ULP 差值为 DX11 float32 位模式减 DX9 位模式，本次值均为正有限
 
 ```powershell
 build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe `
-  --model-batch23-spec-origin exports/texture-fma-live-audit-x86/prefix.131316.3 `
-  exports/specular-origin-example-x86 509 407 1362
+  --model-batch23-spec-origin code/exports/texture-fma-live-audit-x86/prefix.131316.3 `
+  code/exports/specular-origin-example-x86 509 407 1362
 
-python tools/analyze/analyze_specular_origin.py `
-  --input exports/specular-origin-example-x86 `
-  --compare exports/specular-origin-example-x64 `
-  --output exports/specular-origin-example-analysis.json
+python code/tools/analyze/analyze_specular_origin.py `
+  --input code/exports/specular-origin-example-x86 `
+  --compare code/exports/specular-origin-example-x64 `
+  --output code/exports/specular-origin-example-analysis.json
 ```
 
-最终证据目录为 `exports/specular-origin-final-x86-6controls/` 和 `exports/specular-origin-final-x64-6controls/`；分析为 `exports/specular-origin-analysis.json`。分析器检查三次完整性、全部 15 种模式、六种单位颜色控制、跨架构字节一致以及双侧原图重现门禁。实际 PMM 归档属于本地验证素材，本命令不作为缺失素材时自动跳过的 CI 验收。
+最终证据目录为 `code/exports/specular-origin-final-x86-6controls/` 和 `code/exports/specular-origin-final-x64-6controls/`；分析为 `code/exports/specular-origin-analysis.json`。分析器检查三次完整性、全部 15 种模式、六种单位颜色控制、跨架构字节一致以及双侧原图重现门禁。实际 PMM 归档属于本地验证素材，本命令不作为缺失素材时自动跳过的 CI 验收。
 
-本次回归 x64/x86 各 6/6 通过：DX9 转换的无界面、硬件及 WARP 控制，共享裁剪深度、法线精度、纹理 FMA 独立控制。日志为 `exports/specular-origin-regression-x64.log` 和 `exports/specular-origin-regression-x86.log`。Python 编译检查、证据分析、工作区 `git diff --check` 及新增文件空白检查通过。
+本次回归 x64/x86 各 6/6 通过：DX9 转换的无界面、硬件及 WARP 控制，共享裁剪深度、法线精度、纹理 FMA 独立控制。日志为 `code/exports/specular-origin-regression-x64.log` 和 `code/exports/specular-origin-regression-x86.log`。Python 编译检查、证据分析、工作区 `git diff --check` 及新增文件空白检查通过。
 
 后续 [视线、半角向量、点积与幂函数的分段对照](RHI_SPECULAR_STAGE_ROUNDING.md) 已完成。融合高光求和与先组合 world×view 的相机求值组合后，当前保存几何及两个独立几何的顶点强度精确匹配；尚需独立变换矩阵和完整图像验收。本次诊断完成不代表图像验收通过：`imageAcceptance=false`、`productionActivation=false`，x86 实时完整场景仍为 FAIL，应用继续由 DX9 呈现。

@@ -11,7 +11,7 @@ do not cover other drivers, MSAA, or general scene history.
 
 ## Implementation boundary
 
-`tests/support/d3d11_w_candidate_shader.hpp` inserts a diagnostic b1 constant buffer
+`code/tests/support/d3d11_w_candidate_shader.hpp` inserts a diagnostic b1 constant buffer
 and W override into the generated production VS source. CPU code constructs
 `(world * view) * projection` with sequential float32 matrix arithmetic. Each
 W product and addition is computed in double in the shader, then converted
@@ -34,7 +34,7 @@ Neither changes native DX9 matrices, geometry, material, lights or states.
 Policy 2 is a separate diagnostic; its broader transform change is not inferred
 from the preceding W-only experiment.
 
-`tests/support/rhi_d3d11_w_candidate_backend.cpp` compiles a separate adapter copy only
+`code/tests/support/rhi_d3d11_w_candidate_backend.cpp` compiles a separate adapter copy only
 inside `rhi_d3d9_replay_conversion_test`. Its factory and replay symbols are
 distinct from the production factory. The two conditional hooks in the adapter
 are absent from ordinary compilation. There is no application activation switch.
@@ -123,24 +123,24 @@ Z. The separate x86 one-channel color delta survives a solo-triangle control.
 ## Reproduce
 
 ```powershell
-python tools/build/generate_w_geometry.py exports/w-geometry/fixtures.bin
-./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --w-gpu-geometry exports/w-geometry/fixtures.bin exports/w-gpu-geometry/x64
-./build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --w-gpu-geometry exports/w-geometry/fixtures.bin exports/w-gpu-geometry/x86
-python tools/analyze/analyze_w_geometry.py --gpu --fixtures exports/w-geometry/fixtures.bin exports/w-gpu-geometry/x64 exports/w-gpu-geometry/x86
+python code/tools/build/generate_w_geometry.py code/exports/w-geometry/fixtures.bin
+./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --w-gpu-geometry code/exports/w-geometry/fixtures.bin code/exports/w-gpu-geometry/x64
+./build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --w-gpu-geometry code/exports/w-geometry/fixtures.bin code/exports/w-gpu-geometry/x86
+python code/tools/analyze/analyze_w_geometry.py --gpu --fixtures code/exports/w-geometry/fixtures.bin code/exports/w-gpu-geometry/x64 code/exports/w-gpu-geometry/x86
 
 # Requires the previously captured private PMM evidence; repeat for x86 and policy 2.
-./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --accessory-native-hardware exports/rhi-real-dx11-reduction-normals-x64 exports/shadow-prefix-dx11-x64
-./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --accessory-w-gpu exports/rhi-real-dx11-reduction-normals-x64 exports/shadow-prefix-dx11-x64 1
-python tools/analyze/analyze_w_gpu_batch.py exports/rhi-real-dx11-reduction-normals-x64 exports/shadow-prefix-dx11-x64 1
+./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --accessory-native-hardware code/exports/rhi-real-dx11-reduction-normals-x64 code/exports/shadow-prefix-dx11-x64
+./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --accessory-w-gpu code/exports/rhi-real-dx11-reduction-normals-x64 code/exports/shadow-prefix-dx11-x64 1
+python code/tools/analyze/analyze_w_gpu_batch.py code/exports/rhi-real-dx11-reduction-normals-x64 code/exports/shadow-prefix-dx11-x64 1
 ```
 
-Synthetic captures/analysis remain ignored under `exports/w-gpu-geometry/`;
+Synthetic captures/analysis remain ignored under `code/exports/w-gpu-geometry/`;
 PMM captures/analysis under each reference's `accessory-w-gpu-{1,2}/` directory.
-Logs are `exports/w-gpu-geometry-*.log`, `w-gpu-analysis-combined.log`,
+Logs are `code/exports/w-gpu-geometry-*.log`, `w-gpu-analysis-combined.log`,
 `w-gpu-real-*-p*.log`, `w-gpu-real-analysis-*-p*.log` and `w-gpu-baseline-*.log`.
 No private PMM assets or captured images are added to source control.
 
 Both builds pass, together with twelve focused CTest regressions, recorded in
-`exports/w-gpu-focused-{x64,x86}.log`. These verify existing replay conversion,
+`code/exports/w-gpu-focused-{x64,x86}.log`. These verify existing replay conversion,
 Hardware/WARP replay, viewport handling and portable replay validation; they
 do not turn the failed native PMM image comparison into a pass.

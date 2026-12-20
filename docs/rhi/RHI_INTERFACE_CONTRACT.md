@@ -319,11 +319,11 @@ Upstream font and license files were obtained from
 check because the `main` branch is not a release pin.
 The source font is under SIL Open Font License 1.1; its required notice is
 retained at `res/fonts/NotoSansJP-OFL.txt`. No font binary is bundled.
-`scripts/gen_portable_font_atlas.py` reads the existing Shift-JIS glyph list,
+`code/scripts/gen_portable_font_atlas.py` reads the existing Shift-JIS glyph list,
 uses Pillow/FreeType at size 30 and weight 700, and generates the committed
 `res/assets/scene_font_noto.png` (logical asset ID `0x100`, not a Win32
 resource). Regenerate with
-`python scripts/gen_portable_font_atlas.py --font NotoSansJP.ttf --output
+`python code/scripts/gen_portable_font_atlas.py --font NotoSansJP.ttf --output
 res/assets/scene_font_noto.png`; the script rejects a different font hash.
 This is a fixed atlas matching the current glyph layout, **not** portable
 dynamic text shaping. Noto's glyph contours/rasterizer are not expected to

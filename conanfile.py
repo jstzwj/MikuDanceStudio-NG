@@ -9,7 +9,7 @@ class MikuDanceStudioConan(ConanFile):
 
     Package management via Conan 2.  The only third-party link-time
     dependency of the original binary is Bullet Physics 2.75 (statically
-    linked); it is provided by the local recipe in ``recipes/bullet275``.
+    linked); it is provided by the local recipe in ``code/recipes/bullet275``.
     DirectX 9 and the system Win32 APIs are not supplied by this recipe.
     D3DX is a required normal DLL import selected by the build; parity evidence and
     remaining limitations are recorded in docs/porting/PORTING_STATUS.md.
@@ -29,9 +29,9 @@ class MikuDanceStudioConan(ConanFile):
     # Sources stay in the source folder; nothing is packaged from here yet.
     exports_sources = (
         "CMakeLists.txt",
-        "src/*",
-        "include/*",
-        "exports/*",
+        "code/src/*",
+        "code/include/*",
+        "code/src/exports/*",
         "docs/*",
     )
 
@@ -46,7 +46,7 @@ class MikuDanceStudioConan(ConanFile):
         if self.info.settings.arch == "x86":
             self.output.warning(
                 "The behavioral reference is MikuMikuDanceE_v932x64; "
-                "use profiles/x64 for parity work."
+                "use code/profiles/x64 for parity work."
             )
 
     def build(self):

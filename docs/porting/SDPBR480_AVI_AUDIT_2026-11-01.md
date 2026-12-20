@@ -134,7 +134,7 @@ finished active=0 step=0 pending=0
 
 旧代码从未给 `texRef` 赋值，且仅检查对象 ID 是否仍在场景中。ID 是宿主对象地址；PMM 重载可能在两个渲染帧之间复用地址。因此 MME 漏掉对象替换，保留旧材质、效果和离屏分配。
 
-修复位于 `third_party/mmeffect/src/mme_host.cpp`、`third_party/mmeffect/src/mmhack/mmhack_state.h` 和 `third_party/mmeffect/include/mmeffect/host_object_cache.h`：
+修复位于 `code/third_party/mmeffect/src/mme_host.cpp`、`code/third_party/mmeffect/src/mmhack/mmhack_state.h` 和 `code/third_party/mmeffect/include/mmeffect/host_object_cache.h`：
 
 - 将 `texRef` 更名为 `geometryRef`，注册时持有模型顶点缓冲 / 附件网格的 COM 引用，删除和设备清理时释放。
 - 每帧建立“宿主 ID → 当前几何资源”快照。对象消失或资源更换时先删除旧 MME 对象，再重建材料表、重新注册。

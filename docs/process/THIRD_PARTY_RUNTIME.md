@@ -14,9 +14,9 @@ linked Qt remains replaceable by a compatible shared build.
   [D65 data](https://doi.org/10.25039/CIE.DS.hjfjmt59) ?
   [License](https://creativecommons.org/licenses/by-sa/4.0/)
 * Bullet 2.75: zlib license, `Bullet/LICENSE.txt`; unmodified source is retained
-  under this repository's `recipes/bullet275/bullet-src` directory.
+  under this repository's `code/recipes/bullet275/bullet-src` directory.
 * stb_image: MIT/public-domain alternatives, full notice in `stb_image.h`.
-* DXC, for runtime FX compilation and Vulkan/Metal: upstream licenses/notices in `DXC/`.
+* DXC, for runtime FX compilation and Vulkan/Metal: upstream res/licenses/notices in `DXC/`.
   Pinned binary source: https://github.com/microsoft/DirectXShaderCompiler/releases/tag/v1.8.2505.1
   macOS source revision: b106a961d09221b3c5bdb37be45b679257da08b8.
 * SPIRV-Cross, native Metal builds: Apache-2.0/MIT alternatives; statically linked

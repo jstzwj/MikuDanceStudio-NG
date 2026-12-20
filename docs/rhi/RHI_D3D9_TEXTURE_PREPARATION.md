@@ -115,19 +115,19 @@ on the user's Linux server and all three CI platforms in
 All five resource tests ran; none was skipped. The validation revision is
 `8f31dbbc94c44673400e9eda52f5b87ca21d809a`, recorded under
 `out/resource-ci/preparation-interface-remote-run.json`; logs are retained in
-`exports/rhi-preparation-interface-resource-ci.log`. This isolated branch contains
+`code/exports/rhi-preparation-interface-resource-ci.log`. This isolated branch contains
 portable resource dependencies only. Its full formats job is intentionally
 skipped; the DX9 preparation implementation is validated by the local Windows
 tests above, not by the Linux/macOS jobs. Unrelated work and main are not published.
 
 Evidence:
 
-- `exports/rhi-d3dx-backend-x64` and `...-x86`: native reference bytes,
+- `code/exports/rhi-d3dx-backend-x64` and `...-x86`: native reference bytes,
   `backend.rgba`, prepared-resource lifetime PASS report and separate candidate diagnostics.
-- `exports/rhi-d3dx-native-gui-x64` and `...-x86`: source RGBA audit, material
+- `code/exports/rhi-d3dx-native-gui-x64` and `...-x86`: source RGBA audit, material
   snapshot, same-frame/actual draw report and owned-cache counters.
-- `exports/rhi-d3dx-portable-rejection-x86`: separate portable rejection regression.
-- `exports/rhi-d3dx-regression-v2-x64` and `...-x86`: v2 material snapshots.
+- `code/exports/rhi-d3dx-portable-rejection-x86`: separate portable rejection regression.
+- `code/exports/rhi-d3dx-regression-v2-x64` and `...-x86`: v2 material snapshots.
 
 Run the real fixture CTest with `MDS_PMM_GUI_FIXTURE` set to the original
 `UserFile/sample.pmm` and `MDS_PMM_RELOCATE_MODEL=Dammy_Bone.pmd`, then select

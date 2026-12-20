@@ -303,7 +303,7 @@ graph.End(reason);
 ```
 
 `ShadowGraphPass` and `MainGraphPass` are user-layer implementations under
-`src/render/scene_passes/`, not part of `mikudancestudio_graphics`. They inherit
+`code/src/render/scene_passes/`, not part of `mikudancestudio_graphics`. They inherit
 `RenderGraphPass`; `AddPass<...>` calls live in the application/tool. The system
 `render_graph.cpp` contains no knowledge of either pass. The original
 `BeginSceneFrame` full-scene path remains the fallback for frames without an
@@ -317,7 +317,7 @@ they do not know application pass names, scene-pass order, shadow attachment
 ids or a fixed shadow/main pipeline.
 
 `ShadowGraphPass` and `MainGraphPass` are **user-layer** implementations. They
-inherit `RenderGraphPass`, live under `src/render/scene_passes/`, and are
+inherit `RenderGraphPass`, live under `code/src/render/scene_passes/`, and are
 compiled by the application/tool, not by `mikudancestudio_graphics`. The user
 layer owns:
 

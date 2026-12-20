@@ -22,8 +22,8 @@ Specifically, the GPL parts of FFmpeg are:
     - `doc/t2h.pm`
     - `doc/texi2pod.pl`
     - `libswresample/tests/swresample.c`
-    - `tests/checkasm/*`
-    - `tests/tiny_ssim.c`
+    - `code/tests/checkasm/*`
+    - `code/tests/tiny_ssim.c`
 - the following filters in libavfilter:
     - `signature_lookup.c`
     - `vf_blackframe.c`
@@ -73,7 +73,7 @@ There are a handful of files under other licensing terms, namely:
   documentation accompanying your program if you only distribute executables.
   You must also indicate any changes including additions and deletions to
   those three files in the documentation.
-* `tests/reference.pnm` is under the expat license.
+* `code/tests/reference.pnm` is under the expat license.
 
 
 ## External libraries

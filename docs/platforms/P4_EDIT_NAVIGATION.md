@@ -4,7 +4,7 @@ The public `qt_edit_navigation` offscreen gate compares the editor with frozen
 observations of MMD v9.32's actual English/Japanese dialog resources. The reference
 executable SHA-256 is
 `07516fd3bf1e6b1339836b6773a156f61bdd6f848eeb621fdda012375df313a1`.
-`tools/capture/observe_edit_navigation.py` verifies that hash and maps only resource data;
+`code/tools/capture/observe_edit_navigation.py` verifies that hash and maps only resource data;
 it never runs the original entrypoint. It creates dialogs with `CreateDialogParamA`,
 matching the original host, and changes only its own thread's keyboard-state table.
 Windows remain hidden, foreground/focus must remain unchanged, and native read-only

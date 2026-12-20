@@ -29,13 +29,13 @@ CSV 与摘要分别位于两个构建目录的 `texture-fma-evidence/`。
 
 ```powershell
 build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe `
-  --texture-history-diagnostic exports/cpu-live-summary-audit-x86/prefix.118344.2 `
-  exports/texture-fma-history-x86
+  --texture-history-diagnostic code/exports/cpu-live-summary-audit-x86/prefix.118344.2 `
+  code/exports/texture-fma-history-x86
 ```
 
 x64 使用相同归档与对应二进制。两种架构均通过：57 次绘制、157 份资源、44 次纹理上传；各 304 条观测含原生／基线／候选边界、重复提交和目标缩放。原生失败 0，候选失败 0，DX12 调试层错误 0。关闭两个开关的基线有 76 个不一致边界，不能据此把所有改善单独归因于纹理规则；独立测试及先前固定 Alpha 的 UV 因果对照才用于判定该规则。
 
-证据：`exports/texture-fma-history-x64/`、`exports/texture-fma-history-x86/`。硬件适配器为 NVIDIA TITAN Xp，单采样。
+证据：`code/exports/texture-fma-history-x64/`、`code/exports/texture-fma-history-x86/`。硬件适配器为 NVIDIA TITAN Xp，单采样。
 
 ## 实时验收
 
@@ -43,8 +43,8 @@ x64 使用相同归档与对应二进制。两种架构均通过：57 次绘制�
 
 2026-10-12 实测：
 
-- `exports/texture-fma-live-audit-x64/run.json`：PASS。v1/v2 九个检查点、1145 条完整场景图像／生命周期记录、3080 项材质输入检查、616 次模型提交、44 项生命周期检查通过；图像零差异，资源账本和 Mip 一致，原始 PMM 哈希未改变。
-- `exports/texture-fma-live-audit-x86/run.json`：FAIL。v1 第 5 帧第 23 次绘制，`(509,407)` 原生 `(30,109,162,255)`、DX11/DX12 `(30,108,162,255)`；尚未完成后续播放和 v2 回读验收。CPU 字段、资源、策略和已执行的生命周期检查通过。不能开启正式路径或宣称 x86 全场景零差异。
+- `code/exports/texture-fma-live-audit-x64/run.json`：PASS。v1/v2 九个检查点、1145 条完整场景图像／生命周期记录、3080 项材质输入检查、616 次模型提交、44 项生命周期检查通过；图像零差异，资源账本和 Mip 一致，原始 PMM 哈希未改变。
+- `code/exports/texture-fma-live-audit-x86/run.json`：FAIL。v1 第 5 帧第 23 次绘制，`(509,407)` 原生 `(30,109,162,255)`、DX11/DX12 `(30,108,162,255)`；尚未完成后续播放和 v2 回读验收。CPU 字段、资源、策略和已执行的生命周期检查通过。不能开启正式路径或宣称 x86 全场景零差异。
 
 ## 剩余异常的因果隔离
 
@@ -64,12 +64,12 @@ x64 使用相同归档与对应二进制。两种架构均通过：57 次绘制�
 
 因此新阻断由高光输入的差异触发，不需要更改已验证的 UV 规则或以相反的最终舍入误差抵消它。后续 [高光顶点生成与插值对照](RHI_SPECULAR_VERTEX_ORIGIN.md) 已通过两侧原图重现门禁：相同高光顶点输入的插值完全一致，差异收敛到局部视线参与的顶点高光强度计算。尚未确定具体舍入指令，也未新增推测性的高光修复或颜色量化规则。
 
-证据目录：`exports/texture-fma-live23-isolation-x86/`、`exports/texture-fma-live23-stages-production-x86/`、`exports/texture-fma-live23-spec-causal-x86/`。
+证据目录：`code/exports/texture-fma-live23-isolation-x86/`、`code/exports/texture-fma-live23-stages-production-x86/`、`code/exports/texture-fma-live23-spec-causal-x86/`。
 
-回归：x64/x86 各 17/17 CTest 通过，覆盖硬件／WARP 的常驻资源、DX12 调试层、DX11 生命周期与多材质、DX9 转换、法线及新纹理坐标控制、`SceneRenderer` 和实时证据门禁。日志为 `exports/texture-fma-regression-x64.log` / `texture-fma-regression-x86.log`；另通过 Python 编译检查、4 项实时证据负例测试及 `git diff --check`。这些回归通过不改变上述 x86 实时验收 FAIL。
+回归：x64/x86 各 17/17 CTest 通过，覆盖硬件／WARP 的常驻资源、DX12 调试层、DX11 生命周期与多材质、DX9 转换、法线及新纹理坐标控制、`SceneRenderer` 和实时证据门禁。日志为 `code/exports/texture-fma-regression-x64.log` / `texture-fma-regression-x86.log`；另通过 Python 编译检查、4 项实时证据负例测试及 `git diff --check`。这些回归通过不改变上述 x86 实时验收 FAIL。
 
 ```powershell
 build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe `
-  --model-batch23-spec-causal exports/texture-fma-live-audit-x86/prefix.131316.3 `
-  exports/texture-fma-spec-example 509 407 1362
+  --model-batch23-spec-causal code/exports/texture-fma-live-audit-x86/prefix.131316.3 `
+  code/exports/texture-fma-spec-example 509 407 1362
 ```

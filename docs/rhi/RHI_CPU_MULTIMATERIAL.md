@@ -46,11 +46,11 @@ fence 回收及设备替换后的恢复。DX11／DX12 消费同一份 `ModelRepl
 旧构建的准入不能继承到新构建。
 
 ```powershell
-python tools/capture/run_cpu_geometry_diagnostic.py `
+python code/tools/capture/run_cpu_geometry_diagnostic.py `
   --gui build-x64/build/Release/pmm_v1_relocation_gui_test.exe `
   --application build-x64/build/Release/MikuDanceStudio.exe `
   --fixture C:/Users/jstzw/Downloads/MikuMikuDanceE_v932/UserFile/sample.pmm `
-  --output exports/cpu-multimaterial-new-audit-x64 `
+  --output code/exports/cpu-multimaterial-new-audit-x64 `
   --preview --materials 12,13,14 --play --inputs audit --lifecycle
 ```
 
@@ -85,7 +85,7 @@ python tools/capture/run_cpu_geometry_diagnostic.py `
 全部通过。每组都覆盖跳帧、实际播放／停止、编辑、Save As 回读及重新打开。
 每个模型提交都具有三个材质顺序记录和三个图像记录；audit 还有三个字段记录。
 直接模式使用同一构建、场景和控制参数的本轮 audit 准入。
-证据：`exports/cpu-multimaterial-resume-{opaque,switch}-{audit,direct}-{x64,x86}`。
+证据：`code/exports/cpu-multimaterial-resume-{opaque,switch}-{audit,direct}-{x64,x86}`。
 本次应用 SHA-256：x64 `1d3d1a9e120b30b2b4f758b5576f143cea974abf9dc143239d01dbc996e564e7`，
 x86 `ca91adeac61798d4ad9bccee8860cccd38986a597e9f9ac0b4f389284c40568a`。
 后续增加历史诊断的应用会产生新的 hash，不能继承这些直接模式准入。
@@ -100,12 +100,12 @@ macOS 的同一 CI 入口已包含该测试，本轮没有新增实测结果。
 已有目标重建、1000 次资源版本更新、8 次目标调整、设备替换测试继续通过。
 
 此前 DX9 创建设备的 `0x8876086C`／`0x8876086A` 阻断已经解除。
-探针证据：`exports/cpu-multimaterial-resume-probe-{x64,x86}.log`。
+探针证据：`code/exports/cpu-multimaterial-resume-probe-{x64,x86}.log`。
 旧失败及日志切换中的不完整记录仍保留，不计入本轮通过数量。
 
-其他证据在 `exports/cpu-multimaterial-final-*`、`exports/cpu-multimaterial-controls-{x64,x86}.log`、
-`exports/cpu-multimaterial-final-unit-{x64,x86}.log`、`exports/cpu-multimaterial-portable.log`、
-`exports/cpu-multimaterial-linux.log`。早期失败保留，不计为通过。
+其他证据在 `code/exports/cpu-multimaterial-final-*`、`code/exports/cpu-multimaterial-controls-{x64,x86}.log`、
+`code/exports/cpu-multimaterial-final-unit-{x64,x86}.log`、`code/exports/cpu-multimaterial-portable.log`、
+`code/exports/cpu-multimaterial-linux.log`。早期失败保留，不计为通过。
 
 最终复验完成后，开始接入 [同帧 CPU 材质与前序历史](RHI_CPU_SCENE_HISTORY.md)。
 该诊断使用完整命令重放恢复颜色、深度和模板，逐绘制对照实际 DX9；不使用解析颜色替代深度历史。

@@ -31,7 +31,7 @@ the [Vulkan mip-weight comparison](RHI_MME_RAY_MATERIAL.md#vulkan-mip-weights-at
 
 ## Public reproducer
 
-`tests/support/material_sampling_fixture.hpp` generates all geometry, texture bytes and
+`code/tests/support/material_sampling_fixture.hpp` generates all geometry, texture bytes and
 explicit mip levels. No model or texture download is required. Three patterns
 isolate spatial filtering, mip interpolation (solid color per level), and
 alpha-tested/blended edges. The 720-case matrix covers:

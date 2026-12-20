@@ -125,9 +125,9 @@ The two full GUI CTests pass without skips (one per architecture, each runs
 three captures and six replay comparisons). Six focused shader tests also pass
 on each architecture. All twelve final target pairs are independently checked
 against the report counts/maxima; the application adapter stays off.
-Final evidence is under `exports/rhi-real-dx11-{x64,x86}-final`, with captures,
+Final evidence is under `code/exports/rhi-real-dx11-{x64,x86}-final`, with captures,
 source/snapshot reports and `profile-single` / `profile-msaa` RGBA targets.
-`exports/rhi-real-dx11-acceptance.json` records the verified summary.
+`code/exports/rhi-real-dx11-acceptance.json` records the verified summary.
 The capture directories are ignored because they contain external resource
 bytes. The portable core has not changed, so prior resource CI remains its
 evidence; these added native tests are local Windows evidence only.
@@ -147,8 +147,8 @@ actual acceptance above ran, without skips. Pixel differences return 2 and
 must not be converted to tolerance-based success.
 
 ```powershell
-build-x64/build/Release/rhi_d3d11_real_batch_test.exe --vertex-byte --msaa --srgb-resolve exports/rhi-real-dx11-x64-final/model_textures_combined_add/real_batch.capture exports/rhi-real-dx11-x64-final/recheck
-python tools/analyze/analyze_rhi_real_batch.py exports/rhi-real-dx11-x64-final/recheck --images
+build-x64/build/Release/rhi_d3d11_real_batch_test.exe --vertex-byte --msaa --srgb-resolve code/exports/rhi-real-dx11-x64-final/model_textures_combined_add/real_batch.capture code/exports/rhi-real-dx11-x64-final/recheck
+python code/tools/analyze/analyze_rhi_real_batch.py code/exports/rhi-real-dx11-x64-final/recheck --images
 ```
 
 The analyzer recomputes pixel/channel differences, maximum error and changed

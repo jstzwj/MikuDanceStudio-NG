@@ -58,7 +58,7 @@ DX11／DX12 后端继续只消费求解后的输入，不负责动画或 Bullet 
 独立测试入口无需 Conan：
 
 ```sh
-cmake -S cmake/cpu-simulation-tests -B build-cpu-simulation -DCMAKE_BUILD_TYPE=Release
+cmake -S code/cmake/cpu-simulation-tests -B build-cpu-simulation -DCMAKE_BUILD_TYPE=Release
 cmake --build build-cpu-simulation --config Release --parallel 4
 ctest --test-dir build-cpu-simulation -C Release --output-on-failure
 ```
@@ -67,7 +67,7 @@ ctest --test-dir build-cpu-simulation -C Release --output-on-failure
 保留 Windows 的原声明和运算，只修复 GCC／Clang 无法解析 `__declspec` 的构建问题。
 CI 的 `cpu-simulation` job 覆盖 Windows／Linux／macOS；本地 Windows 及授权 Linux 机器
 已实测通过，macOS 尚待 CI 结果。完整图形验收的二进制哈希和报告索引记录于
-`exports/cpu-scene-simulation-acceptance.json`，该文件为本地生成证据。
+`code/exports/cpu-scene-simulation-acceptance.json`，该文件为本地生成证据。
 
 本轮最终验收：Windows x64/x86 各 5 项 CPU 回归通过；独立 DX11／DX12 的硬件／WARP
 生命周期各 4 项通过。关闭诊断的 x64 产品构建也通过两个硬件后端的六素材测试。

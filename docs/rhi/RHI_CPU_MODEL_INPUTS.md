@@ -52,16 +52,16 @@ flowchart LR
 这是独立批次验收；不包含实际应用的遮挡历史或整帧 DX9 图像等价声明。
 
 ```powershell
-python tools/capture/run_cpu_geometry_diagnostic.py `
+python code/tools/capture/run_cpu_geometry_diagnostic.py `
   --gui build-x64/build/Release/pmm_v1_relocation_gui_test.exe `
   --application build-x64/build/Release/MikuDanceStudio.exe `
   --fixture C:/Users/jstzw/Downloads/MikuMikuDanceE_v932/UserFile/sample.pmm `
-  --output exports/cpu-inputs-audit-new-x64 --preview --material 13 --play --inputs audit
+  --output code/exports/cpu-inputs-audit-new-x64 --preview --material 13 --play --inputs audit
 ```
 
 换成 x86 可执行文件重复验收。`cpu_inputs.csv` 记录每次绘制的结果和差异，
 `cpu_preview.csv` 记录图像、覆盖像素和缓存上传次数；GUI 仍执行编辑、Save As、
-回读和重新打开。证据目录必须新建，素材和图像保存在忽略的 `exports/`。
+回读和重新打开。证据目录必须新建，素材和图像保存在忽略的 `code/exports/`。
 
 只有该运行的 `run.json` 为 PASS，才能使用 `--inputs direct --accepted-audit <目录>`。
 脚本核对程序、PMM 的 SHA-256，以及模型重选参数、材质和契约版本。
@@ -105,11 +105,11 @@ Windows 的相机和灯光门控不一定随模型一起推进。`SceneSession` 
 | macOS | 三平台 CI 的资源入口已包含新增测试；本轮没有新的 macOS 实测 |
 | 真实 PMM 新字段及图像审计 | 未完成：应用创建设备失败，DX9 探针全部返回 `0x8876086C`，RDP 会话为 Disc |
 
-日志位于 `exports/cpu-inputs-check-x64.log`、`exports/cpu-inputs-check-x86.log`、
-`exports/cpu-inputs-gpu-final-x64.log`、`exports/cpu-inputs-gpu-final-x86.log`、
-`exports/cpu-inputs-linux-final.log`、`exports/cpu-inputs-linux-formats.log`、
-`exports/cpu-inputs-dx9-probe.log`。首次真实运行失败保存在
-`exports/cpu-inputs-audit-initial-x64`。
+日志位于 `code/exports/cpu-inputs-check-x64.log`、`code/exports/cpu-inputs-check-x86.log`、
+`code/exports/cpu-inputs-gpu-final-x64.log`、`code/exports/cpu-inputs-gpu-final-x86.log`、
+`code/exports/cpu-inputs-linux-final.log`、`code/exports/cpu-inputs-linux-formats.log`、
+`code/exports/cpu-inputs-dx9-probe.log`。首次真实运行失败保存在
+`code/exports/cpu-inputs-audit-initial-x64`。
 
 下一步恢复可创建设备的 DX9 环境，按两个架构完成材质 13 字段和多帧图像审计，
 再验证直接模式。通过之前保持 PMX、多材质、描边、地面、饰品和阴影扩展关闭。
@@ -143,9 +143,9 @@ audit 的几何独立字节对照分别为 118、208 次，零差异。direct �
 - 全局关键帧注册先检查第 0 条记录。以前存在后续键时，注册第 0 帧会分配一个
   `frame == 0` 的稀疏槽并将其接到头部，破坏相机链。新增真实命令连续注册两次的回归检查。
 
-早期失败证据保留在 `exports/cpu-inputs-recovery-audit-x64`（相机链失效）和
-`exports/cpu-inputs-recovery-audit-x86`（Toon 1 ULP 差异及缓存被反复清空），未计入通过结果。
-最终证据为 `exports/cpu-inputs-final-{audit,direct}-{x64,x86}/run.json` 及同目录 CSV、GUI 日志。
+早期失败证据保留在 `code/exports/cpu-inputs-recovery-audit-x64`（相机链失效）和
+`code/exports/cpu-inputs-recovery-audit-x86`（Toon 1 ULP 差异及缓存被反复清空），未计入通过结果。
+最终证据为 `code/exports/cpu-inputs-final-{audit,direct}-{x64,x86}/run.json` 及同目录 CSV、GUI 日志。
 direct 脚本要求对应 audit 通过且应用／素材 SHA-256 和契约版本一致；不会沿用旧构建的准入结果。
 
 Windows 重新构建后的无界面资源测试 10/10；两个架构的输入、场景文档和求值测试各 3/3。

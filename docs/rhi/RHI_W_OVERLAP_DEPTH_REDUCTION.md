@@ -168,14 +168,14 @@ color residual. All candidates remain diagnostic-only and production stays DX9.
 
 ```powershell
 cmake --build build-x64/build --config Release --target rhi_d3d9_replay_conversion_test
-./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --w-overlap-depth exports/rhi-real-dx11-reduction-normals-x64 exports/shadow-prefix-dx11-x64 exports/w-overlap/x64
-python tools/analyze/analyze_w_overlap.py exports/rhi-real-dx11-reduction-normals-x64 exports/shadow-prefix-dx11-x64 exports/w-overlap/x64
+./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --w-overlap-depth code/exports/rhi-real-dx11-reduction-normals-x64 code/exports/shadow-prefix-dx11-x64 code/exports/w-overlap/x64
+python code/tools/analyze/analyze_w_overlap.py code/exports/rhi-real-dx11-reduction-normals-x64 code/exports/shadow-prefix-dx11-x64 code/exports/w-overlap/x64
 # Repeat with the x86 build and corresponding x86 capture directories.
 ```
 
 Original source geometry/matrices, GPU clip values, reduced images, coordinate
-CSV, threshold CSV and analysis JSON remain ignored under `exports/w-overlap/`.
-Logs: `exports/w-overlap-{x64,x86}.log`, `w-overlap-analysis-{x64,x86}.log`,
+CSV, threshold CSV and analysis JSON remain ignored under `code/exports/w-overlap/`.
+Logs: `code/exports/w-overlap-{x64,x86}.log`, `w-overlap-analysis-{x64,x86}.log`,
 `w-overlap-final-build-{x64,x86}.log`, `w-overlap-focused-{x64,x86}.log`.
 
 Both builds and fourteen focused CTest checks pass. The new asset-free

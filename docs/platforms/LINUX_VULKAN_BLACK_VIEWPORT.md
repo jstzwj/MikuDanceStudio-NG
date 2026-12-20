@@ -47,21 +47,21 @@ RHI，与这个环境变量无关。
 ## 2. 代码路径
 
 - 设备类别只有 `Hardware` / `Software` 两档：
-  [rhi_backend.hpp](../../src/render/rhi/include/mikudancestudio/rhi_backend.hpp)。
+  [rhi_backend.hpp](../../code/src/render/rhi/include/mikudancestudio/rhi_backend.hpp)。
 - 后端到设备的映射：
-  [rhi_backend.cpp](../../src/render/rhi/rhi_backend.cpp)。
+  [rhi_backend.cpp](../../code/src/render/rhi/rhi_backend.cpp)。
 - Vulkan hardware 模式拒绝 CPU 设备：
-  [vulkan/vulkan_device.cpp](../../src/render/vulkan/vulkan_device.cpp) 中
+  [vulkan/vulkan_device.cpp](../../code/src/render/vulkan/vulkan_device.cpp) 中
   `cpu != (driver == VulkanDriver::Software)`。
 - 对每个候选设备检查呈现队列／surface 支持：
-  [vulkan/vulkan_device.cpp](../../src/render/vulkan/vulkan_device.cpp) 中的
+  [vulkan/vulkan_device.cpp](../../code/src/render/vulkan/vulkan_device.cpp) 中的
   `vkGetPhysicalDeviceSurfaceSupportKHR`。
 - 失败原因的拼装：
   `vulkan_1_3_features_unavailable: <候选设备列表>`。
 - 视口在 `controller_.Open` 失败后直接返回：
-  [viewport.cpp](../../src/frontend_qt/viewport.cpp)。
+  [viewport.cpp](../../code/src/frontend_qt/viewport.cpp)。
 - 状态栏显示后端原因：
-  [editor_window.cpp](../../src/frontend_qt/editor_window.cpp) 的 `UpdateFrame`。
+  [editor_window.cpp](../../code/src/frontend_qt/editor_window.cpp) 的 `UpdateFrame`。
 
 ## 3. 快速诊断
 
@@ -77,7 +77,7 @@ env | grep -E 'MDS_GPU|VK_'
 
 source .toolchain/env.sh
 ./build/cpu/mds_render_cli \
-  --input tests/data/p4_composite/scene.pmx --assets res/assets \
+  --input code/tests/data/p4_composite/scene.pmx --assets res/assets \
   --output /tmp/hw --backend vulkan --driver hardware \
   --frames 2 --width 320 --height 240
 # 硬件正常时：P3 scene rendered: AMD Radeon Graphics (RADV RENOIR), frames=2
@@ -88,7 +88,7 @@ source .toolchain/env.sh
 ```bash
 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
 ./build/cpu/mds_render_cli \
-  --input tests/data/p4_composite/scene.pmx --assets res/assets \
+  --input code/tests/data/p4_composite/scene.pmx --assets res/assets \
   --output /tmp/lvp --backend vulkan --driver hardware \
   --width 32 --height 32
 # render_error:vulkan_1_3_features_unavailable:
@@ -222,11 +222,11 @@ mutter 的重父窗口；因此不会抓取重父窗口。
 
 ## 8. 相关文件
 
-- 设备类别与选项：[rhi_backend.hpp](../../src/render/rhi/include/mikudancestudio/rhi_backend.hpp)
-- 后端选择与 software 映射：[rhi_backend.cpp](../../src/render/rhi/rhi_backend.cpp)
-- Vulkan 设备选择与呈现检查：[vulkan/vulkan_device.cpp](../../src/render/vulkan/vulkan_device.cpp)
-- Vulkan surface（xcb／wayland）：[vulkan_surface.cpp](../../src/render/vulkan/vulkan_surface.cpp)
-- Qt 原生 surface 桥接：[surface.cpp](../../src/frontend_qt/surface.cpp)
-- 编辑器设备创建：[editor_window.cpp](../../src/frontend_qt/editor_window.cpp)
-- 视口失败路径：[viewport.cpp](../../src/frontend_qt/viewport.cpp)
+- 设备类别与选项：[rhi_backend.hpp](../../code/src/render/rhi/include/mikudancestudio/rhi_backend.hpp)
+- 后端选择与 software 映射：[rhi_backend.cpp](../../code/src/render/rhi/rhi_backend.cpp)
+- Vulkan 设备选择与呈现检查：[vulkan/vulkan_device.cpp](../../code/src/render/vulkan/vulkan_device.cpp)
+- Vulkan surface（xcb／wayland）：[vulkan_surface.cpp](../../code/src/render/vulkan/vulkan_surface.cpp)
+- Qt 原生 surface 桥接：[surface.cpp](../../code/src/frontend_qt/surface.cpp)
+- 编辑器设备创建：[editor_window.cpp](../../code/src/frontend_qt/editor_window.cpp)
+- 视口失败路径：[viewport.cpp](../../code/src/frontend_qt/viewport.cpp)
 - 本地截图脚本：`.toolchain/gui/run_shot.sh`（开发者本地，未入库）

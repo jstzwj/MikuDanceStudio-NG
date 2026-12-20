@@ -134,18 +134,18 @@ generated ground images and portable stream validation.
 
 Final evidence stays in ignored folders:
 
-- `exports/ground-endpoint-final-{x64,x86}/`
-- `exports/ground-depth-threshold-{x64,x86}/`
-- `exports/ground-measure-shared-input-architecture.json`
-- `exports/ground-measure-regression-{x64,x86}.log`
+- `code/exports/ground-endpoint-final-{x64,x86}/`
+- `code/exports/ground-depth-threshold-{x64,x86}/`
+- `code/exports/ground-measure-shared-input-architecture.json`
+- `code/exports/ground-measure-regression-{x64,x86}.log`
 
 Build `rhi_d3d9_replay_conversion_test`, then run with fresh output paths:
 
 ```powershell
-build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --ground-endpoints exports/ground-rhi-prefix-x64 exports/new-ground-endpoints
-python tools/analyze/analyze_ground_endpoint_depth.py endpoints exports/ground-rhi-prefix-x64 exports/new-ground-endpoints
-build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --ground-depth-thresholds exports/ground-rhi-prefix-x86 exports/new-ground-thresholds
-python tools/analyze/analyze_ground_endpoint_depth.py depth exports/ground-rhi-prefix-x86 exports/new-ground-thresholds
+build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --ground-endpoints code/exports/ground-rhi-prefix-x64 code/exports/new-ground-endpoints
+python code/tools/analyze/analyze_ground_endpoint_depth.py endpoints code/exports/ground-rhi-prefix-x64 code/exports/new-ground-endpoints
+build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --ground-depth-thresholds code/exports/ground-rhi-prefix-x86 code/exports/new-ground-thresholds
+python code/tools/analyze/analyze_ground_endpoint_depth.py depth code/exports/ground-rhi-prefix-x86 code/exports/new-ground-thresholds
 ```
 
 The [explicit clipping controls](RHI_GROUND_EXPLICIT_CLIP.md) now supply shared

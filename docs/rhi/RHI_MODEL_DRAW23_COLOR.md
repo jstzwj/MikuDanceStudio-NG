@@ -11,7 +11,7 @@
 包括所有资源字节、描述、矩阵、状态、原生逐绘制图像及索引格式日志。
 首次加载和 Save As 回读的数据不覆盖。资源仍在被忽略的 `exports` 中，不纳入仓库分发。
 
-使用回读档案 `exports/model23-owned-capture-x64/prefix.19376`：
+使用回读档案 `code/exports/model23-owned-capture-x64/prefix.19376`：
 
 | 字段 | 实测 |
 | --- | --- |
@@ -104,24 +104,24 @@ return saturate(float3(combined));
 ## 可重跑入口
 
 ```powershell
-python tools/capture/run_cpu_geometry_diagnostic.py `
+python code/tools/capture/run_cpu_geometry_diagnostic.py `
   --gui build-x64/build/Release/pmm_v1_relocation_gui_test.exe `
   --application build-x64/build/Release/MikuDanceStudio.exe `
   --fixture C:/Users/jstzw/Downloads/MikuMikuDanceE_v932/UserFile/sample.pmm `
-  --output exports/model23-new-capture `
+  --output code/exports/model23-new-capture `
   --preview --materials 12,13,14 --play --lifecycle --inputs audit --history --ground --history-export
 
 build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe `
-  --model-batch23-isolation exports/model23-owned-capture-x64/prefix.19376 exports/model23-new-isolation
+  --model-batch23-isolation code/exports/model23-owned-capture-x64/prefix.19376 code/exports/model23-new-isolation
 
 build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe `
-  --model-batch23-stages exports/model23-owned-capture-x64/prefix.19376 exports/model23-new-stages
+  --model-batch23-stages code/exports/model23-owned-capture-x64/prefix.19376 code/exports/model23-new-stages
 
-python tools/analyze/analyze_model_batch23.py `
-  --archive exports/model23-owned-capture-x64/prefix.19376 `
-  --isolation exports/model23-isolation-x64 --stages exports/model23-verified-stages-x64 `
-  --compare-isolation exports/model23-isolation-x86-shared `
-  --compare-stages exports/model23-verified-stages-x86-shared
+python code/tools/analyze/analyze_model_batch23.py `
+  --archive code/exports/model23-owned-capture-x64/prefix.19376 `
+  --isolation code/exports/model23-isolation-x64 --stages code/exports/model23-verified-stages-x64 `
+  --compare-isolation code/exports/model23-isolation-x86-shared `
+  --compare-stages code/exports/model23-verified-stages-x86-shared
 ```
 
 每次诊断选择新输出目录。捕获的完整场景 history audit 仍应失败，不能把独立候选成功当作已开放准入。

@@ -470,7 +470,7 @@ M6el 追加覆盖：
 
 M6em 当前落地的检查：
 
-- CMake 配置期断言 Graphics 公共 include 不含 `src/`。
+- CMake 配置期断言 Graphics 公共 include 不含 `code/src/`。
 
 M6en 追加覆盖：
 
@@ -783,7 +783,7 @@ M7 stage 1 追加覆盖：
 M7 权限迁移验证：
 
 - `graphics_api_permission`：公共 `graphics.hpp` 可编译，内部 `graphics_runtime.hpp` 不可达。
-- RHI 头已移入 `src/render/rhi/include/`，公共 include 不再包含 RHI。
+- RHI 头已移入 `code/src/render/rhi/include/`，公共 include 不再包含 RHI。
 - `graphics_api_permission` 额外探测 `rhi.hpp` / `rhi_scene_renderer.hpp` / `rhi_frame_passes.hpp` 不可达。
 - 全量 52 项 graphics 测试：51 通过、1 个窗口测试 skip。
 
@@ -1066,7 +1066,7 @@ M6h 当前落地的覆盖：
 | PERM-001 | 公共头自包含 | 只给公共 include 路径，`graphics.hpp` 可编译 |
 | PERM-002 | 负向 include | 只给公共 include 路径时 include `rhi.hpp` **必须失败** |
 | PERM-003 | 公共符号扫描 | 公共头无 `rhi::`、`Device`、`Swapchain`、`CompletionToken` |
-| PERM-004 | 应用源码扫描 | `src/render` 之外无 `rhi*.hpp` include（M7 起） |
+| PERM-004 | 应用源码扫描 | `code/src/render` 之外无 `rhi*.hpp` include（M7 起） |
 | PERM-005 | 链接边界 | 应用目标不链接 `mikudancestudio_rhi`/后端库 |
 | PERM-006 | 诊断隔离 | `mikudancestudio_graphics_diagnostics` 不被产品目标链接 |
 | PERM-007 | 运行时句柄 | 伪造/跨 context/过期句柄被拒绝 |

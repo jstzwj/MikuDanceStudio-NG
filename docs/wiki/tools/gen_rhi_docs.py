@@ -32,13 +32,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from rhi_parser import Declaration, Member, Parameter, parse_header  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[3]
-INCLUDE = ROOT / "include" / "mikudancestudio"
-RHI_INCLUDE = ROOT / "src" / "render" / "rhi" / "include" / "mikudancestudio"
+INCLUDE = ROOT / "code" / "include" / "mikudancestudio"
+RHI_INCLUDE = ROOT / "code" / "src" / "render" / "rhi" / "include" / "mikudancestudio"
 
 
 def header_path(header: str) -> Path:
     if header.startswith("src/"):
-        return ROOT / header
+        return ROOT / "code" / header
     private = RHI_INCLUDE / header
     return private if private.exists() else INCLUDE / header
 

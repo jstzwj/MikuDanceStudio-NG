@@ -204,7 +204,7 @@ new stop/retry protocol is an opt-in behavior.
 
 ### Real PMM verification and remaining gate
 
-`tools/capture/run_application_swapchain.py` uses the existing GUI relocation harness
+`code/tools/capture/run_application_swapchain.py` uses the existing GUI relocation harness
 and real distribution `sample.pmm`, its three models and accessories. Two missing
 model references are graphically resolved to their original resources. Physics
 is frozen for comparison; no scene frame advance occurs between the four images
@@ -226,8 +226,8 @@ Windows Release x64/x86 and x64 with both diagnostics and DX9 RHI disabled build
 successfully. Real-PMM single-sample controls passed on x64 and x86: six groups,
 zero differing pixels including both native repeats, restored HUD uploads and
 failure recovery. Local evidence lives in
-`exports/application-swapchain-final-single-x64-retry2` and
-`exports/application-swapchain-final-single-x86`. Earlier x64 attempts encountered
+`code/exports/application-swapchain-final-single-x64-retry2` and
+`code/exports/application-swapchain-final-single-x86`. Earlier x64 attempts encountered
 startup/GUI availability failures; these are kept as failed evidence.
 
 **Default 8x MSAA image acceptance remains blocked.** The first x64 comparison

@@ -41,15 +41,15 @@
 
 ## 诊断路径与完整性
 
-新增 `tests/support/accessory_alpha_sampling_fixture.hpp`，入口：
+新增 `code/tests/support/accessory_alpha_sampling_fixture.hpp`，入口：
 
 ```powershell
 build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe `
   --accessory-alpha-sampling `
-  exports/cpu-accessory-control-audit-x64/prefix.98444 `
-  exports/accessory-alpha-sampling-example-x64
+  code/exports/cpu-accessory-control-audit-x64/prefix.98444 `
+  code/exports/accessory-alpha-sampling-example-x64
 
-python tools/analyze/analyze_accessory_alpha.py exports/accessory-alpha-sampling-example-x64
+python code/tools/analyze/analyze_accessory_alpha.py code/exports/accessory-alpha-sampling-example-x64
 ```
 
 输出目录必须不存在；GPU 测试串行。构建 x86 后使用同一入口及同一捕获数据。
@@ -68,10 +68,10 @@ float32 目标逐项观察 UV、导数、采样、漫反射 Alpha、乘法、字
 常量控制另存比较前的 DX9／DX11 float Alpha。分析使用实际片元值，
 避免把材质输入常量与插值后的片元 Alpha 混为一谈。
 
-首轮 `exports/accessory-alpha-sampling-x64` 已完成 162 行 float 观察、36 行显式 byte 控制。
+首轮 `code/exports/accessory-alpha-sampling-x64` 已完成 162 行 float 观察、36 行显式 byte 控制。
 随后 DX9 `CreateDevice` 返回 `0x8876086C`，常量 Alpha 扫描尚未开始，程序返回失败，无完成 summary。
 独立硬件探针及后续重试同样失败，证据为
-`exports/accessory-alpha-sampling-probe.log`、`exports/accessory-alpha-sampling-probe-retry.log`。
+`code/exports/accessory-alpha-sampling-probe.log`、`code/exports/accessory-alpha-sampling-probe-retry.log`。
 不能用 RDP Active 或编译成功代替硬件验收。
 
 首轮诊断的 DX11 清屏颜色来自旧共用观察工具的白色默认值，DX9 使用黑色，
@@ -81,14 +81,14 @@ float32 目标逐项观察 UV、导数、采样、漫反射 Alpha、乘法、字
 已在测试工具中增加可选清屏颜色，下一轮显式指定同样的黑色背景；旧调用保留默认行为。
 首轮未完成证据原样保留，不覆盖或写成通过。
 
-`tools/analyze/analyze_accessory_alpha.py` 标记完成状态、检查重复数据，
+`code/tools/analyze/analyze_accessory_alpha.py` 标记完成状态、检查重复数据，
 分别拟合原始浮点比较、最近字节量化、向下字节量化候选；
 有第二个架构目录时可逐行对照。
-当前分析为 `exports/accessory-alpha-partial-analysis.json`，`complete=false`。
+当前分析为 `code/exports/accessory-alpha-partial-analysis.json`，`complete=false`。
 
 最终诊断程序已在 x64／x86 编译通过，CPU 转换回归两个架构各为 1/1；
-证据为 `exports/accessory-alpha-sampling-final-build-{x64,x86}.log` 和
-`exports/accessory-alpha-sampling-cpu-{x64,x86}.log`。这些检查不能替代尚未完成的硬件测量。
+证据为 `code/exports/accessory-alpha-sampling-final-build-{x64,x86}.log` 和
+`code/exports/accessory-alpha-sampling-cpu-{x64,x86}.log`。这些检查不能替代尚未完成的硬件测量。
 
 ## 后续验收
 
@@ -100,11 +100,11 @@ float32 目标逐项观察 UV、导数、采样、漫反射 Alpha、乘法、字
 
 ## 设备恢复后的完整扫描
 
-2026-10-08，硬件探针 `exports/accessory-alpha-recovered-probe-{x64,x86}.log`
+2026-10-08，硬件探针 `code/exports/accessory-alpha-recovered-probe-{x64,x86}.log`
 均通过。最终完成目录为：
 
-- x64：`exports/accessory-alpha-scan-retry-x64`
-- x86：`exports/accessory-alpha-scan-x86`
+- x64：`code/exports/accessory-alpha-scan-retry-x64`
+- x86：`code/exports/accessory-alpha-scan-x86`
 
 两架构各完成 **162 行高精度观察、72 行颜色控制、225 行常量比较**，
 三份 CSV 完全相同，全部控制组的三次重复一致。
@@ -116,16 +116,16 @@ float 采样、UV 导数、材质 Alpha 插值和乘法的原结论成立。
 参考值为 1，比较为 GreaterEqual、Equal、NotEqual。
 25 个独立 Alpha 输入包含半字节、整字节边界及相邻 float32 值；每组重复三次。
 
-恢复后第一次 `exports/accessory-alpha-recovered-x64` 在常量转换时失败，
+恢复后第一次 `code/exports/accessory-alpha-recovered-x64` 在常量转换时失败，
 原因是测试生成器指定 `ALPHAARG2=DIFFUSE`，转换器仅支持原始规范路径的 `CURRENT`。
 首个阶段的 CURRENT 等价于输入 diffuse；已修正生成器使用 CURRENT，
-没有放宽生产转换器。另一次 `exports/accessory-alpha-scan-x64` 为设备创建失败，
+没有放宽生产转换器。另一次 `code/exports/accessory-alpha-scan-x64` 为设备创建失败，
 均未写完成 summary，不能视为完成的测量。
 
 ### 候选规则检验
 
 以下均以**实测比较前的 float Alpha**预测，统计 225 行中不匹配的行数，
-包含三次重复；统计依据见 `tools/analyze/analyze_accessory_alpha.py`：
+包含三次重复；统计依据见 `code/tools/analyze/analyze_accessory_alpha.py`：
 
 | 候选 | DX9 不匹配行数 | DX11 不匹配行数 |
 |---|---:|---:|
@@ -156,9 +156,9 @@ float 采样、UV 导数、材质 Alpha 插值和乘法的原结论成立。
 ### 分析与剩余验证
 
 ```powershell
-python tools/analyze/analyze_accessory_alpha.py `
-  exports/accessory-alpha-scan-retry-x64 --compare exports/accessory-alpha-scan-x86 `
-  --output exports/accessory-alpha-scan-analysis.json
+python code/tools/analyze/analyze_accessory_alpha.py `
+  code/exports/accessory-alpha-scan-retry-x64 --compare code/exports/accessory-alpha-scan-x86 `
+  --output code/exports/accessory-alpha-scan-analysis.json
 ```
 
 分析输出 `complete=true`、`other.complete=true`、`architectureExact=true`，
@@ -170,9 +170,9 @@ python tools/analyze/analyze_accessory_alpha.py `
 用于约束不同数值区间的转换边界。
 分析器可通过 `--references` 与 `--compare-references` 比较两个架构。
 
-`exports/accessory-alpha-references-x64` 在首次原生 float 提交时创建 DX9 设备失败，
+`code/exports/accessory-alpha-references-x64` 在首次原生 float 提交时创建 DX9 设备失败，
 返回 `0x8876086C`，未取得扫描数据；
-`exports/accessory-alpha-references-probe-x64.log` 的独立硬件探针也失败。
+`code/exports/accessory-alpha-references-probe-x64.log` 的独立硬件探针也失败。
 此次尝试的多参考值扫描未完成；设备随后恢复后的结果见下一节。
 此时 x64／x86 已完成并互证的是原定 ref=1 扫描，不能将其范围扩大到所有参考值、驱动或 MSAA。
 
@@ -182,8 +182,8 @@ python tools/analyze/analyze_accessory_alpha.py `
 
 ## 五个参考值的实际阈值扫描
 
-后续重连时，`exports/accessory-alpha-reference-recovered-probe-x64.log` 硬件探针通过。
-`exports/accessory-alpha-references-recovered-x64` 完整保存 **255 行**：
+后续重连时，`code/exports/accessory-alpha-reference-recovered-probe-x64.log` 硬件探针通过。
+`code/exports/accessory-alpha-references-recovered-x64` 完整保存 **255 行**：
 参考值 1、2、17、127、254，各 17 个输入、三次重复。
 所有重复完全一致，全部 255 行的 DX9 GreaterEqual 判定与同输入、不启用测试时的
 实际输出 Alpha 字节关系一致，没有不匹配。
@@ -204,10 +204,10 @@ python tools/analyze/analyze_accessory_alpha.py `
 参考值 1 的差异区间涵盖真实四个异常点乘 255 后的值。
 其他区间也支持继续测量转换规律，但还不能唯一确定舍入公式。
 
-`exports/accessory-alpha-references-recovered-x86` 在扫描途中再次遇到 DX9
+`code/exports/accessory-alpha-references-recovered-x86` 在扫描途中再次遇到 DX9
 `CreateDevice=0x8876086C`，只保存 **82 行**，无完成 summary。
 这 82 行与 x64 前 82 行完全相同；它不构成完整的跨架构验收。
-结果分别由 `exports/accessory-alpha-reference-analysis.json` 的
+结果分别由 `code/exports/accessory-alpha-reference-analysis.json` 的
 `references.complete=true`、`otherReferences.complete=false` 记录。
 
 ### 细扫描和设备复用诊断
@@ -223,27 +223,27 @@ CSV 新增 `bytePosition`，让分析器明确区分粗扫描和细扫描的输�
 共用测试 helper 的默认调用行为没有改变。
 summary 显式记录 `nativeMeasurementDeviceReuse`，复用结果不作为连续创建设备稳定性的证据。
 
-设备复用尝试 `exports/accessory-alpha-reference-reuse-{x64,x86}` 仍在首次创建时失败，
+设备复用尝试 `code/exports/accessory-alpha-reference-reuse-{x64,x86}` 仍在首次创建时失败，
 说明本次不能通过减少创建次数继续推进。
-最后的独立硬件探针 `exports/accessory-alpha-reference-latest-probe-x86.log` 同样失败。
+最后的独立硬件探针 `code/exports/accessory-alpha-reference-latest-probe-x86.log` 同样失败。
 复用模式目前仅编译通过，**尚无运行通过证据**；细扫描也尚未取得数据。
 
 ```powershell
 build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe `
   --accessory-alpha-references `
-  exports/cpu-accessory-control-audit-x64/prefix.98444 `
-  exports/accessory-alpha-reference-next-x86
+  code/exports/cpu-accessory-control-audit-x64/prefix.98444 `
+  code/exports/accessory-alpha-reference-next-x86
 
 build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe `
   --accessory-alpha-reference-fine `
-  exports/cpu-accessory-control-audit-x64/prefix.98444 `
-  exports/accessory-alpha-reference-fine-next-x64
+  code/exports/cpu-accessory-control-audit-x64/prefix.98444 `
+  code/exports/accessory-alpha-reference-fine-next-x64
 
-python tools/analyze/analyze_accessory_alpha.py `
-  exports/accessory-alpha-scan-retry-x64 --compare exports/accessory-alpha-scan-x86 `
-  --references exports/accessory-alpha-references-recovered-x64 `
-  --compare-references exports/accessory-alpha-references-recovered-x86 `
-  --output exports/accessory-alpha-reference-analysis.json
+python code/tools/analyze/analyze_accessory_alpha.py `
+  code/exports/accessory-alpha-scan-retry-x64 --compare code/exports/accessory-alpha-scan-x86 `
+  --references code/exports/accessory-alpha-references-recovered-x64 `
+  --compare-references code/exports/accessory-alpha-references-recovered-x86 `
+  --output code/exports/accessory-alpha-reference-analysis.json
 ```
 
 恢复 GPU 后先补齐 x86 粗扫描，再细扫并检验预留输入。
@@ -251,12 +251,12 @@ python tools/analyze/analyze_accessory_alpha.py `
 
 ## x86 复验及两架构细扫描完成
 
-再次恢复后，`exports/accessory-alpha-reference-probe-recovered2-x86.log` 的
+再次恢复后，`code/exports/accessory-alpha-reference-probe-recovered2-x86.log` 的
 独立 DX9 硬件探针通过。本轮串行执行 GPU 测量，全部扫描完成：
 
-- x86 粗扫描：`exports/accessory-alpha-reference-recovered2-x86`，255 行。
-- x64 细扫描：`exports/accessory-alpha-reference-fine-x64`，255 行。
-- x86 细扫描：`exports/accessory-alpha-reference-fine-x86`，255 行。
+- x86 粗扫描：`code/exports/accessory-alpha-reference-recovered2-x86`，255 行。
+- x64 细扫描：`code/exports/accessory-alpha-reference-fine-x64`，255 行。
+- x86 细扫描：`code/exports/accessory-alpha-reference-fine-x86`，255 行。
 
 本轮三个扫描均使用专用 DX9 设备复用模式，每次重新清屏、绘制及读回，
 summary 标记 `nativeMeasurementDeviceReuse=1`；没有将它当作连续创建设备稳定性测试。
@@ -287,23 +287,23 @@ DX9 比较判定与其未启用 Alpha 测试时的实际输出字节依旧全部
 ```powershell
 build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe `
   --accessory-alpha-references-reuse `
-  exports/cpu-accessory-control-audit-x64/prefix.98444 `
-  exports/accessory-alpha-reference-recovered2-x86
+  code/exports/cpu-accessory-control-audit-x64/prefix.98444 `
+  code/exports/accessory-alpha-reference-recovered2-x86
 
 build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe `
   --accessory-alpha-reference-fine-reuse `
-  exports/cpu-accessory-control-audit-x64/prefix.98444 `
-  exports/accessory-alpha-reference-fine-x64
+  code/exports/cpu-accessory-control-audit-x64/prefix.98444 `
+  code/exports/accessory-alpha-reference-fine-x64
 
-python tools/analyze/analyze_accessory_alpha.py `
-  exports/accessory-alpha-scan-retry-x64 --compare exports/accessory-alpha-scan-x86 `
-  --references exports/accessory-alpha-reference-fine-x64 `
-  --compare-references exports/accessory-alpha-reference-fine-x86 `
-  --output exports/accessory-alpha-reference-fine-analysis.json
+python code/tools/analyze/analyze_accessory_alpha.py `
+  code/exports/accessory-alpha-scan-retry-x64 --compare code/exports/accessory-alpha-scan-x86 `
+  --references code/exports/accessory-alpha-reference-fine-x64 `
+  --compare-references code/exports/accessory-alpha-reference-fine-x86 `
+  --output code/exports/accessory-alpha-reference-fine-analysis.json
 ```
 
-粗扫描分析在 `exports/accessory-alpha-reference-recovered2-analysis.json`，
-细扫描在 `exports/accessory-alpha-reference-fine-analysis.json`。
+粗扫描分析在 `code/exports/accessory-alpha-reference-recovered2-analysis.json`，
+细扫描在 `code/exports/accessory-alpha-reference-fine-analysis.json`。
 二者均为 `references.complete=true`、`otherReferences.complete=true`、
 `referenceArchitectureExact=true`，两架构 `repeatExact=true`。
 真实捕获及原始 CSV 仍在忽略目录，没有添加真实素材到仓库。

@@ -21,7 +21,7 @@
 捕获、焦点、激活或屏幕读取操作。生成命令：
 
 ```powershell
-python tools/capture/observe_multiline_layout.py --original <原版64位MMD.exe> --hit-test --output tests/data/reference/original-multiline-hit.json
+python code/tools/capture/observe_multiline_layout.py --original <原版64位MMD.exe> --hit-test --output code/tests/data/reference/original-multiline-hit.json
 ```
 
 冻结数据覆盖两种字体、六种 ASCII 文本和客户区三像素网格：普通文本、多行数值、

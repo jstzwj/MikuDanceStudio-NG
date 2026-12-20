@@ -254,7 +254,7 @@ MikuMikuDance 原生完全等价，仍需独立的实机 A/B。
 | x87/D3DX 舍入、结构布局、Kinect/OpenNI | [X64_RECONSTRUCTION.md](X64_RECONSTRUCTION.md)、[PORTING_STATUS.md](PORTING_STATUS.md) |
 | RHI 数值差异与后端契约 | [RHI_ARCHITECTURE.md](../architecture/RHI_ARCHITECTURE.md)、[RHI_FEATURE_SUPPORT.md](../rhi/RHI_FEATURE_SUPPORT.md) 及各 `RHI_*.md` |
 | 发布签名、dSYM、便携包重定位 | [RELEASES.md](../process/RELEASES.md)、[DISTRIBUTION.md](../process/DISTRIBUTION.md) |
-| 手动诊断工具 | [tools/README.md](../../tools/README.md) |
+| 手动诊断工具 | [tools/README.md](../../code/tools/README.md) |
 
 维护规则：新增踩坑条目必须能给出复现条件、判断依据和适用范围；一次性失败留在阶段记录或 Git 历史，不把单次环境异常写成通用结论。
 
@@ -339,6 +339,18 @@ Get-Item out/build-s1/CMakeFiles/mikudancestudio_rhi.dir/src/render/rhi/rhi_null
   目标的 `.obj` 目录再构建；发布/提交前的全量验证建议直接 clean 构建。
 - 给构建目录加 Defender 排除：`Add-MpPreference -ExclusionPath <out 目录>`
   （需要管理员权限）；无权限时对失败目标重试或 `-j 1` 串行链接。
+
+**补充（2026-12-20，中文 Build Tools 14.44）**：该机器上 `set VSLANG=1033` 后
+`cl /showIncludes` 仍输出 `注意: 包含文件:`，`VSLANG` 不改变本地化资源，所以“设
+VSLANG”这条路在本机无效。可靠做法只有删除目标的对象目录重建：
+
+```powershell
+Remove-Item -Recurse -Force out\build\CMakeFiles\<target>.dir
+```
+
+表现可以很隐蔽：修改 `editor_window.hpp` 后只有直接改过的 `.cpp` 重编，其余目标链接旧
+对象，运行期在 `EditorWindow::RefreshScopes` 里以 `0xFA`（`int side_ = 250` 被当成指针）
+崩溃。判定方法与上面的 RHI 例子相同：比头文件和 `.obj` 的时间戳。
 
 **证据**
 

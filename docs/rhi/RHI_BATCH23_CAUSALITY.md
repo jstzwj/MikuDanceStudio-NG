@@ -4,7 +4,7 @@
 
 ## 保持相同的输入
 
-- 归档：`exports/cpu-live-summary-audit-x86/prefix.118344.2`。x86 与 x64 都读取这一份数据，以区别程序架构与场景输入差别。
+- 归档：`code/exports/cpu-live-summary-audit-x86/prefix.118344.2`。x86 与 x64 都读取这一份数据，以区别程序架构与场景输入差别。
 - 两后端使用同一组原始纹理和完整 Mip 字节；DX9 自动 Mip 转为保存的显式层后，分别核对两 API 原始图像和 float 输出不变。
 - 保存的 Toon 是 32×32、单层，Min／Mag 使用各向异性过滤，最大各向异性为 16；颜色空间保持线性。固定 UV 的控制必须同时固定导数，不能假设同一 UV 足以确定采样值。
 - 使用运行时常量，未把数值拼入 HLSL 表达式。DX9 保留固定功能顶点路径和 `ps_2_a` 的 TEXCOORD 链接；零值运行时运算让常量坐标进入合法的采样临时寄存器。
@@ -43,24 +43,24 @@ DX11 0.95611572265625000
 
 每架构完成 132 组控制、每组重复三次，共 396 次观测，`controls.csv` 包含 6822 行像素记录，每次都有 float32 和 RGBA8 输出。分析器检查重复稳定性、原始路径一致性、归档采样输入在独立几何上保持结果，并对两架构 CSV／汇总的 SHA-256 做完整比较，全部一致。焦点原始 RGBA 也与保存的应用失败记录一致。
 
-最终证据位于 `exports/model23-causal-final-x86` 和 `exports/model23-causal-final-x64`；分析报告为前者的 `analysis.json`。它输出 `DIAGNOSTIC_EVIDENCE_VALID`、`crossArchitectureExact=true` 和 `imageAcceptance=false`；这不是全场景零像素验收。
+最终证据位于 `code/exports/model23-causal-final-x86` 和 `code/exports/model23-causal-final-x64`；分析报告为前者的 `analysis.json`。它输出 `DIAGNOSTIC_EVIDENCE_VALID`、`crossArchitectureExact=true` 和 `imageAcceptance=false`；这不是全场景零像素验收。
 
 两架构构建成功，相关 CTest 各 6/6 通过，覆盖 DX9 转换、Hardware／WARP 重放、最终颜色组合、DX11 着色输入和多材质切换。Python 分析器语法检查和归档回读成功。
 
 ```powershell
 build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe `
-  --model-batch23-causal exports/cpu-live-summary-audit-x86/prefix.118344.2 `
-  exports/model23-causal-final-x86 583 255 5202
+  --model-batch23-causal code/exports/cpu-live-summary-audit-x86/prefix.118344.2 `
+  code/exports/model23-causal-final-x86 583 255 5202
 
 build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe `
-  --model-batch23-causal exports/cpu-live-summary-audit-x86/prefix.118344.2 `
-  exports/model23-causal-final-x64 583 255 5202
+  --model-batch23-causal code/exports/cpu-live-summary-audit-x86/prefix.118344.2 `
+  code/exports/model23-causal-final-x64 583 255 5202
 
-python tools/analyze/analyze_batch_causality.py `
-  --input exports/model23-causal-final-x86 `
-  --compare exports/model23-causal-final-x64 `
-  --failure exports/cpu-live-summary-audit-x86/cpu_history_failure.118344.full_scene.23.dx11.pixels.csv `
-  --output exports/model23-causal-final-x86/analysis.json
+python code/tools/analyze/analyze_batch_causality.py `
+  --input code/exports/model23-causal-final-x86 `
+  --compare code/exports/model23-causal-final-x64 `
+  --failure code/exports/cpu-live-summary-audit-x86/cpu_history_failure.118344.full_scene.23.dx11.pixels.csv `
+  --output code/exports/model23-causal-final-x86/analysis.json
 ```
 
 下一步只针对产生 TEXCOORD0 的顶点输出和插值过程做诊断，区分顶点坐标生成与光栅插值建立。现有证据不支持全局 UV 偏移、降低各向异性过滤或增加图像容差；也不要求改写已通过的颜色组合规则。取得可验证的通用规则后，才能在后端 measured 策略内接入，再重跑 DX11／DX12 完整历史和实时编辑流程。

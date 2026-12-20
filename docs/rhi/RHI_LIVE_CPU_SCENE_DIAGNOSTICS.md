@@ -30,11 +30,11 @@
 GPU 流程串行执行，证据目录必须新建：
 
 ```powershell
-python tools/capture/run_cpu_geometry_diagnostic.py `
+python code/tools/capture/run_cpu_geometry_diagnostic.py `
   --gui build-x64/build/Release/pmm_v1_relocation_gui_test.exe `
   --application build-x64/build/Release/MikuDanceStudio.exe `
   --fixture C:/Users/jstzw/Downloads/MikuMikuDanceE_v932/UserFile/sample.pmm `
-  --output exports/cpu-live-example-x64 `
+  --output code/exports/cpu-live-example-x64 `
   --preview --materials 12,13,14,15,16 --play --lifecycle --inputs audit `
   --history --history-export --ground --projected-shadows `
   --cpu-prefix full-scene --mip-prepare dx9 --alpha12 --live-history `
@@ -49,16 +49,16 @@ python tools/capture/run_cpu_geometry_diagnostic.py `
 
 2026-10-12 的默认关闭纹理坐标策略及最新复验见 [法线纹理坐标兼容策略](RHI_TEXTURE_COORDINATE_COMPATIBILITY.md)：x64 九阶段通过；x86 的新阻断已通过互换高光值定位，仍未通过全场景验收。下面保留先前诊断记录。
 
-- x64/x86 最新应用及 GUI 驱动构建通过；两种架构各 8 项 CPU CTest 通过，覆盖场景输入、几何、纹理准备、命令流和 `SceneRenderer`。`python tests/scripts/test_cpu_live_evidence.py` 的 4 组验收测试通过，包含状态错标、缺失边界／生命周期、像素错误及缺失／重复阶段的拒绝用例；也已注册为主构建和跨平台资源测试的 `cpu_live_evidence` CTest，独立资源构建的该项测试通过。Linux/macOS CI 尚待实际执行。
-- `exports/cpu-live-bounded-audit-x64` 保存了 5 个检查点的 585 行图像／生命周期结果：每帧 57 次绘制，两后端逐边界零差异，重复提交、目标缩放和设备替换通过。它同时暴露了 GUI 消息积压：名为 `playing` 的检查点实际记录 `playing=0`，随后 Save As 对话框超时。**整组失败，不构成播放或 v2 回读通过的证据。**
+- x64/x86 最新应用及 GUI 驱动构建通过；两种架构各 8 项 CPU CTest 通过，覆盖场景输入、几何、纹理准备、命令流和 `SceneRenderer`。`python code/tests/scripts/test_cpu_live_evidence.py` 的 4 组验收测试通过，包含状态错标、缺失边界／生命周期、像素错误及缺失／重复阶段的拒绝用例；也已注册为主构建和跨平台资源测试的 `cpu_live_evidence` CTest，独立资源构建的该项测试通过。Linux/macOS CI 尚待实际执行。
+- `code/exports/cpu-live-bounded-audit-x64` 保存了 5 个检查点的 585 行图像／生命周期结果：每帧 57 次绘制，两后端逐边界零差异，重复提交、目标缩放和设备替换通过。它同时暴露了 GUI 消息积压：名为 `playing` 的检查点实际记录 `playing=0`，随后 Save As 对话框超时。**整组失败，不构成播放或 v2 回读通过的证据。**
 - 已修正消息积压、同步执行播放／停止命令，并在诊断测试使用更长的播放区间，避免慢速 GPU 读回期间播放自动到达终点；停止后使用实际帧号编辑框及 Enter 提交返回第 0 帧。最新严格验收要求所有边界的播放状态、PMM 版本、两后端顺序及资源账本完整一致，且核查原始 PMM 未修改。
-- 修正后的 x64 再运行及最新 x86 GUI 运行都在设备创建处停止；`exports/cpu-live-pump-probe-x64.log` 和 `exports/cpu-live-pump-probe-x86.log` 中所有 DX9 HAL 创建尝试均返回 `0x8876086C`，适配器名称为空。旧探针程序本身退出 0 不代表设备创建成功；已补齐适配器、窗口创建阶段和每次设备创建的 HRESULT 门禁。新探针的 `exports/cpu-live-gated-probe-x64.log` / `cpu-live-gated-probe-x86.log` 均报告 `SUMMARY status=FAIL passed=0 failed=12` 并退出 1。`exports/cpu-live-gated-audit-x86/run.json` 保留此次 GUI 失败结果。
+- 修正后的 x64 再运行及最新 x86 GUI 运行都在设备创建处停止；`code/exports/cpu-live-pump-probe-x64.log` 和 `code/exports/cpu-live-pump-probe-x86.log` 中所有 DX9 HAL 创建尝试均返回 `0x8876086C`，适配器名称为空。旧探针程序本身退出 0 不代表设备创建成功；已补齐适配器、窗口创建阶段和每次设备创建的 HRESULT 门禁。新探针的 `code/exports/cpu-live-gated-probe-x64.log` / `cpu-live-gated-probe-x86.log` 均报告 `SUMMARY status=FAIL passed=0 failed=12` 并退出 1。`code/exports/cpu-live-gated-audit-x86/run.json` 保留此次 GUI 失败结果。
 
 ### GPU 恢复后的结果
 
-- `exports/cpu-live-restored-audit-x64/run.json` 已通过：9 个 v1/v2 检查点、488 个批次、1145 个逐绘制边界，DX11/DX12 零差异；真实播放状态、Save As 和 v2 回读、资源账本、Mip、缩放、设备替换、描边和投影阴影均通过，原始素材哈希未变。
+- `code/exports/cpu-live-restored-audit-x64/run.json` 已通过：9 个 v1/v2 检查点、488 个批次、1145 个逐绘制边界，DX11/DX12 零差异；真实播放状态、Save As 和 v2 回读、资源账本、Mip、缩放、设备替换、描边和投影阴影均通过，原始素材哈希未变。
 - x86 探针同样通过 12/12，但实时审计尚未稳定通过。`cpu-live-restored-audit-x86b` 在 v1 播放的第 39 个模型批次出现一个蓝／绿通道差异；重跑 `cpu-live-restored-audit-x86c` 又在 v2 第二次跳帧的第 23 个批次出现一个蓝通道差异。两次均为 DX11 与 DX12 同时重现、各 1 像素，位置和帧随播放时序变化，不能用容差掩盖，也不能据此开启跨平台预览。
 - 已加入失败边界契约归档：`.contract.csv` 会保存该绘制的 world/view/projection、索引范围和顶点／索引／纹理资源 ID 与版本，与像素差异文件成对输出。下一轮 x86 复验先对照这些字段，确认误差来自 CPU 姿态矩阵、资源版本还是后端逐像素求值，再实施定向修正。
-- `exports/cpu-live-summary-audit-x86` 的最新复验在 v2 第二次跳帧、模型批次 23 仍得到 `(583,255)` 一个蓝通道差异；契约归档明确标记 `portable_contract_exact_backend_precision`。字段差异中的 `diffuse[0]` 是被 `Active()` 清除的非着色摘要，不属于实际替换契约；矩阵、状态、几何和纹理仍逐项一致。当前应继续做后端精度探针，不能修改场景输入或放宽比较。
+- `code/exports/cpu-live-summary-audit-x86` 的最新复验在 v2 第二次跳帧、模型批次 23 仍得到 `(583,255)` 一个蓝通道差异；契约归档明确标记 `portable_contract_exact_backend_precision`。字段差异中的 `diffuse[0]` 是被 `Active()` 清除的非着色摘要，不属于实际替换契约；矩阵、状态、几何和纹理仍逐项一致。当前应继续做后端精度探针，不能修改场景输入或放宽比较。
 
 目前未完成最新驱动下的真实播放、Save As/v2 回读、描边／阴影以及 x86 实时图像验收；也未开放独立预览窗口。已有检查点使用独立临时 `SceneRenderer`，缓存复用与恢复证据限于检查点内部，不代表持续跨帧 GPU 常驻资源已验收。GPU 恢复后须先用新证据目录完成上述九阶段审计，再为持续实时 CPU 命令流建立常驻资源和独立呈现窗口。动态屏幕纹理、MME、MSAA 和场景后的 HUD／自阴影合成仍属于另外的支持范围。

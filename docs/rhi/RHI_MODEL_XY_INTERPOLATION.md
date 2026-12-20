@@ -158,14 +158,14 @@ operation order and production activation remain separate decisions.
 
 ## Audit and reproduction
 
-`tools/analyze/analyze_model_transform.py` independently checks every matrix coefficient,
+`code/tools/analyze/analyze_model_transform.py` independently checks every matrix coefficient,
 CPU clip arithmetic, original vertex indices, shared UV bytes, permutations,
 screen/RHW conversion, actually submitted native vertices/matrices, GPU SO
 repetitions, float-image metrics and full-material byte hashes/reference/repeats.
 It retains the differing XYZRHW controls. The x64/x86 reduction results have
 **1054 matching evidence-artifact SHA-256 hashes** on the identical archive.
 
-`tools/analyze/analyze_scene_prefix.py --evidence` checks actual-application/native prefix
+`code/tools/analyze/analyze_scene_prefix.py --evidence` checks actual-application/native prefix
 reconstruction, complete candidate images, independent draw metrics, the
 test-only fused-X/Y policy and three final repetitions.
 
@@ -177,19 +177,19 @@ executables finish linking. Captured assets are not added as CI fixtures.
 After building `rhi_d3d9_replay_conversion_test`, use fresh output folders:
 
 ```powershell
-build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --model-transform exports/ground-rhi-prefix-x64 exports/model-sampling-final-capture-x64 exports/new-transform-x64
-python tools/analyze/analyze_model_transform.py exports/ground-rhi-prefix-x64 exports/model-sampling-final-capture-x64 exports/new-transform-x64 --material-reference exports/center-stage-pmm-viewport-final-x64
-build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --model-transform exports/ground-rhi-prefix-x64 exports/model-sampling-final-capture-x64 exports/new-transform-x86
-python tools/analyze/analyze_model_transform.py exports/ground-rhi-prefix-x64 exports/model-sampling-final-capture-x64 exports/new-transform-x86 --material-reference exports/center-stage-pmm-viewport-final-x64 --compare exports/new-transform-x64
-build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --scene-prefix-fused-xy exports/ground-rhi-prefix-x64 exports/new-fused-prefix
-python tools/analyze/analyze_scene_prefix.py exports/ground-rhi-prefix-x64 --evidence exports/new-fused-prefix
+build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --model-transform code/exports/ground-rhi-prefix-x64 code/exports/model-sampling-final-capture-x64 code/exports/new-transform-x64
+python code/tools/analyze/analyze_model_transform.py code/exports/ground-rhi-prefix-x64 code/exports/model-sampling-final-capture-x64 code/exports/new-transform-x64 --material-reference code/exports/center-stage-pmm-viewport-final-x64
+build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --model-transform code/exports/ground-rhi-prefix-x64 code/exports/model-sampling-final-capture-x64 code/exports/new-transform-x86
+python code/tools/analyze/analyze_model_transform.py code/exports/ground-rhi-prefix-x64 code/exports/model-sampling-final-capture-x64 code/exports/new-transform-x86 --material-reference code/exports/center-stage-pmm-viewport-final-x64 --compare code/exports/new-transform-x64
+build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --scene-prefix-fused-xy code/exports/ground-rhi-prefix-x64 code/exports/new-fused-prefix
+python code/tools/analyze/analyze_scene_prefix.py code/exports/ground-rhi-prefix-x64 --evidence code/exports/new-fused-prefix
 ```
 
 The reduction command returns zero for completed diagnostics with its altered
 controls; the prefix command retains its original zero-difference gate and
 returns 32 if a native/candidate boundary differs. Private model, texture and
-PMM evidence is ignored under `exports/`. Initial and final runs remain separate.
-Final reductions are in `exports/model-transform-final-{x64,x86}/`; full prefixes
-are in `exports/xy-fused-prefix-final-{x64,x86}/`, with the identical-input x86
-replay in `exports/xy-fused-prefix-shared-x86/`. Cross-architecture/baseline hashes
-are recorded in `exports/model-xy-architecture-proof.json`.
+PMM evidence is ignored under `code/exports/`. Initial and final runs remain separate.
+Final reductions are in `code/exports/model-transform-final-{x64,x86}/`; full prefixes
+are in `code/exports/xy-fused-prefix-final-{x64,x86}/`, with the identical-input x86
+replay in `code/exports/xy-fused-prefix-shared-x86/`. Cross-architecture/baseline hashes
+are recorded in `code/exports/model-xy-architecture-proof.json`.

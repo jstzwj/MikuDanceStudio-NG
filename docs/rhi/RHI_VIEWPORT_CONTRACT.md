@@ -85,8 +85,8 @@ The per-draw isolated audit was identical on x64 and x86:
 No ground-phase draw occurred in this captured prefix, so ground rendering is
 still unverified. These counts classify conversion support, not pixel equality
 for isolated draws. Current evidence is in
-`exports/portable-viewport-retry-{x64,x86}` and
-`exports/portable-viewport-retry-summary.json`; the earlier device failures are
+`code/exports/portable-viewport-retry-{x64,x86}` and
+`code/exports/portable-viewport-retry-summary.json`; the earlier device failures are
 retained separately. The next work is to establish native null-texture cascade
 behavior, then admit that behavior with focused image tests before addressing
 the later texture and projected-shadow boundaries.
@@ -103,7 +103,7 @@ Archived real PMM reduction snapshots can be checked without a DX9 device:
 
 ```powershell
 ./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --audit-reduction `
-  exports/rhi-real-dx11-reduction-x64-ten/history_replay.reduction.draw1.state
+  code/exports/rhi-real-dx11-reduction-x64-ten/history_replay.reduction.draw1.state
 ```
 
 The loader uses the saved geometry bytes, matrices, lighting, native states and
@@ -118,8 +118,8 @@ control before conversion is admitted. A null texture is not reported as a file
 decode failure and is not silently replaced by a white texture. Ground and
 shadow DX11 images remain unverified after the retry described above.
 
-Evidence: `exports/portable-viewport-x64.gui.log` records the failed live launch;
-`exports/portable-viewport-archived-x86.log` records offline snapshot checks.
+Evidence: `code/exports/portable-viewport-x64.gui.log` records the failed live launch;
+`code/exports/portable-viewport-archived-x86.log` records offline snapshot checks.
 CTest logs remain under their build trees. The previous 49-draw DX9 result in
 RHI_DX9_PORTABLE_CAPTURE.md predates this change and is not a new viewport pass.
 

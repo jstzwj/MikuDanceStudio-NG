@@ -9,7 +9,7 @@ application renderer.
 
 ## Independent inputs and boundaries
 
-`tests/support/independent_xy_fixture.hpp` constructs twelve fixed world/view/projection
+`code/tests/support/independent_xy_fixture.hpp` constructs twelve fixed world/view/projection
 sets and three triangle shapes per set. The matrices exercise identity, dyadic
 affine transforms, dense rotations/shears, separate world/view transforms,
 nonuniform scale, near-unit coefficients, off-axis and narrow perspective,
@@ -100,10 +100,10 @@ with a tolerance.
 After building `rhi_d3d9_replay_conversion_test`, use a fresh output directory:
 
 ```powershell
-build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --xy-independent exports/new-independent-x64
-python tools/analyze/analyze_independent_xy.py exports/new-independent-x64
-build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --xy-independent exports/new-independent-x86
-python tools/analyze/analyze_independent_xy.py exports/new-independent-x86 --compare exports/new-independent-x64
+build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --xy-independent code/exports/new-independent-x64
+python code/tools/analyze/analyze_independent_xy.py code/exports/new-independent-x64
+build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --xy-independent code/exports/new-independent-x86
+python code/tools/analyze/analyze_independent_xy.py code/exports/new-independent-x86 --compare code/exports/new-independent-x64
 ctest --test-dir build-x64/build -C Release --output-on-failure -R "^(rhi_independent_xy_controls|rhi_shared_clip_depth_hardware|rhi_d3d9_replay_conversion|rhi_model_replay)$"
 ```
 
@@ -121,8 +121,8 @@ The four listed CTests pass on both architectures (40.79 seconds on x64 and
 audits return zero. Generated GPU tests run serially.
 
 Final manual evidence is retained under ignored
-`exports/xy-independent-final-{x64,x86}/`, with respective `analysis.json`
-files and `exports/xy-independent-audit-{x64,x86}.log`. Initial pure sampling
+`code/exports/xy-independent-final-{x64,x86}/`, with respective `analysis.json`
+files and `code/exports/xy-independent-audit-{x64,x86}.log`. Initial pure sampling
 evidence remains separate. Generated fixture source and auditing code can be
 distributed; these experiments require Windows, native DX9 and a hardware DX11
 device supporting shader doubles. No WARP or other-GPU qualification is claimed.

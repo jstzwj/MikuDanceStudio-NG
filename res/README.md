@@ -1,7 +1,7 @@
 # res/ — 资源目录
 
 本目录持有 MikuDanceStudio 可执行文件内嵌的全部 Win32 资源。资源在构建期由
-`scripts/gen_resources.py` 打包成 COFF `.res`（`gen_resources.res` 为 x86、
+`code/scripts/gen_resources.py` 打包成 COFF `.res`（`gen_resources.res` 为 x86、
 `gen_resources_x64.res` 为 x64，仅 manifest 不同），由 CMake 直接交给链接器嵌入
 `MikuDanceStudio.exe`，运行时经 `FindResource` / `LoadMenu` / `LoadBitmap` 等加载。
 
@@ -14,13 +14,13 @@
 
 这些原版素材不在项目自有代码的 [MIT 许可](../LICENSE) 授权范围内。
 原版 readme 中的许可声明和免责声明原文保存在
-[licenses/MikuMikuDance.txt](../licenses/MikuMikuDance.txt)。
+[licenses/MikuMikuDance.txt](licenses/MikuMikuDance.txt)。
 
 ## 目录结构
 
 ```
 assets/     原生格式素材（人类可读可编辑，嵌入时字节等价还原）
-assets/examples/  编辑器示例场景的运行时副本（作者源在仓库根 examples/）
+assets/examples/  编辑器示例场景的运行时副本（作者源在仓库根 res/examples/）
 templates/  模板 .rc 源码（dialogs.rc / menus.rc，gen 时经 rc.exe 编译嵌入）
 MMD.rc      索引注释（无实际资源语句）
 gen_resources*.res   生成产物（提交入库，脚本可随时重建）
@@ -42,7 +42,7 @@ gen_menus_listing.txt  解码后的菜单树（信息性，不参与构建）
 | `skin_effect_sm2.fx` | RCDATA 117 | Shader Model 2 皮肤着色器（HLSL 源码） |
 | `skin_effect_sm3.fx` | RCDATA 118 | Shader Model 3 皮肤着色器（HLSL 源码） |
 
-格式还原均为无损等价变换，`python scripts/gen_resources.py verify` 可证明
+格式还原均为无损等价变换，`python code/scripts/gen_resources.py verify` 可证明
 重打包后的 `.res` 与原提取结果逐字节一致：
 
 - PNG/X/.fx/.xml：字节原样（提取时仅扩展名错误）
@@ -52,11 +52,11 @@ gen_menus_listing.txt  解码后的菜单树（信息性，不参与构建）
 ## assets/examples/（编辑器示例场景）
 
 `assets/examples/sphere_grid/` 是编辑器「示例场景」菜单的**运行时副本**：
-`src/frontend_qt/editor_files.cpp` 从 `<assets>/examples/sphere_grid/01_sphere_grid.pmm` 打开它。
+`code/src/frontend_qt/editor_files.cpp` 从 `<assets>/examples/sphere_grid/01_sphere_grid.pmm` 打开它。
 
-作者源在仓库根的 `examples/RayTracing/`，由 `tools/build/gen_rt_examples.py` 生成，是 `.x`、
+作者源在仓库的 `res/examples/RayTracing/`，由 `code/tools/build/gen_rt_examples.py` 生成，是 `.x`、
 `.pmm`、`.rtscene` 与 `checker*.png` 的唯一真源。两者职责不同，都不是对方的重复：
-`examples/` 是给人看、被生成器写的地方；`res/assets/examples/` 是打包后程序能找到的地方。
+`res/examples/` 是给人看、被生成器写的地方；`res/assets/examples/` 是打包后程序能找到的地方。
 
 修改示例时两边一起改；当前有四对文件必须保持字节一致：`01_sphere_grid.pmm`、
 `01_sphere_grid.rtscene`、`checker.png`、`checker_light.png`。
@@ -84,7 +84,7 @@ rc.exe（10.0.19041 / 10.0.26100 双版验证）重发的模板字节与原版**
 ## 重新生成
 
 ```sh
-python scripts/gen_resources.py gen   # Rebuild gen_resources*.res (requires rc.exe)
-python scripts/gen_resources.py verify # Verify byte-for-byte equality with the checked-in version
-python scripts/dialog_rc.py verify    # .rc compilation output == templates in the reference .res
+python code/scripts/gen_resources.py gen   # Rebuild gen_resources*.res (requires rc.exe)
+python code/scripts/gen_resources.py verify # Verify byte-for-byte equality with the checked-in version
+python code/scripts/dialog_rc.py verify    # .rc compilation output == templates in the reference .res
 ```

@@ -148,23 +148,23 @@ ground images, hardware replay conversion and portable model replay. GPU tests
 are serialized, with changed executables linked before execution. These private
 PMM measurements are not added as asset-dependent CI acceptance fixtures.
 
-`tools/analyze/analyze_model_sampling.py` independently verifies the crop/reference
+`code/tools/analyze/analyze_model_sampling.py` independently verifies the crop/reference
 coverage, prior SO input bytes, full saved-image metrics, reference gates,
 native float equivalence, repetitions, explicit gradients, every crossfeed
 input value and coordinate, float/actual byte recovery, mip preservation and
 cross-architecture hashes. It reports failed rounding predictions explicitly.
-Private images and model textures remain in ignored `exports/`.
+Private images and model textures remain in ignored `code/exports/`.
 
 After building `rhi_d3d9_replay_conversion_test`, use fresh output directories:
 
 ```powershell
-build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --model-sampling exports/ground-rhi-prefix-x64 exports/model-color42-verified-x64 exports/new-sampling-x64
-python tools/analyze/analyze_model_sampling.py exports/ground-rhi-prefix-x64 exports/model-color42-verified-x64 exports/new-sampling-x64
-build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --model-sampling exports/ground-rhi-prefix-x64 exports/model-color42-verified-x64 exports/new-sampling-x86
-python tools/analyze/analyze_model_sampling.py exports/ground-rhi-prefix-x64 exports/model-color42-verified-x64 exports/new-sampling-x86 --compare exports/new-sampling-x64
+build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --model-sampling code/exports/ground-rhi-prefix-x64 code/exports/model-color42-verified-x64 code/exports/new-sampling-x64
+python code/tools/analyze/analyze_model_sampling.py code/exports/ground-rhi-prefix-x64 code/exports/model-color42-verified-x64 code/exports/new-sampling-x64
+build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --model-sampling code/exports/ground-rhi-prefix-x64 code/exports/model-color42-verified-x64 code/exports/new-sampling-x86
+python code/tools/analyze/analyze_model_sampling.py code/exports/ground-rhi-prefix-x64 code/exports/model-color42-verified-x64 code/exports/new-sampling-x86 --compare code/exports/new-sampling-x64
 ```
 
 The measurement command returns zero for complete diagnostics; it is not an
 image-acceptance test. The existing full prefix gate remains failed. The final
-evidence is `exports/model-sampling-final-capture-{x64,x86}/`; initial failed-linkage and
+evidence is `code/exports/model-sampling-final-capture-{x64,x86}/`; initial failed-linkage and
 earlier partial measurements remain separate.

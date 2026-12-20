@@ -12,12 +12,12 @@
 
 ## 测量方法与范围
 
-素材来自 `exports/cpu-accessory-control-audit-x64/prefix.98444`，
+素材来自 `code/exports/cpu-accessory-control-audit-x64/prefix.98444`，
 加载前要求 manifest 为 `READY nativeExact=1`，目标为单采样 D24S8。
 两个批次使用完全相同的四顶点、六索引网格，世界矩阵分别取捕获值。
 目标 1920×1080，视口 `(565,25,1032,774)`，深度范围 `[0,1]`。
 
-测试 `tests/support/accessory_depth_threshold_fixture.hpp` 提供两种入口：
+测试 `code/tests/support/accessory_depth_threshold_fixture.hpp` 提供两种入口：
 
 - `--accessory-depth-thresholds`：六个坐标、两个批次、原始矩阵变换与相同裁剪空间顶点，共 24 次独立深度阈值测量；再测第 65／66 次绘制后的完整前序历史，共 12 次测量。
 - `--accessory-alpha-depth-controls`：仅改变第 65 次绘制的 Alpha 测试参考值，扫描关闭测试及参考值 0、1、2、3；另用中间深度标尺验证深度写入后果。
@@ -115,24 +115,24 @@ DX9 则保留更远的历史深度。
 ```powershell
 build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe `
   --accessory-depth-thresholds `
-  exports/cpu-accessory-control-audit-x64/prefix.98444 `
-  exports/accessory-depth-history-x64
+  code/exports/cpu-accessory-control-audit-x64/prefix.98444 `
+  code/exports/accessory-depth-history-x64
 
 build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe `
   --accessory-alpha-depth-controls `
-  exports/cpu-accessory-control-audit-x64/prefix.98444 `
-  exports/accessory-alpha-depth-x64
+  code/exports/cpu-accessory-control-audit-x64/prefix.98444 `
+  code/exports/accessory-alpha-depth-x64
 
-python tools/analyze/analyze_accessory_depth.py `
-  exports/accessory-depth-history-x64 exports/accessory-depth-history-x86 `
-  --alpha-x64 exports/accessory-alpha-depth-x64 `
-  --alpha-x86 exports/accessory-alpha-depth-x86
+python code/tools/analyze/analyze_accessory_depth.py `
+  code/exports/accessory-depth-history-x64 code/exports/accessory-depth-history-x86 `
+  --alpha-x64 code/exports/accessory-alpha-depth-x64 `
+  --alpha-x86 code/exports/accessory-alpha-depth-x86
 ```
 
 每个架构：24 次独立阈值测量、12 次完整历史测量、32 个顶点分量、90 个标尺校准检查；
 独立测量 548 次提交、3288 个坐标判定，历史测量 128 次提交、768 个坐标判定。
 八份 CSV 和 Alpha 控制数据在 x64／x86 完全相同，分析结果为
-`exports/accessory-depth-analysis.json`。
+`code/exports/accessory-depth-analysis.json`。
 CTest 的 `rhi_d3d9_replay_conversion` 与 `rhi_shared_clip_depth_hardware` 在两个架构均通过 2/2。
 
 这是同一份 **x64 捕获输入** 的跨架构重放结果，不改变先前 x86 自身场景验收通过的记录。

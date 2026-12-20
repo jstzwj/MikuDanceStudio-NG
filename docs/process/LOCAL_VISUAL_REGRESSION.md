@@ -98,7 +98,7 @@ mutter 会给主窗口套一层更大的重父框架；按 PID + `WM_CLASS=MikuD
 
 PMM v2 的模型记录保存**完整的骨骼名和形态名列表**，载入时
 `SceneRuntime::MapNames` 要求这些名字与 PMX 资源里的骨骼/形态**逐项、唯一、数量
-一致**。用 `tests/scripts/cpu_import_fixture.py` 那类只写 `M`/`F` 名字的合成 PMM 去打开
+一致**。用 `code/tests/scripts/cpu_import_fixture.py` 那类只写 `M`/`F` 名字的合成 PMM 去打开
 真实 PMX，会得到：
 
 ```text
@@ -140,7 +140,7 @@ session.Save(pmmPath, atomicWrite, reason);
 
 小工具不需要新增 CMake 目标：`ninja -C build -t commands cpu/editor_session_test`
 拿到 `editor_session_test` 的链接行，替换测试对象即可（包含路径取
-`include`、`src/render/rhi/include`、`third_party/mmeffect/include`）。这是本地
+`include`、`code/src/render/rhi/include`、`code/third_party/mmeffect/include`）。这是本地
 一次性验证工具，不要为此改构建图。
 
 ### 3.2 相机键的四个坑

@@ -33,7 +33,7 @@ Windows 兼容宿主与新宿主共用以下算法核；Windows 适配器仍保�
 ## 无窗口入口
 
 ```sh
-cmake -S cmake/portable-baseline -B out/portable -DBUILD_TESTING=ON
+cmake -S code/cmake/portable-baseline -B out/portable -DBUILD_TESTING=ON
 cmake --build out/portable --config Release --parallel 2
 ctest --test-dir out/portable -C Release --output-on-failure
 ```

@@ -161,7 +161,7 @@ the relevant boundary. The original color acceptance gate remains failed.
 
 ## Audit and reproduction
 
-`tools/analyze/analyze_ground_explicit_clip.py --stage-reference` audits CPU plane
+`code/tools/analyze/analyze_ground_explicit_clip.py --stage-reference` audits CPU plane
 selection and every submitted vertex, GPU shader outputs, stage descriptions,
 prior raw/six-plane/guarded gates, equal DX9 baselines between stages, pixel
 logs and independent depth queries. The same line archive and same depth archive
@@ -169,7 +169,7 @@ run on both executables; all **49 line artifacts and 363 depth artifacts** have
 matching SHA-256 hashes. The real PMM viewports differ between the original
 architectures, so their full images are not compared by cross-architecture hash.
 
-`tools/analyze/analyze_scene_prefix.py --evidence` audits the saved real prefix against
+`code/tools/analyze/analyze_scene_prefix.py --evidence` audits the saved real prefix against
 its original archive without overwriting earlier candidate evidence. It retains
 the failed x64 image gate and verifies three saved final repetitions and the
 test-only center mode. Eight focused CTests pass per architecture: portable
@@ -180,24 +180,24 @@ After building `rhi_d3d9_replay_conversion_test` and `explicit_clip_geometry_tes
 use fresh output folders:
 
 ```powershell
-build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --ground-center-stage-lines exports/ground-rhi-prefix-x64 exports/ground-endpoint-final-x64 exports/ground-explicit-line-final-x64 exports/new-center-line
-python tools/analyze/analyze_ground_explicit_clip.py lines exports/ground-rhi-prefix-x64 exports/ground-endpoint-final-x64 exports/new-center-line --stage-reference exports/ground-explicit-line-final-x64
-build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --ground-center-stage-depth exports/ground-rhi-prefix-x86 exports/ground-depth-threshold-x64 exports/ground-explicit-depth-final-x64 exports/new-center-depth
-python tools/analyze/analyze_ground_explicit_clip.py depth exports/ground-rhi-prefix-x86 exports/ground-depth-threshold-x64 exports/new-center-depth --stage-reference exports/ground-explicit-depth-final-x64
-build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --scene-prefix-viewport-center exports/ground-rhi-prefix-x64 exports/new-center-pmm
-python tools/analyze/analyze_scene_prefix.py exports/ground-rhi-prefix-x64 --evidence exports/new-center-pmm
+build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --ground-center-stage-lines code/exports/ground-rhi-prefix-x64 code/exports/ground-endpoint-final-x64 code/exports/ground-explicit-line-final-x64 code/exports/new-center-line
+python code/tools/analyze/analyze_ground_explicit_clip.py lines code/exports/ground-rhi-prefix-x64 code/exports/ground-endpoint-final-x64 code/exports/new-center-line --stage-reference code/exports/ground-explicit-line-final-x64
+build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --ground-center-stage-depth code/exports/ground-rhi-prefix-x86 code/exports/ground-depth-threshold-x64 code/exports/ground-explicit-depth-final-x64 code/exports/new-center-depth
+python code/tools/analyze/analyze_ground_explicit_clip.py depth code/exports/ground-rhi-prefix-x86 code/exports/ground-depth-threshold-x64 code/exports/new-center-depth --stage-reference code/exports/ground-explicit-depth-final-x64
+build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --scene-prefix-viewport-center code/exports/ground-rhi-prefix-x64 code/exports/new-center-pmm
+python code/tools/analyze/analyze_scene_prefix.py code/exports/ground-rhi-prefix-x64 --evidence code/exports/new-center-pmm
 ```
 
 The last x64 command/test returns 32 for its remaining material pixels. Repeat
 the minimal tests using the x86 executable and identical inputs. For the real
-x86 prefix use its original `exports/ground-rhi-prefix-x86` archive. Private
+x86 prefix use its original `code/exports/ground-rhi-prefix-x86` archive. Private
 evidence remains ignored:
 
-- `exports/ground-center-stage-{line,depth}-{x64,x86}/`
-- `exports/ground-center-stage-shared-input-architecture.json`
-- `exports/center-stage-pmm-shader-{x64,x86}/`
-- `exports/center-stage-pmm-viewport-final-{x64,x86}/`
-- `exports/ground-center-stage-regression-{x64,x86}.log`
+- `code/exports/ground-center-stage-{line,depth}-{x64,x86}/`
+- `code/exports/ground-center-stage-shared-input-architecture.json`
+- `code/exports/center-stage-pmm-shader-{x64,x86}/`
+- `code/exports/center-stage-pmm-viewport-final-{x64,x86}/`
+- `code/exports/ground-center-stage-regression-{x64,x86}.log`
 
 Initial real viewport runs remain separate. The final runs include all three
 saved final repetitions; partial evidence is not an acceptance gate.

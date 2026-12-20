@@ -106,8 +106,8 @@ shader batch**, not same-frame DX9/DX11 pixel equivalence, Toon/Sphere shading,
 specular lighting, or application integration. Unavailable WARP/feature level
 returns skip 77; shader/validation failure returns 1. Local x64/x86 runs passed.
 
-Evidence is retained in `exports/rhi-shader-inputs-x64`, `...-x86` and
-`exports/rhi-shader-inputs-v2-x64`, `...-x86`. The first two include the transport
+Evidence is retained in `code/exports/rhi-shader-inputs-x64`, `...-x86` and
+`code/exports/rhi-shader-inputs-v2-x64`, `...-x86`. The first two include the transport
 comparison and same-frame/actual pixel report; v2 directories contain complete
 material snapshots.
 
@@ -125,7 +125,7 @@ passes locally, on the user's Linux server in the existing
 on Windows, Linux and macOS. No resource tests were skipped. The isolated source
 revision is `885c637509cea70dfce4d18ce56052bd1952ff89`, recorded in
 `out/resource-ci/shader-inputs-remote-run.json`; logs are retained under
-`exports/rhi-shader-inputs-resource-ci.log`. The validation branch contains only
+`code/exports/rhi-shader-inputs-resource-ci.log`. The validation branch contains only
 portable resource dependencies; its full formats job is intentionally skipped.
 Native DX9/DX11 acceptance is local Windows evidence, not a three-platform GPU test.
 

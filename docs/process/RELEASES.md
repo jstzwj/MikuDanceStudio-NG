@@ -146,8 +146,8 @@ Check it in `apksigner verify --print-certs` output when auditing a downloaded A
 development qualification packages deliberately use a different, temporary key.
 
 ```sh
-python tests/scripts/test_release_contract.py
-python scripts/release.py --tag v0.0.7
+python code/tests/scripts/test_release_contract.py
+python code/scripts/release.py --tag v0.0.7
 git tag -a v0.0.7 -m "MikuDanceStudio-NG v0.0.7"
 git push origin v0.0.7
 ```

@@ -141,7 +141,7 @@ C1 可先交付，已完成的 C2 效果可以随版本启用；完整 Ray 不�
 
 当前完整 Ray 仍使用 DX9 回退；已通过的 Ray MaterialMap 子效果不代表根效果、光照、子效果链和最终合成已全部支持。具体范围见 [Ray 材质记录](../rhi/RHI_MME_RAY_MATERIAL.md)。
 
-初始审计发现一项构建漂移：`cmake/cpu-simulation-tests/CMakeLists.txt` 设置 `/Zc:alignedNew-`，且直接使用上游历史 CMake；主工程和 Bullet 配方使用 `/Zc:alignedNew` 与外部构建包装。P0 已统一包装、C++17 及其公共使用要求，并重新执行三平台分配／销毁测试；结果见实施记录，不能仅把工作流配置视为验证。
+初始审计发现一项构建漂移：`code/cmake/cpu-simulation-tests/CMakeLists.txt` 设置 `/Zc:alignedNew-`，且直接使用上游历史 CMake；主工程和 Bullet 配方使用 `/Zc:alignedNew` 与外部构建包装。P0 已统一包装、C++17 及其公共使用要求，并重新执行三平台分配／销毁测试；结果见实施记录，不能仅把工作流配置视为验证。
 
 ## 3. 目标架构与依赖规则
 
@@ -316,7 +316,7 @@ Conan 分开管理 build／host profiles，覆盖 MSVC、AppleClang 和 Linux GC
 cmake -S . -B out/portable-baseline -DMIKUDANCESTUDIO_FORMATS_ONLY=ON -DMIKUDANCESTUDIO_RHI_D3D9=OFF -DMIKUDANCESTUDIO_RHI_D3D11=OFF -DMIKUDANCESTUDIO_RHI_D3D12=OFF -DBUILD_TESTING=ON
 cmake --build out/portable-baseline --config Release --parallel 2
 ctest --test-dir out/portable-baseline -C Release --output-on-failure
-python recipes/bullet275/verify_sources.py
+python code/recipes/bullet275/verify_sources.py
 ```
 
 独立 CPU 子工程的构建漂移先在 P0 解决，再将其作为新运行时的基线入口。执行结果应附平台、架构、工具链、依赖修订与日志，不从 Windows 结果推断其他系统已通过。
@@ -462,7 +462,7 @@ macOS 7/7 无设备门禁通过，三平台完整语义报告严格一致，共�
 - [Ray 材质范围与剩余缺口](../rhi/RHI_MME_RAY_MATERIAL.md)
 - [移植与验证状态](../porting/PORTING_STATUS.md)
 - [原版数值与兼容基准](../porting/X64_RECONSTRUCTION.md)
-- [Bullet 源码与构建契约](../../recipes/bullet275/README.md)
+- [Bullet 源码与构建契约](../../code/recipes/bullet275/README.md)
 
 外部选型资料（2026-10-31 查阅；实施选型时复核具体版本）：
 

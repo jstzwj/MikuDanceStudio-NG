@@ -112,7 +112,7 @@ $env:MDS_RHI_REPLAY_SINGLE_SAMPLE_CONTROL='1'
 $env:MDS_RHI_REAL_BATCH_CAPTURE='1'
 $env:MDS_RHI_GUI_MODE='model'
 $env:MDS_RHI_GUI_MATERIAL='13'
-$env:MDS_RHI_EVIDENCE_DIR=Join-Path (Get-Location) 'exports/portable-native-prefix-x64'
+$env:MDS_RHI_EVIDENCE_DIR=Join-Path (Get-Location) 'code/exports/portable-native-prefix-x64'
 & ./build-x64/build/Release/pmm_v1_relocation_gui_test.exe `
   (Resolve-Path ./build-x64/build/Release/MikuDanceStudio.exe).Path `
   (Resolve-Path ./build-x64/build/Release/rhi_d3d9_parity_test.exe).Path

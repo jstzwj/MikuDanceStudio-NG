@@ -10,7 +10,7 @@ the measured hardware `rsqrt`. Production rendering remains unchanged.
 
 ## Inputs and measurement boundaries
 
-`tests/support/normal_precision_fixture.hpp` runs on NVIDIA TITAN Xp with DX9 HAL hardware
+`code/tests/support/normal_precision_fixture.hpp` runs on NVIDIA TITAN Xp with DX9 HAL hardware
 vertex processing and DX11 Hardware, single-sample 64x64 RGBA32F output. It
 re-observes all nine native normal-matrix coefficients with signed-axis lights
 before collecting the new data. The coefficients must equal the preceding
@@ -147,21 +147,21 @@ possible light-vector/compiler-context combination.
 
 ```powershell
 cmake --build build-x86/build --config Release --target rhi_d3d9_replay_conversion_test
-./build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --normal-precision exports/rhi-real-dx11-reduction-normals-x86 exports/normal-precision/x86
-python tools/analyze/analyze_normal_precision.py exports/rhi-real-dx11-reduction-normals-x86 exports/normal-precision/x86 --previous exports/lighting-rounding/x86
+./build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --normal-precision code/exports/rhi-real-dx11-reduction-normals-x86 code/exports/normal-precision/x86
+python code/tools/analyze/analyze_normal_precision.py code/exports/rhi-real-dx11-reduction-normals-x86 code/exports/normal-precision/x86 --previous code/exports/lighting-rounding/x86
 # Repeat with the x64 build and x64 evidence paths.
 ```
 
-`tools/analyze/analyze_normal_precision.py` verifies input membership, matrix continuity,
+`code/tools/analyze/analyze_normal_precision.py` verifies input membership, matrix continuity,
 preceding native/SO observations, shader instructions, actual GPU dot arithmetic,
 shared raw inputs and every float bit. Nonmatching original and alternative
 policies remain in the report. The successful candidate report does not mark
 the scene renderer accepted or activate an application path.
 
 Private fixtures and measurements remain ignored under
-`exports/normal-precision/{x64,x86}/`: `inputs.csv`, `matrix.csv`, `fixed.csv`,
+`code/exports/normal-precision/{x64,x86}/`: `inputs.csv`, `matrix.csv`, `fixed.csv`,
 `native_explicit.csv`, `gpu.csv`, `shared_raw.csv`, `toward.csv`, shader listings,
-manifest and analysis JSON. Logs are `exports/normal-precision-{x64,x86}.log`,
+manifest and analysis JSON. Logs are `code/exports/normal-precision-{x64,x86}.log`,
 `normal-precision-analysis-{x64,x86}.log`, and
 `normal-precision-focused-{x64,x86}.log`.
 
@@ -176,7 +176,7 @@ color/depth, viewport, replay-conversion Hardware/WARP and model-replay tests.
 The full private probe and analyzer also complete successfully on both builds.
 Seven CSV files, the manifest and eleven shader listings are byte-identical
 across architectures: all **19 artifacts** have matching SHA-256 hashes in
-`exports/normal-precision-architecture.json`. This comparison covers the selected
+`code/exports/normal-precision-architecture.json`. This comparison covers the selected
 input measurements; it does not assert that the complete private mesh archives
 are identical.
 

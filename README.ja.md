@@ -43,7 +43,7 @@ Rui は、自分でレンダリングエンジンを作る道も模索しまし�
 [`docs/wiki/reference/`](docs/wiki/reference/README.md) とプロジェクト Wiki も生成します。
 
 **レンダリング関連の公開型を追加した場合は、必ずこのリファレンスも
-更新してください。** RHI の型は `include/mikudancestudio/rhi*.hpp` に宣言し、
+更新してください。** RHI の型は `code/include/mikudancestudio/rhi*.hpp` に宣言し、
 新しい描画ヘッダーを追加する場合は `docs/wiki/tools/gen_rhi_docs.py` に登録します。
 `docs/wiki/tools/annotations.json` に中国語の要約と使用例を追加し、
 `python3 docs/wiki/tools/gen_rhi_docs.py` で再生成、
@@ -72,7 +72,7 @@ C++17 コンパイラー、CMake 3.21 以降、Python 3、Widgets・Multimedia�
 ```sh
 git clone https://github.com/jstzwj/MikuDanceStudio-NG.git
 cd MikuDanceStudio-NG
-cmake -S cmake/portable-editor -B out/build -DCMAKE_PREFIX_PATH=/path/to/Qt/6.8.3/platform
+cmake -S code/cmake/portable-editor -B out/build -DCMAKE_PREFIX_PATH=/path/to/Qt/6.8.3/platform
 cmake --build out/build --config Release --target dist --parallel 3
 ```
 
@@ -82,7 +82,7 @@ cmake --build out/build --config Release --target dist --parallel 3
 
 動きの違うシーン、読み込めないエフェクト、より自然な翻訳、あるいはパッチ。その一つひとつが、開発を前に進めてくれます。小さく再現できる例があると、日々 MMD を使う人にとって大切な細部を守りやすくなります。不具合を報告する際は、プラットフォーム、描画バックエンド、再現手順を添えてください。
 
-[不具合の報告](https://github.com/jstzwj/MikuDanceStudio-NG/issues) · [ドキュメント](docs/README.md) · [RHI リファレンス](docs/wiki/README.md) · [翻訳ガイド](translations/README.md) · [リリースガイド](docs/process/RELEASES.md) · [バージョン](VERSION)
+[不具合の報告](https://github.com/jstzwj/MikuDanceStudio-NG/issues) · [ドキュメント](docs/README.md) · [RHI リファレンス](docs/wiki/README.md) · [翻訳ガイド](res/translations/README.md) · [リリースガイド](docs/process/RELEASES.md) · [バージョン](VERSION)
 
 ## 感謝を込めて
 
@@ -92,4 +92,4 @@ cmake --build out/build --config Release --target dist --parallel 3
 
 ## ライセンスと由来
 
-MikuDanceStudio 独自のコードは [MIT ライセンス](LICENSE)で公開しています。オリジナル MMD のリソースには元の条項が適用されます。[許諾文](licenses/MikuMikuDance.txt)と[リソースの出典](res/README.md)を別途記録しています。サードパーティーのコンポーネントには、それぞれのライセンスが適用されます。
+MikuDanceStudio 独自のコードは [MIT ライセンス](LICENSE)で公開しています。オリジナル MMD のリソースには元の条項が適用されます。[許諾文](res/licenses/MikuMikuDance.txt)と[リソースの出典](res/README.md)を別途記録しています。サードパーティーのコンポーネントには、それぞれのライセンスが適用されます。

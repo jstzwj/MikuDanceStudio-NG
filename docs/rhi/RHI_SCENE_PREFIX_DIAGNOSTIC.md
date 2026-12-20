@@ -24,7 +24,7 @@ capture remains explicitly `BLOCKED`; it cannot become a ready stream by
 omitting unsupported commands. This is an extension of the existing private
 native text/byte diagnostic, not a durable portable scene serialization.
 
-`tests/support/scene_prefix_fixture.hpp` independently rebuilds the portable stream
+`code/tests/support/scene_prefix_fixture.hpp` independently rebuilds the portable stream
 from these snapshots. It validates the whole stream before replaying any
 prefix. Every boundary starts from the recorded clear and replays prior draws,
 including depth/stencil/blend history; no intermediate image replaces that
@@ -146,14 +146,14 @@ explicitly unsupported portable pass, not claimed as an accepted DX11 image.
 ## Reproduction and evidence
 
 ```powershell
-python tools/capture/run_scene_prefix_diagnostic.py `
+python code/tools/capture/run_scene_prefix_diagnostic.py `
   --gui build-x64/build/Release/pmm_v1_relocation_gui_test.exe `
   --application build-x64/build/Release/MikuDanceStudio.exe `
   --parity build-x64/build/Release/rhi_d3d9_parity_test.exe `
   --replay build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe `
   --fixture C:/Users/jstzw/Downloads/MikuMikuDanceE_v932/UserFile/sample.pmm `
-  --output exports/new-scene-prefix-x64
-python tools/analyze/analyze_scene_prefix.py exports/new-scene-prefix-x64
+  --output code/exports/new-scene-prefix-x64
+python code/tools/analyze/analyze_scene_prefix.py code/exports/new-scene-prefix-x64
 # Repeat with x86 paths and a fresh output directory.
 # Add --ground to capture the temporary ground-enabled fixture.
 ```
@@ -163,12 +163,12 @@ does not accept a stale manifest after a failed application run. Exit 77 is
 unavailability, 31 is explicit blocking and 32 is image failure. Native/GPU
 creation failures remain failures, not skipped image acceptance.
 
-The current captures are `exports/scene-prefix-normal-{x64,x86}/`, with
+The current captures are `code/exports/scene-prefix-normal-{x64,x86}/`, with
 `candidate/trace.csv`, every boundary image, `isolated.csv`, differing draw-alone
 image pairs, summary and analysis JSON. First accessory controls are under
 the x64 archive's `first-controls/` and `first-controls-x86/`; their hash proof
-is `exports/scene-prefix-shared-input-architecture.json`. Ground evidence is
-`exports/scene-prefix-ground-fixture-{x64,x86}/`. `tools/analyze/analyze_scene_prefix.py`
+is `code/exports/scene-prefix-shared-input-architecture.json`. Ground evidence is
+`code/exports/scene-prefix-ground-fixture-{x64,x86}/`. `code/tools/analyze/analyze_scene_prefix.py`
 independently audits every geometry/texture hash, prepared mip, state, matrix,
 pass label and saved image difference against the application recorder.
 
@@ -176,7 +176,7 @@ The final focused regression passes **13/13 CTests on x64 and 13/13 on x86**:
 native/Hardware/WARP mip capture, native-to-portable conversion, Hardware/WARP
 shadow images and shadow oracle, viewport and portable replay validation.
 Both application and GUI harness builds also pass. Logs are
-`exports/scene-prefix-focused-{x64,x86}.log`. These regression successes do not
+`code/exports/scene-prefix-focused-{x64,x86}.log`. These regression successes do not
 override the failed x64 real images or the blocked ground conversion.
 
 Next, add an explicit portable contract for line-list and nonindexed ground

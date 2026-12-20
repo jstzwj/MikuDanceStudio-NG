@@ -487,7 +487,7 @@ The fixtures reference local copies of the original binaries and models.
 ```text
 native_scene_render_test --original <mmd.exe> --mmhack <MMHack.dll> --mme <MMEffect.dll> --output <dx9-dir> --model <model.pmx> --ray-dir <ray-dir> --hardware-vp 1
 mme_ray_scene_test <dx11|dx12|vulkan|metal> <dxc> <res/assets> <ray-dir> <model.pmx> <candidate-dir> toggle
-python tools/analyze/compare_ray_frames.py <dx9-dir> <candidate-dir> <comparison-dir> --require-parity
+python code/tools/analyze/compare_ray_frames.py <dx9-dir> <candidate-dir> <comparison-dir> --require-parity
 ```
 
 Build `native_scene_render_test` and `editor_frame_test` in the Windows legacy
@@ -753,7 +753,7 @@ For a local comparison, run the offscreen `toggle` fixture above with
 `MDS_RAY_TRACE=1`. Each `off` directory includes `transparent.rgba16f` and
 `tonemapped.rgba16f` at 320 × 240, tightly packed RGBA binary16. The alpha
 channel in the latter is the FXAA input luminance. Use
-`tools/analyze/compare_ray_frames.py` on the normal off/on/off output directories
+`code/tools/analyze/compare_ray_frames.py` on the normal off/on/off output directories
 for final RGB, alpha, specular and visual results.
 
 ### Non-power-of-two material maps at (161,57)
@@ -917,7 +917,7 @@ writes `shadow.r8`, `shadow.ps3` and `shadow-registers.bin`. Set
 `MDS_RAY_SHADOW_REFERENCE` to the native evidence directory and run the
 RHI fixture in `toggle` mode. Each light state writes the independent
 control to `reference-shadow-final.rgba`. The normal render in
-`final.rgba` feeds `tools/analyze/compare_ray_frames.py`. Metal has no measurement
+`final.rgba` feeds `code/tools/analyze/compare_ray_frames.py`. Metal has no measurement
 for this change.
 
 ## Shadow projection and Windows same-scene qualification
@@ -961,7 +961,7 @@ compare 162 view/projection pairs and 64 light directions to D3DX on x64.
 To inspect the projection, prepare a separate Ray tree.
 
 ```text
-python tools/analyze/probe_ray_shadow_projection.py <ray-dir> <new-probe-dir>
+python code/tools/analyze/probe_ray_shadow_projection.py <ray-dir> <new-probe-dir>
 ```
 
 Use the copy as the Ray directory in the two offscreen commands above, with
@@ -1024,7 +1024,7 @@ Regenerating it captured identical pixels in two independent runs. To capture
 a new reference with the hidden Windows fixture and the original binaries:
 
 ```text
-python tools/capture/qualify_ray_scene.py reference --test <native_scene_render_test.exe> --mmd-dir <MMD-9.32-x64-dir> --model <model.pmx> --ray-dir <ray-mmd-dir> --output dx9-reference.zip
+python code/tools/capture/qualify_ray_scene.py reference --test <native_scene_render_test.exe> --mmd-dir <MMD-9.32-x64-dir> --model <model.pmx> --ray-dir <ray-mmd-dir> --output dx9-reference.zip
 ```
 
 For Apple Silicon, use native DXC with SPIR-V support, `spirv-val` on PATH,
@@ -1032,11 +1032,11 @@ Ninja, Xcode Command Line Tools and Python with Pillow. From the repository
 root, with the external asset paths and reference ZIP available:
 
 ```sh
-cmake -S cmake/portable-editor -B out/ray-metal -G Ninja -DCMAKE_BUILD_TYPE=Release \
+cmake -S code/cmake/portable-editor -B out/ray-metal -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DMDS_EDITOR_QT=OFF -DMIKUDANCESTUDIO_RHI_VULKAN=OFF -DMIKUDANCESTUDIO_RHI_METAL=ON \
   -DMDS_DXC="$DXC"
 cmake --build out/ray-metal --target mme_ray_scene_test
-python3 tools/capture/qualify_ray_scene.py run --backend metal --test out/ray-metal/mme_ray_scene_test \
+python3 code/tools/capture/qualify_ray_scene.py run --backend metal --test out/ray-metal/mme_ray_scene_test \
   --dxc "$DXC" --ray-dir "$RAY_DIR" --model "$MODEL" --reference dx9-reference.zip \
   --output out/evidence/ray-metal
 ```
@@ -1087,7 +1087,7 @@ results follow below.
 Use a separate effect tree and the same model, pose and cascade on both devices.
 
 ```text
-python tools/analyze/probe_ray_shadow_projection.py <ray-dir> <new-probe-dir> --mode taps --pixel 141 92 --cascade 1
+python code/tools/analyze/probe_ray_shadow_projection.py <ray-dir> <new-probe-dir> --mode taps --pixel 141 92 --cascade 1
 ```
 
 Set `MDS_RAY_VIEW=orbit` and `MDS_RAY_TRACE=off`. For `MDS_RAY_PIXELS`,
@@ -1100,7 +1100,7 @@ checks that the 25 weights reproduce the authored R8 on each device and
 writes each individual sample to JSON.
 
 ```text
-python tools/analyze/compare_ray_shadow_taps.py <dx9>/off/root-samples.txt <candidate>/off/root-samples.txt --pixel 141 92 --output taps.json
+python code/tools/analyze/compare_ray_shadow_taps.py <dx9>/off/root-samples.txt <candidate>/off/root-samples.txt --pixel 141 92 --output taps.json
 ```
 
 To isolate preshader precision with another fixed pose, pass its offscreen
@@ -1111,7 +1111,7 @@ result. For the last row of the control table use the experimental inverse
 schedule. Repeating this command for another pose uses that pose's schedule.
 
 ```text
-python tools/analyze/probe_ray_shadow_projection.py <ray-dir> <new-control-dir> --mode uniform-control --schedule <capture>/off/schedule.txt
+python code/tools/analyze/probe_ray_shadow_projection.py <ray-dir> <new-control-dir> --mode uniform-control --schedule <capture>/off/schedule.txt
 ```
 
 ## Live FX9 shadow matrices
@@ -1181,7 +1181,7 @@ The two-view front and orbit qualification remains independent.
 The first sweep had three frame and four transition failures. Its DX9
 fixture aimed the device camera at the orbit center. The editor instead
 aims 80 units along +Z from the eye (`SetupFrameWorldTransform`'s device-view
-setup in `src/render/debug_geometry.cpp`). D3DX rounds the two normalized
+setup in `code/src/render/debug_geometry.cpp`). D3DX rounds the two normalized
 bases differently at some distances. Separately, the portable FX9 inverse
 could switch to the general inverse as the camera moved away. Its absolute
 residual check treated float rounding of the inverse translation as an error
@@ -1223,8 +1223,8 @@ metrics and paired screenshots. The normal capture determines the exit
 status even when the optional shadow control passes.
 
 ```text
-python tools/capture/qualify_ray_scene.py sweep --backend dx9 --test <native_scene_render_test.exe> --mmd-dir <MMD-9.32-x64-dir> --model <model.pmx> --ray-dir <ray-mmd-dir> --output <evidence-dir>
-python tools/capture/qualify_ray_scene.py sweep --backend dx11 --test <mme_ray_scene_test.exe> --dxc <dxc.exe> --model <model.pmx> --ray-dir <ray-mmd-dir> --reference <dx9-capture-dir> --output <evidence-dir> --shadow-control
+python code/tools/capture/qualify_ray_scene.py sweep --backend dx9 --test <native_scene_render_test.exe> --mmd-dir <MMD-9.32-x64-dir> --model <model.pmx> --ray-dir <ray-mmd-dir> --output <evidence-dir>
+python code/tools/capture/qualify_ray_scene.py sweep --backend dx11 --test <mme_ray_scene_test.exe> --dxc <dxc.exe> --model <model.pmx> --ray-dir <ray-mmd-dir> --reference <dx9-capture-dir> --output <evidence-dir> --shadow-control
 ```
 
 Use `--backend dx12` or `--backend vulkan` for the other Windows backends.

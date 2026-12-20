@@ -43,7 +43,7 @@ and AVI timing mode. Publishing a decoded frame does not dirty the PMM, add an
 undo entry, or update animation/physics. Preview, offscreen rendering and export
 share immutable CPU image leases. Visibility remains the native PMM flag.
 
-To reproduce the native probe locally, configure `cmake/native-video-oracle`
+To reproduce the native probe locally, configure `code/cmake/native-video-oracle`
 for Windows x64, build `background_video_native_oracle`, and pass the reference
 executable, the generated `native.avi`, and a new JSON report path. The reference
 SHA-256 is enforced by `original_physics_module.hpp`; missing DX9 returns 77

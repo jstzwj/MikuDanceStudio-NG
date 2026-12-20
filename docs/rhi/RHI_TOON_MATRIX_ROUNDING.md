@@ -4,7 +4,7 @@
 
 ## 三段分别观测
 
-归档：`exports/cpu-live-summary-audit-x86/prefix.118344.2`；焦点 `(583,255)`。保存的 `D3DRS_NORMALIZENORMALS=0`，原始场景没有执行归一化。开启归一化只作为附加控制。
+归档：`code/exports/cpu-live-summary-audit-x86/prefix.118344.2`；焦点 `(583,255)`。保存的 `D3DRS_NORMALIZENORMALS=0`，原始场景没有执行归一化。开启归一化只作为附加控制。
 
 DX9 保留固定功能顶点路径，用单位／分量置换的纹理矩阵分别输出变换后法线的 XY、Z，再开启归一化做相同观测。DX11 使用相同输入和当前 measured 法线／矩阵常量规则，读取同一光栅区域，同时通过 stream output 记录顶点值。DX9 的这些值是 PS 阶段观测，没有称为原生顶点寄存器捕获。
 
@@ -58,8 +58,8 @@ DX9 保留固定功能顶点路径，用单位／分量置换的纹理矩阵分�
 
 x86／x64 都读取同一归档。每架构完成 18 组阶段控制、每组三次，共 54 次阶段观测；另外有 10 组最终 RGBA8 控制、每组三次。完整浮点／RGBA8 图像、CSV、顶点 SO 值及诊断源码／反汇编跨架构逐字节一致。报告位于：
 
-- `exports/model23-toon-final-x86/analysis.json`
-- `exports/model23-toon-final-x64/analysis.json`
+- `code/exports/model23-toon-final-x86/analysis.json`
+- `code/exports/model23-toon-final-x64/analysis.json`
 
 相关 CTest 回归在 x86、x64 各通过 5/5：`rhi_d3d9_replay_conversion`、`rhi_normal_precision_hardware`、`rhi_normal_transforms_hardware`、`rhi_d3d9_replay_conversion_warp` 和 `rhi_d3d9_replay_conversion_hardware`。这些回归验证现有转换、法线与硬件／WARP 路径；新增的归档诊断通过上述命令单独执行，不把诊断证据通过标记等同于完整场景准入。
 
@@ -67,17 +67,17 @@ x86／x64 都读取同一归档。每架构完成 18 组阶段控制、每组三
 
 ```powershell
 build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe `
-  --model-batch23-toon-rounding exports/cpu-live-summary-audit-x86/prefix.118344.2 `
-  exports/model23-toon-final-x86 583 255 5202
+  --model-batch23-toon-rounding code/exports/cpu-live-summary-audit-x86/prefix.118344.2 `
+  code/exports/model23-toon-final-x86 583 255 5202
 
 build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe `
-  --model-batch23-toon-rounding exports/cpu-live-summary-audit-x86/prefix.118344.2 `
-  exports/model23-toon-final-x64 583 255 5202
+  --model-batch23-toon-rounding code/exports/cpu-live-summary-audit-x86/prefix.118344.2 `
+  code/exports/model23-toon-final-x64 583 255 5202
 
-python tools/analyze/analyze_toon_rounding.py `
-  --input exports/model23-toon-final-x86 --compare exports/model23-toon-final-x64 `
-  --archive exports/cpu-live-summary-audit-x86/prefix.118344.2 `
-  --output exports/model23-toon-final-x86/analysis.json
+python code/tools/analyze/analyze_toon_rounding.py `
+  --input code/exports/model23-toon-final-x86 --compare code/exports/model23-toon-final-x64 `
+  --archive code/exports/cpu-live-summary-audit-x86/prefix.118344.2 `
+  --output code/exports/model23-toon-final-x86/analysis.json
 ```
 
 以上记录原始定位阶段，范围限于 DX9／DX11 的两个独立三角形。后续的独立输入验证、默认关闭的 DX11／DX12 共用规则及完整历史验收见 [法线纹理坐标兼容策略](RHI_TEXTURE_COORDINATE_COMPATIBILITY.md)。

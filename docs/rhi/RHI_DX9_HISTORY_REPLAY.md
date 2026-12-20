@@ -69,7 +69,7 @@ been established; texture mip contents, geometry/state restoration and resolve
 behavior need controlled isolation rather than an inferred diagnosis.
 
 Retained external evidence:
-`exports/rhi-real-dx11-replay-x64/history_replay.dx9`,
+`code/exports/rhi-real-dx11-replay-x64/history_replay.dx9`,
 `history_replay.before.bgra`, `history_replay.rebuilt.bgra`, and
 `model_batch.same_frame`. The existing isolated native adapter probe still
 reports zero differences and 241 changed pixels, with the application adapter
@@ -128,7 +128,7 @@ this run. The results therefore do not prove that copying is correct, or that
 state restoration is the cause. A source-geometry version check has been added
 for subsequent controls, with texture versions explicitly unverified. All
 borrowed controls remain ineligible, and their target cannot feed selected-draw
-acceptance. Evidence is `exports/rhi-real-dx11-replay-isolate-x64`.
+acceptance. Evidence is `code/exports/rhi-real-dx11-replay-isolate-x64`.
 
 `MDS_RHI_HISTORY_TRACE=1` now captures actual color before each native command
 and logs `TRACE beforeSequence=N differentPixels=...` during frozen replay.
@@ -149,7 +149,7 @@ unfinished. The next GPU step is the per-command trace on a stable device.
 
 Three consecutive native 8x checks and the x64 application successfully ran.
 The complete 49-boundary trace is in
-`exports/rhi-real-dx11-replay-trace-x64/opaque/history_replay.dx9`:
+`code/exports/rhi-real-dx11-replay-trace-x64/opaque/history_replay.dx9`:
 
 - Before sequences 1 through 4: zero differing pixels.
 - Before sequence 5: six differences, first produced by draw 4.
@@ -197,7 +197,7 @@ analysis and recorded failures remain readable without running the GPU.
 ```powershell
 $env:MDS_PMM_GUI_FIXTURE='C:\Users\jstzw\Downloads\MikuMikuDanceE_v932\UserFile\sample.pmm'
 $env:MDS_PMM_RELOCATE_MODEL='Dammy_Bone.pmd'
-python tools/capture/run_real_d3d9_history_replay.py --gui build-x64/build/Release/pmm_v1_relocation_gui_test.exe --application build-x64/build/Release/MikuDanceStudio.exe --dx9-test build-x64/build/Release/rhi_d3d9_parity_test.exe --probe build-x64/build/Release/rhi_d3d9_msaa_history_test.exe --trace --evidence exports/rhi-real-dx11-replay-state-x64
+python code/tools/capture/run_real_d3d9_history_replay.py --gui build-x64/build/Release/pmm_v1_relocation_gui_test.exe --application build-x64/build/Release/MikuDanceStudio.exe --dx9-test build-x64/build/Release/rhi_d3d9_parity_test.exe --probe build-x64/build/Release/rhi_d3d9_msaa_history_test.exe --trace --evidence code/exports/rhi-real-dx11-replay-state-x64
 ```
 
 ## State-restoration and repetition verification follow-up
@@ -228,7 +228,7 @@ acceptance gate. These checks are diagnostic, not production-renderer changes.
 This follow-up's TITAN Xp capability probe passed several times, but attempted
 application tests failed with CreateDevice Failed before scene capture. No new
 state-restoration or matching-boundary repetition result was obtained.
-`exports/rhi-real-dx11-replay-restore-x64/test.log` records the GUI failure and
+`code/exports/rhi-real-dx11-replay-restore-x64/test.log` records the GUI failure and
 `capability/msaa_history.capabilities` records the most recent probe separately.
 Do not conflate a passing capability probe with successful application replay.
 Both architectures build; portable history tests remain the non-GPU check.
@@ -243,7 +243,7 @@ presentation; D24S8/D24X8/D16; hidden/visible windows; A8R8G8B8/X8R8G8B8; and
 the lockable single-sample COPY fallback. Each row logs the requested values,
 color/depth sample-support HRESULTs and device creation HRESULT. x64 and x86
 both completed **30/30 successful creations**. Evidence is
-`exports/rhi-real-dx11-device-matrix-{x64,x86}/device_creation.matrix`.
+`code/exports/rhi-real-dx11-device-matrix-{x64,x86}/device_creation.matrix`.
 
 The application now logs each individual creation attempt before CreateDevice
 can mutate its parameters, rather than reporting only the final fallback after
@@ -251,7 +251,7 @@ seven attempts. Both real application tests succeeded immediately with the
 same combination: HAL hardware VP (64), hidden valid window, 1920x1080,
 A8R8G8B8, count 1, DISCARD, automatic D24S8, samples 8 / quality 0, no flags,
 immediate interval. `d3d_create.attempts.txt` in
-`exports/rhi-real-dx11-device-application-{x64,x86}` records HRESULT 0.
+`code/exports/rhi-real-dx11-device-application-{x64,x86}` records HRESULT 0.
 
 These checks did **not** reproduce the intermittent creation failure or prove
 it permanently fixed. They demonstrate that the recorded parameter combination
@@ -287,7 +287,7 @@ frozen resources otherwise follow the same path. Both x64 and x86 report:
 - All three frozen repetitions vs baseline, previous repeat and original:
   zero differing pixels; STABILITY PASS.
 
-Evidence: `exports/rhi-real-dx11-device-single-control-{x64,x86}`. This localizes
+Evidence: `code/exports/rhi-real-dx11-device-single-control-{x64,x86}`. This localizes
 the residual behavior to the multisampled execution/configuration path under
 these controls; it does not establish the cause (sample placement, vendor
 configuration, unresolved effective state or another MSAA-specific behavior).
@@ -299,7 +299,7 @@ continues unchanged. Material 13 before/after 8x and translucent acceptance
 remain incomplete, and DX11 stays NOT_RUN.
 
 ```powershell
-build-x64/build/Release/rhi_d3d9_msaa_history_test.exe exports/rhi-real-dx11-device-matrix-x64 --creation-matrix
+build-x64/build/Release/rhi_d3d9_msaa_history_test.exe code/exports/rhi-real-dx11-device-matrix-x64 --creation-matrix
 ```
 
 Next compare repeatability on matching MSAA attachments and investigate sample
@@ -309,7 +309,7 @@ and the creation logs as separate gates.
 
 ## NVIDIA antialiasing settings and sample coverage investigation
 
-`tools/analyze/inspect_nvidia_aa.py` reads the installed NVIDIA DRS database through
+`code/tools/analyze/inspect_nvidia_aa.py` reads the installed NVIDIA DRS database through
 NVAPI. It does not call setting/profile mutation or SaveSettings. Public
 NVIDIA NVAPI definitions were consulted for the setting IDs and versioned
 structures; downloaded references remain under ignored `out/nvapi-inspection`.
@@ -331,7 +331,7 @@ and active global profile reads succeeded. Current DWORD values were:
 
 This is the DRS view at query time, not proof that all internal driver state or
 vendor undocumented behavior is absent. No driver configuration was changed.
-Evidence is `exports/rhi-real-dx11-nvidia-aa/profile.json`.
+Evidence is `code/exports/rhi-real-dx11-nvidia-aa/profile.json`.
 
 The native diagnostic now supports `--sample-coverage`, with a CTest entry
 `rhi_d3d9_sample_coverage`. It creates an actual 8x swapchain and a matching
@@ -349,8 +349,8 @@ between architecture sweeps. The first-covered step indices (x,y), from edge
 `(10,6), (8,12), (14,10), (6,4), (4,14), (2,8), (12,16), (16,2)`.
 These threshold indices retain rasterization boundary conventions and should
 not be treated as exact sample coordinates without further calibration.
-Logs: `exports/rhi-real-dx11-sample-coverage-{x64,x86}/sample_coverage.log`;
-summary: `exports/rhi-real-dx11-nvidia-aa/coverage-summary.json`.
+Logs: `code/exports/rhi-real-dx11-sample-coverage-{x64,x86}/sample_coverage.log`;
+summary: `code/exports/rhi-real-dx11-nvidia-aa/coverage-summary.json`.
 
 The inspected settings and simple coverage sweeps do not support the suspected
 MFAA/forced-AA or changing axis-aligned sample-placement explanation. They do
@@ -359,8 +359,8 @@ blending history remain untested by these simple sweeps. Next isolate those
 operations on controlled geometry before changing the production renderer.
 
 ```powershell
-python tools/analyze/inspect_nvidia_aa.py exports/rhi-real-dx11-nvidia-aa/profile.json
-build-x64/build/Release/rhi_d3d9_msaa_history_test.exe exports/rhi-real-dx11-sample-coverage-x64 --sample-coverage
+python code/tools/analyze/inspect_nvidia_aa.py code/exports/rhi-real-dx11-nvidia-aa/profile.json
+build-x64/build/Release/rhi_d3d9_msaa_history_test.exe code/exports/rhi-real-dx11-sample-coverage-x64 --sample-coverage
 ```
 
 ## Controlled MSAA depth/stencil/blend histories
@@ -391,7 +391,7 @@ pairs x three repetitions), plus six sensitivity controls. No prefix/after
 pixel differences occurred. The control differences were respectively
 2578, 2578, 691, 691, 3137 and 2578 pixels. Cross-architecture logs are identical.
 Baseline images are retained for direct cross-architecture byte comparison.
-Evidence: `exports/rhi-real-dx11-attachment-history-{x64,x86}`. The original
+Evidence: `code/exports/rhi-real-dx11-attachment-history-{x64,x86}`. The original
 history contract test and new GPU CTest pass on both architectures, with no
 skips. These fixtures are procedural; no proprietary model/texture dependency
 is required.
@@ -404,7 +404,7 @@ state and lighting, progressively reducing its draw history. Production DX9
 rendering remains unchanged and DX11 replay remains NOT_RUN.
 
 ```powershell
-build-x64/build/Release/rhi_d3d9_msaa_history_test.exe exports/rhi-real-dx11-attachment-history-x64 --attachment-history
+build-x64/build/Release/rhi_d3d9_msaa_history_test.exe code/exports/rhi-real-dx11-attachment-history-x64 --attachment-history
 ctest --test-dir build-x64/build -C Release -R '^rhi_(history|d3d9_attachment_history)$' --output-on-failure
 ```
 
@@ -447,9 +447,9 @@ across runs, so suffix reduction results are observations, not a deterministic
 minimality proof. Three identical runs did not suffice to prove stability.
 
 Evidence:
-- `exports/rhi-real-dx11-reduction-x64` (initial three-repeat draw 6).
-- `exports/rhi-real-dx11-reduction-x64-ten` (ten-repeat draw 7).
-- `exports/rhi-real-dx11-reduction-x86` (ten-repeat draw 4).
+- `code/exports/rhi-real-dx11-reduction-x64` (initial three-repeat draw 6).
+- `code/exports/rhi-real-dx11-reduction-x64-ten` (ten-repeat draw 7).
+- `code/exports/rhi-real-dx11-reduction-x86` (ten-repeat draw 4).
 
 The draw-7 capture has 4468 distinct referenced vertices, no nonfinite values,
 and 136 zero normals; nonzero normal lengths reach about 1.000000134. Those
@@ -476,7 +476,7 @@ close the repetition gate; zero normals cannot be claimed the root cause.
 Lighting/normalization controls suggest investigating fixed-function normal
 processing under MSAA, but disabling them changes the image and may mask other
 behavior. They are not a behavior-preserving fix.
-Evidence: `exports/rhi-real-dx11-reduction-normals-x64`.
+Evidence: `code/exports/rhi-real-dx11-reduction-normals-x64`.
 
 The first x86 extended attempt failed to reach a live main window after model
 reselection; a retry succeeded for the ten-repeat reduction. This GUI failure
@@ -486,7 +486,7 @@ reproduce the single-draw fixed-function normal/light computation with a
 procedural mesh before choosing any compatibility policy. DX11 is NOT_RUN.
 
 The final x86 expanded control run also completed
-(`exports/rhi-real-dx11-reduction-normals-x86`): original single draw differed
+(`code/exports/rhi-real-dx11-reduction-normals-x86`): original single draw differed
 by up to 40 pixels, lighting off was stable, depth off differed by 8, stencil
 off by 16, blending off by 84, normalization off by 22, specular off by 38,
 and zero-normal replacement by 86. Therefore the x64 normalization-off zero
@@ -511,7 +511,7 @@ Baseline images are exported and sensitivity checks require lighting,
 normalization, specular and zero-normal toggles to visibly affect images.
 In 8x, these toggles changed 29503, 20116, 17653 and 5343 pixels respectively.
 The first x64 and x86 manual runs passed all cases, and their 32 baseline
-images matched byte-for-byte (`exports/rhi-real-dx11-fixed-lighting-{x64,x86}`).
+images matched byte-for-byte (`code/exports/rhi-real-dx11-fixed-lighting-{x64,x86}`).
 This initially non-reproducing result did not establish stability: subsequent
 x64 CTest runs failed on the **8x / periodic zero normals / normalization on /
 specular off / lighting on** case, with up to five differing pixels. A later
@@ -533,7 +533,7 @@ under that explicit formula, not that its images are correct or that a driver
 bug is proven. Native normal handling and per-sample shading/coverage semantics
 still need independent calibration.
 
-Evidence: `exports/rhi-real-dx11-fixed-lighting-shader-{x64,x86}/fixed_lighting.log`.
+Evidence: `code/exports/rhi-real-dx11-fixed-lighting-shader-{x64,x86}/fixed_lighting.log`.
 The x64 run returned 2 for the reproduced fixed-function difference; x86 returned
 0. Both builds and existing controlled attachment-history / portable-history
 regressions pass. The new fixed-lighting CTest is a strict diagnostic and may
@@ -541,7 +541,7 @@ fail on the reproduced native behavior; its failure is not suppressed or
 converted into a skip. The real PMM gate stays NOT_PASSED; DX11 stays NOT_RUN.
 
 ```powershell
-build-x64/build/Release/rhi_d3d9_msaa_history_test.exe exports/rhi-real-dx11-fixed-lighting-shader-x64 --fixed-lighting
+build-x64/build/Release/rhi_d3d9_msaa_history_test.exe code/exports/rhi-real-dx11-fixed-lighting-shader-x64 --fixed-lighting
 ```
 
 Next isolate zero-normal handling and fixed-function interpolation/sample
@@ -577,7 +577,7 @@ recorded as `FIRST_DIFFERENCE`. The observed failure occurred before that
 additional export instrumentation was added, so that first failing run has a
 count and baseline, but no saved anomalous pixel coordinate. Ten bounded x64
 pair runs after adding instrumentation all passed; their separate logs were
-preserved under `exports/rhi-real-dx11-lighting-pair-trace-x64-{0..9}`.
+preserved under `code/exports/rhi-real-dx11-lighting-pair-trace-x64-{0..9}`.
 A failure is never retried into an overall success result.
 
 For normalization on / specular off / lighting on, explicit diffuse/ambient/
@@ -616,8 +616,8 @@ per-sample shading, an exact interpolation location, or a driver defect.
 
 All 144 baseline/control images per shape (64 fixed, 16 explicit, 64 masked)
 matched byte-for-byte between x64 and x86 in the manual baseline comparison.
-Evidence: `exports/rhi-real-dx11-lighting-{triangle,pair}-{x64,x86}` and
-`exports/lighting-triangle-analysis.json`. The latter records cross-architecture
+Evidence: `code/exports/rhi-real-dx11-lighting-{triangle,pair}-{x64,x86}` and
+`code/exports/lighting-triangle-analysis.json`. The latter records cross-architecture
 and sample-mask results; previous per-shape `pixel-analysis.json` describes
 coverage localization. Exported artifacts are local diagnostics, not required
 copyrighted fixtures.
@@ -700,11 +700,11 @@ fractional input matters; blindly quantizing portable colors before drawing
 would alter the input contract. The observation alone does not specify a
 universal rounding rule.
 
-Evidence: `exports/prelit-interpolation-{x64,x86}/prelit.log`, raw BGRA images,
-and `exports/prelit-interpolation-analysis.json`. Reproduce analysis with:
+Evidence: `code/exports/prelit-interpolation-{x64,x86}/prelit.log`, raw BGRA images,
+and `code/exports/prelit-interpolation-analysis.json`. Reproduce analysis with:
 
 ```powershell
-python tools/analyze/analyze_prelit_interpolation.py exports/prelit-interpolation-x64 exports/prelit-interpolation-x86 exports/prelit-interpolation-analysis.json
+python code/tools/analyze/analyze_prelit_interpolation.py code/exports/prelit-interpolation-x64 code/exports/prelit-interpolation-x86 code/exports/prelit-interpolation-analysis.json
 ```
 
 The analyzer reports cross-architecture image differences, first mismatching
@@ -769,7 +769,7 @@ is two. This independently separates coverage-dependent interpolation from
 lighting math and from input-color packing, but does not identify every
 sample's interpolation location or invocation count.
 
-`tools/analyze/calibrate_prelit_output.py` fits floor / half-up / ties-even candidates
+`code/tools/analyze/calibrate_prelit_output.py` fits floor / half-up / ties-even candidates
 and offsets on a 1/16-pixel grid, retaining every best fit rather than choosing
 one silently. It samples 294 interior pixels per phase with mixed integer
 parities. For the unmodified float ramps at 1x and 8x, multiple rounding/offset
@@ -780,18 +780,18 @@ resolved values are inadequate to distinguish individual sample positions.
 The analysis states this limit instead of calling an offset inferred from
 quantized images an exact sample coordinate.
 
-Evidence: `exports/prelit-calibration-{x64,x86}/prelit.log`, baseline images,
-`fit.json`, and `exports/prelit-calibration-analysis.json`. Reproduce with:
+Evidence: `code/exports/prelit-calibration-{x64,x86}/prelit.log`, baseline images,
+`fit.json`, and `code/exports/prelit-calibration-analysis.json`. Reproduce with:
 
 ```powershell
-python tools/analyze/analyze_prelit_interpolation.py exports/prelit-calibration-x64 exports/prelit-calibration-x86 exports/prelit-calibration-analysis.json
-python tools/analyze/calibrate_prelit_output.py exports/prelit-calibration-x64 exports/prelit-calibration-x64/fit.json
+python code/tools/analyze/analyze_prelit_interpolation.py code/exports/prelit-calibration-x64 code/exports/prelit-calibration-x86 code/exports/prelit-calibration-analysis.json
+python code/tools/analyze/calibrate_prelit_output.py code/exports/prelit-calibration-x64 code/exports/prelit-calibration-x64/fit.json
 ```
 
 The intermittent fixed-lighting problem remains independent: five bounded
 `--lighting-pair` runs on each architecture (64 cases x forty repetitions per
 run) did not reproduce it this time. Their logs are preserved under
-`exports/lighting-pair-calibration-trace-{x64,x86}-{0..4}`; prior failing runs
+`code/exports/lighting-pair-calibration-trace-{x64,x86}-{0..4}`; prior failing runs
 are retained and not converted to passing acceptance. Failed-pixel export
 instrumentation remains active. No production normal repair, pixel shader
 replacement or rounding compensation was introduced.
@@ -880,7 +880,7 @@ fits remain limited to their stated full-coverage region.
 
 Constant outputs 0,32,64,120 through 128 and 255 were additionally resolved
 at every swept boundary, establishing an **empirical color/coverage lookup**.
-`tools/analyze/analyze_edge_quantization.py` uses this lookup plus the measured
+`code/tools/analyze/analyze_edge_quantization.py` uses this lookup plus the measured
 constant-output thresholds to fit a model of one uniform color across covered
 samples. It scans effective offsets at 1/64-pixel intervals, preserving all
 best candidates rather than promoting a guessed offset to an exact location.
@@ -901,13 +901,13 @@ For example, on the X sweep with one covered sample at step 8, COLOR offsets
 `[-0.453125,-0.4375]` fit while VPOS admits `[-0.015625,0]`; at step 40 with
 five covered samples, COLOR fits `[0.046875,0.0625]`.
 
-Evidence: `exports/edge-quantization-{x64,x86}/{quantization,coverage,edges,resolve}.csv`
-and `scan.log`, plus `exports/edge-quantization-analysis.json`. All four CSV
+Evidence: `code/exports/edge-quantization-{x64,x86}/{quantization,coverage,edges,resolve}.csv`
+and `scan.log`, plus `code/exports/edge-quantization-analysis.json`. All four CSV
 files match byte-for-byte between x64 and x86. Both manual runs completed
 without repeat or uniformity failures. Reproduce analysis with:
 
 ```powershell
-python tools/analyze/analyze_edge_quantization.py exports/edge-quantization-x64 exports/edge-quantization-x86 exports/edge-quantization-analysis.json
+python code/tools/analyze/analyze_edge_quantization.py code/exports/edge-quantization-x64 code/exports/edge-quantization-x86 code/exports/edge-quantization-analysis.json
 ```
 
 Next carry the measured resolve and coverage constraints into a controlled
@@ -966,7 +966,7 @@ Summed counts include repeated locations across distinct cases and must not
 be read as unique scene pixels. Full-image differences can exist even when
 the selected pixel (31,31) is not covered.
 
-`tools/analyze/analyze_resolve_comparison.py` now applies measured controls to the
+`code/tools/analyze/analyze_resolve_comparison.py` now applies measured controls to the
 selected pixel. It verifies that constant-color resolve outputs are unique
 for each covered-count/source-byte pair before using the empirical lookup.
 It derives affine input colors from the recorded endpoint bytes, and uses
@@ -1004,11 +1004,11 @@ driver's full internal algorithm, original per-sample readback, shader
 invocation count, or zero-difference full-scene rendering. The earlier float
 ramp's unresolved position ambiguity is not retroactively removed.
 
-Evidence: `exports/edge-resolve-comparison-{x64,x86}` and
-`exports/edge-resolve-comparison-analysis.json`. Reproduce with:
+Evidence: `code/exports/edge-resolve-comparison-{x64,x86}` and
+`code/exports/edge-resolve-comparison-analysis.json`. Reproduce with:
 
 ```powershell
-python tools/analyze/analyze_resolve_comparison.py exports/edge-resolve-comparison-x64 exports/edge-resolve-comparison-x86 exports/edge-resolve-comparison-analysis.json
+python code/tools/analyze/analyze_resolve_comparison.py code/exports/edge-resolve-comparison-x64 code/exports/edge-resolve-comparison-x86 code/exports/edge-resolve-comparison-analysis.json
 ```
 
 Next validate an explicitly pixel-centered analytic ramp as an image control
@@ -1040,7 +1040,7 @@ contract, resource workflow, driver setting, or application path is changed.
 Both builds succeeded before the final diagnostic-gate adjustment. Manual
 runs on x64 and x86 returned 77 because CreateDevice failed with
 `0x8876086C` (D3DERR_INVALIDCALL), before any draw. Evidence is preserved in
-`exports/pixel-center-control-{x64,x86}/scan.log`. This does not identify a
+`code/exports/pixel-center-control-{x64,x86}/scan.log`. This does not identify a
 specific desktop, RDP or driver cause. CTest confirmed the graphics probe was
 SKIPPED on both architectures, while portable history passed. A CTest zero
 exit in this situation must not be reported as graphics acceptance. Path 9
@@ -1054,7 +1054,7 @@ complete: 84240 draws each, no repeat, constant uniformity or enforced control
 failures. Both logs read back `sRGBWrite=0`, with 8x quality 0. All five CSV
 files match byte-for-byte between architectures. Previous unavailable logs
 are a historical observation; successful new logs are in
-`exports/pixel-center-control-{x64,x86}`.
+`code/exports/pixel-center-control-{x64,x86}`.
 
 The analytic pixel-center control substantially improves equivalence, but
 **does not pass the image gate**:
@@ -1079,9 +1079,9 @@ responsible arithmetic operation. Exact individual-mask agreement also does
 not prove raw per-sample equality: nonlinear resolve and byte quantization
 can conceal smaller differences. No production shader correction is enabled.
 
-`tools/analyze/analyze_resolve_comparison.py` now includes path 9 image counts and
+`code/tools/analyze/analyze_resolve_comparison.py` now includes path 9 image counts and
 1x/8x failing-case classification in its JSON. Evidence:
-`exports/pixel-center-control-analysis.json`. The measured-resolve model for
+`code/exports/pixel-center-control-analysis.json`. The measured-resolve model for
 paths 6-8 remains intact, with two nearest-scan-point residuals contained by
 conversion brackets. Those interval predictions are not exact image matches.
 
@@ -1136,8 +1136,8 @@ classification matches 8x. This supports keeping the precision discrepancy
 separate from coverage-location correction. Individual-mask equality is
 resolved-image equality only. Raw original samples were not captured.
 
-Evidence: `exports/center-precision-{x64,x86}`, failing BGRA pairs, and
-`exports/center-precision-analysis.json`. Five CSVs match between architectures.
+Evidence: `code/exports/center-precision-{x64,x86}`, failing BGRA pairs, and
+`code/exports/center-precision-analysis.json`. Five CSVs match between architectures.
 The final exact-constant control and full regression logs are also available
 in `build-{x64,x86}/build/edge-quantization/scan.log`. Final tests execute
 104136 draws per architecture with zero repeated-image/enforced-control
@@ -1197,11 +1197,11 @@ local conversion boundary does not define a universal rounding rule.
 All 42 raw baseline images match between x64/x86. Both manual runs and
 float-interpolation, attachment-history, portable-history CTests passed 3/3
 per architecture, with zero repeat mismatches. No MSAA was used in the float
-probe. Evidence: `exports/float-interpolation-{x64,x86}` and
-`exports/float-interpolation-analysis.json`. Reproduce decoding with:
+probe. Evidence: `code/exports/float-interpolation-{x64,x86}` and
+`code/exports/float-interpolation-analysis.json`. Reproduce decoding with:
 
 ```powershell
-python tools/analyze/analyze_float_interpolation.py exports/float-interpolation-x64 exports/float-interpolation-x86 exports/float-interpolation-analysis.json
+python code/tools/analyze/analyze_float_interpolation.py code/exports/float-interpolation-x64 code/exports/float-interpolation-x86 code/exports/float-interpolation-analysis.json
 ```
 
 Next constrain native affine interpolation arithmetic on more pixels and
@@ -1257,12 +1257,12 @@ history were SKIPPED on both architectures; portable history passed. This
 means the successful manual measurement precedes the final control-gate
 addition, and the added gates have not executed successfully on GPU in this
 turn. Do not report the final CTest exit zero as graphics acceptance. Earlier
-manual raw images were preserved under `exports/float-sweep-{x64,x86}`.
+manual raw images were preserved under `code/exports/float-sweep-{x64,x86}`.
 
 Evidence / repeatable analysis:
 
 ```powershell
-python tools/analyze/analyze_float_sweep.py exports/float-sweep-x64 exports/float-sweep-x86 exports/float-sweep-analysis.json
+python code/tools/analyze/analyze_float_sweep.py code/exports/float-sweep-x64 code/exports/float-sweep-x86 code/exports/float-sweep-analysis.json
 ```
 
 The JSON includes signed ULP histograms, first mismatching coordinates and
@@ -1278,7 +1278,7 @@ independent.
 
 ## Offline tests of explicit affine arithmetic models
 
-`tools/analyze/fit_native_interpolation.py` now evaluates 17 parameter-free arithmetic
+`code/tools/analyze/fit_native_interpolation.py` now evaluates 17 parameter-free arithmetic
 candidates against saved A32 fixed outputs. It rounds explicitly to float32
 after named operations. Candidates cover division versus float32 reciprocal
 multiplication for endpoint decoding, slope versus weight evaluation,
@@ -1320,7 +1320,7 @@ specific internal operation or precision is not yet identified. Varying Y
 also crosses the shared triangle boundary, so triangle identity is a
 necessary independent control rather than something to average away.
 
-Evidence: `exports/native-interpolation-model-{x64,x86}.{json,log}`.
+Evidence: `code/exports/native-interpolation-model-{x64,x86}.{json,log}`.
 The two JSON reports are identical. They contain signed ULP histograms,
 per-span/palette statistics, first mismatch coordinates, and perpendicular
 coordinate spread. The original raw images remain unchanged; this turn did
@@ -1328,7 +1328,7 @@ not require live GPU execution or alter rendering code. Python compilation
 and CMake whitespace checks passed.
 
 ```powershell
-python tools/analyze/fit_native_interpolation.py exports/float-sweep-x64 exports/native-interpolation-model-x64.json
+python code/tools/analyze/fit_native_interpolation.py code/exports/float-sweep-x64 code/exports/native-interpolation-model-x64.json
 ```
 
 Next test two-dimensional triangle-plane/barycentric candidates and separate
@@ -1341,7 +1341,7 @@ still separate.
 
 ## Triangle ownership and two-dimensional arithmetic candidates
 
-`tools/analyze/fit_triangle_interpolation.py` partitions the saved A32 square images
+`code/tools/analyze/fit_triangle_interpolation.py` partitions the saved A32 square images
 using the shared line `x+y+1=span`. Strictly smaller sums belong to triangle
 0; strictly larger sums belong to triangle 1. Exact shared-line pixels are
 excluded, so no top-left rasterization tie rule is inferred. Only axis label
@@ -1386,14 +1386,14 @@ precision is relevant, but a generic two-dimensional pixel perturbation is
 not established. Independent single-triangle captures and changed vertex
 orders are needed to distinguish triangle setup from evaluation behavior.
 
-Evidence: `exports/triangle-interpolation-model-{x64,x86}.{json,log}`; the two
+Evidence: `code/exports/triangle-interpolation-model-{x64,x86}.{json,log}`; the two
 JSON reports are identical. Per-model triangle/span/palette statistics and
 first mismatch coordinates are retained. Endpoint sanity checks for the
 anchor/plane formulas and Python compilation passed. No GPU calls or renderer
 changes were made during this offline analysis.
 
 ```powershell
-python tools/analyze/fit_triangle_interpolation.py exports/float-sweep-x64 exports/triangle-interpolation-model-x64.json
+python code/tools/analyze/fit_triangle_interpolation.py code/exports/float-sweep-x64 code/exports/triangle-interpolation-model-x64.json
 ```
 
 Next independently draw each triangle and permute its vertex order at the
@@ -1420,7 +1420,7 @@ repetitions per case. Both x64/x86 manual runs completed successfully with
 zero repetition or existing constant/pass-through control failures. The
 384-image sweep and original precision probe remain separate modes.
 
-`tools/analyze/analyze_triangle_orders.py` compares each order against its triangle's
+`code/tools/analyze/analyze_triangle_orders.py` compares each order against its triangle's
 original order, and independently drawn interior pixels against the paired
 baseline. It excludes shared-line pixels from interior color comparisons,
 but checks the whole coverage mask for order changes. Across all three
@@ -1440,11 +1440,11 @@ color-plane representations, so their geometric setup remains a relevant
 hypothesis. The analytic VPOS path is likewise invariant to these changes;
 its known native-color mismatch is not eliminated by reordering vertices.
 
-Evidence: `exports/triangle-orders-{x64,x86}`, `float.log`, raw images and
-`exports/triangle-orders-analysis.json`. Reproduce with:
+Evidence: `code/exports/triangle-orders-{x64,x86}`, `float.log`, raw images and
+`code/exports/triangle-orders-analysis.json`. Reproduce with:
 
 ```powershell
-python tools/analyze/analyze_triangle_orders.py exports/triangle-orders-x64 exports/triangle-orders-x86 exports/triangle-orders-analysis.json
+python code/tools/analyze/analyze_triangle_orders.py code/exports/triangle-orders-x64 code/exports/triangle-orders-x86 code/exports/triangle-orders-analysis.json
 ```
 
 Both final builds succeeded and Python compilation passed. A later x64
@@ -1481,7 +1481,7 @@ the geometry control deliberately avoids that. Exact rational CPU checks
 confirmed all sixteen span/palette planes remain identical after shortening.
 Switching diagonals uses the same four corner positions/colors.
 
-`tools/analyze/analyze_geometry_planes.py` is ready to compare the two diagonals for
+`code/tools/analyze/analyze_geometry_planes.py` is ready to compare the two diagonals for
 each aspect ratio and the two aspect ratios for each diagonal. It uses the
 common interior, excludes both involved diagonal lines, and records first
 mismatches, maximum ULP/byte differences and cross-architecture image
@@ -1490,15 +1490,15 @@ comparison from missing images.
 
 Both initial code builds succeeded, but manual x64/x86 execution returned 77
 at CreateDevice `0x8876086C`. No new baseline images were generated. Evidence:
-`exports/geometry-planes-{x64,x86}/float.log`. This is an unavailable GPU
+`code/exports/geometry-planes-{x64,x86}/float.log`. This is an unavailable GPU
 execution, not a geometry-equivalence result. Python compilation and exact
 plane checks pass. The prior successful vertex-order captures remain intact.
 The cause of the changing device availability is not established here.
 
 ```powershell
-build-x64/build/Release/rhi_d3d9_msaa_history_test.exe exports/geometry-planes-x64 --geometry-planes
-build-x86/build/Release/rhi_d3d9_msaa_history_test.exe exports/geometry-planes-x86 --geometry-planes
-python tools/analyze/analyze_geometry_planes.py exports/geometry-planes-x64 exports/geometry-planes-x86 exports/geometry-planes-analysis.json
+build-x64/build/Release/rhi_d3d9_msaa_history_test.exe code/exports/geometry-planes-x64 --geometry-planes
+build-x86/build/Release/rhi_d3d9_msaa_history_test.exe code/exports/geometry-planes-x86 --geometry-planes
+python code/tools/analyze/analyze_geometry_planes.py code/exports/geometry-planes-x64 code/exports/geometry-planes-x86 code/exports/geometry-planes-analysis.json
 ```
 
 The immediate next action is to execute these prepared controls once device
@@ -1520,8 +1520,8 @@ three times). All sixty failed with `0x8876086C`; each matrix reports
 `attempts=30 failures=30`. This includes the minimal 64x64 single-sample
 variant, not only MSAA or full-screen-sized buffers. The geometry probe was
 then explicitly retried and returned 77 on both architectures before any
-draw. Logs are preserved in `exports/geometry-device-check-{x64,x86}` and
-`exports/geometry-recheck-{x64,x86}`. No new geometry images exist, so neither
+draw. Logs are preserved in `code/exports/geometry-device-check-{x64,x86}` and
+`code/exports/geometry-recheck-{x64,x86}`. No new geometry images exist, so neither
 geometry-dependent setup nor geometry-independent evaluation can be selected
 as the next evidence-backed branch.
 
@@ -1538,7 +1538,7 @@ points remain ready; graphics acceptance is blocked at device creation.
 
 Device checks now succeeded continuously: both architectures completed all
 thirty `--creation-matrix` attempts with zero failures. Evidence is preserved
-in `exports/geometry-device-restored-{x64,x86}`. The prepared geometry probe
+in `code/exports/geometry-device-restored-{x64,x86}`. The prepared geometry probe
 then completed on both architectures with zero repeat or enforced-control
 failures, capturing 768 baseline images / 7680 draws per architecture. All
 768 raw images match byte-for-byte across architectures. These successful
@@ -1571,8 +1571,8 @@ precision. Unlike previous threshold-sensitive tests, none of these geometry
 perturbations changes the captured A8/A16 images. The measured A32 differences
 must not be claimed to explain all earlier byte or MSAA residuals.
 
-Evidence: `exports/geometry-planes-{x64,x86}`, `float.log`, raw images and
-`exports/geometry-planes-analysis.json`. No new interpolation candidates or
+Evidence: `code/exports/geometry-planes-{x64,x86}`, `float.log`, raw images and
+`code/exports/geometry-planes-analysis.json`. No new interpolation candidates or
 production changes were introduced. Next constrain coefficient setup against
 these changed-diagonal/aspect outputs, retaining the analytic invariant and
 constant-color controls. Real PMM 8x acceptance remains NOT_PASSED; the
@@ -1586,7 +1586,7 @@ image equivalence.
 
 ## Coefficient establishment versus evaluation: held-out coordinate checks
 
-`tools/analyze/fit_geometry_coefficients.py` analyzes saved geometry A32 images,
+`code/tools/analyze/fit_geometry_coefficients.py` analyzes saved geometry A32 images,
 partitioned by diagonal ownership and excluding shared-edge pixels. It uses
 one axis label, native fixed path, R/G only. All 256 span/palette/geometry/
 triangle/channel planes have zero perpendicular-coordinate spread: within
@@ -1626,14 +1626,14 @@ estimates are exactly zero; their intercept deviation is the expected float
 representation difference from ideal byte/255, not geometry corruption.
 
 The two architecture reports are identical for the initial split. Evidence:
-`exports/geometry-coefficients-{x64,x86}.json` and
-`exports/geometry-coefficients-phase{1,2}.json`. This analysis uses saved data
+`code/exports/geometry-coefficients-{x64,x86}.json` and
+`code/exports/geometry-coefficients-phase{1,2}.json`. This analysis uses saved data
 only; no GPU availability claim, new render path or global bias is introduced.
 Python compilation and whitespace checks pass.
 
 ```powershell
-python tools/analyze/fit_geometry_coefficients.py exports/geometry-planes-x64 exports/geometry-coefficients-x64.json
-python tools/analyze/fit_geometry_coefficients.py exports/geometry-planes-x64 exports/geometry-coefficients-phase1.json --train-phase 1
+python code/tools/analyze/fit_geometry_coefficients.py code/exports/geometry-planes-x64 code/exports/geometry-coefficients-x64.json
+python code/tools/analyze/fit_geometry_coefficients.py code/exports/geometry-planes-x64 code/exports/geometry-coefficients-phase1.json --train-phase 1
 ```
 
 Next constrain specific coefficient representation and block/tile evaluation
@@ -1645,7 +1645,7 @@ lighting repeat issue remains independent.
 
 ## Finite coefficients, block origins and targeted independent recapture
 
-`tools/analyze/test_block_interpolation.py` evaluates 26 candidates on held-out
+`code/tools/analyze/test_block_interpolation.py` evaluates 26 candidates on held-out
 coordinates from the coefficient training split: direct binary64 evaluation,
 coefficient mantissas rounded to 16/20/24/28/32 significant binary bits, and
 float32 accumulated evaluation in blocks of 1/2/4/8/16 pixels with origins
@@ -1675,7 +1675,7 @@ Before new GPU capture, the script recorded 32 held-out coordinates where
 at least five distinct predictions occur. Selection is deterministic and
 limited to the first qualifying records: five geometry/palette inputs at
 span 32, so these points are not representative coverage of every span.
-Frozen predictions are in `exports/block-interpolation-models.json`.
+Frozen predictions are in `code/exports/block-interpolation-models.json`.
 `--geometry-targeted` reads `capture_targets.txt` in its output directory
 and captures only requested geometry/span/palette inputs through the same
 existing probe; all formats and four paths are retained with ten repetitions.
@@ -1691,12 +1691,12 @@ same selected geometry, not an independent geometry-generalization test.
 The analyzer fails if selected images are missing or values change, keeping
 capture completeness separate from candidate matching.
 
-Evidence: `exports/block-targeted-{x64,x86}`, target lists, raw images,
-`exports/block-targeted-validation-{x64,x86}.json`, plus the frozen model file.
+Evidence: `code/exports/block-targeted-{x64,x86}`, target lists, raw images,
+`code/exports/block-targeted-validation-{x64,x86}.json`, plus the frozen model file.
 Reproduce offline verification with:
 
 ```powershell
-python tools/analyze/test_block_interpolation.py exports/geometry-planes-x64 exports/geometry-coefficients-x64.json exports/block-targeted-validation-x64.json --capture exports/block-targeted-x64
+python code/tools/analyze/test_block_interpolation.py code/exports/geometry-planes-x64 code/exports/geometry-coefficients-x64.json code/exports/block-targeted-validation-x64.json --capture code/exports/block-targeted-x64
 ```
 
 Both builds succeeded. Original float interpolation and portable history
@@ -1706,7 +1706,7 @@ pass-through whole-image gates; candidate mismatch is diagnostic, not waived.
 
 **Decision under the requested fallback:** retain native interpolation for
 application rendering. Analytic formulas and fitted coefficients stay in
-tools/tests; no global bias or speculative shader compensation is enabled.
+code/tools/tests; no global bias or speculative shader compensation is enabled.
 Full 8x image equivalence remains unpassed. Further interpolation research
 is isolated from portable RHI progress. The next migration review should
 focus on resource/device lifecycle and explicit backend capability boundaries

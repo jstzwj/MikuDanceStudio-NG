@@ -135,8 +135,8 @@ on x64. The real v2 `test_1.pmm` material-snapshot regression passed on x64/x86
 focused x64 resource/snapshot/dependency CTests passed, and the complete x64
 application also builds with `MIKUDANCESTUDIO_RHI_D3D9=OFF`.
 
-Evidence is in `exports/rhi-material-resources-x64-*` and
-`exports/rhi-material-resources-x86-*`; each directory retains the source audit,
+Evidence is in `code/exports/rhi-material-resources-x64-*` and
+`code/exports/rhi-material-resources-x86-*`; each directory retains the source audit,
 material snapshot, Toon source/cache report and same-frame/actual pixel report.
 
 The three-platform standalone suite runs four always-available tests. The
@@ -154,7 +154,7 @@ passed all four tests on Windows (MSVC 19.51), Linux (GCC 13.3) and macOS
 (AppleClang 21), with no resource tests skipped. Its source revision is
 `ca905c19161021ffbd372398df4a40ba703656c5`, recorded under
 `out/resource-ci/materials-remote-run.json`; logs are retained under
-`exports/rhi-material-resource-ci.log`. Validation branches contain only the
+`code/exports/rhi-material-resource-ci.log`. Validation branches contain only the
 standalone test dependencies; main and unrelated working changes are not published.
 
 ## Next work

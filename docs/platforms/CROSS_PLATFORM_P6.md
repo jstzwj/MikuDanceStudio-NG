@@ -61,7 +61,7 @@ WAV 解析沿用现有 PCM／float 单双声道读取器。按导出起点裁掉
 1 ms 内，解码尾部按此声明核对，另允许至多一个 AAC 包的填充。新解码器可能按编辑
 列表裁尾，不能错误地要求此时仍包含量化前的完整样本数。
 
-独立检查 `tests/scripts/check_export_media.py` 使用测试机的 ffprobe／ffmpeg 解码，二者不随
+独立检查 `code/tests/scripts/check_export_media.py` 使用测试机的 ffprobe／ffmpeg 解码，二者不随
 产品部署、也不参与生产编码。验证 60fps 和 120 秒 30000/1001 片段的每帧二进制序号、
 PTS、首尾音频脉冲、双声道符号、裁剪和尾静音。解码有损颜色块采用 PSNR ≥30 dB，
 MJPEG 另要求最多 10 个 RGB 码值；原始复制／30fps 回归仍要求精确相等。容器时间戳
@@ -137,8 +137,8 @@ GPU／干净系统资格，也不扩大 Windows ARM64／Android 或完整 FX9／
 
 ### 原版行为与时间选择
 
-依据原版重建路径 `src/render/bg_overlay.cpp`、`src/media/media_load.cpp` 及
-`src/render/model_renderers.cpp`，背景 AVI 没有循环、音轨播放或持久化时间偏移；
+依据原版重建路径 `code/src/render/bg_overlay.cpp`、`code/src/media/media_load.cpp` 及
+`code/src/render/model_renderers.cpp`，背景 AVI 没有循环、音轨播放或持久化时间偏移；
 超出流的范围保持首／末帧。绘制顺序为图片、视频、地面和模型。原版将解码的 DIB
 线性拉伸到不透明、单 mip 的 1024×1024 纹理；`screen.bmp` 捕获模式 3 使用此纹理，
 不是后处理后的最终场景。

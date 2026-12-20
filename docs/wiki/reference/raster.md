@@ -2,7 +2,7 @@
 
 固定管线和模型批次共用的光栅、深度、混合、模板、视口与绘制描述。
 
-头文件：`src/render/rhi/include/mikudancestudio/rhi.hpp`
+头文件：`code/src/render/rhi/include/mikudancestudio/rhi.hpp`
 
 ## 类型
 
@@ -33,7 +33,7 @@
 enum class BatchCull
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:90`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L90)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:90`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L90)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -53,7 +53,7 @@ enum class BatchCull
 struct BatchRasterState
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:95`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L95)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:95`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L95)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -78,7 +78,7 @@ struct BatchRasterState
 enum class BlendFactor
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:77`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L77)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:77`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L77)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -106,7 +106,7 @@ enum class BlendFactor
 enum class CompareOp
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:58`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L58)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:58`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L58)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -129,7 +129,7 @@ enum class CompareOp
 enum class DepthComparison
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:67`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L67)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:67`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L67)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -154,7 +154,7 @@ enum class DepthComparison
 enum class FixedColorStage
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:111`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L111)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:111`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L111)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -173,7 +173,7 @@ enum class FixedColorStage
 struct FixedPipelineState
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:446`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L446)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:446`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L446)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -209,7 +209,7 @@ struct FixedPipelineState
 struct IndexedDraw
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:439`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L439)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:439`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L439)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -233,7 +233,7 @@ struct IndexedDraw
 struct ModelCapabilities
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:498`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L498)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:498`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L498)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -262,7 +262,7 @@ struct ModelCapabilities
 struct NonIndexedDraw
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:490`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L490)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:490`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L490)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -284,7 +284,7 @@ struct NonIndexedDraw
 enum class PrimitiveTopology
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:54`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L54)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:54`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L54)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -303,7 +303,7 @@ enum class PrimitiveTopology
 enum class RasterCull
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:107`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L107)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:107`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L107)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -322,7 +322,7 @@ enum class RasterCull
 enum class StencilOperation
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:115`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L115)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:115`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L115)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -341,7 +341,7 @@ enum class StencilOperation
 enum class VertexLayout
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:35`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L35)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:35`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L35)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -376,7 +376,7 @@ constexpr unsigned AdditionalVertexUvs(VertexLayout layout)
 auto result = AdditionalVertexUvs(layout);
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:46`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L46)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:46`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L46)
 
 ---
 
@@ -394,7 +394,7 @@ constexpr FixedPipelineState HudSpritePipeline()
 auto result = HudSpritePipeline();
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:484`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L484)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:484`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L484)
 
 ---
 
@@ -416,7 +416,7 @@ constexpr bool IsModelVertexLayout(VertexLayout layout)
 auto result = IsModelVertexLayout(layout);
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:51`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L51)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:51`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L51)
 
 ---
 
@@ -434,6 +434,6 @@ constexpr FixedPipelineState SelectionBoxPipeline()
 auto result = SelectionBoxPipeline();
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:467`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L467)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:467`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L467)
 
 ---

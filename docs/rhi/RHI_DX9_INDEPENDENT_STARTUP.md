@@ -60,7 +60,7 @@ mds_rhi_preview.exe dx12 scene.pmm --reselect 1 model.pmd --model-slot 1
 
 ## 验收
 
-`tests/scripts/cpu_import_fixture.py` 生成项目原创三角形、BMP、PMD、PMX 及 v1/v2 PMM；
+`code/tests/scripts/cpu_import_fixture.py` 生成项目原创三角形、BMP、PMD、PMX 及 v1/v2 PMM；
 没有外部素材，也没有因素材缺席而跳过的成功项。`rhi_independent_*` CTest
 分别运行 DX11/DX12、硬件/WARP，覆盖：
 
@@ -77,7 +77,7 @@ PMX 顶点 morph、重复更新版本稳定、NaN 拒绝、失败加载和截断
 同一纹理有不同局部 ID 时的重映射；`rhi_model_inputs` 验证不可变纹理引用与值输入一致。
 
 本机图形环境：NVIDIA TITAN Xp 与 Microsoft Basic Render Driver；
-x64/x86 的结果与最终二进制哈希记录在 `exports/rhi-independent-acceptance.json`。
+x64/x86 的结果与最终二进制哈希记录在 `code/exports/rhi-independent-acceptance.json`。
 真实外部初音 PMD 和 Sour Miku PMX 的材质预览另有同目录日志；这些素材不纳入仓库。
 
 最终复验结果（2026-10-14）：
@@ -93,8 +93,8 @@ x64/x86 的结果与最终二进制哈希记录在 `exports/rhi-independent-acce
 真实模型的验收是 bind pose 材质预览；设备替换前后同一后端的 RGBA 字节完全一致，
 不代表已验证这些模型的完整动画或与 DX9 的新一轮逐像素相等。PMM 跳帧、播放、
 配置字段编辑与保存回读由生成的 v1/v2 场景覆盖；本轮没有新增 macOS 实机结果。
-正式配置和真实模型日志分别为 `exports/independent-product-accepted.log` 与
-`exports/independent-real-models-accepted.log`，逐组日志和二进制 SHA-256 见验收 JSON。
+正式配置和真实模型日志分别为 `code/exports/independent-product-accepted.log` 与
+`code/exports/independent-real-models-accepted.log`，逐组日志和二进制 SHA-256 见验收 JSON。
 
 同一轮环境中，旧 DX9 设备探针返回 `0x8876086A` / `0x8876086C`，四项依赖
 DX9 的旧导入回归被跳过；这些不计为通过。新的 DX11/DX12 启动、导入和
@@ -104,7 +104,7 @@ DX9 的旧导入回归被跳过；这些不计为通过。新的 DX11/DX12 启�
 
 后续复验补充：2026-10-14 用户恢复设备后，x64/x86 探针各 12 组通过，
 上述四项旧导入回归在两种架构上全部通过。原始失败记录保留，不回写为成功；
-新日志为 `exports/dx9-import-retry-20261014-x64.log` 与 `-x86.log`。
+新日志为 `code/exports/dx9-import-retry-20261014-x64.log` 与 `-x86.log`。
 
 此入口支持模型材质、原始模型 bind pose，以及无相关求解依赖的 PMM 骨骼播放。
 以下状态明确拒绝，而非生成一个冒充完整场景的近似结果：

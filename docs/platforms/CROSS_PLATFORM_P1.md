@@ -76,9 +76,9 @@ abs(actual - reference) <= 2e-5 * max(1, abs(reference))
 生成器不依赖任何外部模型、贴图、MMD 安装目录或图形设备。PMX 包含四根骨骼、六个顶点、两组直接 Morph、BDEF1／2／4、负骨骼引用和逆序父子记录；VMD 包含乱序与重复关键帧、非线性位置曲线、旋转以及 Morph 动画。
 
 ```powershell
-cmake -S cmake/portable-baseline -B out/p1 -G "Visual Studio 17 2022" -A x64
+cmake -S code/cmake/portable-baseline -B out/p1 -G "Visual Studio 17 2022" -A x64
 cmake --build out/p1 --config Release --target mds_model_cli model_runtime_test cpu_math_test
-python tools/build/generate_p1_fixture.py --output out/p1-input
+python code/tools/build/generate_p1_fixture.py --output out/p1-input
 out/p1/resources/portable/Release/mds_model_cli.exe `
   --model out/p1-input/public.pmx --motion out/p1-input/public.vmd `
   --frame 0 --frame 4 --frame 8 --frame 12 --output out/p1-input/snapshots.json
@@ -87,7 +87,7 @@ out/p1/resources/portable/Release/mds_model_cli.exe `
 Linux／macOS 可以使用相同 CMake 入口和 `Unix Makefiles`；单配置 CLI 路径为 `out/p1/resources/portable/mds_model_cli`。生成器和 CLI 参数相同。完整基础门禁可直接执行：
 
 ```sh
-python3 tools/capture/run_portable_baseline.py --build-dir out/p1 --generator 'Unix Makefiles'
+python3 code/tools/capture/run_portable_baseline.py --build-dir out/p1 --generator 'Unix Makefiles'
 ```
 
 这是 CPU 链路，不需要 Conan、D3DX 或 Vulkan SDK。探测 GPU 是沿用 P0 执行器的可选能力，只有指定探测参数才启用。
@@ -113,7 +113,7 @@ CLI 使用原生文件系统路径；Windows CRT 的宽参数入口转换为 UTF
 
 该对照以新运行时求出的平移、旋转与 Morph 权重为输入，属于矩阵／变形模块级对照，不代表旧 Windows 加载、关键帧注册及姿态求值全链路已经独立验证；后者随 P2 完整运行时迁移扩展。
 
-版本化数值基准位于 `tests/data/p1_model_v1.json`，来源为经过上述 Windows 独立路径验证的公开输入快照。CI 对同一基准比较，不自动根据当前平台更新期望值。
+版本化数值基准位于 `code/tests/data/p1_model_v1.json`，来源为经过上述 Windows 独立路径验证的公开输入快照。CI 对同一基准比较，不自动根据当前平台更新期望值。
 
 三平台基础执行器继续生成 `evidence/p0-report.json`，其阶段字段扩展为 `P0+P1`，并包含 `model_runtime`／`model_dependencies`。P1 工件另有 `p1-report.json`、`snapshots.json`、依赖清单、公开 PMX／VMD，以及原有的两轮 JUnit 和构建日志。唯一允许跳过的仍是仓库外私有 PMM 样本；P1 四项门禁必须实际执行。
 

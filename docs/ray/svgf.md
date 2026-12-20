@@ -87,15 +87,15 @@ P95 12.53 ms。计时范围为已加载场景的相机更新，整窗呈现和�
 
 | 能力 | 现状 | 位置 |
 | --- | --- | --- |
-| RenderGraph 用户层 pass | `RenderGraphPass` + `Setup/Execute`，transient / imported 资源，支持历史纹理 | `include/mikudancestudio/graphics/render_graph.hpp` |
-| 光栅管线 | 19 个 pass，双 4-MRT G-Buffer（不透明 GB1..4 + 透明 GB5..8） | `include/mikudancestudio/ray_render_passes.hpp`、`src/render/scene_passes/ray/ray_passes_stage*.cpp` |
-| G-Buffer 内容 | GB1 反照率+光滑度（RGBA8）、GB2 编码法线+customA（RGBA8）、GB3 f0/customB（RGBA8）、GB4 viewZ+自发光+visibility+**packedModel**（RGBA16F） | `src/render/shaders/ray_stage1.hlsl` |
-| 深度 | `DepthMain`，`Depth32FloatStencil8` | `src/render/scene_passes/ray/ray_pass_internal.hpp` |
-| TAA | Halton 抖动 + 3×3 YCoCg 方差裁剪 + 历史混合；**历史按 `uv + jitter` 采样，没有重投影** | `src/render/shaders/ray_stage3.hlsl`、`ray_scene_bridge.cpp` |
-| 历史纹理样板 | bridge 每帧建 `importedTaaHistory` 并加 `RayTAAHistoryStorePass` 拷入 | `src/render/scene_passes/ray/ray_scene_bridge.cpp` |
-| RT 管线 | Vulkan ray query，compute pass，输出 `Rgba8Unorm`（已 tonemap），只在测试里用 | `include/mikudancestudio/ray_rt_passes.hpp` |
-| 路径追踪器 | `RtRenderOptions` 离线出图（默认 16 spp），无实时预览、无去噪 | `include/mikudancestudio/rt_scene.hpp` |
-| 已有格式 | `Rgba8Unorm` / `Rgba16Float` / `R16Float` / `R32Float` / `R8Unorm` / `Depth32FloatStencil8`；**无 `Rg16Float`** | `include/mikudancestudio/graphics/types.hpp` |
+| RenderGraph 用户层 pass | `RenderGraphPass` + `Setup/Execute`，transient / imported 资源，支持历史纹理 | `code/include/mikudancestudio/graphics/render_graph.hpp` |
+| 光栅管线 | 19 个 pass，双 4-MRT G-Buffer（不透明 GB1..4 + 透明 GB5..8） | `code/include/mikudancestudio/ray_render_passes.hpp`、`code/src/render/scene_passes/ray/ray_passes_stage*.cpp` |
+| G-Buffer 内容 | GB1 反照率+光滑度（RGBA8）、GB2 编码法线+customA（RGBA8）、GB3 f0/customB（RGBA8）、GB4 viewZ+自发光+visibility+**packedModel**（RGBA16F） | `code/src/render/shaders/ray_stage1.hlsl` |
+| 深度 | `DepthMain`，`Depth32FloatStencil8` | `code/src/render/scene_passes/ray/ray_pass_internal.hpp` |
+| TAA | Halton 抖动 + 3×3 YCoCg 方差裁剪 + 历史混合；**历史按 `uv + jitter` 采样，没有重投影** | `code/src/render/shaders/ray_stage3.hlsl`、`ray_scene_bridge.cpp` |
+| 历史纹理样板 | bridge 每帧建 `importedTaaHistory` 并加 `RayTAAHistoryStorePass` 拷入 | `code/src/render/scene_passes/ray/ray_scene_bridge.cpp` |
+| RT 管线 | Vulkan ray query，compute pass，输出 `Rgba8Unorm`（已 tonemap），只在测试里用 | `code/include/mikudancestudio/ray_rt_passes.hpp` |
+| 路径追踪器 | `RtRenderOptions` 离线出图（默认 16 spp），无实时预览、无去噪 | `code/include/mikudancestudio/rt_scene.hpp` |
+| 已有格式 | `Rgba8Unorm` / `Rgba16Float` / `R16Float` / `R32Float` / `R8Unorm` / `Depth32FloatStencil8`；**无 `Rg16Float`** | `code/include/mikudancestudio/graphics/types.hpp` |
 | compute 纹理 | 仅支持 `Rgba8Unorm`；compute pass 在全部 render 之后执行，不能引用 render target | `types.hpp`、`docs/ray/RENDER_GRAPH_RAYTRACING.md` §3.3/§9 |
 
 **结论**：时域和空域滤波所需的原料有一半（深度、法线、ID、历史纹理机制），
@@ -136,7 +136,7 @@ P95 12.53 ms。计时范围为已加载场景的相机更新，整窗呈现和�
 - 定 D0。
 - 建最小骨架：两个全屏 pass，fp16 渲染目标 ping-pong，`ImportTexture` 持久历史，
   跑通"写—读—下一帧读"的闭环。
-- 验收：新增 `tests/ray_svgf_scaffold_test.cpp` 通过；五后端至少本机 D3D9 / D3D11 / Vulkan 起得来。
+- 验收：新增 `code/tests/ray_svgf_scaffold_test.cpp` 通过；五后端至少本机 D3D9 / D3D11 / Vulkan 起得来。
 
 ### P1 运动矢量（3 人日）
 
@@ -256,7 +256,7 @@ w   = w_z * w_n * w_l * b3(p - q)
 
 沿用 `RayConfig` / `ParseRayConfigText` / `SerializeRayConfigText` 的既有模式，
 键名与 §6.4 一致（`svgf_iterations` 等）。实现位置：
-`include/mikudancestudio/ray_config.hpp`、`src/render/scene_passes/ray/ray_config.cpp`。
+`code/include/mikudancestudio/ray_config.hpp`、`code/src/render/scene_passes/ray/ray_config.cpp`。
 新增键必须同时出现在序列化输出里，保证 round-trip。
 
 ## 9. 验收标准
@@ -284,18 +284,18 @@ w   = w_z * w_n * w_l * b3(p - q)
 
 ## 11. 工程约束（仓库规则）
 
-- **分层**：SVGF pass 属于用户层，放 `src/render/scene_passes/ray/`，编译进
+- **分层**：SVGF pass 属于用户层，放 `code/src/render/scene_passes/ray/`，编译进
   `mikudancestudio_ray_scene_passes`；不得进入 `mikudancestudio_graphics`，
   `render_graph.cpp` 不得 include。
-- **公共头文件**：新增 `include/mikudancestudio/ray_svgf_passes.hpp` 时，确认是否属于
+- **公共头文件**：新增 `code/include/mikudancestudio/ray_svgf_passes.hpp` 时，确认是否属于
   `docs/wiki/tools/gen_rhi_docs.py` 的覆盖范围；若需要，登记 `HEADER_ORDER` / `HEADER_GROUP`
   并补 `docs/wiki/tools/annotations.json` 中文摘要，跑
   `python3 docs/wiki/tools/gen_rhi_docs.py --check --strict --require-annotations`。
-- **着色器**：HLSL 放 `src/render/shaders/`（新增 `ray_svgf.hlsl` 或并入 `ray_stage3.hlsl`），
-  经 `cmake/RaySpirvShaders.cmake` 构建期编译嵌入。
-- **格式化**：提交前 `python scripts/format_sources.py --check --staged`。
+- **着色器**：HLSL 放 `code/src/render/shaders/`（新增 `ray_svgf.hlsl` 或并入 `ray_stage3.hlsl`），
+  经 `code/cmake/RaySpirvShaders.cmake` 构建期编译嵌入。
+- **格式化**：提交前 `python code/scripts/format_sources.py --check --staged`。
 - **提交信息**：不得添加 `Co-Authored-By` 或任何 AI 署名。
-- **测试**：新增 `tests/ray_svgf_passes_test.cpp`，复用 `tests/support/ray_pass_fixture.hpp`；
+- **测试**：新增 `code/tests/ray_svgf_passes_test.cpp`，复用 `code/tests/support/ray_pass_fixture.hpp`；
   CTest 命名与标签沿用 `graphics;ray`。
 - **文档**：本文件随阶段推进更新"状态"与勾选项；视觉证据按
   `docs/process/LOCAL_VISUAL_REGRESSION.md` 的流程产出。

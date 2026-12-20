@@ -111,11 +111,11 @@ but **DX11 three-way scene comparison is NOT_RUN**: no equivalent complete
 MSAA history exists yet. Isolated batch draws on a uniform background or resolved
 history do not close that gate.
 
-Evidence is retained under ignored `exports/rhi-real-dx11-msaa-audit-{x64,x86}`:
+Evidence is retained under ignored `code/exports/rhi-real-dx11-msaa-audit-{x64,x86}`:
 native HRESULT report, shader compiler diagnostics, real capture, existing
 native parity report and `msaa_replay.prefix`. `msaa-history-gate.json` explicitly
 reports BLOCKED/NOT_RUN; the consolidated summary is
-`exports/rhi-msaa-history-audit.json`. These external-resource captures are not
+`code/exports/rhi-msaa-history-audit.json`. These external-resource captures are not
 added to distributable repository assets.
 
 ## Checks and reproduction
@@ -127,7 +127,7 @@ the user's Linux server. [CI run 36828257337](https://github.com/jstzwj/MikuDanc
 passes all six on Windows, Linux and macOS with no resource skips; isolated
 source revision `04bc9fcb6a9df84eb2594a45de9f4e903c3ccbaa`.
 Metadata/logs: `out/resource-ci/history-contract-remote-run.json` and
-`exports/rhi-history-contract-ci.log`. This validates the portable contract,
+`code/exports/rhi-history-contract-ci.log`. This validates the portable contract,
 not GPU history transfer on macOS/Linux.
 
 Both architectures build the application, native probe and history tests.
@@ -139,7 +139,7 @@ cmake --build build-x64/build --config Release --target MikuDanceStudio pmm_v1_r
 ctest --test-dir build-x64/build -C Release -R '^rhi_(history|d3d9_msaa_history_capability)$' --output-on-failure
 $env:MDS_PMM_GUI_FIXTURE='C:\Users\jstzw\Downloads\MikuMikuDanceE_v932\UserFile\sample.pmm'
 $env:MDS_PMM_RELOCATE_MODEL='Dammy_Bone.pmd'
-python tools/analyze/audit_real_d3d11_msaa_history.py --gui build-x64/build/Release/pmm_v1_relocation_gui_test.exe --application build-x64/build/Release/MikuDanceStudio.exe --dx9-test build-x64/build/Release/rhi_d3d9_parity_test.exe --probe build-x64/build/Release/rhi_d3d9_msaa_history_test.exe --evidence exports/rhi-real-dx11-msaa-audit-x64
+python code/tools/analyze/audit_real_d3d11_msaa_history.py --gui build-x64/build/Release/pmm_v1_relocation_gui_test.exe --application build-x64/build/Release/MikuDanceStudio.exe --dx9-test build-x64/build/Release/rhi_d3d9_parity_test.exe --probe build-x64/build/Release/rhi_d3d9_msaa_history_test.exe --evidence code/exports/rhi-real-dx11-msaa-audit-x64
 ```
 
 The last command deliberately returns **2** for the unclosed MSAA gate. Repeat

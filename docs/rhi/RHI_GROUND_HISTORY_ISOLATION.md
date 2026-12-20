@@ -112,28 +112,28 @@ not image acceptance. Fresh-output checks prevent reuse of stale partial runs.
 Focused converter, ground hardware and portable replay CTests pass **3/3 on
 x64 and 3/3 on x86**. The generated ground test still compares 60 images with
 zero differences per run. CPU and image evidence are retained in ignored
-`exports/`; no private PMM or model data is added to the repository.
+`code/exports/`; no private PMM or model data is added to the repository.
 
 ## Reproduction
 
 After building `rhi_d3d9_replay_conversion_test`, use fresh output directories:
 
 ```powershell
-build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --ground-lines-isolation exports/ground-rhi-prefix-x64 exports/new-line-isolation
-python tools/analyze/analyze_ground_history_isolation.py lines exports/ground-rhi-prefix-x64 exports/new-line-isolation
-build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --ground-history-isolation exports/ground-rhi-prefix-x86 exports/new-ground-history 6
-python tools/analyze/analyze_ground_history_isolation.py history exports/ground-rhi-prefix-x86 exports/new-ground-history
-build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --ground-depth-reduction exports/ground-rhi-prefix-x86 exports/new-ground-depth 6
-python tools/analyze/analyze_ground_history_isolation.py reduction exports/ground-rhi-prefix-x86 exports/new-ground-depth
+build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --ground-lines-isolation code/exports/ground-rhi-prefix-x64 code/exports/new-line-isolation
+python code/tools/analyze/analyze_ground_history_isolation.py lines code/exports/ground-rhi-prefix-x64 code/exports/new-line-isolation
+build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --ground-history-isolation code/exports/ground-rhi-prefix-x86 code/exports/new-ground-history 6
+python code/tools/analyze/analyze_ground_history_isolation.py history code/exports/ground-rhi-prefix-x86 code/exports/new-ground-history
+build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --ground-depth-reduction code/exports/ground-rhi-prefix-x86 code/exports/new-ground-depth 6
+python code/tools/analyze/analyze_ground_history_isolation.py reduction code/exports/ground-rhi-prefix-x86 code/exports/new-ground-depth
 ```
 
 Current evidence:
 
-- `exports/ground-line-compact-{x64,x86}/`: same x64 source archive, 104 controls.
-- `exports/ground-history-isolation-x86/`: all 32 prior-history subsets.
-- `exports/ground-depth-reduction-{x64,x86}/`: same x86 source archive, 38 controls.
-- `exports/ground-isolation-shared-input-architecture.json`: cross-executable hashes.
-- `exports/ground-isolation-regression-{x64,x86}.log`: focused CTest results.
+- `code/exports/ground-line-compact-{x64,x86}/`: same x64 source archive, 104 controls.
+- `code/exports/ground-history-isolation-x86/`: all 32 prior-history subsets.
+- `code/exports/ground-depth-reduction-{x64,x86}/`: same x86 source archive, 38 controls.
+- `code/exports/ground-isolation-shared-input-architecture.json`: cross-executable hashes.
+- `code/exports/ground-isolation-regression-{x64,x86}.log`: focused CTest results.
 
 Next, use these two independent minimal inputs: compare common transformed
 endpoints for segment 18, and measure depth thresholds for the compact triangle

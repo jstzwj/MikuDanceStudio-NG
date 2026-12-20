@@ -57,7 +57,7 @@ MME 的支持判断读取实际的 `Enable Effect` CPU 策略；桥接器已经�
 - `scene_preview_gui_test <正式应用> <已解析模型路径的 PMM>`：清除捕获环境，确认启动默认关闭，每个后端通过实际菜单和关闭按钮运行三轮。
 - `run_cpu_geometry_diagnostic.py --preview-ui`：真实 PMM v1/v2 编辑、播放、Save As、回读；每个后端三轮打开关闭；同一应用进程卸载 v1、验证空场景提示、通过文件框重载 v2；严格检查关闭后的资源与设备归零。
 
-图形结论限定本机 GPU 和上述场景范围。详细结果与二进制哈希记录在 `exports/preview-controller-acceptance.json`；macOS 仍需 CI 实测。
+图形结论限定本机 GPU 和上述场景范围。详细结果与二进制哈希记录在 `code/exports/preview-controller-acceptance.json`；macOS 仍需 CI 实测。
 
 ## 2026-10-14 验收状态
 
@@ -65,8 +65,8 @@ MME 的支持判断读取实际的 `Enable Effect` CPU 策略；桥接器已经�
 
 | 当前证据 | x86 | x64 |
 | --- | --- | --- |
-| 完整审计 | `exports/cpu-preview-restored-audit-x86d/run.json` | `exports/cpu-preview-restored-audit-x64/run.json` |
-| 直接 CPU 模式 | `exports/cpu-preview-restored-direct-x86/run.json` | `exports/cpu-preview-restored-direct-x64/run.json` |
+| 完整审计 | `code/exports/cpu-preview-restored-audit-x86d/run.json` | `code/exports/cpu-preview-restored-audit-x64/run.json` |
+| 直接 CPU 模式 | `code/exports/cpu-preview-restored-direct-x86/run.json` | `code/exports/cpu-preview-restored-direct-x64/run.json` |
 | 直接模式几何记录，全部为 `cpu_source` | 196 | 222 |
 | 直接模式普通帧原生字段审计次数 | 0 | 0 |
 | 直接模式 DX11 / DX12 成功呈现次数 | 162 / 159 | 187 / 180 |
@@ -76,7 +76,7 @@ MME 的支持判断读取实际的 `Enable Effect` CPU 策略；桥接器已经�
 
 直接模式没有生成 `cpu_inputs.*.csv`，普通几何发布没有原生比较；九个受控原生验收检查点仍保留字段与图像证据。每轮所有 22 条关闭记录均确认驻留资源、退休资源、设备身份和 epoch 归零。同进程 v1 卸载、空场景提示和 v2 重载也通过。原始 PMM 哈希保持不变。上述资源指标是可追踪缓存，不能作为进程或驱动总内存的度量，呈现次数随运行时序变化。
 
-这些零差异结果限定本机 TITAN Xp、单采样 PMD、MME 效果关闭、空背景屏幕来源，并显式选择 DX9 Mip 准备及 `diagnosticAlpha12`、`diagnosticTextureFma`、`diagnosticSpecularFma`。产品默认 BoxLinear 和关闭数学兼容开关的可用性另行验证，不承诺该默认配置与 DX9 像素一致。汇总 `exports/preview-controller-acceptance.json` 已更新为 `PASS`，记录当前应用、GUI 与关键源码哈希及历史失败尝试。预览仍默认关闭，主窗口继续使用 DX9；MSAA、MME、PMX、其他 GPU 和 macOS 实测仍待后续验收。
+这些零差异结果限定本机 TITAN Xp、单采样 PMD、MME 效果关闭、空背景屏幕来源，并显式选择 DX9 Mip 准备及 `diagnosticAlpha12`、`diagnosticTextureFma`、`diagnosticSpecularFma`。产品默认 BoxLinear 和关闭数学兼容开关的可用性另行验证，不承诺该默认配置与 DX9 像素一致。汇总 `code/exports/preview-controller-acceptance.json` 已更新为 `PASS`，记录当前应用、GUI 与关键源码哈希及历史失败尝试。预览仍默认关闭，主窗口继续使用 DX9；MSAA、MME、PMX、其他 GPU 和 macOS 实测仍待后续验收。
 
 共用控制器在 x64/x86 各通过四项硬件/WARP CTest；Linux 可移植资源测试 13/13 通过，证据检查的六项负例测试通过。正式 x64 构建关闭诊断、关闭 DX9 RHI 适配器，在没有捕获环境时通过真实 PMM 菜单测试：启动默认关闭，DX11/DX12 各三轮打开、绘制和关闭。正式资源准备使用 BoxLinear；这项可用性测试不代表 DX9 图像零差异。
 

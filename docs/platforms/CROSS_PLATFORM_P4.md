@@ -1201,7 +1201,7 @@ original spelling), mnemonics and order. All commands have Chinese translations
 under the same stable IDs. Backend/language settings, undo/redo shortcuts and
 image-sequence export occupy a separate NG menu following the original menus.
 
-`scripts/editor_menu.py --check` compares the source tree with both independent
+`code/scripts/editor_menu.py --check` compares the source tree with both independent
 binary RT_MENU records in `res/gen_resources.res`, then checks the generated
 header and three catalogs. The offscreen `qt_menu` regression independently
 flattens the actual QMenu/QAction tree and compares its labels, IDs and nesting
@@ -1694,7 +1694,7 @@ was exposed and audio remained on the deterministic test sink.
 ## Independent model/camera frame clipboards
 
 The frame clipboard now follows the two native mode scopes in
-`src/window/frame_clipboard.cpp`: bone/Morph/display data belongs to a shared
+`code/src/window/frame_clipboard.cpp`: bone/Morph/display data belongs to a shared
 model-mode clipboard, while camera/light/shadow/gravity/accessory data belongs to
 the camera-mode clipboard. Copy considers only the active model or active camera
 scope. Switching model/mode or language retains both buffers. Copying an empty
@@ -1864,7 +1864,7 @@ still required.
 ## Original numeric dialog templates and camera conversion
 
 The numeric command now uses the original six-field bone and seven-field camera
-forms, including camera distance. `scripts/editor_dialogs.py` independently
+forms, including camera distance. `code/scripts/editor_dialogs.py` independently
 decodes the committed original `RT_DIALOG` records and compares them with the
 four English/Japanese source templates before generating Qt geometry and stable
 translation IDs. Simplified Chinese supplies its own labels. Control order,
@@ -3927,7 +3927,7 @@ or advances simulation. Physics copy buffers survive New/Open like the original.
 `editor_auxiliary_oracle_test original.exe fixture --model-physics` executes the
 hash-verified original dialog/init/collector/subclass routines with intercepted
 USER32 controls and no window. Its 100 snapshots are frozen in
-`tests/data/reference/model-physics-original.json`. `qt_model_physics` replays them in
+`code/tests/data/reference/model-physics-original.json`. `qt_model_physics` replays them in
 English, Japanese and Chinese, comparing control text and selection plus body and
 joint float bit patterns. Cases cover add/copy/paste/delete, repeated deletion,
 retained collision masks, scratch-slot reuse, duplicate ordinal resolution, shape
@@ -4308,7 +4308,7 @@ matrix products**, five exact identity coordinate transforms and the existing
 and X input boundary. The native observer can dump the actual per-draw vertex
 streams as well as matrices and color prefixes.
 
-`tests/data/p4_composite` contains generated public inputs and unmodified lossless
+`code/tests/data/p4_composite` contains generated public inputs and unmodified lossless
 original rest/posed PNGs (512/257). `editor_composite_render` passes both frozen
 references on all three Windows hardware backends. It retains the same strict
 comparison and is explicitly labelled `native-reference`, outside the ordinary
@@ -4562,7 +4562,7 @@ result remains separate from the explicit native-control and IME qualifications.
 
 ## Reproducible strict color diagnostics
 
-`tools/analyze/analyze_editor_composite.py` reads the frozen public native PNGs and
+`code/tools/analyze/analyze_editor_composite.py` reads the frozen public native PNGs and
 retained raw RGBA without rewriting either. Its thresholds are the existing
 RGB 1, Alpha 0 and exact white-background coverage criteria. It retains every
 failed coordinate and native/actual channel value, source hashes and enlarged

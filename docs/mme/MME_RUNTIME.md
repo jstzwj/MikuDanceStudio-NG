@@ -1,7 +1,7 @@
 # P5.2：参数实例、共享池和帧快照
 
 `mikudancestudio_mme_runtime` 是无窗口、无 GPU、无 D3DX 对象的生产库。公共接口为
-[`mme_runtime.hpp`](../../include/mikudancestudio/mme_runtime.hpp)，定义来自 P5.1 的
+[`mme_runtime.hpp`](../../code/include/mikudancestudio/mme_runtime.hpp)，定义来自 P5.1 的
 `EffectDefinition`。这一步不表示 Qt 已能运行 MME；脚本／资源调度、GPU 装配和编辑器
 接入分别属于 P5.3、P5.4、P5.5。纹理声明继续保留在定义中，纹理资源的共享与代次属于 P5.3。
 
@@ -68,7 +68,7 @@ float32 舍入。静态常量引用也保留折叠精度。普通 `const` 是着
 ## 验证入口
 
 ```text
-mds_effect_cli initialize assets/effects/frontend/Runtime.fx --dxc PATH --output runtime.json
+mds_effect_cli initialize res/effects/frontend/Runtime.fx --dxc PATH --output runtime.json
 ctest --test-dir out/build-mme -C Release -L p5 --output-on-failure
 ```
 

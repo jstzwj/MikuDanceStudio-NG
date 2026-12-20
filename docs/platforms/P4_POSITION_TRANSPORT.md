@@ -46,11 +46,11 @@ Reproduce from an x64 portable-editor build (no window is created):
 cmake --build out/p4 --config Release --target editor_composite_render_test d3d11_position_transport_probe
 $env:MDS_GPU_BACKEND = 'd3d11'
 $env:MDS_GPU_DRIVER = 'hardware'
-out/p4/Release/editor_composite_render_test.exe tests/data/p4_composite res/assets out/p4-position-transport-inputs
+out/p4/Release/editor_composite_render_test.exe code/tests/data/p4_composite res/assets out/p4-position-transport-inputs
 out/p4/Release/d3d11_position_transport_probe.exe out/p4-position-transport-inputs/rest-positions.tsv out/p4-position-transport-rest
 out/p4/Release/d3d11_position_transport_probe.exe out/p4-position-transport-inputs/posed-positions.tsv out/p4-position-transport-posed
 $env:MDS_GPU_DRIVER = 'software'
-out/p4/Release/editor_composite_render_test.exe tests/data/p4_composite res/assets out/p4-position-transport-warp
+out/p4/Release/editor_composite_render_test.exe code/tests/data/p4_composite res/assets out/p4-position-transport-warp
 # The final command is expected to fail the unchanged strict image comparison.
 ```
 

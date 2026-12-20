@@ -27,9 +27,9 @@ backend gaps blocked it before:
 
 - Ray programs only carried SPIR-V, but DX11/DX12 consume HLSL (SPIR-V is for
   Vulkan/Metal), so `ValidateShaderPipeline` rejected them with
-  `shader_format_not_supported`. `tools/build/embed_hlsl.py` now flattens
+  `shader_format_not_supported`. `code/tools/build/embed_hlsl.py` now flattens
   `ray_vertex.hlsl`, `ray_stage1..3.hlsl` with `ray_common.hlsli` into
-  `ray_builtin_hlsl.hpp` (`cmake/RayHlsl.cmake`), and `RayProgramLibrary` fills
+  `ray_builtin_hlsl.hpp` (`code/cmake/RayHlsl.cmake`), and `RayProgramLibrary` fills
   both `ShaderModule.hlsl` and `ShaderModule.spirv`: DX11/DX12 compile SM5
   HLSL at runtime, Vulkan keeps the build-time SPIR-V.
 - DX11/DX12 did not implement `MarkTargetInitialized`, so frames with
@@ -82,11 +82,11 @@ its step/resume fullscreen script on a hidden HAL device. `mme_ray_offscreen_gpu
 checks DefaultEffect child resolution, turn target restoration and mip-repeat
 finalization. These smoke tests alone do not establish full image parity.
 
-`scripts/compare_native_scene.py` additionally compares the port with each
+`code/scripts/compare_native_scene.py` additionally compares the port with each
 architecture's original MMD + MMHack + MMEffect, using a local PMX:
 
 ```powershell
-python scripts/compare_native_scene.py --original64 C:/local/x64/MikuMikuDance.exe --mme64 C:/local/MMEffect64 --original32 C:/local/x86/MikuMikuDance.exe --mme32 C:/local/MMEffect32 --model C:/local/miku.pmx --ray C:/local/ray-mmd --case material --case outline --case post --output out/ray-native
+python code/scripts/compare_native_scene.py --original64 C:/local/x64/MikuMikuDance.exe --mme64 C:/local/MMEffect64 --original32 C:/local/x86/MikuMikuDance.exe --mme32 C:/local/MMEffect32 --model C:/local/miku.pmx --ray C:/local/ray-mmd --case material --case outline --case post --output out/ray-native
 ```
 
 The existing oracle maps the reference modules in a hidden fixture; it does
@@ -104,9 +104,9 @@ must not be reported as native DX11/DX12/Vulkan execution of Ray.
 
 ## Portable PSSM shadow alpha dither
 
-The portable Ray-MMD pipeline in `src/render/scene_passes/ray/` writes the
+The portable Ray-MMD pipeline in `code/src/render/scene_passes/ray/` writes the
 cascade and analytic-light shadow maps with `PSSMCascadePS`
-(`src/render/shaders/ray_passes.hlsl`). Two `RayConfig` keys select how caster
+(`code/src/render/shaders/ray_passes.hlsl`). Two `RayConfig` keys select how caster
 alpha is handled (`ray.txt` or `<scene>.ray.txt`):
 
 ```ini

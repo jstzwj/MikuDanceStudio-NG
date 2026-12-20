@@ -2,7 +2,7 @@
 
 > 状态：**Vulkan 与 D3D12（DXR tier 1.1 + SM 6.5）**。系统层已具备加速结构（AS）导入与
 > 图内 RT dispatch；用户层有两个可直接用的 RT pass；但 RT **尚未接入编辑器 / MMD 默认渲染管线**，
-> 目前唯一消费者是 `tests/unit/graphics/graphics_lavapipe_rt_test.cpp`（`graphics_lavapipe_rt` 与
+> 目前唯一消费者是 `code/tests/unit/graphics/graphics_lavapipe_rt_test.cpp`（`graphics_lavapipe_rt` 与
 > `graphics_d3d12_rt` 两个 CTest，能力不足时 77 跳过）。D3D12 路径已由 RHI 实现并通过能力探测，
 > 但本机 GTX 1070 与 D3D12 WARP 都低于 tier 1.1，功能验证留待支持 DXR 1.1 的设备。
 >
@@ -13,15 +13,15 @@
 
 | 层级 | 已有能力 | 位置 |
 |---|---|---|
-| 设备探测 | `GraphicsFeatures::rayQuery` / `softwareDevice`，随 `SystemInfoSnapshot` 暴露 | `include/mikudancestudio/graphics/system_info.hpp` |
-| 资源创建 | BLAS / TLAS 创建与销毁（三角形几何 + 实例 transform/mask/customIndex） | `include/mikudancestudio/graphics/graphics.hpp` |
-| 图内绑定 | `ImportAccelerationStructure` / `ResolveAccelerationStructure`、`RenderGraphComputeBindings::accelerationStructures` | `include/mikudancestudio/graphics/render_graph.hpp` |
+| 设备探测 | `GraphicsFeatures::rayQuery` / `softwareDevice`，随 `SystemInfoSnapshot` 暴露 | `code/include/mikudancestudio/graphics/system_info.hpp` |
+| 资源创建 | BLAS / TLAS 创建与销毁（三角形几何 + 实例 transform/mask/customIndex） | `code/include/mikudancestudio/graphics/graphics.hpp` |
+| 图内绑定 | `ImportAccelerationStructure` / `ResolveAccelerationStructure`、`RenderGraphComputeBindings::accelerationStructures` | `code/include/mikudancestudio/graphics/render_graph.hpp` |
 | 图内派发 | `DispatchRayQuery`（与 `DispatchCompute` 同路径，额外打 RT 标记） | 同上 |
 | 统计 / 诊断 | `RenderGraphStats::rayTracingPasses` / `importedAccelerationStructures`；`ray_query_not_supported` 等失败码 | 同上 |
-| 用户层 pass | 全场景 RT 成片 pass（主射线 + 太阳阴影 + RTAO + 1 次反射 + ACES/伽马）；阴影/AO 可见性 mask pass | `include/mikudancestudio/ray_rt_passes.hpp`、`src/render/scene_passes/ray/ray_rt_passes.cpp` |
-| 着色器 | 两个 `cs_6_5` inline RayQuery compute，构建期 DXC → SPIR-V → 嵌入头 | `src/render/shaders/ray_rt_passes.hlsl`、`cmake/RaySpirvShaders.cmake` |
-| 场景输入 | `RayRTMeshInput`（位置/索引/逐三角形法线/反照率/粗糙度/金属度/实例矩阵/mask） | `include/mikudancestudio/ray_rt_passes.hpp` |
-| 配置 | `.ray.txt` 的 `rt_enabled`、`rt_shadows`、`rt_reflections`、`rt_ao_samples`、`rt_floor_reflectivity` | `src/render/scene_passes/ray/ray_config.cpp` |
+| 用户层 pass | 全场景 RT 成片 pass（主射线 + 太阳阴影 + RTAO + 1 次反射 + ACES/伽马）；阴影/AO 可见性 mask pass | `code/include/mikudancestudio/ray_rt_passes.hpp`、`code/src/render/scene_passes/ray/ray_rt_passes.cpp` |
+| 着色器 | 两个 `cs_6_5` inline RayQuery compute，构建期 DXC → SPIR-V → 嵌入头 | `code/src/render/shaders/ray_rt_passes.hlsl`、`code/cmake/RaySpirvShaders.cmake` |
+| 场景输入 | `RayRTMeshInput`（位置/索引/逐三角形法线/反照率/粗糙度/金属度/实例矩阵/mask） | `code/include/mikudancestudio/ray_rt_passes.hpp` |
+| 配置 | `.ray.txt` 的 `rt_enabled`、`rt_shadows`、`rt_reflections`、`rt_ao_samples`、`rt_floor_reflectivity` | `code/src/render/scene_passes/ray/ray_config.cpp` |
 | 输出 | RGBA8 storage texture + CPU 回读 `ReadOutputRgba` | `ray_rt_passes.hpp` |
 | 集成度 | 只被 RT 集成测试使用；默认 Ray-MMD RenderGraph 管线（`ray_passes_stage*.cpp`）没有 RT 分支 | — |
 
@@ -61,7 +61,7 @@ rhi::Device（VulkanDevice 与 D3D12Device 实现 AS 路径）
 - 后端在 `vkCreateDevice` 前探测 `VK_KHR_acceleration_structure`、
   `VK_KHR_deferred_host_operations`、`VK_KHR_ray_query` 三个扩展，并要求
   `bufferDeviceAddress && accelerationStructure && rayQuery` 同时为真；满足时启用扩展链并置
-  `rayQuerySupported`（`src/render/rhi/rhi_vulkan.cpp`）。
+  `rayQuerySupported`（`code/src/render/rhi/rhi_vulkan.cpp`）。
 - 该探测对**所有** Vulkan 物理设备生效：硬件 RT GPU 自动可用；Lavapipe 走 CPU 设备路径。
 - `Capabilities::softwareDevice` = `VK_PHYSICAL_DEVICE_TYPE_CPU`，经
   `SystemInfoSnapshot::features` 暴露给应用。
@@ -156,7 +156,7 @@ void RenderGraphPassBuilder::DispatchRayQuery(
 
 ## 5. 用户层 RT 单元
 
-### 5.1 `RayRTSceneResources`（`include/mikudancestudio/ray_rt_passes.hpp`）
+### 5.1 `RayRTSceneResources`（`code/include/mikudancestudio/ray_rt_passes.hpp`）
 
 ```cpp
 bool Build(const std::vector<RayRTMeshInput>& meshes, std::uint32_t width,
@@ -225,7 +225,7 @@ void Release();
 dispatch 统一 `(ceil(w/8), ceil(h/8), 1)`，`numthreads(8,8,1)`；两个 pass 的 `Execute()` 为空，
 工作全部在 `Setup()` 里以 `DispatchRayQuery` 声明。
 
-### 5.5 着色器实际能力（`src/render/shaders/ray_rt_passes.hlsl`）
+### 5.5 着色器实际能力（`code/src/render/shaders/ray_rt_passes.hlsl`）
 
 - **主射线**：全屏重建相机射线，`TMin 0.001 / TMax 10000`，`RAY_FLAG_FORCE_OPAQUE`；
   未命中走解析天空（zenith/horizon/ground 渐变 + 太阳圆盘 + 光晕），不采样 skybox 贴图。
@@ -306,7 +306,7 @@ rt.ReadOutputRgba(rgba, reason);
 
 ## 8. 验证
 
-`tests/unit/graphics/graphics_lavapipe_rt_test.cpp`（CTest 名 `graphics_lavapipe_rt`，标签
+`code/tests/unit/graphics/graphics_lavapipe_rt_test.cpp`（CTest 名 `graphics_lavapipe_rt`，标签
 `graphics;ray;rt;lavapipe`，超时 180 s，无法启用软件 Vulkan 时返回 77 跳过）：
 
 1. `GraphicsHost::CreateOffscreenSoftware` 选中 `softwareDevice && rayQuery` 的设备；

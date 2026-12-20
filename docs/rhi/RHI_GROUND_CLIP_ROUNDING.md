@@ -146,19 +146,19 @@ fresh output folders. The third input is the previous accepted explicit-clip
 evidence, which serves as the unchanged deferred-policy gate.
 
 ```powershell
-build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --ground-clip-rounding-lines exports/ground-rhi-prefix-x64 exports/ground-endpoint-final-x64 exports/ground-explicit-line-final-x64 exports/new-clip-rounding-line
-python tools/analyze/analyze_ground_explicit_clip.py lines exports/ground-rhi-prefix-x64 exports/ground-endpoint-final-x64 exports/new-clip-rounding-line --rounding-reference exports/ground-explicit-line-final-x64
-build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --ground-clip-rounding-depth exports/ground-rhi-prefix-x86 exports/ground-depth-threshold-x64 exports/ground-explicit-depth-final-x64 exports/new-clip-rounding-depth
-python tools/analyze/analyze_ground_explicit_clip.py depth exports/ground-rhi-prefix-x86 exports/ground-depth-threshold-x64 exports/new-clip-rounding-depth --rounding-reference exports/ground-explicit-depth-final-x64
+build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --ground-clip-rounding-lines code/exports/ground-rhi-prefix-x64 code/exports/ground-endpoint-final-x64 code/exports/ground-explicit-line-final-x64 code/exports/new-clip-rounding-line
+python code/tools/analyze/analyze_ground_explicit_clip.py lines code/exports/ground-rhi-prefix-x64 code/exports/ground-endpoint-final-x64 code/exports/new-clip-rounding-line --rounding-reference code/exports/ground-explicit-line-final-x64
+build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --ground-clip-rounding-depth code/exports/ground-rhi-prefix-x86 code/exports/ground-depth-threshold-x64 code/exports/ground-explicit-depth-final-x64 code/exports/new-clip-rounding-depth
+python code/tools/analyze/analyze_ground_explicit_clip.py depth code/exports/ground-rhi-prefix-x86 code/exports/ground-depth-threshold-x64 code/exports/new-clip-rounding-depth --rounding-reference code/exports/ground-explicit-depth-final-x64
 ```
 
 Repeat using the x86 executable and identical inputs. Private captures remain
 ignored under:
 
-- `exports/ground-clip-rounding-line-final-{x64,x86}/`
-- `exports/ground-clip-rounding-depth-final-{x64,x86}/`
-- `exports/ground-clip-rounding-shared-input-architecture.json`
-- `exports/ground-clip-rounding-regression-{x64,x86}.log`
+- `code/exports/ground-clip-rounding-line-final-{x64,x86}/`
+- `code/exports/ground-clip-rounding-depth-final-{x64,x86}/`
+- `code/exports/ground-clip-rounding-shared-input-architecture.json`
+- `code/exports/ground-clip-rounding-regression-{x64,x86}.log`
 
 Initial seven-policy runs remain in separate folders. The final ten-policy runs
 above are the completed evidence; earlier partial runs are not used as its gate.

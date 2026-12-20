@@ -26,7 +26,7 @@ Vulkan 设备须启用着色器 64 位整数、储存缓冲区 64 位原子操�
 ## 验证
 
 - 在桌面 Vulkan 构建中运行 `ctest --test-dir <构建目录> -R '^rt_preview_resident_vulkan_' --output-on-failure`。两项离屏回归分别选择硬件和软件 Vulkan（无对应设备时跳过），检查同设备快照可连续累积、被旧帧持有的纹理不被改写、正常流程没有像素读回或重传。测试最后才主动读回，对比快照和渲染目标的字节。这不替代可见窗口验收。
-- 验证原生 Qt 交换链时，设置 `MDS_TEST_REFERENCE_RESIDENT_PRESENT=1`，从仓库根目录直接运行 `<构建目录>/qt_reference_render_test res/assets examples/RayTracing/03_cornell_box.pmm`，不要通过使用 Qt offscreen 的默认 CTest 项。Windows 用 `QT_QPA_PLATFORM=windows`，测试建立透明、不可聚焦的窗口；Linux 仅在隔离的 X11/Wayland 显示环境中运行，并设置 `MDS_QT_ISOLATED_DISPLAY=1`。测试检查实际 Vulkan 呈现次数、样本推进和常驻帧的呈现设备读回计数。再加 `MDS_SCHEME3_NO_RESIDENT=1` 运行一次，应仍呈现但不再有 `resident` 标记。这项检查不采集屏幕像素。
+- 验证原生 Qt 交换链时，设置 `MDS_TEST_REFERENCE_RESIDENT_PRESENT=1`，从仓库根目录直接运行 `<构建目录>/qt_reference_render_test res/assets res/examples/RayTracing/03_cornell_box.pmm`，不要通过使用 Qt offscreen 的默认 CTest 项。Windows 用 `QT_QPA_PLATFORM=windows`，测试建立透明、不可聚焦的窗口；Linux 仅在隔离的 X11/Wayland 显示环境中运行，并设置 `MDS_QT_ISOLATED_DISPLAY=1`。测试检查实际 Vulkan 呈现次数、样本推进和常驻帧的呈现设备读回计数。再加 `MDS_SCHEME3_NO_RESIDENT=1` 运行一次，应仍呈现但不再有 `resident` 标记。这项检查不采集屏幕像素。
 - 如已构建 SDK 且软件 Vulkan ICD 满足上述要求，设置 `MDS_SCHEME3_SHARC=1` 后运行 `rt_scheme_ab_test --resident software`，检查同一常驻路径按两帧预热、一帧查询推进，且仍无像素读回或重传。缓存命中由下方的专用场景检查。
 - 不设置 `MDS_TEST_SCHEME3_SHARC` 运行 `rt_scheme_ab_test`：其中 D3D12 预览对照确认默认关闭，且不支持时即使请求也能按原样累计。
 - 用含 SDK 的构建及具备上述 Vulkan 能力的软件 ICD，设置 `MDS_TEST_SCHEME3_SHARC=1` 运行 `rt_scheme_ab_test`：确认头两次预热与普通预览逐像素相同、相机复用与光照失效符合预期，以及启用选项不修改离线 RGBA8 或线性输出。测试也在专用场景中固定着色器和采样种子，对比预热与清空缓存后的线性输出，验证确实有查询命中；对 compute-BVH 及设备支持时的 ray query 分别测试。

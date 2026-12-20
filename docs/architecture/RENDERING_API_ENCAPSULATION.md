@@ -100,8 +100,8 @@ URP 的 `ScriptableRenderer` / `ScriptableRenderPass` / `ScriptableRenderContext
 ### 3.1 公共层（应用可见）
 
 ```text
-include/mikudancestudio/graphics.hpp
-include/mikudancestudio/graphics/
+code/include/mikudancestudio/graphics.hpp
+code/include/mikudancestudio/graphics/
   types.hpp              // 枚举、描述、视口、颜色、格式
   resources.hpp          // Mesh/Texture/RenderTexture/Material/GraphicsBuffer 句柄
   command_buffer.hpp     // CommandBuffer
@@ -130,7 +130,7 @@ struct GraphicsBufferHandle{ std::uint64_t value = 0; };
 ### 3.2 编译层（应用不可见）
 
 ```text
-src/render/graphics/
+code/src/render/graphics/
   graphics_context.cpp        // 设备/交换链/SceneRenderer 的所有权
   frame_compiler.cpp          // CommandBuffer -> RenderFrame / 图
   frame_executor.cpp          // SceneRenderer::Prepare/Submit/Collect
@@ -141,7 +141,7 @@ src/render/graphics/
 
 ### 3.3 内部 RHI 层（应用不可见）
 
-- `SceneRenderer`、`Device`、`Swapchain`、`RenderFrame`、`ModelReplayStream` 全部保留，但只在 `src/render` 内部可见。
+- `SceneRenderer`、`Device`、`Swapchain`、`RenderFrame`、`ModelReplayStream` 全部保留，但只在 `code/src/render` 内部可见。
 - 后端（DX11/DX12/Vulkan/Metal/Null）不感知 Graphics 层；它们只实现 `Device` 契约。
 - 现有 `ScenePreviewController` 最终退化为宿主内部的 `GraphicsHost`，或者被 `GraphicsContext` 吸收。
 
@@ -150,7 +150,7 @@ src/render/graphics/
 宿主要创建窗口/交换链、处理 resize、Present、设备替换。这部分不能完全隐藏给普通应用代码，但可以用单独的**宿主头文件**限制：
 
 ```text
-include/mikudancestudio/graphics_host.hpp   // 只给 Win32/Qt/独立宿主/测试
+code/include/mikudancestudio/graphics_host.hpp   // 只给 Win32/Qt/独立宿主/测试
 ```
 
 宿主 API（M3 已落地的离屏子集）：
@@ -199,7 +199,7 @@ URP 文档建议 Pass 通过 `ConfigureTarget`/`ConfigureClear` 配置目标，�
 
 | 层 | 手段 | 结果 |
 | --- | --- | --- |
-| CMake | `mikudancestudio_graphics` 只把 `include/mikudancestudio/graphics*` 暴露为 PUBLIC；`mikudancestudio_rhi` 作为 PRIVATE 依赖 | 应用目标拿不到 RHI 头路径 |
+| CMake | `mikudancestudio_graphics` 只把 `code/include/mikudancestudio/graphics*` 暴露为 PUBLIC；`mikudancestudio_rhi` 作为 PRIVATE 依赖 | 应用目标拿不到 RHI 头路径 |
 | 头文件 | 公共头不 include `rhi*.hpp`；只使用自有枚举/描述/句柄 | 应用代码无法命名 `Device` |
 | 类型 | 句柄是不透明 `uint64_t`；没有 `nativeHandle()`/`device()` | 应用代码无法拿到原生指针 |
 | 链接 | 应用只链接 `mikudancestudio_graphics`，不链接后端库 | 即使强行声明符号也链接不到 |
@@ -209,7 +209,7 @@ URP 文档建议 Pass 通过 `ConfigureTarget`/`ConfigureClear` 配置目标，�
 
 **唯一逃生舱**：`mikudancestudio_graphics_diagnostics` 内部目标，仅供本仓库的测试/诊断工具；产品应用不链接。它允许读回、统计、故障注入，但**不允许**应用业务代码使用。
 
-> 过渡期说明：M1–M6 期间 RHI 头仍在 `include/mikudancestudio/`，CMake 的 include 路径无法物理隔离；此阶段用 `PERM-002/004`（负向编译 + 源码扫描）兜底。M7 把 `rhi*.hpp` 移到 `src/render/rhi/include/` 后，才由构建系统强制。
+> 过渡期说明：M1–M6 期间 RHI 头仍在 `code/include/mikudancestudio/`，CMake 的 include 路径无法物理隔离；此阶段用 `PERM-002/004`（负向编译 + 源码扫描）兜底。M7 把 `rhi*.hpp` 移到 `code/src/render/rhi/include/` 后，才由构建系统强制。
 
 ---
 
@@ -763,7 +763,7 @@ CommandBuffer（线性）
 
 **M1（契约，无渲染）**
 
-1. 新增 `include/mikudancestudio/graphics/` 与 `graphics.hpp`；公共头只依赖标准库。
+1. 新增 `code/include/mikudancestudio/graphics/` 与 `graphics.hpp`；公共头只依赖标准库。
 2. 定义枚举、描述、句柄、`GraphicsResult`、`SystemInfoSnapshot`。
 3. 实现 `CommandBuffer` 录制器（命令变体 + `Validate`），先支持 target/clear/draw/blit/mips/temp。
 4. 实现 `CommandBufferPool`（CPU 容器复用 + 统计）。
@@ -793,7 +793,7 @@ CommandBuffer（线性）
 
 已落地：
 
-- 公共头：`include/mikudancestudio/graphics.hpp` 与 `graphics/{types,command_buffer,graphics,system_info,command_buffer_pool}.hpp`，只含标准库。
+- 公共头：`code/include/mikudancestudio/graphics.hpp` 与 `graphics/{types,command_buffer,graphics,system_info,command_buffer_pool}.hpp`，只含标准库。
 - 录制器：目标/清屏/视口/管线/纹理/常量/Draw/Blit/Copy/Mips/临时 RT/全局状态/Sample/Fence 的录制与全流校验。
 - 池：`CommandBufferPool` Get/Release/Stats；调度快照后可立即回池。
 - 能力：`SystemInfo`/`SystemInfoSnapshot` 公共类型；内部 `BuildSystemInfoSnapshot(const rhi::Device&)` 已能从 Null 设备映射能力、格式、MSAA 与 epoch。
@@ -833,7 +833,7 @@ M2 已知边界已由 M3 部分关闭：公共 `Graphics` 已接上上下文；`
 
 已完成：
 
-- 公共 `GraphicsHost`（`include/mikudancestudio/graphics_host.hpp`）：`CreateOffscreen`、`BeginFrame`、`EndFrame`、`ReadTarget`、`Info`；不暴露 Device/Swapchain。
+- 公共 `GraphicsHost`（`code/include/mikudancestudio/graphics_host.hpp`）：`CreateOffscreen`、`BeginFrame`、`EndFrame`、`ReadTarget`、`Info`；不暴露 Device/Swapchain。
 - `Graphics` 静态入口接上内部 runtime：`ExecuteCommandBuffer` 只接受已打开帧，`Submit` 走 `FrameCompiler + GraphicsContext`，`CreateRenderTexture`/`Destroy` 接资源表。
 - 新增 `RenderTargetReadback` 公共回读类型。
 - A/B：同一 Vulkan 离屏场景分别走“公共 Graphics 路径”和“直接 RHI SceneRenderer”，清屏 + A→B Copy 的 RGBA8 回读字节完全一致。
@@ -939,7 +939,7 @@ M5c 边界：
 
 已完成：
 
-- 新增 `GraphicsScene` / `GraphicsSceneDesc`（`include/mikudancestudio/graphics_scene.hpp`）：加载单个 PMX + 内置资产目录，产出 `SceneFrame`。
+- 新增 `GraphicsScene` / `GraphicsSceneDesc`（`code/include/mikudancestudio/graphics_scene.hpp`）：加载单个 PMX + 内置资产目录，产出 `SceneFrame`。
 - 公共路径完整为：`GraphicsScene::Load → Build(SceneFrame) → GraphicsHost::SubmitFrame → GraphicsFence → ReadTarget`，应用不接触 `SceneRuntime`/`SceneFrameProducer`/`RenderFrame`。
 - 内部场景实现仍复用 `SceneRuntime`/`SceneFrameProducer`，作为迁移适配；`SceneFrameAccess` 仍是内部构造点。
 - 新增 `graphics_api_scene`：真实 `miku.pmx` 128×128，公共 API 构建/提交/回读 65,536 字节通过。
@@ -1300,7 +1300,7 @@ M6t 边界：
 
 - `GraphicsSceneDesc.scenePath` 可选 PMM；`GraphicsScene::Load` 用 `SceneSession::Load` + resolver，把调用方 `modelPath` 的模型字节按 PMM 槽位注入，再 `SceneRuntime::Load`。
 - `FrameCount()` 读取 PMM `timeline.lastRegisteredFrame`；`Seek` 走真实 PMM 相机/骨骼时间轴。
-- 新增 `graphics_api_pmm`：用 `tests/scripts/cpu_import_fixture.py` 生成 `v2.pmm` + `triangle.pmx`，经公共 `GraphicsScene → GraphicsHost` 提交/回读，128×128 得到 65,536 字节。
+- 新增 `graphics_api_pmm`：用 `code/tests/scripts/cpu_import_fixture.py` 生成 `v2.pmm` + `triangle.pmx`，经公共 `GraphicsScene → GraphicsHost` 提交/回读，128×128 得到 65,536 字节。
 - 为 PMM 测试复制 `toon*.png` 与 `accessory_helper.png` 到临时资产目录，避免污染仓库资源。
 
 验证：26 个 graphics CTest，25 通过、1 个窗口测试 skip。
@@ -3152,8 +3152,8 @@ M6eg 边界：
 已完成：
 
 - `graphics_api_permission` 增加两次编译探针：
-  - 公共 `graphics.hpp` 仅用 `include/` 编译成功；
-  - 内部 `graphics_runtime.hpp` 仅用 `include/` 编译失败。
+  - 公共 `graphics.hpp` 仅用 `code/include/` 编译成功；
+  - 内部 `graphics_runtime.hpp` 仅用 `code/include/` 编译失败。
 - 权限检查从文本 token 扩展到编译器可达性。
 
 验证：43 个 graphics CTest，42 通过、1 个窗口测试 skip。
@@ -3173,7 +3173,7 @@ M6eh 边界：
   - `frame_compiler.hpp`
   - `scene_frame_internal.hpp`
   - `resource_registry.hpp`
-- 五个内部头仅用公共 `include/` 均无法编译。
+- 五个内部头仅用公共 `code/include/` 均无法编译。
 
 验证：43 个 graphics CTest，42 通过、1 个窗口测试 skip。
 
@@ -4508,11 +4508,11 @@ A/B 扩展：
 已完成：
 
 - `rhi*.hpp`、`vulkan_surface.hpp`、`screen_capture.hpp`、`render_snapshot.hpp` 共 36 个头文件移入：
-  `src/render/rhi/include/mikudancestudio/`。
-- 根 CMake 与 `cmake/portable-editor` 增加私有 include；
-- 公共 Graphics 目标的 `INTERFACE_INCLUDE_DIRECTORIES` 仍只有 `include/`；
+  `code/src/render/rhi/include/mikudancestudio/`。
+- 根 CMake 与 `code/cmake/portable-editor` 增加私有 include；
+- 公共 Graphics 目标的 `INTERFACE_INCLUDE_DIRECTORIES` 仍只有 `code/include/`；
 - `graphics_api_permission` 的编译探针通过：
-  - 公共 `graphics.hpp` 仅用 `include/` 可编译；
+  - 公共 `graphics.hpp` 仅用 `code/include/` 可编译；
   - 内部 `graphics_runtime.hpp` 等不可达；
   - `rhi.hpp` / `rhi_scene_renderer.hpp` / `rhi_frame_passes.hpp` 不可达。
 - `gen_rhi_docs.py` 改为从私有路径提取 RHI 文档，生成/严格检查通过。
@@ -4876,12 +4876,12 @@ M6 边界：
 | --- | --- |
 | [`docs/architecture/UNITY_RENDERING_API_REFERENCE.md`](UNITY_RENDERING_API_REFERENCE.md) | Unity 四对象语义参考 |
 | [`docs/architecture/RENDERING_API_TEST_PLAN.md`](RENDERING_API_TEST_PLAN.md) | 单元测试、A/B、CI 与验收 |
-| [`src/render/rhi/include/mikudancestudio/rhi_scene_renderer.hpp`](../../src/render/rhi/include/mikudancestudio/rhi_scene_renderer.hpp) | 现有帧/资源生命周期 |
-| [`src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp`](../../src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp) | 现有 Pass 图 IR |
-| [`src/render/rhi/rhi_frame_passes.cpp`](../../src/render/rhi/rhi_frame_passes.cpp) | 帧图校验、MSAA 变换 |
-| [`src/render/rhi/include/mikudancestudio/rhi_render_graph.hpp`](../../src/render/rhi/include/mikudancestudio/rhi_render_graph.hpp) | 帧图依赖、调度、优化 API |
-| [`src/render/rhi/rhi_render_graph.cpp`](../../src/render/rhi/rhi_render_graph.cpp) | 帧图编译器实现 |
-| [`src/render/rhi/include/mikudancestudio/rhi_scene_preview.hpp`](../../src/render/rhi/include/mikudancestudio/rhi_scene_preview.hpp) | 现有控制器（未来宿主内部化） |
-| [`src/render/frame_scene.cpp`](../../src/render/frame_scene.cpp) | 现有帧选择与回退 |
-| [`src/render/scene_frame_producer.cpp`](../../src/render/scene_frame_producer.cpp) | 现有编辑/导出帧生产 |
+| [`code/src/render/rhi/include/mikudancestudio/rhi_scene_renderer.hpp`](../../code/src/render/rhi/include/mikudancestudio/rhi_scene_renderer.hpp) | 现有帧/资源生命周期 |
+| [`code/src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp`](../../code/src/render/rhi/include/mikudancestudio/rhi_frame_passes.hpp) | 现有 Pass 图 IR |
+| [`code/src/render/rhi/rhi_frame_passes.cpp`](../../code/src/render/rhi/rhi_frame_passes.cpp) | 帧图校验、MSAA 变换 |
+| [`code/src/render/rhi/include/mikudancestudio/rhi_render_graph.hpp`](../../code/src/render/rhi/include/mikudancestudio/rhi_render_graph.hpp) | 帧图依赖、调度、优化 API |
+| [`code/src/render/rhi/rhi_render_graph.cpp`](../../code/src/render/rhi/rhi_render_graph.cpp) | 帧图编译器实现 |
+| [`code/src/render/rhi/include/mikudancestudio/rhi_scene_preview.hpp`](../../code/src/render/rhi/include/mikudancestudio/rhi_scene_preview.hpp) | 现有控制器（未来宿主内部化） |
+| [`code/src/render/frame_scene.cpp`](../../code/src/render/frame_scene.cpp) | 现有帧选择与回退 |
+| [`code/src/render/scene_frame_producer.cpp`](../../code/src/render/scene_frame_producer.cpp) | 现有编辑/导出帧生产 |
 | [`docs/architecture/RHI_DESIGN_OVERVIEW.md`](RHI_DESIGN_OVERVIEW.md) | 现有 RHI 分层与不变量 |

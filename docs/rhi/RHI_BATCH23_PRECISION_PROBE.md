@@ -4,14 +4,14 @@
 
 ## x86 真实场景异常
 
-输入是 `exports/cpu-live-summary-audit-x86/prefix.118344.2`，保存的失败点是 `(583,255)`，绘制 23 的三角形 5202。原始完整场景的失败记录为：
+输入是 `code/exports/cpu-live-summary-audit-x86/prefix.118344.2`，保存的失败点是 `(583,255)`，绘制 23 的三角形 5202。原始完整场景的失败记录为：
 
 ```text
 DX9    (16,89,134,255)
 候选    (16,89,133,255)
 ```
 
-`exports/model23-stages-x86-anomaly3/analysis.json` 通过了独立分析器。阶段结果在三次重复中稳定：
+`code/exports/model23-stages-x86-anomaly3/analysis.json` 通过了独立分析器。阶段结果在三次重复中稳定：
 
 | 阶段 | 结果 |
 | --- | --- |
@@ -37,7 +37,7 @@ CSV 同时记录 `knownDifferentPixels`（仅视口范围）和 `focusDifferent`
 
 ## x64 对照
 
-输入是 `exports/model23-owned-capture-x64/prefix.19376`，焦点 `(867,486)`，三角形 1383。`exports/model23-stages-x64-rerun2/stages.csv` 三次稳定：漫反射、高光、两级采样和加高光前颜色完全一致；最终绿色通道为：
+输入是 `code/exports/model23-owned-capture-x64/prefix.19376`，焦点 `(867,486)`，三角形 1383。`code/exports/model23-stages-x64-rerun2/stages.csv` 三次稳定：漫反射、高光、两级采样和加高光前颜色完全一致；最终绿色通道为：
 
 ```text
 DX9  0.37451168894767761
@@ -50,13 +50,13 @@ DX11 0.37451171875
 
 ```powershell
 build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe `
-  --model-batch23-stages exports/cpu-live-summary-audit-x86/prefix.118344.2 `
-  exports/model23-stages-x86-anomaly3 583 255 5202
+  --model-batch23-stages code/exports/cpu-live-summary-audit-x86/prefix.118344.2 `
+  code/exports/model23-stages-x86-anomaly3 583 255 5202
 
-python tools/analyze/analyze_saved_batch_precision.py `
-  --stages exports/model23-stages-x86-anomaly3 `
-  --failure exports/cpu-live-summary-audit-x86/cpu_history_failure.118344.full_scene.23.dx11.pixels.csv `
-  --output exports/model23-stages-x86-anomaly3/analysis.json
+python code/tools/analyze/analyze_saved_batch_precision.py `
+  --stages code/exports/model23-stages-x86-anomaly3 `
+  --failure code/exports/cpu-live-summary-audit-x86/cpu_history_failure.118344.full_scene.23.dx11.pixels.csv `
+  --output code/exports/model23-stages-x86-anomaly3/analysis.json
 ```
 
 探针输出带有 `productionActivation=0 imageAcceptance=0`，因此它只能用于定位和回归诊断；在真实场景历史达到零像素对照前，不开放 DX11/DX12 替换路径。

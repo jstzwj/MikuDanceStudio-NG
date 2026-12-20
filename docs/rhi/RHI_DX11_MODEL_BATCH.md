@@ -75,13 +75,13 @@ the independent DX9/reference DX11 comparison program. Build
 `rhi_d3d11_real_batch_test` and `rhi_d3d11_lifecycle_test`, then run:
 
 ```powershell
-$env:MDS_RHI_MODEL_CAPTURE = (Resolve-Path 'exports/rhi-real-dx11-device-single-control-x64/real_batch.capture').Path
+$env:MDS_RHI_MODEL_CAPTURE = (Resolve-Path 'code/exports/rhi-real-dx11-device-single-control-x64/real_batch.capture').Path
 ctest --test-dir build-x64/build -C Release --output-on-failure -R '^rhi_d3d11_(model_adapter|lifecycle_)'
 ```
 
 Use the corresponding x86 capture/build for x86. The optional external-capture
 test skips with code 77 if no fixture is supplied; the generated model lifecycle
-cases need no external material. `tools/capture/run_rhi_model_adapter.py` records two
+cases need no external material. `code/tools/capture/run_rhi_model_adapter.py` records two
 sizes in `rhi-model-adapter-evidence/acceptance.json`, with reference/adapter RGBA
 images and native reports in `original` and `larger` subdirectories. Evidence is
 ignored build output. Extend coverage to multiple materials and command history

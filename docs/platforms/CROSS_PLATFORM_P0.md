@@ -8,13 +8,13 @@
 
 ```mermaid
 flowchart TD
-    Entry[cmake/portable-baseline] --> Resources[cmake/rhi-resource-tests]
+    Entry[code/cmake/portable-baseline] --> Resources[code/cmake/rhi-resource-tests]
     Resources --> Production[主工程 FORMATS_ONLY]
     Production --> Formats[文件文档 / 会话 / 求值 / 资源解析]
     Production --> RHI[Null / 资源与 Pass 契约]
-    Entry --> CPU[cmake/cpu-simulation-tests]
+    Entry --> CPU[code/cmake/cpu-simulation-tests]
     CPU --> World[CPU 物理状态 / 场景模拟]
-    CPU --> Bullet[recipes/bullet275 外部包装]
+    CPU --> Bullet[code/recipes/bullet275 外部包装]
     Conan[Conan 配方] --> Bullet
     Bullet --> Upstream[未修改的 Bullet 2.75 / 382 个源文件]
     Entry --> Baseline[生成文件哈希 / 插值精确位模式]
@@ -47,7 +47,7 @@ CPU 独立入口和 Conan 使用同一份 Bullet 包装。两者都启用 C++17�
 
 ## 3. 数值与公开文件基线
 
-`tests/support/portable_baseline.cpp` 复用已有模型样本生成器、生产文件读写和轨道求值实现，输出生成 PMD／PMX／VMD／VPD。固定长度与 SHA-256 存放在 `tests/data/portable_baseline_v1.json`，VMD 包含原始 CP932 名称字节。每次执行都与同一份版本化基线比较，并再次生成检查稳定性，不从当次输出重新定义“期望值”。
+`code/tests/support/portable_baseline.cpp` 复用已有模型样本生成器、生产文件读写和轨道求值实现，输出生成 PMD／PMX／VMD／VPD。固定长度与 SHA-256 存放在 `code/tests/data/portable_baseline_v1.json`，VMD 包含原始 CP932 名称字节。每次执行都与同一份版本化基线比较，并再次生成检查稳定性，不从当次输出重新定义“期望值”。
 
 浮点检查沿用现有轨道回归中的舍入与负零要求：
 
@@ -62,7 +62,7 @@ CPU 独立入口和 Conan 使用同一份 Bullet 包装。两者都启用 C++17�
 
 ## 4. 无窗口 GPU 探测与 macOS 路线
 
-`tools/programs/platform_probe.cpp` 独立于现有 Windows Vulkan 加载器，用 `LoadLibrary`／`dlopen` 加载显式指定的运行时。无需窗口、交换链、桌面焦点或 DX9。macOS 直接加载固定的 `libMoltenVK.dylib`，并处理 portability enumeration／subset 扩展。
+`code/tools/programs/platform_probe.cpp` 独立于现有 Windows Vulkan 加载器，用 `LoadLibrary`／`dlopen` 加载显式指定的运行时。无需窗口、交换链、桌面焦点或 DX9。macOS 直接加载固定的 `libMoltenVK.dylib`，并处理 portability enumeration／subset 扩展。
 
 报告包括：设备／驱动／Vulkan API、软件或硬件设备、当前 RHI 要求的 Vulkan 1.3 特性、时间线信号量、浮点符号零／Inf／NaN 保留、各向异性、附件／采样器上限，以及 RGBA8／RGBA16F 的渲染、采样、线性过滤、混合和传输能力。
 
@@ -83,23 +83,23 @@ macOS 首批候选路线固定为 arm64＋MoltenVK。实测 macOS 15.8.2／Molte
 
 ```powershell
 # Windows：无需 Conan，基础测试和真实 Vulkan 传输探测均不创建窗口。
-python tools/capture/run_portable_baseline.py --build-dir out/p0-local-x64 `
+python code/tools/capture/run_portable_baseline.py --build-dir out/p0-local-x64 `
   --generator "Visual Studio 17 2022" --architecture x64 --require-device
 
 # 兼容 x86 检查，不要求机器安装 32 位 Vulkan 运行时。
-python tools/capture/run_portable_baseline.py --build-dir out/p0-local-x86 `
+python code/tools/capture/run_portable_baseline.py --build-dir out/p0-local-x86 `
   --generator "Visual Studio 17 2022" --architecture Win32
 ```
 
 ```sh
 # Linux：先安装编译器、CMake、Python、Vulkan loader／驱动及 Vulkan 头文件。
-python3 tools/capture/run_portable_baseline.py --build-dir out/p0 \
+python3 code/tools/capture/run_portable_baseline.py --build-dir out/p0 \
   --generator 'Unix Makefiles' --vulkan-include /path/to/Vulkan-Headers/include \
   --require-device
 
 # macOS：使用已安装的 Xcode 命令行工具和 Vulkan-Headers。
-python3 tools/build/fetch_moltenvk_probe.py --output out/moltenvk
-python3 tools/capture/run_portable_baseline.py --build-dir out/p0 \
+python3 code/tools/build/fetch_moltenvk_probe.py --output out/moltenvk
+python3 code/tools/capture/run_portable_baseline.py --build-dir out/p0 \
   --generator 'Unix Makefiles' --vulkan-include /path/to/Vulkan-Headers/include \
   --vulkan-library out/moltenvk/libMoltenVK.dylib --require-hardware
 ```

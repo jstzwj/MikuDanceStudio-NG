@@ -45,7 +45,7 @@ jobs:
             echo '::error::Provide an existing version tag, or choose candidate.'
             exit 1
           fi
-          python scripts/release.py --tag "$RELEASE_TAG"
+          python code/scripts/release.py --tag "$RELEASE_TAG"
           test "$(git rev-parse HEAD)" = "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")"
           test -s "docs/releases/$RELEASE_TAG.md"
           echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
@@ -56,7 +56,7 @@ jobs:
         run: |
           test -z "$RELEASE_TAG"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          python scripts/release.py
+          python code/scripts/release.py
       - name: Require the persistent Android release signing identity
         if: "!inputs.candidate"
         env:
@@ -113,9 +113,9 @@ jobs:
           RELEASE_CANDIDATE: ${{ inputs.candidate == true }}
         run: |
           if [ "$RELEASE_CANDIDATE" = true ]; then
-            python scripts/release.py --candidate --packages packages --evidence evidence
+            python code/scripts/release.py --candidate --packages packages --evidence evidence
           else
-            python scripts/release.py --tag "$RELEASE_TAG" --packages packages --evidence evidence
+            python code/scripts/release.py --tag "$RELEASE_TAG" --packages packages --evidence evidence
           fi
       - uses: actions/upload-artifact@v4
         with:

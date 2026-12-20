@@ -35,11 +35,11 @@ DX9 诊断转换器新增场景类别元数据：槽 0 不再天然代表 Toon�
 任一边界失败，停止该序列并保存原因及像素差异。
 
 ```powershell
-python tools/capture/run_cpu_geometry_diagnostic.py `
+python code/tools/capture/run_cpu_geometry_diagnostic.py `
   --gui build-x64/build/Release/pmm_v1_relocation_gui_test.exe `
   --application build-x64/build/Release/MikuDanceStudio.exe `
   --fixture C:/Users/jstzw/Downloads/MikuMikuDanceE_v932/UserFile/sample.pmm `
-  --output exports/cpu-accessory-example-audit-x64 `
+  --output code/exports/cpu-accessory-example-audit-x64 `
   --preview --materials 12,13,14,15,16 --play --lifecycle --inputs audit `
   --history --ground --projected-shadows --cpu-prefix full-scene --mip-prepare dx9
 ```
@@ -53,62 +53,62 @@ python tools/capture/run_cpu_geometry_diagnostic.py `
 
 Windows、Linux 无界面资源与场景契约测试均实际通过 11/11。
 Linux 工作目录为 `/data2/wangjun/github/MikuDanceStudio`，证据为
-`exports/cpu-accessory-linux-final-tests.log`；Windows 为
-`exports/cpu-accessory-resource-final-tests.log`。
+`code/exports/cpu-accessory-linux-final-tests.log`；Windows 为
+`code/exports/cpu-accessory-resource-final-tests.log`。
 新增测试覆盖描边状态、饰品透明度、Sphere／加法混合、灯光阶段及拒绝不支持的输入。
 
-首轮 `exports/cpu-accessory-full-audit-x64` 已完成图形加载、编辑、播放、保存、回读，
+首轮 `code/exports/cpu-accessory-full-audit-x64` 已完成图形加载、编辑、播放、保存、回读，
 保留的独立模型材质 330 次字段／图像检查和 6 次生命周期记录通过；
 但饰品输入在第三条绘制前阻断，完整场景报告缺失，整体为 FAIL。
 后续补齐即时阻断原因和独立导入报告，修正导入参数与纹理角色语义。
 这些修正尚未获得真实饰品／描边图像通过证据。
 
-补跑 `exports/cpu-accessory-full-import-x64` 在应用创建设备时失败，GUI 返回 5；
-独立硬件探针 `exports/cpu-accessory-hardware-x64.log` 及 retry 报告均为
+补跑 `code/exports/cpu-accessory-full-import-x64` 在应用创建设备时失败，GUI 返回 5；
+独立硬件探针 `code/exports/cpu-accessory-hardware-x64.log` 及 retry 报告均为
 DX9 `CreateDevice` 返回 `0x8876086C`，不能把 RDP Active 或 CPU 转换测试视为硬件可用。
 **真实 x64/x86 饰品、描边和完整序列图像验收待 GPU 环境恢复后继续，未开放渲染替换。**
 
 ## RDP 恢复后的完整场景验收
 
-硬件探针 `exports/cpu-accessory-recovered-probe-{x64,x86}.log` 均通过。
+硬件探针 `code/exports/cpu-accessory-recovered-probe-{x64,x86}.log` 均通过。
 恢复后补齐以下输入边界：
 
 1. `stage01.x` 引用的 `screen.bmp` 可以声明但未绑定。CPU 路径发布原生捕获／背景纹理可用标记；实际绑定原生屏幕资源时仍以 `cpu_accessory_screen_source_native_only` 阻断。
 2. 为 `SEdge.tga`、`Wfloor.tga` 增加有界的 24/32 位真彩 TGA／RLE 解码，保留源 Alpha，使用程序生成素材测试。
 3. 网格 UV 纹理不使用相机法线矩阵，字段对照跳过该未使用矩阵；CameraNormal 路径继续严格比较。饰品纹理槽 0 正确区分基础／Sphere 角色。
 
-`exports/cpu-accessory-uv-audit-retry-x86/run.json` 为 **PASS**：
+`code/exports/cpu-accessory-uv-audit-retry-x86/run.json` 为 **PASS**：
 首次 80 次绘制及回读 57 次绘制，两后端含清屏共 278 次图像比较零差异，
 137 次 CPU 替换及 Mip 检查、56 次 CPU 饰品导入、
 2160 次材质检查和 4 次生命周期记录通过。
 这覆盖加载、编辑、播放、Save As、回读及已配置的重建控制。
 应用 SHA-256 为 `4b329bde98c2f6b44f4f9b4044d59a0cb5180152729e48c9e974bf1d66b88c8e`。
 
-`exports/cpu-accessory-uv-audit-x64/run.json` 仍为 **FAIL**。
+`code/exports/cpu-accessory-uv-audit-x64/run.json` 仍为 **FAIL**。
 两条序列的 DX9 自身重放、CPU 字段、几何和纹理 Mip 审计通过；
 首次序列的 DX11、DX12 均在第 66 次绘制首次出现四个 Alpha 差异，第 65 次后的颜色图像一致。
 回读的 57 次绘制图像一致。四个异常坐标为
 `(1040,725)`、`(1097,740)`、`(1136,757)`、`(1163,776)`：
 DX9 Alpha 为 127，候选为 0，RGB 相同。
-`exports/cpu-accessory-uv-audit-repeat-x64` 再次复现。
+`code/exports/cpu-accessory-uv-audit-repeat-x64` 再次复现。
 应用 SHA-256 为 `5552ebea6a67f4681ed0f1bc2a2fbf9d0884cf174d4344bc243a2c6ab9a0d079`。
 
-固定 Toon 的 `exports/cpu-accessory-control-audit-x64` 首次序列也在第 66 次出现相同差异；
+固定 Toon 的 `code/exports/cpu-accessory-control-audit-x64` 首次序列也在第 66 次出现相同差异；
 回读由 `cpu_accessory_mips` 阻断，不能视为通过。
 Windows、Linux 可移植资源／场景测试均为 11/11，证据为
-`exports/cpu-accessory-recovered-resource-tests.log` 与
-`exports/cpu-accessory-recovered-linux-tests.log`。
+`code/exports/cpu-accessory-recovered-resource-tests.log` 与
+`code/exports/cpu-accessory-recovered-linux-tests.log`。
 这些无界面检查不能替代图像验收，尚未开放完整场景渲染替换。
 
 ## 第 65／66 次绘制的深度历史定位
 
-`tests/support/accessory_alpha_history_fixture.hpp` 的 `--accessory-alpha-history`
+`code/tests/support/accessory_alpha_history_fixture.hpp` 的 `--accessory-alpha-history`
 入口使用保存的真实数据，等量改变两套 API 的状态，每组重复三次。
-`exports/cpu-accessory-alpha-isolation-{x64,x86}/trace.csv` 表明：
+`code/exports/cpu-accessory-alpha-isolation-{x64,x86}/trace.csv` 表明：
 单独绘制第 66 批次不复现；关闭其深度测试消除差异；
 关闭其模板或 Alpha 测试仍有四个差异。
-`exports/cpu-accessory-depth-source-x64/trace.csv` 和
-`exports/cpu-accessory-depth-pair-x64/trace.csv` 继续缩减写入来源。
+`code/exports/cpu-accessory-depth-source-x64/trace.csv` 和
+`code/exports/cpu-accessory-depth-pair-x64/trace.csv` 继续缩减写入来源。
 关闭第 65 次的深度写入消除四个 Alpha 差异，却引入一个 RGB 差异，因此不是修复。
 
 进一步的[深度测量报告](RHI_ACCESSORY_DEPTH_MEASUREMENT.md)保存了阈值、顶点、校准及 Alpha 控制：

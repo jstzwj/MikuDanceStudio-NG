@@ -11,16 +11,16 @@
 
 ### 0.1 提交当前工作树
 
-工作树有 46 项改动全部未提交（其中与本次对齐相关的新文件：`src/render/rt/rt_scheme3.cpp`、
-`tools/programs/rt_parity_ab.cpp`、`tools/programs/rt_preview_ab.cpp`、`tools/programs/scheme3_cornell.cpp`、
-`tests/unit/rt/rt_scheme_ab_test.cpp`、`src/render/scene_passes/ray/ray_scene_bvh.hpp`、两份 `docs/SCHEME3_*`）。
+工作树有 46 项改动全部未提交（其中与本次对齐相关的新文件：`code/src/render/rt/rt_scheme3.cpp`、
+`code/tools/programs/rt_parity_ab.cpp`、`code/tools/programs/rt_preview_ab.cpp`、`code/tools/programs/scheme3_cornell.cpp`、
+`code/tests/unit/rt/rt_scheme_ab_test.cpp`、`code/src/render/scene_passes/ray/ray_scene_bvh.hpp`、两份 `docs/SCHEME3_*`）。
 
 ```console
 # 1) 格式检查（本机缺 clang-format 21.1.8，需先安装，见 docs/FORMATTING.md）
-python scripts/format_sources.py --check --staged
+python code/scripts/format_sources.py --check --staged
 
 # 2) 建议按主题拆分提交，便于回退
-git add src/render/rt/rt_scheme3.cpp src/render/scene_passes/ray/ tools/programs/rt_parity_ab.cpp ...
+git add code/src/render/rt/rt_scheme3.cpp code/src/render/scene_passes/ray/ code/tools/programs/rt_parity_ab.cpp ...
 git commit -m "render(rt): 方案 3 与 CPU 参考传输对齐（P0-P3）"
 ```
 
@@ -46,7 +46,7 @@ out/build/rt_parity_ab --gate --samples 32 \
 
 **要做的**：
 
-1. 在 `src/render/shaders/reference_transport.hlsli` 的 `SpecularStep` 加一个 env-gated 变体：
+1. 在 `code/src/render/shaders/reference_transport.hlsli` 的 `SpecularStep` 加一个 env-gated 变体：
    续传权重从 `liveMass` 换成固定的 `(1-f)`（等价于“每条路径只跟一个分支”）。开关建议
    `MDS_RT_GLASS_ENDPOINT=1`，在 C++ 侧读取后走已有的 `RtRenderOptions` 或编译期宏。
 2. 用开关对比：
@@ -59,7 +59,7 @@ out/build/rt_parity_ab --gate --samples 32 \
    - **证实** → 修参考实现，并单独验证 `rt_hdr_parity`、`rt_scheme_ab`、`rt_preview_ab_scene`
      不回归；参考侧改动会影响所有 CPU 输出，必须独立提交并记录前后数值。
    - **未证实** → 说明是方案 3 缺端点项，改在 `ray_pt_passes.hlsl` 的玻璃分支补 `liveMass` 权重。
-4. 关闭缺口：去掉 `tools/programs/rt_parity_ab.cpp` 里 `glass_full` 的 `knownGap`，让 `--gate` 强制它。
+4. 关闭缺口：去掉 `code/tools/programs/rt_parity_ab.cpp` 里 `glass_full` 的 `knownGap`，让 `--gate` 强制它。
 
 **验收**：`glass_full` 进入 0.95–1.05 且门禁不再报 GAP；`glass_full2`、`glass_colored`、
 `glass_nested`、`glass_rough` 保持现状（1.018/1.030/1.036/1.034）。
@@ -138,8 +138,8 @@ foreach ($s in 32,64,128,256) { out/build/rt_parity_ab --probe glossy --samples 
 
 ## T5　P6 收口清理（1 周）
 
-1. 删除/迁出方案 2 残留：`src/render/rt/rt_gpu.cpp`、`src/render/shaders/reference_pt.hlsl`、
-   `tests/unit/rt/rt_gpu_reference_test.cpp`。删前先把仍被使用的 `DispatchHiZ` 抽到独立文件。
+1. 删除/迁出方案 2 残留：`code/src/render/rt/rt_gpu.cpp`、`code/src/render/shaders/reference_pt.hlsl`、
+   `code/tests/unit/rt/rt_gpu_reference_test.cpp`。删前先把仍被使用的 `DispatchHiZ` 抽到独立文件。
 2. 修正 `docs/architecture/RHI_COMPUTE_BACKFILL_PLAN.md` 里“S6 已完成 / 方案 2 已删除”的表述——工作树里它
    还在编译，文档必须与代码一致。
 3. 更新三份 RT 文档的支持矩阵（`RAY_TRACING_PATH_TRACER.md`、`RENDER_GRAPH_RAYTRACING.md`、

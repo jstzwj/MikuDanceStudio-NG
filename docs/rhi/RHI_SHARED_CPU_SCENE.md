@@ -98,4 +98,4 @@ CPU 字段、资源账本与图像比较均通过。这里使用独立 CPU 输�
 DX9 无法创建设备时继续记录阻断，不放宽原有精度要求。
 本轮通过也不关闭此前记录的偶发后端精度回归，默认主渲染路径保持现状。
 
-本轮实测证据索引：`exports/shared-cpu-scene-acceptance.json`。
+本轮实测证据索引：`code/exports/shared-cpu-scene-acceptance.json`。

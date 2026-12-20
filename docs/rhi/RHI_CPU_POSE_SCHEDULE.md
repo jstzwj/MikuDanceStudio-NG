@@ -32,8 +32,8 @@ x64 的 255 槽；新测试也独立覆盖 255 槽。
 运动学同步方向、动态重置及刚体回读。
 
 同轮 DX9 设备探针 x64/x86 各 12 组通过；此前受环境阻断的四项模型导入回归
-在两种架构上全部通过，日志为 `exports/dx9-import-retry-20261014-x64.log` 和
-`exports/dx9-import-retry-20261014-x86.log`。
+在两种架构上全部通过，日志为 `code/exports/dx9-import-retry-20261014-x64.log` 和
+`code/exports/dx9-import-retry-20261014-x86.log`。
 
 新调度的原生测试在 x64/x86 均通过；各自的无界面回归有 7 项通过、1 项因为
 未设置外部单模型素材环境变量而跳过（`pmm_scene_timeline_bridge`）。该跳过不计为通过。
@@ -41,14 +41,14 @@ x64 的 255 槽；新测试也独立覆盖 255 槽。
 真实 `sample.pmm` 图形复验中，x86 首次运行、x64 最终重试分别通过九个 v1/v2
 检查点：字段及几何字节、逐绘制图像、编辑、跳帧、播放、Save As／回读、
 同进程场景卸载／重载、每个后端三轮打开关闭、缩放、最小化恢复和设备替换。
-参考素材哈希保持不变。对应 `exports/cpu-pose-schedule-audit-retry-x86/run.json`
-和 `exports/cpu-pose-schedule-audit-final-x64/run.json`。
+参考素材哈希保持不变。对应 `code/exports/cpu-pose-schedule-audit-retry-x86/run.json`
+和 `code/exports/cpu-pose-schedule-audit-final-x64/run.json`。
 
 必须保留先前失败：x64 第一轮应用创建设备失败；第二轮在第 22 批次的
 `(991,508)`、`(993,509)` 两个像素出现蓝通道差 1，而几何与 CPU 输入对照一致。
 第三轮完整通过没有解释此前差异的产生原因，不能据此宣称每次运行都已稳定零差异。
 这些记录仍是独立的设备／后端精度回归项，且未启用新的默认渲染路径。
-最终二进制与各轮证据索引见 `exports/cpu-pose-schedule-acceptance.json`。
+最终二进制与各轮证据索引见 `code/exports/cpu-pose-schedule-acceptance.json`。
 
 下一步才是提取追帧／settle 的 CPU 会话状态，显式传递共享世界、时间预算和
 求解门禁，让独立预览使用与编辑器相同的播放与跳帧时序。须先对照最终骨骼矩阵及

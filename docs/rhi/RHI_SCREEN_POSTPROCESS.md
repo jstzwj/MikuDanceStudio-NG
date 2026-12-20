@@ -43,7 +43,7 @@ No desktop window is shown by these tests.
 ## 3. Native screen capture and explicit history
 
 The DX9 production walk draws accessories before `CaptureAccessoryScreenTexture`
-(`src/render/frame_scene.cpp`). Capture happens after self-shadow/callback
+(`code/src/render/frame_scene.cpp`). Capture happens after self-shadow/callback
 composition and recording downsampling, before debug geometry and editor HUD.
 `mme::PreRenderTargetCopy` precedes the copy. Consequently a screen accessory
 reads the **previous successful capture**, rather than its current output.

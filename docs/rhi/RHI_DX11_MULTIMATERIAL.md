@@ -61,7 +61,7 @@ two lifecycle, and one external PMM adapter test. Evidence is in
 `rhi-model-adapter-evidence`. Run:
 
 ```powershell
-$env:MDS_RHI_MODEL_CAPTURE = (Resolve-Path 'exports/rhi-real-dx11-device-single-control-x64/real_batch.capture').Path
+$env:MDS_RHI_MODEL_CAPTURE = (Resolve-Path 'code/exports/rhi-real-dx11-device-single-control-x64/real_batch.capture').Path
 ctest --test-dir build-x64/build -C Release --output-on-failure -R '^rhi_d3d11_(multimaterial_|lifecycle_|model_adapter)'
 ```
 

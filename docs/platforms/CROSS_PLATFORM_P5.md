@@ -25,10 +25,10 @@ P5 的完成条件是 **C2：公开、明确的 MME 子集在三平台实际运�
 | 部分 | 当前实际状态 | P5 需要做什么 |
 |---|---|---|
 | RHI | DX11／DX12／Vulkan／Metal 已有通用 VS／PS、16 槽纹理／采样器、MRT、RGBA16F、自阴影、mip 与后处理 | 复用现有能力，按效果实际需求补能力，不重新实现后端 |
-| FX9 源码解析 | `third_party/mmeffect/src/mme_legacy_source.cpp` 可无设备解析已展开源码并生成现代 HLSL | 补齐源文件加载、预处理、完整元数据、默认值和来源信息；不能只接收原生引擎事先展开的文本 |
+| FX9 源码解析 | `code/third_party/mmeffect/src/mme_legacy_source.cpp` 可无设备解析已展开源码并生成现代 HLSL | 补齐源文件加载、预处理、完整元数据、默认值和来源信息；不能只接收原生引擎事先展开的文本 |
 | 标准参数和脚本计划 | `mme_standard_parameters.cpp`、`mme_scene_plan.cpp` 已有纯 CPU 实现与测试 | 变成生产目标的共用依赖，接入跨平台实例、参数池和宿主上下文 |
 | 效果加载与 SAS | `effect_engine.cpp` 先创建 `ID3DXEffect`；`SasParse`、`mme_portable.cpp` 从原生对象读取参数、注解、命令及共享纹理 | 建立不含 COM／D3D 类型的权威描述，原生效果对象只作为 Windows 对照或适配器 |
-| 效果到 RHI | `src/render/mme/portable_effect.cpp` 已将有限效果转换为 `RenderFrame` | 仍直接依赖 `D3DPreprocess`、`D3DCompile`／`D3DReflect`、WRL、D3DX 数学及旧宿主全局状态；需拆出可移植装配器 |
+| 效果到 RHI | `code/src/render/mme/portable_effect.cpp` 已将有限效果转换为 `RenderFrame` | 仍直接依赖 `D3DPreprocess`、`D3DCompile`／`D3DReflect`、WRL、D3DX 数学及旧宿主全局状态；需拆出可移植装配器 |
 | 构建边界 | 上述装配器属于 `mikudancestudio_core`，位于 formats-only 和非 Windows 提前返回之后 | Qt 构建使用独立 portable-editor 入口，没有链接完整 MME 引擎；须显式提供跨平台 MME 生产库 |
 | Qt 与会话 | `EditorSession`、Qt 前端和 `SceneFrameProducer` 尚无用户 MME 分配／实例管理接入 | 补效果服务、分配／参数编辑、兼容性诊断、保存重开及帧构建／导出接入 |
 | Ray | 历史原生记录有屏幕效果 31 个 Buffer Pass、39 个纹理参数、s0..s12；MaterialMap 子效果已有有限 RHI 证据 | 不把子效果通过当作完整 Ray。根效果已记录首个阻断为计算型非 const static 初始化，其他语义仍须逐阶段检查 |

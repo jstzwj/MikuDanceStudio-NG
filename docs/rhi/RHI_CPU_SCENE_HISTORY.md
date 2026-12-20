@@ -47,11 +47,11 @@ DX9 原生重放记录在 `history_replay.<PID>.dx9`，Save As 回读的两个�
 ## 运行
 
 ```powershell
-python tools/capture/run_cpu_geometry_diagnostic.py `
+python code/tools/capture/run_cpu_geometry_diagnostic.py `
   --gui build-x64/build/Release/pmm_v1_relocation_gui_test.exe `
   --application build-x64/build/Release/MikuDanceStudio.exe `
   --fixture C:/Users/jstzw/Downloads/MikuMikuDanceE_v932/UserFile/sample.pmm `
-  --output exports/cpu-scene-history-new-audit-x64 `
+  --output code/exports/cpu-scene-history-new-audit-x64 `
   --preview --materials 12,13,14 --play --lifecycle --inputs audit --history --ground
 ```
 
@@ -67,7 +67,7 @@ macOS CI 已包含同一测试，本轮没有新的 macOS 实测。
 
 首次真实 PMM x64 四边界验收：50 条原生前序重放通过，前序末尾和三个选中材质后的
 DX9／DX11／DX12 图像共 8 次零差异；Save As 回读后的 33 条前序在两个新后端各有 1 像素差异。
-因此整组历史验收失败，后端替换未开放。证据：`exports/cpu-scene-history-ground-audit-x64`。
+因此整组历史验收失败，后端替换未开放。证据：`code/exports/cpu-scene-history-ground-audit-x64`。
 之后增加完整逐绘制追踪，定位首个差异，不能以该首次运行的局部通过替代整体准入。
 
 完整逐绘制追踪结果，单采样、NVIDIA TITAN Xp，包含地面的临时 PMM：
@@ -98,15 +98,15 @@ x86 direct 使用各自本轮相同 hash／控制参数的 audit 准入：原场
 该架构先遇到模型重选超时／未到主窗口，探针随后全部成功；使用新目录重试取得以上图像证据，
 超时运行不计入通过，不能声明图形加载从未出现偶发失败。
 
-证据：x64 `exports/cpu-scene-history-verified-{opaque,switch}-audit-x64`；
-x86 `exports/cpu-scene-history-retry-{opaque,switch}-audit-x86`。
-x86 direct 为 `exports/cpu-scene-history-verified-{opaque,switch}-direct-x86`。
+证据：x64 `code/exports/cpu-scene-history-verified-{opaque,switch}-audit-x64`；
+x86 `code/exports/cpu-scene-history-retry-{opaque,switch}-audit-x86`。
+x86 direct 为 `code/exports/cpu-scene-history-verified-{opaque,switch}-direct-x86`。
 最终 x64 应用 SHA-256 为 `6d90ddda7ce008701d76ad854db1fac4b68884c292ae81b000b0e9091b5461bd`，
 x86 为 `43f5f63876b6f40be2d1b9d0af461dc0755c3f73873eabf3c114b444ee4f1860`。
 两个架构的 DX11／DX12 Hardware/WARP 资源恢复 CTest 各 4/4；
-日志为 `exports/cpu-scene-history-backends-{x64,x86}.log`。
-Windows／Linux 资源测试日志为 `exports/cpu-scene-history-portable.log`、
-`exports/cpu-scene-history-linux-validation.log`；Windows 两架构的重放 CTest 也通过。
+日志为 `code/exports/cpu-scene-history-backends-{x64,x86}.log`。
+Windows／Linux 资源测试日志为 `code/exports/cpu-scene-history-portable.log`、
+`code/exports/cpu-scene-history-linux-validation.log`；Windows 两架构的重放 CTest 也通过。
 
 尚未迁移整帧历史生产者到 CPU 场景层：前序仍来自 DX9 诊断捕获，选中三个材质来自实时 CPU。
 MSAA、额外目标／自阴影和 MME 仍属独立范围。本阶段的目的为验证有版本的命令组合和真实历史，
@@ -149,9 +149,9 @@ MSAA、额外目标／自阴影和 MME 仍属独立范围。本阶段的目的�
 Save As、回读、跳帧、编辑与实际播放均由现有图形测试驱动执行。
 direct 仅使用本轮对应场景、同一应用／fixture／GUI hash 且通过的 audit 准入。
 
-证据：x64 `exports/final-modulate-history-{opaque,switch}-{audit,direct}-x64`；
-x86 `exports/final-modulate-history-retry-{opaque,switch}-{audit,direct}-x86`。
-x86 首次 `exports/final-modulate-history-opaque-audit-x86` 未到主窗口，
+证据：x64 `code/exports/final-modulate-history-{opaque,switch}-{audit,direct}-x64`；
+x86 `code/exports/final-modulate-history-retry-{opaque,switch}-{audit,direct}-x86`。
+x86 首次 `code/exports/final-modulate-history-opaque-audit-x86` 未到主窗口，
 卡在模型重选，零图像和生命周期检查，保留为失败，不能计入成功。
 硬件原生 DX9 探针通过后新目录重跑成功，未定位该偶发重选失败的完整原因。
 
@@ -160,8 +160,8 @@ x86 首次 `exports/final-modulate-history-opaque-audit-x86` 未到主窗口，
 x86：`85618925f4885e9a60df2a7acb7949d375abf0e8dbd322f0f1c1f4c1554551f4`。
 
 两架构 Hardware／WARP 回归各 10/10，Windows 无界面资源回归 10/10。
-日志 `exports/final-modulate-backend-ctest-{x64,x86}.log`、
-`exports/final-modulate-portable-regression.log`；本轮没有新的 Linux/macOS 实测。
+日志 `code/exports/final-modulate-backend-ctest-{x64,x86}.log`、
+`code/exports/final-modulate-portable-regression.log`；本轮没有新的 Linux/macOS 实测。
 
 已完成选中材质与捕获前序组合的零容差闭环，未切换应用后端。
 下一阶段将地面／阴影／模型等前序输入逐类改由 CPU 场景生产，

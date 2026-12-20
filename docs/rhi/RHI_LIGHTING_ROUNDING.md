@@ -9,7 +9,7 @@ diagnostic candidate follows the measured order; production rendering stays DX9.
 
 ## Native observations and shader stages
 
-`tests/support/lighting_rounding_fixture.hpp` uses constant-normal, constant-W triangles
+`code/tests/support/lighting_rounding_fixture.hpp` uses constant-normal, constant-W triangles
 on NVIDIA TITAN Xp, DX9 HAL hardware vertex processing and DX11 Hardware, with
 single-sample RGBA32F output. The original world/view matrices, material and
 directional light come from the archived untextured accessory. Visibility and
@@ -66,7 +66,7 @@ results, with **18/18 calibration and 18/18 holdout**; the production formula
 differs in six channels. Actual candidate GPU values also match the fixed CPU
 definition. No measured native colors are used as candidate shader inputs.
 
-`tests/support/d3d11_lighting_candidate_shader.hpp` rounds the initial material/facing
+`code/tests/support/d3d11_lighting_candidate_shader.hpp` rounds the initial material/facing
 product explicitly. Each subsequent fused-like step uses double product/add
 then conversion to float, checked against the fixed CPU definition. As in the
 preceding Z diagnostics, this is not a universal correctly-rounded float-FMA
@@ -136,22 +136,22 @@ the saved application images. The unchanged x86 policy-3 lighting baseline is
 also rerun and still returns **32** for its original `(430,234)` pixel; the new
 color arithmetic is the changed diagnostic input.
 
-Private measurement CSV/JSON remain in `exports/lighting-rounding/{x64,x86}/`.
+Private measurement CSV/JSON remain in `code/exports/lighting-rounding/{x64,x86}/`.
 Real batch images and verified clip captures remain in
-`exports/shadow-prefix-dx11-{x64,x86}/accessory-lighting-gpu/`.
-`tools/analyze/analyze_lighting_rounding.py` checks fixed inputs, float bits, holdout
-membership and GPU predictions. `tools/analyze/analyze_w_gpu_batch.py --lighting`
+`code/exports/shadow-prefix-dx11-{x64,x86}/accessory-lighting-gpu/`.
+`code/tools/analyze/analyze_lighting_rounding.py` checks fixed inputs, float bits, holdout
+membership and GPU predictions. `code/tools/analyze/analyze_w_gpu_batch.py --lighting`
 checks original resource versions, pipeline states, matrices, all captured
 geometry-policy vertex bits, native application images, and all 14 images.
 Successful isolated diagnostics do not accept a complete scene renderer.
 
 ```powershell
 cmake --build build-x86/build --config Release --target rhi_d3d9_replay_conversion_test
-./build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --lighting-rounding exports/rhi-real-dx11-reduction-normals-x86 exports/lighting-rounding/x86
-./build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --lighting-matrix-axes exports/rhi-real-dx11-reduction-normals-x86 exports/lighting-rounding/x86
-python tools/analyze/analyze_lighting_rounding.py exports/rhi-real-dx11-reduction-normals-x86 exports/lighting-rounding/x86
-./build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --accessory-lighting-gpu exports/rhi-real-dx11-reduction-normals-x86 exports/shadow-prefix-dx11-x86
-python tools/analyze/analyze_w_gpu_batch.py exports/rhi-real-dx11-reduction-normals-x86 exports/shadow-prefix-dx11-x86 3 --lighting
+./build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --lighting-rounding code/exports/rhi-real-dx11-reduction-normals-x86 code/exports/lighting-rounding/x86
+./build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --lighting-matrix-axes code/exports/rhi-real-dx11-reduction-normals-x86 code/exports/lighting-rounding/x86
+python code/tools/analyze/analyze_lighting_rounding.py code/exports/rhi-real-dx11-reduction-normals-x86 code/exports/lighting-rounding/x86
+./build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --accessory-lighting-gpu code/exports/rhi-real-dx11-reduction-normals-x86 code/exports/shadow-prefix-dx11-x86
+python code/tools/analyze/analyze_w_gpu_batch.py code/exports/rhi-real-dx11-reduction-normals-x86 code/exports/shadow-prefix-dx11-x86 3 --lighting
 # Repeat with the x64 build and x64 input paths.
 ```
 
@@ -163,11 +163,11 @@ diagnostic arithmetic; it does not suppress the independent facing failures.
 Both builds and ten focused CTest checks per architecture pass (20 total).
 Seven input/CSV artifacts for selected normals, materials, shader stages,
 axis probes and adjusted-matrix results are byte-identical between architectures.
-Logs are `exports/lighting-rounding-{x64,x86}.log`,
+Logs are `code/exports/lighting-rounding-{x64,x86}.log`,
 `lighting-rounding-analysis-{x64,x86}.log`, `lighting-matrix-{x64,x86}.log`,
 `lighting-batch-{x64,x86}.log`, `lighting-batch-analysis-{x64,x86}.log`,
 `lighting-baseline-x86.log`, and `lighting-focused-{x64,x86}.log`.
-`exports/lighting-architecture.json` records the cross-architecture checks.
+`code/exports/lighting-architecture.json` records the cross-architecture checks.
 
 The remaining work is to hold the observed normal-matrix coefficients fixed
 and isolate the GPU normal dot product and normalization rounding, then verify

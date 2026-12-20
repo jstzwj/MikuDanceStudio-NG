@@ -4,34 +4,34 @@ on:
   pull_request:
     paths:
       - '.github/workflows/bullet.yml'
-      - 'recipes/bullet275/**'
-      - 'src/math/mmd_compat/**'
-      - 'include/mikudancestudio/mmd_math.hpp'
-      - 'profiles/**'
+      - 'code/recipes/bullet275/**'
+      - 'code/src/math/mmd_compat/**'
+      - 'code/include/mikudancestudio/mmd_math.hpp'
+      - 'code/profiles/**'
       - 'conanfile.py'
       - 'CMakeLists.txt'
-      - 'cmake/**'
-      - 'tests/mmd_math*'
-      - 'tests/unit/physics/bullet_allocation_test.cpp'
-      - 'tests/unit/physics/bullet_simulation_test.cpp'
-      - 'tests/physics_tolerance*'
-      - 'tests/unit/physics/physics_trajectory_test.cpp'
+      - 'code/cmake/**'
+      - 'code/tests/mmd_math*'
+      - 'code/tests/unit/physics/bullet_allocation_test.cpp'
+      - 'code/tests/unit/physics/bullet_simulation_test.cpp'
+      - 'code/tests/physics_tolerance*'
+      - 'code/tests/unit/physics/physics_trajectory_test.cpp'
   push:
     branches: [main]
     paths:
       - '.github/workflows/bullet.yml'
-      - 'recipes/bullet275/**'
-      - 'src/math/mmd_compat/**'
-      - 'include/mikudancestudio/mmd_math.hpp'
-      - 'profiles/**'
+      - 'code/recipes/bullet275/**'
+      - 'code/src/math/mmd_compat/**'
+      - 'code/include/mikudancestudio/mmd_math.hpp'
+      - 'code/profiles/**'
       - 'conanfile.py'
       - 'CMakeLists.txt'
-      - 'cmake/**'
-      - 'tests/mmd_math*'
-      - 'tests/unit/physics/bullet_allocation_test.cpp'
-      - 'tests/unit/physics/bullet_simulation_test.cpp'
-      - 'tests/physics_tolerance*'
-      - 'tests/unit/physics/physics_trajectory_test.cpp'
+      - 'code/cmake/**'
+      - 'code/tests/mmd_math*'
+      - 'code/tests/unit/physics/bullet_allocation_test.cpp'
+      - 'code/tests/unit/physics/bullet_simulation_test.cpp'
+      - 'code/tests/physics_tolerance*'
+      - 'code/tests/unit/physics/physics_trajectory_test.cpp'
   workflow_dispatch:
 
 permissions:
@@ -64,9 +64,9 @@ jobs:
         run: |
           conan profile detect --force
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          conan create recipes/bullet275 --profile:all profiles/${{ matrix.arch }} -s compiler.cppstd=17 -s build_type=${{ matrix.configuration }} --build=missing --lockfile=""
+          conan create code/recipes/bullet275 --profile:all code/profiles/${{ matrix.arch }} -s compiler.cppstd=17 -s build_type=${{ matrix.configuration }} --build=missing --lockfile=""
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          conan install . --profile:all profiles/${{ matrix.arch }} -s compiler.cppstd=17 -s build_type=${{ matrix.configuration }} --build=missing --lockfile="" --output-folder=out/bullet
+          conan install . --profile:all code/profiles/${{ matrix.arch }} -s compiler.cppstd=17 -s build_type=${{ matrix.configuration }} --build=missing --lockfile="" --output-folder=out/bullet
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Configure regression tests
         run: |

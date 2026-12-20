@@ -28,7 +28,7 @@ Issue #12 后续补充的“日语名称栏缺少骨骼名”在 v10.16 中仍�
 
 ### Morph 类别箭头
 
-当前 [command_frame_register.cpp](../../src/window/command_frame_register.cpp) 的 `MorphStep` 接收 `lane=0..3`，但退出筛选循环的条件固定为：
+当前 [command_frame_register.cpp](../../code/src/window/command_frame_register.cpp) 的 `MorphStep` 接收 `lane=0..3`，但退出筛选循环的条件固定为：
 
 ```cpp
 if (m->morphs[idx].panel == mdl::MorphPanel::eyebrow)
@@ -37,19 +37,19 @@ if (m->morphs[idx].panel == mdl::MorphPanel::eyebrow)
 
 八个左右按钮都经过该 helper。因此眼、口、其他类别可能把 `selectedMorphs[lane]` 写成眉类别索引，同时 `SyncMorphRow` 仍在原类别下拉框中移动光标，造成名称、值及内部选中索引不一致。眉类别本身不受此类别错误影响。
 
-修复方向是按调用者的类别筛选，并验证内部索引、下拉框光标、滑块 / 文本三者一致。`tests/unit/model/morph_navigation_test.cpp` 覆盖的是时间轴前后关键帧跳转，不覆盖这里的类别箭头，不能用该测试通过证明此行为正确。
+修复方向是按调用者的类别筛选，并验证内部索引、下拉框光标、滑块 / 文本三者一致。`code/tests/unit/model/morph_navigation_test.cpp` 覆盖的是时间轴前后关键帧跳转，不覆盖这里的类别箭头，不能用该测试通过证明此行为正确。
 
 ### 普通名称行缺少选中色重绘
 
-当前 [ui_editor_click.cpp](../../src/window/ui_editor_click.cpp) 的 `HandleLButtonDown_NameColumnHit` 会修改骨骼选中数组或表情显示项的 `selected`。随后普通行 `type <= 0` 仅调用 `InvalidateSelectionReadouts` 并返回；只有若干标题 / 分组行分支调用 `RebuildTimelineTrackPanel`。
+当前 [ui_editor_click.cpp](../../code/src/window/ui_editor_click.cpp) 的 `HandleLButtonDown_NameColumnHit` 会修改骨骼选中数组或表情显示项的 `selected`。随后普通行 `type <= 0` 仅调用 `InvalidateSelectionReadouts` 并返回；只有若干标题 / 分组行分支调用 `RebuildTimelineTrackPanel`。
 
-`InvalidateSelectionReadouts` 在 [ui_view_refresh.cpp](../../src/window/ui_view_refresh.cpp) 中更新视口读数区域，不重建时间轴名称位图。[ui_panel_sweep.cpp](../../src/window/ui_panel_sweep.cpp) 已正确使用 `themeColors[34]` 绘制选中项，默认配置为红色；问题是点击普通行后没有执行该绘制路径。
+`InvalidateSelectionReadouts` 在 [ui_view_refresh.cpp](../../code/src/window/ui_view_refresh.cpp) 中更新视口读数区域，不重建时间轴名称位图。[ui_panel_sweep.cpp](../../code/src/window/ui_panel_sweep.cpp) 已正确使用 `themeColors[34]` 绘制选中项，默认配置为红色；问题是点击普通行后没有执行该绘制路径。
 
 遗漏名称面板刷新可以解释“选中已生效、名称未变红”；其他操作触发刷新后可能又显示正确颜色。修复时应保留普通行及 Shift 多选的即时刷新，并检查不重复触发分组切换。
 
 ### MME 日语资源实际上是中文
 
-[MMEffect.rc](../../third_party/mmeffect/res/MMEffect.rc) 中标为 `LANG_JAPANESE` 的菜单包含“特效配置”“自动更新”“文件”“编辑”等中文，映射窗口还混有日文标题。英语菜单及运行时英语控件切换已经存在。
+[MMEffect.rc](../../code/third_party/mmeffect/res/MMEffect.rc) 中标为 `LANG_JAPANESE` 的菜单包含“特效配置”“自动更新”“文件”“编辑”等中文，映射窗口还混有日文标题。英语菜单及运行时英语控件切换已经存在。
 
 本轮用 `LoadLibraryExW(..., LOAD_LIBRARY_AS_DATAFILE)` 只读加载二进制资源，并用 `LoadMenuW` / `GetMenuStringW` 验证了实际编译结果：
 
@@ -59,7 +59,7 @@ if (m->morphs[idx].panel == mdl::MorphPanel::eyebrow)
 | 日语菜单：自动更新 | `自動更新(&O)` | `自动更新(&O)` |
 | 英语菜单：效果映射 | `Effect Mapping(&M)` | `Effect Mapping(&M)` |
 
-嵌入 EXE 的资源 ID 为 50101 / 50107。[mme_ui.cpp](../../third_party/mmeffect/src/mmeffect/mme_ui.cpp) 根据 `ExpGetEnglishMode` 选择对应语言菜单。
+嵌入 EXE 的资源 ID 为 50101 / 50107。[mme_ui.cpp](../../code/third_party/mmeffect/src/mmeffect/mme_ui.cpp) 根据 `ExpGetEnglishMode` 选择对应语言菜单。
 
 因此可以确认日语体验与原版不同；“完全没有多语言支持”则不准确。修复方向是恢复日语分支的日文，若增加中文，应使用独立资源 / 语言选择，避免占用日语分支。
 
@@ -67,27 +67,27 @@ if (m->morphs[idx].panel == mdl::MorphPanel::eyebrow)
 
 ### 顶部显示 / IK / 外部亲轨道
 
-当前 [ui_panel_paint.cpp](../../src/window/ui_panel_paint.cpp) 的 `displayKeys` 分支包含关键帧遍历、`boneListSelLine != 0` 门槛和命中哨兵。[ui_panel_sweep.cpp](../../src/window/ui_panel_sweep.cpp) 也为第 1 显示组设置该行号。静态检查没有找到“该轨道完全未实现”的证据，但尚未覆盖反馈所用模型的加载结果和 UI 状态。
+当前 [ui_panel_paint.cpp](../../code/src/window/ui_panel_paint.cpp) 的 `displayKeys` 分支包含关键帧遍历、`boneListSelLine != 0` 门槛和命中哨兵。[ui_panel_sweep.cpp](../../code/src/window/ui_panel_sweep.cpp) 也为第 1 显示组设置该行号。静态检查没有找到“该轨道完全未实现”的证据，但尚未覆盖反馈所用模型的加载结果和 UI 状态。
 
 ### MMDxShow 的目录要求
 
 运行清单要求 `Data\\MMDxShow.dll` 及 CLSID `{2F1713B8-DD1F-4186-93BE-FDA50BF687C7}`。源过滤器创建失败后，录制图构建会显示错误提示、清理并返回失败。
 
-当前对应 [dshow_record_graph.cpp](../../src/app/dshow_record_graph.cpp) 的录制图构建。编辑器能继续使用不代表 AVI 输出也能成功。CMake 将 DLL 生成到 `Release/MMDxShow.dll`，没有自动复制到 EXE 下的 `Data/`；[release.py](../../scripts/release.py) 已将其打包为 `Data/MMDxShow.dll`。这是直接构建后的运行目录整理问题，不是原版没有的 DLL 依赖。
+当前对应 [dshow_record_graph.cpp](../../code/src/app/dshow_record_graph.cpp) 的录制图构建。编辑器能继续使用不代表 AVI 输出也能成功。CMake 将 DLL 生成到 `Release/MMDxShow.dll`，没有自动复制到 EXE 下的 `Data/`；[release.py](../../code/scripts/release.py) 已将其打包为 `Data/MMDxShow.dll`。这是直接构建后的运行目录整理问题，不是原版没有的 DLL 依赖。
 
 原版 x64 `Data/MMDxShow.dll` 通过了本轮重新构建的 `mmdxshow_protocol_test.exe`，退出码 0；本项目 DLL 的同项 CTest 也通过。协议测试不验证完整编码器建图 / AVI 输出。
 
 ### 效果延迟与 AVI 中效果失效
 
-[callbacks.cpp](../../third_party/mmeffect/src/mmeffect/callbacks.cpp) 在帧开始时更新时间、缓存变换和效果计划，在场景结束时按全局效果开关执行后处理。
+[callbacks.cpp](../../code/third_party/mmeffect/src/mmeffect/callbacks.cpp) 在帧开始时更新时间、缓存变换和效果计划，在场景结束时按全局效果开关执行后处理。
 
-[mme_host.cpp](../../third_party/mmeffect/src/mme_host.cpp) 的 `MmeHostPreRenderTargetCopy` / `MmeHostEndScene` 保证读回前执行结束场景效果回调，并避免同一帧重复调用。[capture_downsample.cpp](../../src/render/capture_downsample.cpp) 在录制表面读回前调用该桥接。
+[mme_host.cpp](../../code/third_party/mmeffect/src/mme_host.cpp) 的 `MmeHostPreRenderTargetCopy` / `MmeHostEndScene` 保证读回前执行结束场景效果回调，并避免同一帧重复调用。[capture_downsample.cpp](../../code/src/render/capture_downsample.cpp) 在录制表面读回前调用该桥接。
 
-[frame_scene.cpp](../../src/render/frame_scene.cpp) 的录制分支仍执行 `mme::EndScene`，随后跳过调试几何、操作轴和屏幕叠加层。这本身不能解释某个 sdPBR 材质 / 后处理消失，也不能证明 sdPBR480 完整兼容。必须提供具体效果文件及依赖、分配顺序、导出设置和同帧预览 / AVI 结果后，才能检验时间输入、RT 切换、设备重置及效果脚本执行的实际差异。本轮没有完成这样的 A/B。
+[frame_scene.cpp](../../code/src/render/frame_scene.cpp) 的录制分支仍执行 `mme::EndScene`，随后跳过调试几何、操作轴和屏幕叠加层。这本身不能解释某个 sdPBR 材质 / 后处理消失，也不能证明 sdPBR480 完整兼容。必须提供具体效果文件及依赖、分配顺序、导出设置和同帧预览 / AVI 结果后，才能检验时间输入、RT 切换、设备重置及效果脚本执行的实际差异。本轮没有完成这样的 A/B。
 
 ### AVI 结束后的播放
 
-当前 [late_ports.cpp](../../src/app/late_ports.cpp) 的 `FinishAviRecord` 清除播放状态、调用停止播放并清除逐帧播放状态。帧循环中另有 `recordPlaybackStartPending` 启动分支，用于开始录制播放；仅凭该分支存在，不能认定导出完成后一定误启动。需要记录正常完成 / 中止、起止帧、是否循环及完成后的消息序列。本轮没有复现反馈现象。
+当前 [late_ports.cpp](../../code/src/app/late_ports.cpp) 的 `FinishAviRecord` 清除播放状态、调用停止播放并清除逐帧播放状态。帧循环中另有 `recordPlaybackStartPending` 启动分支，用于开始录制播放；仅凭该分支存在，不能认定导出完成后一定误启动。需要记录正常完成 / 中止、起止帧、是否循环及完成后的消息序列。本轮没有复现反馈现象。
 
 ### 重复 PMM 后黑屏
 

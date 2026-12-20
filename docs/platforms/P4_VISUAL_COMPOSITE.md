@@ -25,7 +25,7 @@ for bit. Raw D24S8 prefixes now show that the coplanar y=0.1 grid/shadow can dif
 by one or two depth units and change stencil acceptance. This explains a subset
 of the observed image differences; it is not a general backend equivalence claim.
 
-`tests/support/composite_visual_compare.hpp` makes this review repeatable for complete
+`code/tests/support/composite_visual_compare.hpp` makes this review repeatable for complete
 editor composites. It compares both black and white background compositions, so
 Alpha is exercised instead of being dropped. Both backgrounds must satisfy:
 
@@ -48,7 +48,7 @@ resource-lifecycle contracts retain their current exact/numerical requirements.
 It does not relax UI geometry or input behavior. The changed policy does not close
 Windows native IME or the remaining shown control/font/DPI qualification gaps.
 
-`tools/analyze/analyze_editor_composite.py` records both visual and strict results and
+`code/tools/analyze/analyze_editor_composite.py` records both visual and strict results and
 retains every strict failed pixel and magnified example. `--strict` requests the
 old strict exit status. Consolidated run
 [41810541646](https://github.com/jstzwj/MikuDanceStudio-NG/actions/runs/41810541646)

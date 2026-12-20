@@ -52,8 +52,8 @@ DX9 服务只接收 CPU RGBA：创建自己的托管暂存纹理、上传原始�
 
 无界面测试包含 odd／非方形尺寸、独立期望像素、完整层形状、低层篡改、配方变化、
 原始源变化但准备字节未变的版本递增、构建回滚、延迟资源退休及完整层恢复。
-Windows 资源模块 11/11，日志 `exports/cpu-mip-portable-accepted-validation.log`；
-Linux GCC 11 同一资源模块 11/11，日志 `exports/cpu-mip-linux-final-validation.log`。
+Windows 资源模块 11/11，日志 `code/exports/cpu-mip-portable-accepted-validation.log`；
+Linux GCC 11 同一资源模块 11/11，日志 `code/exports/cpu-mip-linux-final-validation.log`。
 DX11／DX12 x64/x86 WARP 生命周期测试改用完整显式层：缓存、连续缩放、设备替换和绘制均通过。
 本轮未取得新的 macOS 实测。
 
@@ -69,11 +69,11 @@ IK／物理仍由旧运行时求解，取其最终 CPU 几何。MME、PMX、材�
 不宣称已迁移 PMM 所有模型、描边、饰品、MSAA、自阴影和完整应用呈现。
 
 ```powershell
-python tools/capture/run_cpu_geometry_diagnostic.py `
+python code/tools/capture/run_cpu_geometry_diagnostic.py `
   --gui build-x64/build/Release/pmm_v1_relocation_gui_test.exe `
   --application build-x64/build/Release/MikuDanceStudio.exe `
   --fixture C:/Users/jstzw/Downloads/MikuMikuDanceE_v932/UserFile/sample.pmm `
-  --output exports/cpu-mip-example-audit-x64 `
+  --output code/exports/cpu-mip-example-audit-x64 `
   --preview --materials 12,13,14,15,16 --play --lifecycle --inputs audit `
   --history --ground --projected-shadows --cpu-prefix ground-shadow-model --mip-prepare dx9
 ```
@@ -83,7 +83,7 @@ direct 需要相同应用／GUI／fixture／场景／材质／Mip 策略且通�
 每个过程必须覆盖模型前序 0–11，后缀顺序必须为 12–16。
 `mip_preparation.<PID>.csv` 记录独立来源、源／解码／提供者／准备版本、尺寸和完整层数；
 报告门禁检查相同源与提供者的准备版本跨回读一致。
-`tools/analyze/analyze_cpu_mip_materials.py` 复核全部 17 材质覆盖、阴影顺序、逐绘制报告和跨架构 Mip 版本。
+`code/tools/analyze/analyze_cpu_mip_materials.py` 复核全部 17 材质覆盖、阴影顺序、逐绘制报告和跨架构 Mip 版本。
 
 五个后缀批次可能在回读进程额外触发生命周期探针。验收要求至少完整的缩放／替换 × 两后端四条记录，
 且所有额外探针都必须 PASS、按 DX11／DX12 成对，不能固定为恰好四条，也不能忽略失败。
@@ -93,7 +93,7 @@ direct 需要相同应用／GUI／fixture／场景／材质／Mip 策略且通�
 下表每个完整组含 45 次 CPU 前序字段／全层字节检查、190 次 DX11／DX12 对 DX9 的
 初始／回读历史边界图像检查、10 条独立 Mip 准备记录和 4 次生命周期检查。
 
-| 架构／场景／模式 | 非空独立材质图像检查 | 结果／证据目录（`exports/` 下） |
+| 架构／场景／模式 | 非空独立材质图像检查 | 结果／证据目录（`code/exports/` 下） |
 | --- | ---: | --- |
 | x64 原场景 audit | 1130 | PASS `cpu-mip-final-opaque-audit-x64` |
 | x64 原场景 direct | 2280 | PASS `cpu-mip-final-opaque-direct-x64` |
@@ -106,35 +106,35 @@ direct 需要相同应用／GUI／fixture／场景／材质／Mip 策略且通�
 
 通过的八组合计 **360 次 CPU 输入检查、1520 次历史边界图像零差异、13210 次非空独立材质图像一致、
 80 条 Mip 准备与跨架构版本一致、32 次生命周期检查通过**。
-汇总 `exports/cpu-mip-accepted-summary.json` 只包含完整通过的组，保留失败目录不计入成功。
+汇总 `code/exports/cpu-mip-accepted-summary.json` 只包含完整通过的组，保留失败目录不计入成功。
 x64 应用 SHA-256 `94d09991d391d93548fa0ea22e025d333c8fca01b0097f33db1c5aeb007ef535`；
 x86 `7f45ce772e28f4b854d1bf600cb0969d9914a6bc6d9ebbd055197f077ed6e85c`。
 
-后端最终回归 `exports/cpu-mip-backend-accepted-{x64,x86}.log` 每架构为 7 项实际通过、
+后端最终回归 `code/exports/cpu-mip-backend-accepted-{x64,x86}.log` 每架构为 7 项实际通过、
 DX9 独立 Mip 项因创建设备再次不可用而跳过，不能称为 8 项实际通过。
-此前 x86 同范围实际 8/8 见 `exports/cpu-mip-backend-final-x86.log`；
+此前 x86 同范围实际 8/8 见 `code/exports/cpu-mip-backend-final-x86.log`；
 x64 独立 Mip 在恢复期间运行通过，包含三次全层对照和 Reset。
 两架构 DX11／DX12 Hardware／WARP 的完整层资源与生命周期回归均实际通过。
-之后 `exports/cpu-mip-recovery-hardware.log` 记录原生 DX9 创建再度失败 `0x8876086C`。
-2026-10-07 RDP 恢复后的补验：`exports/cpu-mip-rdp-restored-probe-x86.log` 中原生硬件绘制及
-独立 Mip 两项实际通过，`exports/cpu-mip-rdp-restored-probe-x64.log` 中独立 Mip 实际通过。
+之后 `code/exports/cpu-mip-recovery-hardware.log` 记录原生 DX9 创建再度失败 `0x8876086C`。
+2026-10-07 RDP 恢复后的补验：`code/exports/cpu-mip-rdp-restored-probe-x86.log` 中原生硬件绘制及
+独立 Mip 两项实际通过，`code/exports/cpu-mip-rdp-restored-probe-x64.log` 中独立 Mip 实际通过。
 保持原应用／GUI／fixture hash，最后的 x86 控制 direct 完整通过模型重选、跳帧、编辑、实际播放、
 Save As、回读和重新打开；初始 50 条、回读 33 条前序及五个后缀的两后端图像均零差异。
 本阶段选定模型全 17 材质的 Mip 与逐绘制验收已闭环，当前仍不启用应用渲染替换。
 
 ## 保留的失败证据
 
-- `exports/cpu-mip-full-prefix-audit-x64`：首轮二次幂 Sphere 已准备，但材质 6 的非二次幂
+- `code/exports/cpu-mip-full-prefix-audit-x64`：首轮二次幂 Sphere 已准备，但材质 6 的非二次幂
   顶层尚未准备，正确阻断 `cpu_mip_preparation_failed`；未计入成功。
 - 期间 DX9 `CreateDevice` 为 `0x8876086C`，即使 RDP 为 Active 也未将其计为 GPU 可用；
   重连后独立探针恢复，才运行真实场景。
 - 中间无界面版本测试把“换源后再换回”误当作版本不变；修正测试顺序，
   回滚校验与源版本变化校验各自独立，不修改实现以压过失败。
-- `exports/cpu-mip-final-switch-direct-x64` 的全部图像、Mip 和六条生命周期记录均 PASS，
+- `code/exports/cpu-mip-final-switch-direct-x64` 的全部图像、Mip 和六条生命周期记录均 PASS，
   旧报告条件因额外回读缩放而整体 FAIL。修正记录数量假设后在新目录补跑，原报告保持原样。
-- `exports/cpu-mip-final-switch-audit-x86` 未通过缺失模型重选进入主窗口，GUI 返回 6，
+- `code/exports/cpu-mip-final-switch-audit-x86` 未通过缺失模型重选进入主窗口，GUI 返回 6，
   没有图像／资源证据。独立硬件和 Mip 探针通过后新目录补跑，保留该失败；重选偶发原因未定位。
-- `exports/cpu-mip-final-switch-direct-retry-x86` 初始场景图像和生命周期通过，但 Save As 后
+- `code/exports/cpu-mip-final-switch-direct-retry-x86` 初始场景图像和生命周期通过，但 Save As 后
   未在 GUI 打开已保存场景，返回 12；只有初始 112 次历史检查，不能当作完整回读验收。
 
 下一项范围是把剩余饰品／描边生产者逐类接入同一契约；DX9 数值兼容策略与

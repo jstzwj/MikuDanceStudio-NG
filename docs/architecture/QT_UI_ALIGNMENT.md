@@ -19,7 +19,7 @@ claim an independent, pixel-identical full-window comparison.
   a separate widget; this does not synthesize an audio waveform.
 - Restore the viewport camera/light/accessory or model/bone title, playback title,
   and camera/bone-position and angle readout captions. Their anchors and sizes
-  follow `src/window/ui_palette.cpp` (`PaintViewportStatus`, formerly
+  follow `code/src/window/ui_palette.cpp` (`PaintViewportStatus`, formerly
   `HandlePaletteChanged2`). Captions are
   included in the English, Japanese and Simplified Chinese catalogs.
 - Split the former 2,308-line Qt window implementation into painting, viewport,

@@ -42,7 +42,7 @@ MME 和不支持的操作仍阻断；请求家族缺少任一生产批次同样�
 
 本轮通过的八组结果（每组均为 21 次 CPU 替换、182 次历史图像检查、4 次生命周期检查）：
 
-| 架构／场景／模式 | 非空独立材质图像检查 | 证据目录（`exports/` 下） |
+| 架构／场景／模式 | 非空独立材质图像检查 | 证据目录（`code/exports/` 下） |
 | --- | ---: | --- |
 | x64 原场景 audit | 1218 | `cpu-prefix-shadow-final-audit-x64` |
 | x64 原场景 direct | 828 | `cpu-prefix-shadow-final-opaque-direct-retry-x64` |
@@ -53,7 +53,7 @@ MME 和不支持的操作仍阻断；请求家族缺少任一生产批次同样�
 | x86 Toon／半透明 audit | 1104 | `cpu-prefix-shadow-final-switch-audit-x86` |
 | x86 Toon／半透明 direct | 1713 | `cpu-prefix-shadow-final-switch-direct-x86` |
 
-汇总 `exports/cpu-prefix-accepted-summary.json`：**168 次 CPU 绘制字段／字节对照、
+汇总 `code/exports/cpu-prefix-accepted-summary.json`：**168 次 CPU 绘制字段／字节对照、
 1456 次历史边界图像零差异、9981 次非空独立材质图像一致、32 次生命周期检查通过**。
 这些计数是诊断检查次数，不表示 1456 个独立场景；历史分别来自初始及回读前序。
 x64 应用 SHA-256 为 `d16a94d1b7759b2632a618a54ce5f353d7145255400f88b07487ccc82d163a81`；
@@ -62,18 +62,18 @@ x86 为 `c392d7bb5ddf08c1d09bc03eac5386916ebce96fb54393f896e771f2c3db55f4`。
 命令示例（先 audit，通过后在新目录 direct，并提供匹配的 audit）：
 
 ```powershell
-python tools/capture/run_cpu_geometry_diagnostic.py `
+python code/tools/capture/run_cpu_geometry_diagnostic.py `
   --gui build-x64/build/Release/pmm_v1_relocation_gui_test.exe `
   --application build-x64/build/Release/MikuDanceStudio.exe `
   --fixture C:/Users/jstzw/Downloads/MikuMikuDanceE_v932/UserFile/sample.pmm `
-  --output exports/cpu-prefix-example-audit-x64 `
+  --output code/exports/cpu-prefix-example-audit-x64 `
   --preview --materials 12,13,14 --play --lifecycle --inputs audit `
   --history --ground --projected-shadows --cpu-prefix ground-shadow
 ```
 
 增加 `--translucent --switch-toon` 验证材质 13 的半透明和材质 12 的 Toon 切换。
 direct 准入包含应用、GUI 和 fixture 的 SHA-256、模型、材质、场景控制及 CPU 契约版本。
-`tools/analyze/analyze_cpu_scene_passes.py` 检查已通过报告、CPU 来源、单进程顺序、阴影材质覆盖和非空图像证据。
+`code/tools/analyze/analyze_cpu_scene_passes.py` 检查已通过报告、CPU 来源、单进程顺序、阴影材质覆盖和非空图像证据。
 
 失败记录保留：`cpu-prefix-shadow-final-opaque-direct-x64` 的图像全部一致，
 但未采集到实际播放样本，因此整组失败，补跑使用独立 `opaque-direct-retry-x64` 目录。
@@ -84,10 +84,10 @@ direct 准入包含应用、GUI 和 fixture 的 SHA-256、模型、材质、场�
 
 Windows 与 Linux 无界面资源／场景测试各 **11/11**；新增 `rhi_scene_passes` 覆盖几何、
 颜色、透明深度平面、投影状态、错误字段／字节／帧／边界、原子失败和别名替换。
-Linux 日志 `exports/cpu-prefix-linux-validation.log`；本轮没有新的 macOS 实测。
+Linux 日志 `code/exports/cpu-prefix-linux-validation.log`；本轮没有新的 macOS 实测。
 现有三平台资源 CI 自动包含新增测试。
 x64/x86 的 `rhi_scene_passes`、DX9 转换及 Hardware／WARP 转换回归各 4/4，
-日志 `exports/cpu-prefix-backend-regression-{x64,x86}.log`。
+日志 `code/exports/cpu-prefix-backend-regression-{x64,x86}.log`。
 
 ## 模型材质前序的明确阻断
 
@@ -99,7 +99,7 @@ CPU 当前提供单层，DX9 参考使用完整自动生成 Mip 金字塔。
 
 原生转换器另补齐了 CameraNormal 阶段的 Sphere 角色与 Multiply／Add 语义，实际采样和运算保持原样，
 并加入转换回归测试。模型门禁随后正确停在资源字节，不再因角色元数据缺失提前失败。
-失败证据保留在 `exports/cpu-prefix-all-semantic-audit-x64`，不能计入成功。
+失败证据保留在 `code/exports/cpu-prefix-all-semantic-audit-x64`，不能计入成功。
 
 下一步为 CPU 模型资源增加显式 Mip 准备策略与后端能力声明，保留源 RGBA、内容版本和准备后的层版本；
 先验收完整层字节／尺寸及重建恢复，再重跑首材质和全材质前序。

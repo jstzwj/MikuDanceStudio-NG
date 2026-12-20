@@ -58,7 +58,7 @@ P6 再清理。
 ### P0：建立可重复的对照基线与门禁（约 2–3 天）
 
 - CPU `RGB` 构建作为阶段基准、`HERO` 作为最终基准（7.11 已实现 `rt_parity_ab_rgb`）。
-- `tools/rt_parity_ab`：固定分辨率/spp/seed/曝光，关闭 clamp 与降噪，不匹配曝光；输出线性均值、
+- `code/tools/rt_parity_ab`：固定分辨率/spp/seed/曝光，关闭 clamp 与降噪，不匹配曝光；输出线性均值、
   逐通道比、三分区、峰值、覆盖率 alpha；`--json`/`--images`/`--gate`/`--noise`。
 - 探针矩阵：背景/校准、漫反射太阳、面光源（解析/发光几何/带几何对照）、聚光灯、双光源、高光球、
   金属、玻璃（薄/彩/嵌套/粗糙/透过率/全画面/双板）、纹理（红白/中性/纯色）、正交、环境、透明背景、
@@ -141,20 +141,20 @@ P6 再清理。
 
 ## 6. 参考文件
 
-- CPU 积分器与参考传输：`src/render/rt/rt_scene.cpp`、`src/render/shaders/reference_transport.hlsli`、
+- CPU 积分器与参考传输：`code/src/render/rt/rt_scene.cpp`、`code/src/render/shaders/reference_transport.hlsli`、
   `reference_bsdf.hlsli`、`reference_spectrum.hlsli`、`reference_sampler.hlsli`。
-- 方案 3：`src/render/rt/rt_scheme3.cpp`、`src/render/shaders/ray_pt_passes.hlsl`、
-  `src/render/scene_passes/ray/ray_pt_pass.cpp`、`include/mikudancestudio/ray_pt_passes.hpp`。
-- 旧 GPU worker：`src/render/rt/rt_gpu.cpp`、`src/render/shaders/reference_pt.hlsl`。
-- 测试与工具：`tests/unit/rt/rt_scheme_ab_test.cpp`、`tests/unit/rt/rt_gpu_reference_test.cpp`、
-  `tools/programs/rt_parity_ab.cpp`（`rt_parity_ab` 与 CPU-RGB 变体 `rt_parity_ab_rgb`；CTest
+- 方案 3：`code/src/render/rt/rt_scheme3.cpp`、`code/src/render/shaders/ray_pt_passes.hlsl`、
+  `code/src/render/scene_passes/ray/ray_pt_pass.cpp`、`code/include/mikudancestudio/ray_pt_passes.hpp`。
+- 旧 GPU worker：`code/src/render/rt/rt_gpu.cpp`、`code/src/render/shaders/reference_pt.hlsl`。
+- 测试与工具：`code/tests/unit/rt/rt_scheme_ab_test.cpp`、`code/tests/unit/rt/rt_gpu_reference_test.cpp`、
+  `code/tools/programs/rt_parity_ab.cpp`（`rt_parity_ab` 与 CPU-RGB 变体 `rt_parity_ab_rgb`；CTest
   `rt_parity_ab_baseline`、`rt_parity_ab_gate`）。
 
 ## 7. P0 执行记录（2026-12-17）
 
 ### 7.1 对照工具
 
-`tools/programs/rt_parity_ab.cpp` 渲染同一份 `rt::RtScene` 探针：CPU 用 `rt::RenderRtScene`，方案 3 用
+`code/tools/programs/rt_parity_ab.cpp` 渲染同一份 `rt::RtScene` 探针：CPU 用 `rt::RenderRtScene`，方案 3 用
 `rt::RenderRtSceneScheme3`；两侧固定 `exposure=1`、相同弹射上限与 seed，**不**启用预览限幅、双边
 降噪或自动曝光匹配。指标：线性 RGB 均值、亮度比、逐通道比、显示域 MAD、覆盖率 alpha、三分区亮度、
 最亮 5% 均值、可选逐像素噪声。

@@ -38,12 +38,12 @@ CPU 场景继续产生平台无关的材质输入，`SceneRenderer` 管理资源
 
 ```powershell
 build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe `
-  --final-modulate-controls exports/final-modulate-controls-new-x64
+  --final-modulate-controls code/exports/final-modulate-controls-new-x64
 build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe `
-  --final-modulate-controls exports/final-modulate-controls-new-x86
-python tools/analyze/analyze_final_modulate_controls.py `
-  --controls exports/final-modulate-controls-new-x64 `
-  --compare exports/final-modulate-controls-new-x86
+  --final-modulate-controls code/exports/final-modulate-controls-new-x86
+python code/tools/analyze/analyze_final_modulate_controls.py `
+  --controls code/exports/final-modulate-controls-new-x64 `
+  --compare code/exports/final-modulate-controls-new-x86
 ```
 
 CTest `rhi_final_modulate_hardware` 执行 27 个条件／81 次对照的缩减集合；
@@ -55,14 +55,14 @@ CSV 的焦点值只供定位，准入使用 C++ 测试计算的整幅图像差�
 
 Windows x64/x86 各 270 次独立整幅字节／float32 对照全部零差异，CSV 与摘要逐字节一致。
 通用路径的负控制每架构累计 14460 个不同像素；measured 不通过提高容差取得通过。
-证据为 `exports/final-modulate-controls-final-{x64,x86}`，分析器写入 `analysis.json`。
+证据为 `code/exports/final-modulate-controls-final-{x64,x86}`，分析器写入 `analysis.json`。
 
-两架构使用相同的 x64 回读冻结档案 `exports/model23-owned-capture-x64/prefix.19376`：
+两架构使用相同的 x64 回读冻结档案 `code/exports/model23-owned-capture-x64/prefix.19376`：
 DX11／DX12 各 33 条边界全部与原应用图像一致，1000 帧重复提交保持图像一致，
 每后端六次目标尺寸切换和一次后端替换通过，旧提交被拒绝、CPU 数据重新上传。
 每架构共 80 次精确检查，DX12 debug 错误为零。
 资源总量 89，每个后端初次上传 89 个资源，后端替换后累计上传 178 个，无逐帧重传。
-证据为 `exports/final-modulate-resident-draw23-{x64,x86}`。
+证据为 `code/exports/final-modulate-resident-draw23-{x64,x86}`。
 
 x64/x86 真实应用原场景／Toon+Alpha 控制的 audit、direct 八组已全部通过：
 每组 182 次边界，合计 1456 次零差异；生命周期合计 32 次通过。
@@ -72,6 +72,6 @@ x86 本轮第一次运行停在缺失模型重选，未进入主窗口，零图�
 
 Hardware／WARP 回归每架构 10/10：独立最终组合控制、DX9 转换、DX11／DX12
 resident 场景和 DX11 measured 生命周期通过。CTest 控制集合每架构 81 次整幅对照零差异。
-日志：`exports/final-modulate-backend-ctest-{x64,x86}.log`。
-Windows 无界面资源入口回归 10/10，日志 `exports/final-modulate-portable-regression.log`。
+日志：`code/exports/final-modulate-backend-ctest-{x64,x86}.log`。
+Windows 无界面资源入口回归 10/10，日志 `code/exports/final-modulate-portable-regression.log`。
 本轮没有新的 Linux/macOS 或其他 GPU／驱动实测，不将既有 CI 配置当作本轮实测。

@@ -6,7 +6,7 @@
     "files.associations": {
         "*.inc": "cpp",
         "*.hpp": "cpp",
-        "include/mikudancestudio/*.h": "cpp"
+        "code/include/mikudancestudio/*.h": "cpp"
     },
     "[cpp]": {
         "editor.defaultFormatter": "ms-vscode.cpptools",

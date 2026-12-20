@@ -32,7 +32,7 @@ The mode combines the previously verified rules:
   cascade saturation, independently checked in
   [final cascade controls](RHI_FINAL_MODULATE_COMPATIBILITY.md).
 
-`src/render/shaders/model_dx9_compatibility.hlsl` defines the optional arithmetic
+`code/src/render/shaders/model_dx9_compatibility.hlsl` defines the optional arithmetic
 helpers. `model_material_vertex.hlsl` selects the branches only when the mode's
 compiler define is enabled. The ordinary model and vertex-color layouts both
 use the same option. The shared pixel shader selects its measured branch with
@@ -127,10 +127,10 @@ separate acceptance. No application switch is enabled by these timings.
 ## Reproduction and evidence
 
 ```powershell
-build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --dx11-compatibility-lifecycle exports/ground-rhi-prefix-x64 exports/new-compatibility-x64
-python tools/analyze/analyze_dx11_compatibility.py exports/ground-rhi-prefix-x64 exports/new-compatibility-x64
-build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --dx11-compatibility-lifecycle exports/ground-rhi-prefix-x64 exports/new-compatibility-x86
-python tools/analyze/analyze_dx11_compatibility.py exports/ground-rhi-prefix-x64 exports/new-compatibility-x86 --compare exports/new-compatibility-x64
+build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --dx11-compatibility-lifecycle code/exports/ground-rhi-prefix-x64 code/exports/new-compatibility-x64
+python code/tools/analyze/analyze_dx11_compatibility.py code/exports/ground-rhi-prefix-x64 code/exports/new-compatibility-x64
+build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --dx11-compatibility-lifecycle code/exports/ground-rhi-prefix-x64 code/exports/new-compatibility-x86
+python code/tools/analyze/analyze_dx11_compatibility.py code/exports/ground-rhi-prefix-x64 code/exports/new-compatibility-x86 --compare code/exports/new-compatibility-x64
 ctest --test-dir build-x64/build -C Release --output-on-failure -R '^rhi_d3d11_compatibility_'
 ```
 
@@ -138,9 +138,9 @@ Seventeen focused regression checks are covered on each architecture. The
 complete x86 run passes 17/17 in 109.13 seconds. x64's initial regression and
 corrected focused reruns cover the same checks; its final three compatibility
 CTest cases pass in 48.09 seconds, without skips. Logs are under
-`exports/dx11-compatibility-ctest-x86.log`,
-`exports/dx11-compatibility-corrected-ctest-x64.log` and
-`exports/dx11-compatibility-final-ctest-x64.log`. The initial x64 log retains the
+`code/exports/dx11-compatibility-ctest-x86.log`,
+`code/exports/dx11-compatibility-corrected-ctest-x64.log` and
+`code/exports/dx11-compatibility-final-ctest-x64.log`. The initial x64 log retains the
 generated fixture's wrong-backend-entry failure, which was corrected by calling
 the regular replay entry for regular devices; no image tolerance was changed.
 
@@ -148,7 +148,7 @@ The archive command requires a fresh output folder. The generated CTest fixture
 uses a fresh process-specific folder and has no external PMM dependencies.
 Unsupported lifecycle devices report an explicit unavailable reason; they are
 not counted as passes. Private captures and evidence remain ignored under
-`exports/`. Final scene runs are `dx11-compatibility-acceptance-x64`,
+`code/exports/`. Final scene runs are `dx11-compatibility-acceptance-x64`,
 `dx11-compatibility-acceptance-shared-x86` and
 `dx11-compatibility-acceptance-native-x86`, with separate audit logs and
 `analysis.json` files. Initial runs remain separate.

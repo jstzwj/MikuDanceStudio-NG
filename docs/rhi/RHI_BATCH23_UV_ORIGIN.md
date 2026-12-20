@@ -12,7 +12,7 @@ DX9 侧的证据来自交叉输入：把 DX11 的 UV 放入原网格顶点的 UV
 
 ## 保存三角形的结果
 
-输入：`exports/cpu-live-summary-audit-x86/prefix.118344.2`，视口 `(274,25,670,503)`。此三角形覆盖 32 个像素，每项重复三次。
+输入：`code/exports/cpu-live-summary-audit-x86/prefix.118344.2`，视口 `(274,25,670,503)`。此三角形覆盖 32 个像素，每项重复三次。
 
 | 控制 | 两 API 的 UV 浮点差异像素 | 相对原始 DX11 图像 |
 | --- | ---: | --- |
@@ -48,8 +48,8 @@ V 在三者中均为 0.45262208580970764
 
 x86 与 x64 都消费同一份归档。每架构完成 **26 组控制、每组重复三次，共 78 次观测**，保存完整视口浮点图像、SO 顶点数据和 CSV。分析器逐字节验证全部重复，比较两架构所有图像／CSV 的 SHA-256。结果保存在：
 
-- `exports/model23-uv-origin-x86b/analysis.json`
-- `exports/model23-uv-origin-x64/analysis.json`
+- `code/exports/model23-uv-origin-x86b/analysis.json`
+- `code/exports/model23-uv-origin-x64/analysis.json`
 
 两架构构建成功；DX9 转换及 Hardware／WARP 重放 CTest 各 3/3 通过，无跳过项。分析器语法检查和两向架构比较均通过。
 
@@ -61,16 +61,16 @@ x86 与 x64 都消费同一份归档。每架构完成 **26 组控制、每组�
 
 ```powershell
 build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe `
-  --model-batch23-uv-origin exports/cpu-live-summary-audit-x86/prefix.118344.2 `
-  exports/model23-uv-origin-x86b 583 255 5202
+  --model-batch23-uv-origin code/exports/cpu-live-summary-audit-x86/prefix.118344.2 `
+  code/exports/model23-uv-origin-x86b 583 255 5202
 
 build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe `
-  --model-batch23-uv-origin exports/cpu-live-summary-audit-x86/prefix.118344.2 `
-  exports/model23-uv-origin-x64 583 255 5202
+  --model-batch23-uv-origin code/exports/cpu-live-summary-audit-x86/prefix.118344.2 `
+  code/exports/model23-uv-origin-x64 583 255 5202
 
-python tools/analyze/analyze_batch_uv_origin.py `
-  --input exports/model23-uv-origin-x86b --compare exports/model23-uv-origin-x64 `
-  --output exports/model23-uv-origin-x86b/analysis.json
+python code/tools/analyze/analyze_batch_uv_origin.py `
+  --input code/exports/model23-uv-origin-x86b --compare code/exports/model23-uv-origin-x64 `
+  --output code/exports/model23-uv-origin-x86b/analysis.json
 ```
 
 下一步对自动生成路径拆成法线矩阵、归一化、Toon 纹理矩阵三段，用相同中间输入分别比较。尤其要检查 `Coordinate()` 中纹理矩阵点积的乘加舍入；当前结果尚不足以直接认定某一种点积规则，也不支持给全部 UV 加固定偏移。

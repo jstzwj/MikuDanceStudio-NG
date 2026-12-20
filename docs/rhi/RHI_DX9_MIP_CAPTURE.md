@@ -70,7 +70,7 @@ versioned-replay CTests pass on both architectures (four passing results).
 During the initial x64 native run, all **28 square-texture comparisons**
 passed, plus the first three rectangular cases. Execution then failed at
 DX9 `CreateDevice` with `0x8876086A` (`D3DERR_NOTAVAILABLE`); `query session`
-reported RDP `Disc`. Evidence: `exports/mip-capture-native-x64.log`.
+reported RDP `Disc`. Evidence: `code/exports/mip-capture-native-x64.log`.
 This is a partial experiment, not a passed suite. The subsequent state-isolation
 hardening, x86 native suite, DX11 probes and real-PMM mip capture still require
 complete GPU runs. Do not advance the real-scene gate based on these partial
@@ -79,7 +79,7 @@ results. The known WARP one-byte lit-color mismatch remains a separate item in
 
 The final native CTest retry on each architecture failed before drawing at
 `CreateDevice`, HRESULT `0x8876086C`, with RDP still `Disc`. Those failures are
-retained in `exports/mip-capture-retry-{x64,x86}.log`; they are not skips.
+retained in `code/exports/mip-capture-retry-{x64,x86}.log`; they are not skips.
 DX11 and fresh PMM image acceptance were not attempted after that prerequisite
 failed. The application diagnostic switch stays off by default.
 
@@ -101,8 +101,8 @@ trilinear, sRGB, lit or full-scene rendering. In particular, the separately
 failing WARP lit-color test has not been fixed or reclassified by a successful
 unlit texture test.
 
-Evidence: `exports/mip-capture-active-{x64,x86}.log` and
-`exports/mip-capture-dx11-{x64,x86}.log`. Earlier device failures above are
+Evidence: `code/exports/mip-capture-active-{x64,x86}.log` and
+`code/exports/mip-capture-dx11-{x64,x86}.log`. Earlier device failures above are
 retained as history; they are no longer the current independent-test result.
 
 ### Real PMM capture after independent acceptance
@@ -130,8 +130,8 @@ scene image or native after-material history is accepted. No ground draw is
 present in this prefix. Application rendering remains DX9 and the extra mip
 capture switch remains off by default.
 
-Evidence: `exports/portable-mip-active-{x64,x86}/history_replay.dx9`,
-`model_batch.same_frame`, and `exports/portable-mip-active-summary.json`.
+Evidence: `code/exports/portable-mip-active-{x64,x86}/history_replay.dx9`,
+`model_batch.same_frame`, and `code/exports/portable-mip-active-summary.json`.
 Original assets, diagnostic captures and logs stay local and ignored.
 
 The next bounded extension is the projected-shadow vertex layout/color input,

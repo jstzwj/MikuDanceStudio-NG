@@ -157,26 +157,26 @@ Color delta-1, full-scene history and MSAA remain separate acceptance gates.
 ## Reproduce
 
 ```powershell
-python tools/build/generate_sensitive_depth_matrices.py exports/perspective-depth/fixtures.bin --perspective
-./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --sensitive-depth-hardware exports/perspective-depth/fixtures.bin exports/perspective-depth/x64
-./build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --sensitive-depth-hardware exports/perspective-depth/fixtures.bin exports/perspective-depth/x86
-python tools/analyze/analyze_sensitive_depth.py exports/perspective-depth/x64 exports/perspective-depth/x86
+python code/tools/build/generate_sensitive_depth_matrices.py code/exports/perspective-depth/fixtures.bin --perspective
+./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --sensitive-depth-hardware code/exports/perspective-depth/fixtures.bin code/exports/perspective-depth/x64
+./build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --sensitive-depth-hardware code/exports/perspective-depth/fixtures.bin code/exports/perspective-depth/x86
+python code/tools/analyze/analyze_sensitive_depth.py code/exports/perspective-depth/x64 code/exports/perspective-depth/x86
 
-./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --accessory-native-hardware exports/rhi-real-dx11-reduction-normals-x64 exports/shadow-prefix-dx11-x64
-./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --coplanar-depth-hardware exports/rhi-real-dx11-reduction-normals-x64 exports/shadow-prefix-dx11-x64
-./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --transform-depth-hardware exports/rhi-real-dx11-reduction-normals-x64 exports/shadow-prefix-dx11-x64 9
-./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --transform-depth-hardware exports/rhi-real-dx11-reduction-normals-x64 exports/shadow-prefix-dx11-x64 6
+./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --accessory-native-hardware code/exports/rhi-real-dx11-reduction-normals-x64 code/exports/shadow-prefix-dx11-x64
+./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --coplanar-depth-hardware code/exports/rhi-real-dx11-reduction-normals-x64 code/exports/shadow-prefix-dx11-x64
+./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --transform-depth-hardware code/exports/rhi-real-dx11-reduction-normals-x64 code/exports/shadow-prefix-dx11-x64 9
+./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --transform-depth-hardware code/exports/rhi-real-dx11-reduction-normals-x64 code/exports/shadow-prefix-dx11-x64 6
 ```
 
 Use corresponding x86 paths for real-PMM retests. All fixture binaries, clip
 captures, images, reference thresholds and analysis remain ignored under
 `exports`. The generator and analysis scripts contain no private assets.
 
-Evidence logs: `exports/perspective-depth-{x64,x86}.log`,
+Evidence logs: `code/exports/perspective-depth-{x64,x86}.log`,
 `perspective-analysis-{x64,combined}.log`, `perspective-real-batch-*.log`,
 `perspective-real-original-*.log`, `perspective-real-mode{9,6}-*.log` and
 the corresponding matrix/camera analysis logs. Both builds and twelve focused
-CTest regressions pass (`exports/perspective-focused-{x64,x86}.log`), while
+CTest regressions pass (`code/exports/perspective-focused-{x64,x86}.log`), while
 the original native image/depth gates above remain failed.
 
 The subsequent [case-10 reduction](RHI_PERSPECTIVE_CASE10_REDUCTION.md) shows

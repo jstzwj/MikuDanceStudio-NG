@@ -26,7 +26,7 @@ agent 的执行规则在 [out/AGENTS.md](../../out/AGENTS.md)。
 | 条目 | 归属 | 可删除性 |
 |---|---|---|
 | `build/` `dist/` `bullet/` `releases/` | 构建与打包 | 可重建，随时可删 |
-| `qt/` `tools/` `dxc-dist/` `editor-fonts/` `refs/` | 离线依赖 | **删了补不回来**，禁止删除 |
+| `qt/` `code/tools/` `dxc-dist/` `editor-fonts/` `refs/` | 离线依赖 | **删了补不回来**，禁止删除 |
 | `shader-cache/` | 构建缓存 | 可删，重建耗时长 |
 | `evidence/` | 视觉/CI 证据 | 长期保留，按任务归档 |
 | `scratch/` | 临时产物 | 任务结束即删 |
@@ -48,8 +48,8 @@ agent 的执行规则在 [out/AGENTS.md](../../out/AGENTS.md)。
 | 层 | 载体 | 作用 |
 |---|---|---|
 | 文档 | `out/AGENTS.md`、本文件、根 `AGENTS.md` 指针 | 进入 `out/` 的 agent 先读到规则 |
-| 机制 | `scripts/check_out_layout.py` | 违规即非零退出；已接入 `scripts/run_layout_checks.sh` |
-| 工具 | `scripts/clean_out.py` | 一条命令完成自删，默认 dry-run，带硬保护 |
+| 机制 | `code/scripts/check_out_layout.py` | 违规即非零退出；已接入 `code/scripts/run_layout_checks.sh` |
+| 工具 | `code/scripts/clean_out.py` | 一条命令完成自删，默认 dry-run，带硬保护 |
 
 ### 为什么不能只靠 CI
 
@@ -59,16 +59,16 @@ CI 报警。CI 侧仍保留这项检查，用来防止有人把 `out/` 下的产
 
 ## 接入点
 
-- `bash scripts/run_layout_checks.sh`（`structure.yml` 已调用）会执行
+- `bash code/scripts/run_layout_checks.sh`（`structure.yml` 已调用）会执行
   `check_out_layout.py`；干净检出只有两个规则文件，必然通过。
 - agent 完成定义：
 
   ```sh
-  python scripts/clean_out.py --apply --task <任务目录>
-  python scripts/check_out_layout.py --strict
+  python code/scripts/clean_out.py --apply --task <任务目录>
+  python code/scripts/check_out_layout.py --strict
   ```
 
-- 新增白名单条目要同时改三处：`scripts/check_out_layout.py`、`out/AGENTS.md`、
+- 新增白名单条目要同时改三处：`code/scripts/check_out_layout.py`、`out/AGENTS.md`、
   本文件；一个 PR 完成，禁止只改一处。
 
 ## 迁移记录（2026-12-20）
@@ -83,4 +83,4 @@ CI 报警。CI 侧仍保留这项检查，用来防止有人把 `out/` 下的产
 1. 干净检出（只有 `out/AGENTS.md`、`out/README.md`）时检查器通过；
 2. 手工造 `out/junk.png`、`out/build-x/` 后检查器退出 1 并给出改法；
 3. `clean_out.py --task` 能删掉指定任务，且拒绝白名单目录与已注册 worktree；
-4. `bash scripts/run_layout_checks.sh` 全绿。
+4. `bash code/scripts/run_layout_checks.sh` 全绿。

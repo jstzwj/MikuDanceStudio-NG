@@ -130,7 +130,7 @@ against DX9 captures, repeats the final prefix 1,000 times without resource
 uploads, resizes six times and switches the scene between DX11 and DX12. The
 initialized viewport is the image comparison region; pixels outside the captured
 region are not evidence. Captures contain external model/texture data and remain
-under ignored `exports/`.
+under ignored `code/exports/`.
 
 Commands:
 
@@ -150,19 +150,19 @@ Local results (NVIDIA TITAN Xp / WARP, x64 and x86):
 | DX12 enabled while DX9/DX11 adapters disabled | Built and portable scene test passed |
 | macOS | CI includes new tests; no new macOS run verified locally |
 
-Private evidence roots: `exports/resident-pmm-verified-x64`,
-`exports/resident-pmm-verified-x86-shared`, `exports/resident-pmm-verified-x86-native`.
+Private evidence roots: `code/exports/resident-pmm-verified-x64`,
+`code/exports/resident-pmm-verified-x86-shared`, `code/exports/resident-pmm-verified-x86-native`.
 Their CSV rows compare only the captured initialized viewport. Test logs and
-Linux results are `exports/resident-verified-tests-*.log` and
-`exports/resident-linux-final.log`.
+Linux results are `code/exports/resident-verified-tests-*.log` and
+`code/exports/resident-linux-final.log`.
 
 ```powershell
 ctest --test-dir build-x64/build -C Release -R 'rhi_resident_|rhi_scene_renderer' --output-on-failure
-build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --resident-pmm exports/ground-rhi-prefix-x64 exports/resident-pmm-result
+build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --resident-pmm code/exports/ground-rhi-prefix-x64 code/exports/resident-pmm-result
 ```
 
 ```sh
-cmake -S cmake/rhi-resource-tests -B build-resources -DCMAKE_BUILD_TYPE=Release
+cmake -S code/cmake/rhi-resource-tests -B build-resources -DCMAKE_BUILD_TYPE=Release
 cmake --build build-resources --parallel 2
 ctest --test-dir build-resources --output-on-failure
 ```

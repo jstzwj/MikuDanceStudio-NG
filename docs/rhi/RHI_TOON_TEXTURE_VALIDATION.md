@@ -71,8 +71,8 @@ unchanged. PMX's broader material renderer is not enabled by this change.
 
 The different viewports are the existing x64/x86 editor layouts. Each compares
 against its own same-frame old draw, not against the other architecture's screen.
-Evidence is under `exports/rhi-model-toon-x64`, `exports/rhi-model-toon-x86`
-and `exports/rhi-model-toon-x86-probe`. The first x86 probe attempt timed out
+Evidence is under `code/exports/rhi-model-toon-x64`, `code/exports/rhi-model-toon-x86`
+and `code/exports/rhi-model-toon-x86-probe`. The first x86 probe attempt timed out
 in missing-model reselection before reaching the live main window. The opt-in
 run and immediate probe retry passed; the initial timeout is a window-flow
 limitation, not counted as a successful graphical run.
@@ -84,10 +84,10 @@ The complete x64 application also builds with the DX9 RHI disabled.
 The real v2 `test_1.pmm` material-snapshot regression passed on both architectures
 (25 batches, zero mismatches); its PMX draws remain on the legacy renderer.
 The original borrowed-texture model opt-in and independent DX9 pixel-parity tests
-also passed on x64. Reports are in `exports/rhi-materials-v2-toon-x64/x86` and
-`exports/rhi-model-baseline-after-toon-x64`.
+also passed on x64. Reports are in `code/exports/rhi-materials-v2-toon-x64/x86` and
+`code/exports/rhi-model-baseline-after-toon-x64`.
 
-The standalone `cmake/rhi-resource-tests` target now runs four always-available
+The standalone `code/cmake/rhi-resource-tests` target now runs four always-available
 tests. The new material test constructs an original 2x2 PNG/BMP fixture, covering
 file/builtin RGBA equality, path normalization, shared precedence, missing/corrupt
 fallback, revision replacement, upload/bind/reuse, reset, device replacement,
@@ -100,7 +100,7 @@ passed the same four tests on Windows (MSVC 19.51), Linux (GCC 13.3) and macOS
 (AppleClang 21), with no resource tests skipped. Only the standalone dependencies
 were published on a validation branch; main and unrelated working changes were
 not published. The full formats job is intentionally skipped on that branch.
-Logs are retained in `exports/rhi-toon-resource-ci.log`.
+Logs are retained in `code/exports/rhi-toon-resource-ci.log`.
 
 ## Next boundary
 

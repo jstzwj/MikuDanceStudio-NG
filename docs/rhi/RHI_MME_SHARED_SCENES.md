@@ -59,7 +59,7 @@ pipeline failures cause whole-frame, same-state DX9 fallback before RHI submissi
 
 ## Public example and verification
 
-`assets/effects/portable/LegacyScene.fx` clears a shared mask, captures the scene,
+`res/effects/portable/LegacyScene.fx` clears a shared mask, captures the scene,
 grades it and copies it to the original output. `LegacySharedMaterial.fx` reads
 that mask through a separate shared-pool effect. Both are original CC0 examples
 and execute unchanged through the DX9 effect runtime.

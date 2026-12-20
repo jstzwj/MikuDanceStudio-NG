@@ -130,20 +130,20 @@ triangles and MSAA still require their own acceptance.
 ## Reproduce and evidence
 
 ```powershell
-./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --perspective-case10 exports/perspective-depth/fixtures.bin exports/perspective-case10/x64
-./build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --perspective-case10 exports/perspective-depth/fixtures.bin exports/perspective-case10/x86
-python tools/analyze/analyze_perspective_case10.py exports/perspective-case10/x64 exports/perspective-case10/x86
+./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --perspective-case10 code/exports/perspective-depth/fixtures.bin code/exports/perspective-case10/x64
+./build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --perspective-case10 code/exports/perspective-depth/fixtures.bin code/exports/perspective-case10/x86
+python code/tools/analyze/analyze_perspective_case10.py code/exports/perspective-case10/x64 code/exports/perspective-case10/x86
 ```
 
 Generate the existing perspective fixture using the preceding report's command.
-Ignored evidence is `exports/case10-{x64,x86}.log` (including disassembly),
+Ignored evidence is `code/exports/case10-{x64,x86}.log` (including disassembly),
 `case10-build-*.log`, `case10-analysis.log`, and the per-architecture matrices,
-object/clip data, CSV and JSON under `exports/perspective-case10/`.
+object/clip data, CSV and JSON under `code/exports/perspective-case10/`.
 The analyzer rejects missing coordinates, unstable repeats, changed original
 thresholds and any failure to retain production clip bits.
 
 Both builds and twelve focused CTests pass, recorded in
-`exports/case10-focused-{x64,x86}.log`. These regressions do not override the
+`code/exports/case10-focused-{x64,x86}.log`. These regressions do not override the
 failed original native image/depth gates.
 
 The subsequent [W coefficient perturbation](RHI_W_DOT_PERTURBATION.md) extends

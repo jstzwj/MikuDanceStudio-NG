@@ -125,8 +125,8 @@ as a native reference or production correction from these results.
 ## Reproduce and evidence
 
 ```powershell
-./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --transform-depth-hardware exports/rhi-real-dx11-reduction-normals-x64 exports/shadow-prefix-dx11-x64 9
-python tools/analyze/analyze_depth_matrix_controls.py exports/shadow-prefix-dx11-x64 --modes 9
+./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --transform-depth-hardware code/exports/rhi-real-dx11-reduction-normals-x64 code/exports/shadow-prefix-dx11-x64 9
+python code/tools/analyze/analyze_depth_matrix_controls.py code/exports/shadow-prefix-dx11-x64 --modes 9
 ```
 
 Run modes 7 through 16 for the full matrix. Use the corresponding x86 paths.
@@ -134,14 +134,14 @@ The analyzer rejects missing original coordinates, malformed/incomplete pair
 matrices, invalid threshold scans and failed ruler/surface-choice checks. It
 does not turn expected backend image failures into acceptance.
 
-Ignored evidence includes `exports/matrix-depth-*.log`, `matrix-candidates-*.log`,
+Ignored evidence includes `code/exports/matrix-depth-*.log`, `matrix-candidates-*.log`,
 `matrix-build-*.log`, each candidate directory's CSV/JSON, pair images,
 `candidate_matrices.bin`, stream-output clip data and `matrix_controls.json`.
 No private model/PMM assets are added to the repository.
 
 Both diagnostic builds and twelve focused CTests pass, including arithmetic
 cancellation checks, CPU conversion/version checks and Hardware/WARP native
-conversion/viewport regressions. Logs are `exports/matrix-focused-{x64,x86}.log`.
+conversion/viewport regressions. Logs are `code/exports/matrix-focused-{x64,x86}.log`.
 These regressions do not override the failing native image/depth gates.
 
 The subsequent [sensitive cancellation fixtures](RHI_SENSITIVE_DEPTH_MATRICES.md)

@@ -42,7 +42,7 @@ Rui 也尝试过另一条路：自己写一个渲染引擎。他为此投入了�
 [`docs/wiki/reference/`](docs/wiki/reference/README.md) 与项目 Wiki。
 
 **以后所有渲染相关的新增公开类型，都需要陆续完善这份文档。**
-RHI 类型声明在 `include/mikudancestudio/rhi*.hpp`；新增其他渲染头文件时，
+RHI 类型声明在 `code/include/mikudancestudio/rhi*.hpp`；新增其他渲染头文件时，
 在 `docs/wiki/tools/gen_rhi_docs.py` 中登记。请在
 `docs/wiki/tools/annotations.json` 中补充中文摘要与调用示例，运行
 `python3 docs/wiki/tools/gen_rhi_docs.py` 重新生成，再用
@@ -70,7 +70,7 @@ NG 仍在积极开发中。可移植内核、CPU 场景运行时和跨平台渲�
 ```sh
 git clone https://github.com/jstzwj/MikuDanceStudio-NG.git
 cd MikuDanceStudio-NG
-cmake -S cmake/portable-editor -B out/build -DCMAKE_PREFIX_PATH=/path/to/Qt/6.8.3/platform
+cmake -S code/cmake/portable-editor -B out/build -DCMAKE_PREFIX_PATH=/path/to/Qt/6.8.3/platform
 cmake --build out/build --config Release --target dist --parallel 3
 ```
 
@@ -80,7 +80,7 @@ cmake --build out/build --config Release --target dist --parallel 3
 
 一个表现不同的场景、一个加载失败的特效、一句更自然的翻译，或是一份补丁，都能让项目向前走一点。尽量提供小而可复现的例子，帮助我们把日常使用中真正重要的细节留下来。反馈问题时，请附上平台、渲染后端和复现步骤。
 
-[反馈问题](https://github.com/jstzwj/MikuDanceStudio-NG/issues) · [文档索引](docs/README.md) · [RHI 开发者参考](docs/wiki/README.md) · [翻译指南](translations/README.md) · [发布指南](docs/process/RELEASES.md) · [版本](VERSION)
+[反馈问题](https://github.com/jstzwj/MikuDanceStudio-NG/issues) · [文档索引](docs/README.md) · [RHI 开发者参考](docs/wiki/README.md) · [翻译指南](res/translations/README.md) · [发布指南](docs/process/RELEASES.md) · [版本](VERSION)
 
 ## 感谢
 
@@ -90,4 +90,4 @@ cmake --build out/build --config Release --target dist --parallel 3
 
 ## 许可与来源
 
-MikuDanceStudio 自有代码采用 [MIT 许可](LICENSE)。原版 MMD 资源保留原有条款，相关[许可声明](licenses/MikuMikuDance.txt)与[资源来源](res/README.md)单独记录。第三方组件遵循各自的许可证。
+MikuDanceStudio 自有代码采用 [MIT 许可](LICENSE)。原版 MMD 资源保留原有条款，相关[许可声明](res/licenses/MikuMikuDance.txt)与[资源来源](res/README.md)单独记录。第三方组件遵循各自的许可证。

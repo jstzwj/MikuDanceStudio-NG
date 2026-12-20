@@ -11,8 +11,8 @@ The subsequent reconnect is **confirmed by actual native DX9 creation**:
 x64 and x86 each pass the 30-image basic native-vs-DX11 Hardware probe.
 Both native accessory controls now execute all 14 cases with new native
 images, rather than comparing changed states against an old native reference.
-Evidence: `exports/accessory-device-recovery-{x64,x86}.log` and
-`exports/accessory-native-recovered-{x64,x86}.log`.
+Evidence: `code/exports/accessory-device-recovery-{x64,x86}.log` and
+`code/exports/accessory-native-recovered-{x64,x86}.log`.
 
 | New native Hardware control | x64 differing pixels | x86 differing pixels |
 | --- | --- | --- |
@@ -50,8 +50,8 @@ run. No new native accessory comparison is accepted in this investigation.
 The previously accepted native shadow controls and isolated batch remain
 historical results, not proof of current GPU availability.
 
-Evidence: `exports/accessory-device-check-x64.log`,
-`exports/accessory-native-blocked-x64.log`.
+Evidence: `code/exports/accessory-device-check-x64.log`,
+`code/exports/accessory-native-blocked-x64.log`.
 
 ## Inputs and provenance
 
@@ -118,11 +118,11 @@ baseline or presented as an accepted native equivalent.
 ## Reproduction and next native comparison
 
 ```powershell
-./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --accessory-saved-hardware exports/rhi-real-dx11-reduction-normals-x64 exports/shadow-prefix-dx11-x64
-python tools/analyze/analyze_accessory_isolation.py exports/rhi-real-dx11-reduction-normals-x64 exports/shadow-prefix-dx11-x64
+./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --accessory-saved-hardware code/exports/rhi-real-dx11-reduction-normals-x64 code/exports/shadow-prefix-dx11-x64
+python code/tools/analyze/analyze_accessory_isolation.py code/exports/rhi-real-dx11-reduction-normals-x64 code/exports/shadow-prefix-dx11-x64
 
 # Requires actual native DX9 availability; tests both backends under each control.
-./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --accessory-native-hardware exports/rhi-real-dx11-reduction-normals-x64 exports/shadow-prefix-dx11-x64
+./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --accessory-native-hardware code/exports/rhi-real-dx11-reduction-normals-x64 code/exports/shadow-prefix-dx11-x64
 ```
 
 Use the corresponding x86 paths and `warp` driver to reproduce those results.
@@ -146,9 +146,9 @@ draw 2 alone and the six individual triangles, then the same coplanar pairs in
 both orders under original `LessEqual` and diagnostic strict `Less`, using a
 simple ID color to distinguish coverage/depth selection from lighting.
 
-Evidence: `exports/accessory-saved-{hardware,warp}-{x64,x86}.log`, per-driver
-image directories under `exports/shadow-prefix-dx11-{x64,x86}/`, and the
+Evidence: `code/exports/accessory-saved-{hardware,warp}-{x64,x86}.log`, per-driver
+image directories under `code/exports/shadow-prefix-dx11-{x64,x86}/`, and the
 generated `analysis.json`. Both app/harness builds and eight focused CTests
-pass (`exports/accessory-focused-{x64,x86}.log`), including corrupt/duplicate
+pass (`code/exports/accessory-focused-{x64,x86}.log`), including corrupt/duplicate
 Mip-proof rejection. Assets and generated evidence remain ignored. Rendering
 stays on native DX9 and full-prefix DX11 acceptance remains blocked.

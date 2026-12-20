@@ -102,8 +102,8 @@ No depth bias, global comparison-rule change or renderer switch is justified.
 ## Reproduce and evidence
 
 ```powershell
-./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --transform-depth-hardware exports/rhi-real-dx11-reduction-normals-x64 exports/shadow-prefix-dx11-x64 6
-python tools/analyze/analyze_coplanar_depth.py exports/shadow-prefix-dx11-x64/coplanar-depth-hardware-dx11_so_camera/measurements.csv
+./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --transform-depth-hardware code/exports/rhi-real-dx11-reduction-normals-x64 code/exports/shadow-prefix-dx11-x64 6
+python code/tools/analyze/analyze_coplanar_depth.py code/exports/shadow-prefix-dx11-x64/coplanar-depth-hardware-dx11_so_camera/measurements.csv
 ```
 
 Use corresponding x86 paths. Other diagnostic modes are 1: CPU float camera,
@@ -113,12 +113,12 @@ diagnostics are explicitly invoked and are not silently skipped CTests.
 
 Ignored evidence includes:
 
-- `exports/transform-depth-dx11-camera-{x64,x86}.log` and analysis logs.
-- `exports/transform-depth-original-recheck-{x64,x86}.log`.
+- `code/exports/transform-depth-dx11-camera-{x64,x86}.log` and analysis logs.
+- `code/exports/transform-depth-original-recheck-{x64,x86}.log`.
 - `coplanar-depth-hardware-dx11_so_camera/measurements.csv` and `.json`,
   original-order pair images, baked vertex bytes and production clip XYZW.
-- `exports/transform-depth-dx11-so-{x64,x86}.log` for the NDC control.
-- `exports/transform-focused-{x64,x86}.log` for focused CTest regressions.
+- `code/exports/transform-depth-dx11-so-{x64,x86}.log` for the NDC control.
+- `code/exports/transform-focused-{x64,x86}.log` for focused CTest regressions.
 
 Both diagnostic builds pass. Six focused CTests per architecture cover CPU
 conversion, resource/version validation, Hardware/WARP native conversion and

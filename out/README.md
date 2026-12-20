@@ -8,11 +8,11 @@ agent 与协作者必须遵守的规则在 [AGENTS.md](AGENTS.md)，设计与清
 
 | 目录 | 来源 | 怎么重建 |
 |---|---|---|
-| `build/` | `cmake -S cmake/portable-editor -B out/build ...` | 重新 configure + build |
+| `build/` | `cmake -S code/cmake/portable-editor -B out/build ...` | 重新 configure + build |
 | `dist/` | `cmake --build out/build --target dist` | 重新构建 target |
-| `qt/` | `python tools/build/setup_qt.py` | **本机离线，不能重建** |
-| `tools/` | 离线工具链（见 `docs/process/REORGANIZATION_PLAN.md` §12） | 无外网不可重建 |
-| `dxc-dist/` `editor-fonts/` `refs/` | `tools/build/fetch_*` 与仓库脚本 | 无外网不可重建 |
+| `qt/` | `python code/tools/build/setup_qt.py` | **本机离线，不能重建** |
+| `code/tools/` | 离线工具链（见 `docs/process/REORGANIZATION_PLAN.md` §12） | 无外网不可重建 |
+| `dxc-dist/` `editor-fonts/` `refs/` | `code/tools/build/fetch_*` 与仓库脚本 | 无外网不可重建 |
 | `shader-cache/` | 构建期 `fxc` 产物缓存 | 自动重建，耗时数分钟到数十分钟 |
 | `releases/` | 打包归档 | 重新打包 |
 | `bullet/` | conan/Bullet 构建暂存 | 重新构建 |
@@ -24,19 +24,19 @@ agent 与协作者必须遵守的规则在 [AGENTS.md](AGENTS.md)，设计与清
 
 ```sh
 # 看看现在有什么、谁超龄了（不删任何东西）
-python scripts/clean_out.py
+python code/scripts/clean_out.py
 
 # 删掉自己的临时目录
-python scripts/clean_out.py --apply --task 20261220-my-probe
+python code/scripts/clean_out.py --apply --task 20261220-my-probe
 
 # 批量清掉 7 天没动的临时目录
-python scripts/clean_out.py --apply --stale 7d
+python code/scripts/clean_out.py --apply --stale 7d
 
 # 清理一切不在白名单里的东西（先看 dry-run，确认后再 --apply）
-python scripts/clean_out.py --purge-unknown --loose
+python code/scripts/clean_out.py --purge-unknown --loose
 
 # 校验目录契约（违规返回非零）
-python scripts/check_out_layout.py --strict
+python code/scripts/check_out_layout.py --strict
 ```
 
 `clean_out.py` 永远不会删除白名单目录、两个规则文件、`out/` 之外的路径，

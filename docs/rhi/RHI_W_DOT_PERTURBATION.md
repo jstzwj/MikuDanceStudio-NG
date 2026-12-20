@@ -118,9 +118,9 @@ depth bias, shader change or renderer activation follows from this sweep.
 ## Reproduce and evidence
 
 ```powershell
-./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --perspective-w-perturb exports/perspective-depth/fixtures.bin exports/w-perturb/x64
-./build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --perspective-w-perturb exports/perspective-depth/fixtures.bin exports/w-perturb/x86
-python tools/analyze/analyze_w_perturb.py exports/w-perturb/x64 exports/w-perturb/x86
+./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --perspective-w-perturb code/exports/perspective-depth/fixtures.bin code/exports/w-perturb/x64
+./build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --perspective-w-perturb code/exports/perspective-depth/fixtures.bin code/exports/w-perturb/x86
+python code/tools/analyze/analyze_w_perturb.py code/exports/w-perturb/x64 code/exports/w-perturb/x86
 ```
 
 Generate the perspective fixtures as described in the preceding reports.
@@ -130,11 +130,11 @@ loss of production clip bits, changed raw X/Y/Z, unstable repeats or failure to
 reproduce the unchanged baseline. The CPU candidate implementation is checked
 against its prescribed arithmetic independently of the measured thresholds.
 
-Ignored evidence includes `exports/w-perturb-{x64,x86}.log`,
+Ignored evidence includes `code/exports/w-perturb-{x64,x86}.log`,
 `w-perturb-build-*.log`, `w-perturb-analysis-{x64,combined}.log` and matrices,
-clip data, perturbation metadata, CSV/JSON under `exports/w-perturb/`.
+clip data, perturbation metadata, CSV/JSON under `code/exports/w-perturb/`.
 Both builds and twelve focused CTest regressions pass
-(`exports/w-perturb-focused-{x64,x86}.log`). The remaining native depth and
+(`code/exports/w-perturb-focused-{x64,x86}.log`). The remaining native depth and
 real-PMM image gates remain unaccepted.
 
 The subsequent [independent four-term geometry validation](RHI_W_INDEPENDENT_GEOMETRY.md)

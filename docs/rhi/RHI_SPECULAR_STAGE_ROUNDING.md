@@ -4,7 +4,7 @@
 
 ## 输入和观测范围
 
-`tests/support/model_specular_stages_fixture.hpp` 增加 `--model-specular-stages`。从 x86 第 5 帧、第 23 次绘制归档选取三角形 1362，通过原有共享 measured VS 的 stream output 取得相机坐标、有效法线、未经归一化的相机空间灯光、视线、半角向量和点积。DX9 原生高光参考继续使用循环首顶点的平面着色控制。
+`code/tests/support/model_specular_stages_fixture.hpp` 增加 `--model-specular-stages`。从 x86 第 5 帧、第 23 次绘制归档选取三角形 1362，通过原有共享 measured VS 的 stream output 取得相机坐标、有效法线、未经归一化的相机空间灯光、视线、半角向量和点积。DX9 原生高光参考继续使用循环首顶点的平面着色控制。
 
 独立几何使用程序生成的三角形，世界／视图矩阵为单位矩阵；将 Z 增加 4，使局部视线和法线形成正点积，投影固定到可见深度。这样各段 `log2` 有有限输入，能够验证未被零值钳制隐藏的高光运算。留出几何再改变法线和原材质指数。相机坐标、法线、灯光、固定视线、固定半角向量与点积／指数以相同 float32 字节送入两个显式顶点着色器。
 
@@ -86,18 +86,18 @@ DX9 显式控制使用 `mad`，DX11 诊断使用已有 `Dx9FusedStep`，逐项�
 
 ```powershell
 build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe `
-  --model-specular-stages exports/texture-fma-live-audit-x86/prefix.131316.3 `
-  exports/specular-stages-example-x86 1362
+  --model-specular-stages code/exports/texture-fma-live-audit-x86/prefix.131316.3 `
+  code/exports/specular-stages-example-x86 1362
 
 # 用 x64 对应产物输出到另一个尚不存在的目录后分析：
-python tools/analyze/analyze_specular_stages.py `
-  --input exports/specular-stages-example-x86 `
-  --compare exports/specular-stages-example-x64 `
-  --output exports/specular-stages-example-analysis.json
+python code/tools/analyze/analyze_specular_stages.py `
+  --input code/exports/specular-stages-example-x86 `
+  --compare code/exports/specular-stages-example-x64 `
+  --output code/exports/specular-stages-example-analysis.json
 ```
 
-本次证据为 `exports/specular-stages-fma-x86/`、`exports/specular-stages-fma-x64/`；报告为 `exports/specular-stages-analysis.json`。诊断源码和分析器均留在仓库；真实 PMM 归档继续作为本地验证素材。
+本次证据为 `code/exports/specular-stages-fma-x86/`、`code/exports/specular-stages-fma-x64/`；报告为 `code/exports/specular-stages-analysis.json`。诊断源码和分析器均留在仓库；真实 PMM 归档继续作为本地验证素材。
 
-相关 CTest 在 x64/x86 各 6/6 通过，覆盖 DX9 转换的无界面、硬件及 WARP 控制，共享裁剪深度、法线精度、纹理 FMA 独立控制。日志为 `exports/specular-stages-regression-x64.log` 和 `exports/specular-stages-regression-x86.log`。另通过 Python 编译、证据分析、工作区 `git diff --check` 和新增文件空白检查。
+相关 CTest 在 x64/x86 各 6/6 通过，覆盖 DX9 转换的无界面、硬件及 WARP 控制，共享裁剪深度、法线精度、纹理 FMA 独立控制。日志为 `code/exports/specular-stages-regression-x64.log` 和 `code/exports/specular-stages-regression-x86.log`。另通过 Python 编译、证据分析、工作区 `git diff --check` 和新增文件空白检查。
 
 后续 [独立矩阵、局部视线和非整数指数验证](RHI_SPECULAR_SCOPE.md) 已通过：x64/x86 各 160 组、480 次观测，候选顶点及 float32 高光图像零差异、零退化。下一步将矩阵准备放入共用常量层，以默认关闭的后端兼容策略复验原材质颜色和完整历史图像；CPU 场景职责、通用着色公式和默认 DX9 呈现保持现状。本次 `imageAcceptance=false`、`productionActivation=false`，x86 实时完整场景的图像验收仍未通过。

@@ -8,7 +8,7 @@ run on NVIDIA TITAN Xp with a 64x64 single-sample target and D24S8.
 
 ## Inputs fixed before GPU measurement
 
-`tools/build/generate_w_geometry.py` uses seed 20261004, distinct from the earlier
+`code/tools/build/generate_w_geometry.py` uses seed 20261004, distinct from the earlier
 case-10 fixture seed. It generates twelve independent triangles and homogeneous
 position matrices. Every vertex has nonzero X, Y and Z and object W=1; all
 four coefficients of the clip-W column are nonzero. Thus every W dot product
@@ -124,17 +124,17 @@ still differ. That local improvement does not substitute for native acceptance.
 ## Reproduce and evidence
 
 ```powershell
-python tools/build/generate_w_geometry.py exports/w-geometry/fixtures.bin
-./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --w-independent-geometry exports/w-geometry/fixtures.bin exports/w-geometry/x64
-./build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --w-independent-geometry exports/w-geometry/fixtures.bin exports/w-geometry/x86
-python tools/analyze/analyze_w_geometry.py exports/w-geometry/x64 exports/w-geometry/x86
+python code/tools/build/generate_w_geometry.py code/exports/w-geometry/fixtures.bin
+./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --w-independent-geometry code/exports/w-geometry/fixtures.bin code/exports/w-geometry/x64
+./build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --w-independent-geometry code/exports/w-geometry/fixtures.bin code/exports/w-geometry/x86
+python code/tools/analyze/analyze_w_geometry.py code/exports/w-geometry/x64 code/exports/w-geometry/x86
 ```
 
 Generated fixture bytes/JSON, measured matrices/object data, clip captures,
-threshold CSV and analysis JSON remain ignored under `exports/w-geometry/`.
-Logs are `exports/w-geometry-{x64,x86}.log`, `w-geometry-build-*.log` and
+threshold CSV and analysis JSON remain ignored under `code/exports/w-geometry/`.
+Logs are `code/exports/w-geometry-{x64,x86}.log`, `w-geometry-build-*.log` and
 `w-geometry-analysis-{x64,combined}.log`.
 
 Both builds and twelve focused CTest regressions pass, recorded in
-`exports/w-geometry-focused-{x64,x86}.log`. Those regressions do not override
+`code/exports/w-geometry-focused-{x64,x86}.log`. Those regressions do not override
 the original native depth mismatches or real-PMM image gates.

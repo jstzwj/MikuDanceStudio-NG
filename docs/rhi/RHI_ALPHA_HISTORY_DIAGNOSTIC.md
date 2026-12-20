@@ -14,8 +14,8 @@ byte = round_to_nearest_even(a12 * 255)
 ```powershell
 build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe `
   --alpha-history-diagnostic `
-  exports/cpu-accessory-control-audit-x64/prefix.98444 `
-  exports/alpha-history-diagnostic-x64
+  code/exports/cpu-accessory-control-audit-x64/prefix.98444 `
+  code/exports/alpha-history-diagnostic-x64
 ```
 
 `boundaries.csv` 和 `pixels.csv` 是逐边界证据，`summary.txt` 是机器可读汇总。归档要求 `nativeExact=1`；如果 RDP 下 DX9 HAL 返回 `0x8876086C`，测试会记录 `nativeReplayUnavailable`，继续验证 DX11/DX12，并保留归档的原生对照证据，不将设备环境故障转换成图像通过。

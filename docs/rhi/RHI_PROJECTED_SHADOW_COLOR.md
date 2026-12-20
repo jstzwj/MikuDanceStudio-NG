@@ -67,10 +67,10 @@ make DX9 available. After GPU recovery, both native CTests pass on x64 and x86,
 Hardware and WARP: **384 exact images**. Each architecture repeatedly creates
 native DX9 devices and compares converted prefixes on two DX11 devices.
 
-Evidence: `exports/shadow-focused-{x64,x86}.log`,
-`exports/shadow-color-initial-x64.log`, `exports/shadow-color-x86.log`, and
-`exports/shadow-native-retry-x64.log` retain the earlier failures;
-`exports/shadow-native-current-{x64,x86}.log` record the successful recovery.
+Evidence: `code/exports/shadow-focused-{x64,x86}.log`,
+`code/exports/shadow-color-initial-x64.log`, `code/exports/shadow-color-x86.log`, and
+`code/exports/shadow-native-retry-x64.log` retain the earlier failures;
+`code/exports/shadow-native-current-{x64,x86}.log` record the successful recovery.
 The earlier Mip/native-scene acceptance
 in [RHI_DX9_MIP_CAPTURE.md](RHI_DX9_MIP_CAPTURE.md) predates this change.
 
@@ -98,7 +98,7 @@ shadow-admission switch off, and request this export. Then run:
 ctest --test-dir build-x64/build -C Release --output-on-failure -R '^rhi_d3d9_shadow_'
 ctest --test-dir build-x86/build -C Release --output-on-failure -R '^rhi_d3d9_shadow_'
 
-./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --shadow-archive-hardware exports/shadow-native-real-x64/history_replay.shadow_batch.state
+./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --shadow-archive-hardware code/exports/shadow-native-real-x64/history_replay.shadow_batch.state
 ```
 
 The archive test keeps the original geometry, viewport, matrices, lighting,
@@ -113,8 +113,8 @@ viewports differ, so these are separate same-input comparisons, not identical
 cross-architecture images. This establishes an isolated batch, not preceding
 scene depth/stencil history. Assets and exports remain ignored.
 
-Evidence: `exports/shadow-native-real-{x64,x86}/`,
-`exports/shadow-archive-{hardware,warp}-{x64,x86}.log`.
+Evidence: `code/exports/shadow-native-real-{x64,x86}/`,
+`code/exports/shadow-archive-{hardware,warp}-{x64,x86}.log`.
 
 The prerequisites now permit diagnostic shadow admission for a fresh prefix
 run. `MDS_RHI_PORTABLE_DX11_COMPARE=1` also requests per-draw native-vs-DX11
@@ -151,9 +151,9 @@ cropped native/rebuilt BGRA images are retained. Differences already exist
 before the shadow begins; the isolated shadow pass must not be interpreted
 as full-scene parity. No tolerance or renderer switch is enabled.
 
-Evidence: `exports/shadow-prefix-dx11-{x64,x86}/history_replay.dx9`,
+Evidence: `code/exports/shadow-prefix-dx11-{x64,x86}/history_replay.dx9`,
 `history_replay.dx11_first_{actual,rebuilt}.bgra` in those directories,
-and `exports/shadow-prefix-dx11-{x64,x86}.gui.log`.
+and `code/exports/shadow-prefix-dx11-{x64,x86}.gui.log`.
 
 For a fresh GUI trace, combine the usual single-sample model-13 relocation
 fixture configuration with:
@@ -180,7 +180,7 @@ Both architecture application/harness builds pass. Six focused CTests per
 architecture also pass after adding the clear-only replay boundary: viewport
 Hardware/WARP, multi-material Hardware/WARP, native-to-portable CPU conversion
 and portable resource/version validation. Evidence:
-`exports/shadow-prefix-focused-{x64,x86}.log`. These regression successes do
+`code/exports/shadow-prefix-focused-{x64,x86}.log`. These regression successes do
 not override the failed live DX11 image gates above.
 
 The separate WARP lit precision discrepancy and 8x MSAA remain independent

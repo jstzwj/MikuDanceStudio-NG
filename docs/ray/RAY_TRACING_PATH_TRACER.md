@@ -55,7 +55,7 @@ materials can specify their individual `abbeNumber` for the two-term Cauchy fit.
 | `.pfm` / optional linear film | signed, unexposed linear sRGB |
 
 The boundary conversion is a Bradford adaptation from D65 to D60 followed by
-the sRGB-to-AP1 change of primaries (`src/render/shaders/acescg.hlsli`). Rows
+the sRGB-to-AP1 change of primaries (`code/src/render/shaders/acescg.hlsli`). Rows
 sum to one, so neutral RGB values are preserved. The 48-band basis stays in its
 original linear-sRGB parameterization; `ToSpectrum` and `ToFilm` convert before
 and after the basis lookup. This is exactly equivalent to expressing the
@@ -73,7 +73,7 @@ comparisons and downstream tools keep their convention.
 
 The camera ray is jittered inside its pixel with a Sobol' (0,2)-sequence
 (dimensions 0 and 1) Owen-scrambled by a key that depends only on the pixel and
-the seed (`src/render/shaders/reference_sampler.hlsli`). Every 2^k prefix stays a
+the seed (`code/src/render/shaders/reference_sampler.hlsli`). Every 2^k prefix stays a
 digital net: 16 samples hit each 4x4 sub-pixel cell exactly once, and 64 samples
 hit each 8x8 cell once. Neighbouring pixels receive independent scrambles, so
 residual aliasing behaves like noise instead of a fixed pattern. A sample's
@@ -336,7 +336,7 @@ The sampling and radiance conventions follow [Heitz's GGX visible-normal sampler
 [PBRT's dielectric model](https://pbr-book.org/4ed/Reflection_Models/Dielectric_BSDF)
 and [PBRT's path integrator](https://pbr-book.org/4ed/Light_Transport_I_Surface_Reflection/A_Better_Path_Tracer).
 
-`tools/programs/rt_render.cpp` converts a PMM scene through the shared editor pipeline:
+`code/tools/programs/rt_render.cpp` converts a PMM scene through the shared editor pipeline:
 
 ```
 PMM -> EditorSession -> SceneFrameProducer::ExtractScene -> SceneRenderList
@@ -361,7 +361,7 @@ The example assets follow a small authoring convention so a single text `.x`
 file carries the full material: `power = smoothness * 128`; for opaque
 surfaces `specular.r/g` hold the metallic value and `specular.b` encodes
 `(ior - 1) / 1.8`; for glass `specular.g` encodes the IOR and `specular.b`
-the extinction coefficient / 20. This is documented in `examples/RayTracing/README.md`.
+the extinction coefficient / 20. This is documented in `res/examples/RayTracing/README.md`.
 
 ## Camera
 
@@ -373,9 +373,9 @@ scene `.ray.txt`; the PMM camera still drives the editor preview.
 ## Commands
 
 ```
-python tools/build/gen_rt_examples.py
-out/build/mds_rt_examples examples/RayTracing/01_sphere_grid.rtscene examples/RayTracing/01_sphere_grid.pmm
-out/build/mds_rt_render examples/RayTracing/01_sphere_grid.pmm examples/RayTracing/01_sphere_grid.png \
+python code/tools/build/gen_rt_examples.py
+out/build/mds_rt_examples res/examples/RayTracing/01_sphere_grid.rtscene res/examples/RayTracing/01_sphere_grid.pmm
+out/build/mds_rt_render res/examples/RayTracing/01_sphere_grid.pmm res/examples/RayTracing/01_sphere_grid.png \
     --width 960 --height 540 --samples 256
 ```
 
@@ -400,7 +400,7 @@ Sidecar keys read by the offline renderer (in addition to the shared
 | `rt_env_map` | equirectangular Radiance `.hdr` used as IBL and background |
 | `rt_env_intensity` | multiplier for the environment map (also sky intensity) |
 
-The checked-in stills are `examples/RayTracing/*.png` (800x450, 128 spp,
+The checked-in stills are `res/examples/RayTracing/*.png` (800x450, 128 spp,
 `--bounces 6`). Tests: `ctest -R "rt_"` runs `rt_sampler` (camera sequence
 nets), `rt_path_tracer` (unit, portable) and `rt_render_example` (Windows
 end-to-end PMM -> PNG).
@@ -412,9 +412,9 @@ Mesa Lavapipe:
 
 | File | Role |
 |---|---|
-| `include/mikudancestudio/ray_pt_passes.hpp` | public mesh/material/camera/sky/light types, `RayPTSceneResources`, `RayTracedPathTracePass` |
-| `src/render/scene_passes/ray/ray_pt_pass.cpp` | merged BLAS/TLAS, geometry and material SSBOs, parameter UBO, compute program, RenderGraph import |
-| `src/render/shaders/ray_pt_passes.hlsl` | `RayTracedPathTraceCS`: inline `RayQuery` path tracer with the Unity lobe sampling, glass, Russian roulette, sun and 4 area lights |
+| `code/include/mikudancestudio/ray_pt_passes.hpp` | public mesh/material/camera/sky/light types, `RayPTSceneResources`, `RayTracedPathTracePass` |
+| `code/src/render/scene_passes/ray/ray_pt_pass.cpp` | merged BLAS/TLAS, geometry and material SSBOs, parameter UBO, compute program, RenderGraph import |
+| `code/src/render/shaders/ray_pt_passes.hlsl` | `RayTracedPathTraceCS`: inline `RayQuery` path tracer with the Unity lobe sampling, glass, Russian roulette, sun and 4 area lights |
 
 `RayTracedPathTracePass` is the standalone graphics API example. It keeps its
 own linear-sRGB inputs and ACES + 2.2 output, so it is not the ACEScg reference

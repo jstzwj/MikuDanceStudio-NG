@@ -8,7 +8,7 @@ real PMM batch acceptance.
 
 ## Contract
 
-`src/render/shaders/model_material_pixel.hlsl` takes the already lit diffuse
+`code/src/render/shaders/model_material_pixel.hlsl` takes the already lit diffuse
 color and three explicit texture coordinates. Resources are bound by logical
 stage, using `MaterialTextureLayout`: Toon, optional Base, optional Sphere.
 Sphere moves into stage 1 when Base is absent. RGB uses component-wise multiply
@@ -70,14 +70,14 @@ differences, so no output bias or tolerance has been added.
 Default CTest runs the 18 exact point cases. `--linear` explicitly runs all 36
 cases and returns **2** if any pixel differs. Device unavailability returns 77
 (CTest skip), other errors return 1. Local acceptance used actual devices and
-had no skips. Evidence is under `exports/rhi-material-pixel-{x64,x86}/final`,
+had no skips. Evidence is under `code/exports/rhi-material-pixel-{x64,x86}/final`,
 with a report and both raw RGBA targets per case.
 
 ```powershell
 cmake --build build-x64/build --config Release --target rhi_d3d11_material_pixel_test
 ctest --test-dir build-x64/build -C Release -R '^rhi_d3d11_material_pixel$' --output-on-failure
-build-x64/build/Release/rhi_d3d11_material_pixel_test.exe --linear exports/rhi-material-pixel-x64/final
-python tools/analyze/analyze_rhi_material_pixels.py exports/rhi-material-pixel-x64/final --output exports/rhi-material-pixel-x64/summary.json
+build-x64/build/Release/rhi_d3d11_material_pixel_test.exe --linear code/exports/rhi-material-pixel-x64/final
+python code/tools/analyze/analyze_rhi_material_pixels.py code/exports/rhi-material-pixel-x64/final --output code/exports/rhi-material-pixel-x64/summary.json
 ```
 
 The last two commands currently return 2 as a strict failed comparison. The
@@ -92,7 +92,7 @@ It includes the portable cascade/Alpha reference assertions, not native GPU
 image comparison. The isolated source commit is
 `ef840d49b8e8b4cb9b25865b13a1e32fe9a2f73a`; run metadata and logs are retained in
 `out/resource-ci/pixel-cascade-remote-run.json` and
-`exports/rhi-material-pixel-resource-ci.log`. Focused native CTest also passes
+`code/exports/rhi-material-pixel-resource-ci.log`. Focused native CTest also passes
 the matrix transport, pixel probe and material resources tests on x64/x86.
 
 ## Follow-up: isolate sampling and execution engine
@@ -122,8 +122,8 @@ This validates that GPU, not other vendors or all driver revisions.
 Results are identical on x64/x86. Reports and target bytes match between
 architectures in every diagnostic directory. Hardware acceptance totals
 144 exact cases per architecture. The independently verified summary is
-`exports/rhi-material-precision-summary.json`; targets/reports are under
-`exports/rhi-material-precision-{x64,x86}/{warp,hardware}/{pattern}`. Baseline
+`code/exports/rhi-material-precision-summary.json`; targets/reports are under
+`code/exports/rhi-material-precision-{x64,x86}/{warp,hardware}/{pattern}`. Baseline
 hardware evidence is stored under the hardware `baseline` directory.
 
 The gradient fails with just Toon and no blending in WARP, while constant
@@ -135,9 +135,9 @@ internal implementation or a portable rule to emulate every DX9 device.
 No sampler/rounding workaround or shader change was applied for these results.
 
 ```powershell
-build-x64/build/Release/rhi_d3d11_material_pixel_test.exe --precision gradient exports/rhi-material-precision-x64/warp/gradient
-build-x64/build/Release/rhi_d3d11_material_pixel_test.exe --hardware --precision gradient exports/rhi-material-precision-x64/hardware/gradient
-build-x64/build/Release/rhi_d3d11_material_pixel_test.exe --hardware --linear exports/rhi-material-precision-x64/hardware/baseline
+build-x64/build/Release/rhi_d3d11_material_pixel_test.exe --precision gradient code/exports/rhi-material-precision-x64/warp/gradient
+build-x64/build/Release/rhi_d3d11_material_pixel_test.exe --hardware --precision gradient code/exports/rhi-material-precision-x64/hardware/gradient
+build-x64/build/Release/rhi_d3d11_material_pixel_test.exe --hardware --linear code/exports/rhi-material-precision-x64/hardware/baseline
 ctest --test-dir build-x64/build -C Release -R '^rhi_d3d11_material_pixel' --output-on-failure
 ```
 

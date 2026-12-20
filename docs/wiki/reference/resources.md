@@ -2,7 +2,7 @@
 
 句柄、缓冲区、纹理、采样器和显式历史状态。所有描述都是值语义，创建后由设备返回带 generation 的弱句柄。
 
-头文件：`src/render/rhi/include/mikudancestudio/rhi.hpp`
+头文件：`code/src/render/rhi/include/mikudancestudio/rhi.hpp`
 
 ## 类型
 
@@ -47,7 +47,7 @@
 struct AccelerationStructureGeometry
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:515`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L515)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:515`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L515)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -70,7 +70,7 @@ struct AccelerationStructureGeometry
 struct AccelerationStructureInstance
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:526`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L526)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:526`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L526)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -92,7 +92,7 @@ struct AccelerationStructureInstance
 struct BufferDesc
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:369`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L369)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:369`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L369)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -114,7 +114,7 @@ struct BufferDesc
 enum class BufferUsage
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:25`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L25)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:25`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L25)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -135,7 +135,7 @@ RGBA 浮点清屏颜色，默认不透明黑。
 struct ClearColor
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:436`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L436)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:436`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L436)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -156,7 +156,7 @@ struct ClearColor
 enum class ColorResolveRule
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:153`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L153)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:153`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L153)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -176,7 +176,7 @@ enum class ColorResolveRule
 struct ComputeToken
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:511`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L511)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:511`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L511)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -201,7 +201,7 @@ struct ComputeToken
 struct Handle
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:406`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L406)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:406`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L406)
 
 **创建、使用并销毁纹理**
 
@@ -245,7 +245,7 @@ device.Destroy(texture);
 enum class HistoryAccess
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:158`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L158)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:158`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L158)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -266,7 +266,7 @@ enum class HistoryAccess
 struct HistoryCapabilities
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:179`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L179)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:179`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L179)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -296,7 +296,7 @@ struct HistoryCapabilities
 struct HistoryData
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:197`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L197)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:197`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L197)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -317,7 +317,7 @@ struct HistoryData
 struct HistoryDesc
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:170`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L170)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:170`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L170)
 
 **捕获单样本历史**
 
@@ -361,7 +361,7 @@ return device.CaptureHistory(description, data) == HistoryResult::Success;
 struct HistoryIdentity
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:194`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L194)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:194`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L194)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -383,7 +383,7 @@ struct HistoryIdentity
 struct HistoryReplayBoundary
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:211`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L211)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:211`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L211)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -407,7 +407,7 @@ struct HistoryReplayBoundary
 enum class HistoryReplayEvent
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:205`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L205)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:205`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L205)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -428,7 +428,7 @@ enum class HistoryReplayEvent
 enum class HistoryRepresentation
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:148`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L148)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:148`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L148)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -448,7 +448,7 @@ enum class HistoryRepresentation
 enum class HistoryResult
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:164`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L164)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:164`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L164)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -469,7 +469,7 @@ enum class HistoryResult
 enum class IndexFormat
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:31`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L31)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:31`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L31)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -488,7 +488,7 @@ enum class IndexFormat
 enum class SamplerAddress
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:289`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L289)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:289`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L289)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -508,7 +508,7 @@ enum class SamplerAddress
 struct SamplerDesc
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:294`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L294)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:294`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L294)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -532,7 +532,7 @@ struct SamplerDesc
 enum class SamplerFilter
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:284`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L284)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:284`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L284)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -554,7 +554,7 @@ enum class SamplerFilter
 struct SharedRgbaBuffer
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:400`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L400)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:400`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L400)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -576,7 +576,7 @@ struct SharedRgbaBuffer
 struct SubmissionIdentity
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:362`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L362)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:362`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L362)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -595,7 +595,7 @@ struct SubmissionIdentity
 struct TextureDesc
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:379`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L379)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:379`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L379)
 
 **创建并上传 RGBA8 纹理**
 
@@ -636,7 +636,7 @@ return device.UploadTexture(texture, {image.pixels.data(), image.width * 4, imag
 enum class TextureFormat
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:119`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L119)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:119`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L119)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -661,7 +661,7 @@ enum class TextureFormat
 struct TextureFormatCapabilities
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:139`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L139)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:139`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L139)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -686,7 +686,7 @@ CPU 侧纹理上传视图：指针、行跨度和总字节数。
 struct TexturePixels
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:393`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L393)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:393`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L393)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -706,7 +706,7 @@ struct TexturePixels
 enum class TextureResidency
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:420`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L420)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:420`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L420)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -729,7 +729,7 @@ enum class TextureResidency
 enum class Mips
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:380`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L380)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:380`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L380)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -759,7 +759,7 @@ inline bool CanCaptureHistory(const HistoryCapabilities& c, const HistoryDesc& d
 auto result = CanCaptureHistory(c, d);
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:250`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L250)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:250`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L250)
 
 ---
 
@@ -782,7 +782,7 @@ inline bool CanReplayHistory(const HistoryCapabilities& c, const HistoryReplayBo
 auto result = CanReplayHistory(c, boundary);
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:219`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L219)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:219`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L219)
 
 ---
 
@@ -806,7 +806,7 @@ inline bool CanRestoreHistory(const HistoryCapabilities& c, const HistoryDesc& s
 auto result = CanRestoreHistory(c, source, target);
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:264`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L264)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:264`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L264)
 
 ---
 
@@ -830,7 +830,7 @@ inline TextureResidency ClassifyTexture(DeviceStatus current, DeviceStatus uploa
 auto result = ClassifyTexture(current, uploaded, caps);
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:426`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L426)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:426`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L426)
 
 ---
 
@@ -852,7 +852,7 @@ inline bool IsDepthStencil(TextureFormat f)
 auto result = IsDepthStencil(f);
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:135`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L135)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:135`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L135)
 
 ---
 
@@ -874,7 +874,7 @@ unsigned TexturePixelBytes(TextureFormat)
 auto result = TexturePixelBytes(textureFormat);
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:138`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L138)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:138`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L138)
 
 ---
 
@@ -896,7 +896,7 @@ inline bool ValidHistoryData(const HistoryData& data)
 auto result = ValidHistoryData(data);
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:240`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L240)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:240`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L240)
 
 ---
 
@@ -918,6 +918,6 @@ inline bool ValidHistoryDesc(const HistoryDesc& d)
 auto result = ValidHistoryDesc(d);
 ```
 
-来源：[`src/render/rhi/include/mikudancestudio/rhi.hpp:218`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/src/render/rhi/include/mikudancestudio/rhi.hpp#L218)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:218`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L218)
 
 ---

@@ -81,7 +81,7 @@ MikuDanceStudio.exe --rhi-preview dx11 scene.pmm --scene-passes
 
 真实 PMM 的应用诊断仍分别记录 CPU 字段与 DX9/DX11/DX12 图像验收。
 它验证原编辑器实际时间步下的结果，不能自动证明独立宿主另一组物理时间步与 UI 图像相同。
-本轮日志和结果索引：`exports/cpu-bindings-passes-acceptance.json`。
+本轮日志和结果索引：`code/exports/cpu-bindings-passes-acceptance.json`。
 
 ## 本轮实测结果与未关闭项
 

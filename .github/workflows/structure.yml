@@ -24,4 +24,4 @@ jobs:
         with:
           python-version: '3.12'
       - name: Layout checks
-        run: bash scripts/run_layout_checks.sh
+        run: bash code/scripts/run_layout_checks.sh

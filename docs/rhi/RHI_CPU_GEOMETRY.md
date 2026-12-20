@@ -75,15 +75,15 @@ DX12 另有 debug layer 和隔离设备移除测试。
 Save As、回读和重新打开，并明确统计独立对照、上传校验和预览图像。
 
 ```powershell
-python tools/capture/run_cpu_geometry_diagnostic.py `
+python code/tools/capture/run_cpu_geometry_diagnostic.py `
   --gui build-x64/build/Release/pmm_v1_relocation_gui_test.exe `
   --application build-x64/build/Release/MikuDanceStudio.exe `
   --fixture C:/path/MikuMikuDanceE_v932/UserFile/sample.pmm `
-  --output exports/cpu-geometry-new-run --preview --material 13 --play
+  --output code/exports/cpu-geometry-new-run --preview --material 13 --play
 ```
 
 加 `--upload` 验证 CPU 上传路径；更换 x86 可执行文件验证同一流程。
-脚本要求使用新的证据目录。真实模型和图像属于外部素材，留在忽略的 `exports/`。
+脚本要求使用新的证据目录。真实模型和图像属于外部素材，留在忽略的 `code/exports/`。
 
 2026-10-05，本机 NVIDIA TITAN Xp 的实测结果：
 
@@ -103,12 +103,12 @@ python tools/capture/run_cpu_geometry_diagnostic.py `
 播放控制使用排队消息，避免跨进程同步停止调用阻断测试；GUI 子进程加入
 kill-on-close job，控制程序超时后释放它启动的应用。
 
-私有证据：`exports/cpu-current-ready-play-x64`、
-`exports/cpu-current-ready-upload-x86`、`exports/cpu-live-preview-final-x86`、
-`exports/cpu-geometry-step-compare-x64`；每个目录有 CSV 与 `run.json`。
-恢复／生命周期日志为 `exports/cpu-gpu-contracts-x64.log` 和
-`exports/cpu-gpu-contracts-x86.log`。Linux 日志为
-`exports/cpu-resource-final-linux.log`。
+私有证据：`code/exports/cpu-current-ready-play-x64`、
+`code/exports/cpu-current-ready-upload-x86`、`code/exports/cpu-live-preview-final-x86`、
+`code/exports/cpu-geometry-step-compare-x64`；每个目录有 CSV 与 `run.json`。
+恢复／生命周期日志为 `code/exports/cpu-gpu-contracts-x64.log` 和
+`code/exports/cpu-gpu-contracts-x86.log`。Linux 日志为
+`code/exports/cpu-resource-final-linux.log`。
 
 ## 尚未完成的边界
 

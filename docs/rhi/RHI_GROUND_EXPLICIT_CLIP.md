@@ -13,7 +13,7 @@ DX9's native clipped vertices or emulate a driver's clipping precision.
 
 ## Shared geometry and clipping controls
 
-`tests/support/explicit_clip_geometry.hpp` clips lines and polygons in homogeneous
+`code/tests/support/explicit_clip_geometry.hpp` clips lines and polygons in homogeneous
 coordinates. Plane order is fixed:
 
 1. `X + limitX * W >= 0`
@@ -130,7 +130,7 @@ unidentified.
 
 ## Audit, regression and reproduction
 
-`tools/analyze/analyze_ground_explicit_clip.py` independently reconstructs clipping and
+`code/tools/analyze/analyze_ground_explicit_clip.py` independently reconstructs clipping and
 fan geometry from the saved source float4 bytes. It verifies every uploaded
 geometry byte, guarded interior checks, raw images / thresholds against earlier
 evidence, application baselines, image hashes, per-pixel logs, monotonic ruler
@@ -152,16 +152,16 @@ After building `rhi_d3d9_replay_conversion_test` and `explicit_clip_geometry_tes
 run with fresh output folders:
 
 ```powershell
-build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --ground-explicit-lines exports/ground-rhi-prefix-x64 exports/ground-endpoint-final-x64 exports/new-explicit-line
-python tools/analyze/analyze_ground_explicit_clip.py lines exports/ground-rhi-prefix-x64 exports/ground-endpoint-final-x64 exports/new-explicit-line
-build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --ground-explicit-depth exports/ground-rhi-prefix-x86 exports/ground-depth-threshold-x64 exports/new-explicit-depth
-python tools/analyze/analyze_ground_explicit_clip.py depth exports/ground-rhi-prefix-x86 exports/ground-depth-threshold-x64 exports/new-explicit-depth
+build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --ground-explicit-lines code/exports/ground-rhi-prefix-x64 code/exports/ground-endpoint-final-x64 code/exports/new-explicit-line
+python code/tools/analyze/analyze_ground_explicit_clip.py lines code/exports/ground-rhi-prefix-x64 code/exports/ground-endpoint-final-x64 code/exports/new-explicit-line
+build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --ground-explicit-depth code/exports/ground-rhi-prefix-x86 code/exports/ground-depth-threshold-x64 code/exports/new-explicit-depth
+python code/tools/analyze/analyze_ground_explicit_clip.py depth code/exports/ground-rhi-prefix-x86 code/exports/ground-depth-threshold-x64 code/exports/new-explicit-depth
 ```
 
 Repeat using the x86 executable and the same inputs. Private PMM captures and
 measurement outputs remain ignored:
 
-- `exports/ground-explicit-line-final-{x64,x86}/`
-- `exports/ground-explicit-depth-final-{x64,x86}/`
-- `exports/ground-explicit-shared-input-architecture.json`
-- `exports/ground-explicit-regression-{x64,x86}.log`
+- `code/exports/ground-explicit-line-final-{x64,x86}/`
+- `code/exports/ground-explicit-depth-final-{x64,x86}/`
+- `code/exports/ground-explicit-shared-input-architecture.json`
+- `code/exports/ground-explicit-regression-{x64,x86}.log`

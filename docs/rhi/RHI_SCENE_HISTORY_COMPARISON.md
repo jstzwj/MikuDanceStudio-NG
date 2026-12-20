@@ -122,8 +122,8 @@ values. Original and translucent draws each change 88 pixels. Disabling depth
 changes 114 original / 122 translucent RGB pixels; disabling blending changes
 88 translucent RGB pixels. `history-acceptance.json` retains the full histograms.
 The external-resource evidence is retained in ignored directories
-`exports/rhi-real-dx11-history-{x64,x86}-final`; the consolidated independent
-verification is `exports/rhi-real-dx11-history-acceptance.json`.
+`code/exports/rhi-real-dx11-history-{x64,x86}-final`; the consolidated independent
+verification is `code/exports/rhi-real-dx11-history-acceptance.json`.
 Each comparison includes both raw targets, the actual before color and a report.
 The analyzer recalculates differences, maxima and changed pixels, and checks
 the actual application reference independently from target bytes.
@@ -149,8 +149,8 @@ checks that the adapter stayed off, verifies populated history, and requires
 measured depth/blend effects. Do not set `--vertex-byte` for this hardware profile.
 
 ```powershell
-build-x64/build/Release/rhi_d3d11_real_batch_test.exe exports/rhi-real-dx11-history-x64-final/translucent/real_batch.capture exports/rhi-real-dx11-history-x64-final/translucent/history
-python tools/analyze/analyze_rhi_real_batch.py exports/rhi-real-dx11-history-x64-final/translucent/history --images
+build-x64/build/Release/rhi_d3d11_real_batch_test.exe code/exports/rhi-real-dx11-history-x64-final/translucent/real_batch.capture code/exports/rhi-real-dx11-history-x64-final/translucent/history
+python code/tools/analyze/analyze_rhi_real_batch.py code/exports/rhi-real-dx11-history-x64-final/translucent/history --images
 ```
 
 ## Next gate

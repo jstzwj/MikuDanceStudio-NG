@@ -85,7 +85,7 @@ MME object/subset visibility overrides also retain DX9 fallback in this batch.
 
 ## mrt-hdr-v1
 
-The CC0 `assets/effects/portable/MrtHdr.fx` adds a bounded four-pass scene profile:
+The CC0 `res/effects/portable/MrtHdr.fx` adds a bounded four-pass scene profile:
 capture SceneColor, Split to RGBA16F LayerA/LayerB, sample both in Combine to an
 RGBA16F Hdr target, ToneMap into RGBA8 Tone, then Finish into FinalColor. All
 targets use the viewport extent. The final copy is exact. No sRGB conversion,

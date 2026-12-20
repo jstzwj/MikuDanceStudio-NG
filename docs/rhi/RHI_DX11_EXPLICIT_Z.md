@@ -40,7 +40,7 @@ the report retains any GPU/CPU mismatches, and such mismatches fail the diagnost
 
 ## Independent four-term Z geometry
 
-`tools/build/generate_z_geometry.py` uses seed 20261005, distinct from the preceding
+`code/tools/build/generate_z_geometry.py` uses seed 20261005, distinct from the preceding
 W geometry. Twelve triangles have nonzero object X/Y/Z, object W=1, and four
 nonzero clip-Z coefficients. The generator selects CPU signature discrimination
 and visible depths only; no GPU residual chooses or adjusts an input. Six cases
@@ -159,23 +159,23 @@ application path remains active.
 ## Reproduce and evidence
 
 ```powershell
-python tools/build/generate_z_geometry.py exports/z-explicit/fixtures.bin
-./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --z-explicit-geometry exports/z-explicit/fixtures.bin exports/z-explicit/x64
-./build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --z-explicit-geometry exports/z-explicit/fixtures.bin exports/z-explicit/x86
-python tools/analyze/analyze_z_explicit.py exports/z-explicit/x64 --fixtures exports/z-explicit/fixtures.bin --peer exports/z-explicit/x86
+python code/tools/build/generate_z_geometry.py code/exports/z-explicit/fixtures.bin
+./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --z-explicit-geometry code/exports/z-explicit/fixtures.bin code/exports/z-explicit/x64
+./build-x86/build/Release/rhi_d3d9_replay_conversion_test.exe --z-explicit-geometry code/exports/z-explicit/fixtures.bin code/exports/z-explicit/x86
+python code/tools/analyze/analyze_z_explicit.py code/exports/z-explicit/x64 --fixtures code/exports/z-explicit/fixtures.bin --peer code/exports/z-explicit/x86
 
 # Requires previously captured private PMM evidence; repeat for x86.
-./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --z-explicit-pmm exports/rhi-real-dx11-reduction-normals-x64 exports/shadow-prefix-dx11-x64 exports/z-explicit-pmm/x64
-python tools/analyze/analyze_z_explicit.py exports/z-explicit-pmm/x64 --reference exports/shadow-prefix-dx11-x64 --archive exports/rhi-real-dx11-reduction-normals-x64
-./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --accessory-w-gpu exports/rhi-real-dx11-reduction-normals-x64 exports/shadow-prefix-dx11-x64 3
-python tools/analyze/analyze_w_gpu_batch.py exports/rhi-real-dx11-reduction-normals-x64 exports/shadow-prefix-dx11-x64 3
+./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --z-explicit-pmm code/exports/rhi-real-dx11-reduction-normals-x64 code/exports/shadow-prefix-dx11-x64 code/exports/z-explicit-pmm/x64
+python code/tools/analyze/analyze_z_explicit.py code/exports/z-explicit-pmm/x64 --reference code/exports/shadow-prefix-dx11-x64 --archive code/exports/rhi-real-dx11-reduction-normals-x64
+./build-x64/build/Release/rhi_d3d9_replay_conversion_test.exe --accessory-w-gpu code/exports/rhi-real-dx11-reduction-normals-x64 code/exports/shadow-prefix-dx11-x64 3
+python code/tools/analyze/analyze_w_gpu_batch.py code/exports/rhi-real-dx11-reduction-normals-x64 code/exports/shadow-prefix-dx11-x64 3
 ```
 
 Generated fixtures, original-source bytes/matrices, GPU raw/final clip captures,
 threshold/verification CSV and analysis JSON remain ignored under
-`exports/z-explicit/` and `exports/z-explicit-pmm/`. Full image evidence is under
+`code/exports/z-explicit/` and `code/exports/z-explicit-pmm/`. Full image evidence is under
 each PMM reference's `accessory-w-gpu-{3,4,5}/` directory. Logs use
-`exports/z-explicit-*`; private assets and images are not added to source control.
+`code/exports/z-explicit-*`; private assets and images are not added to source control.
 
 The new asset-free `rhi_explicit_z_shader_hardware` CTest uses a fixed independent
 fixture with distinct fused/separate Z bits. It checks all three policies over
@@ -184,7 +184,7 @@ the existing replay, viewport and shared-clip tests; a passing CTest does not
 override the remaining x86 native image failure.
 
 Both builds and sixteen focused CTest checks pass (eight per architecture),
-recorded in `exports/z-explicit-final-build-{x64,x86}.log` and
-`exports/z-explicit-focused-{x64,x86}.log`. The final synthetic/reduced probes
+recorded in `code/exports/z-explicit-final-build-{x64,x86}.log` and
+`code/exports/z-explicit-focused-{x64,x86}.log`. The final synthetic/reduced probes
 also repeat both equality-interval endpoints. No broad renderer activation or
 scene/MSAA acceptance is inferred from these results.
