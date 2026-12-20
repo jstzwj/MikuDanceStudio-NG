@@ -23,6 +23,21 @@ if(WIN32 OR (UNIX AND NOT APPLE))
         RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO "${MDS_DIST_DIR}"
         RUNTIME_OUTPUT_DIRECTORY_MINSIZEREL "${MDS_DIST_DIR}")
 endif()
+if(UNIX AND NOT APPLE)
+    # The Linux build links the editor directly into MDS_DIST_DIR, which
+    # creates the distribution directory before `package_editor.py` runs.
+    # Mark that build-owned directory so the `dist` target may replace it,
+    # mirroring the Windows windeployqt POST_BUILD marker below. Do not claim
+    # an already-existing unmarked directory: package_editor.py must keep
+    # refusing arbitrary user directories and symlinks.
+    if(NOT EXISTS "${MDS_DIST_DIR}" OR EXISTS "${MDS_DIST_DIR}/.mds-dist")
+        add_custom_command(TARGET MikuDanceStudioNG POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${MDS_DIST_DIR}"
+            COMMAND "${CMAKE_COMMAND}" -E touch "${MDS_DIST_DIR}/.mds-dist"
+            COMMENT "Mark the in-place editor output as distribution-owned"
+            VERBATIM)
+    endif()
+endif()
 if(WIN32 AND NOT CMAKE_CROSSCOMPILING)
     get_target_property(mds_deploy_qmake Qt6::qmake IMPORTED_LOCATION)
     if(NOT mds_deploy_qmake)
