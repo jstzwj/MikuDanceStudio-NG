@@ -532,9 +532,9 @@ int main(int argc, char** argv) {
         palette.SetFilter(QStringLiteral("渲染"));
         CHECK(palette.VisibleCount() == 1);
         CHECK(palette.VisibleTexts().value(0).contains(QStringLiteral("Ray-MMD")));
-    // Match the shortcut as the palette displays it: "Ctrl+S" on Windows/Linux
-    // but the command (⌘) symbol on macOS.
-    palette.SetFilter(QKeySequence(QKeySequence::Save).toString(QKeySequence::NativeText));
+        // Match the shortcut as the palette displays it: "Ctrl+S" on Windows/Linux
+        // but the command (⌘) symbol on macOS.
+        palette.SetFilter(QKeySequence(QKeySequence::Save).toString(QKeySequence::NativeText));
         CHECK(palette.VisibleCount() == 1);
         palette.ActivateVisible(0);
         CHECK(palette.Chosen() == &saveAction);
