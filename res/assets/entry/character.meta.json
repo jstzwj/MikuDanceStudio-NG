@@ -1,0 +1,46 @@
+{
+  "slot": "entry/character",
+  "runtime_files": ["character.png", "character.webp", "character.jpg"],
+  "active": {
+    "file": "character.png",
+    "version": "riko-refine-v2-20261220",
+    "character": "星音 莉可 (Star-Note Riko) — 过渡资产，非最终插画",
+    "width": 3200,
+    "height": 4000,
+    "aspect": "4:5",
+    "mode": "RGBA",
+    "background": "transparent",
+    "color_space": "sRGB",
+    "bytes": 3821164,
+    "sha256": "2bb574895e04b45fa93f77ce931b5ec8da469d54c9a077fa97eca8a8baaf747a",
+    "archived": "versions/riko-refine-v2-20261220.png",
+    "source": {
+      "design": "docs/design/brand/ip/riko/refine-v2/concept-v2.svg (hero-root layer + inner-top patch)",
+      "editable_layer": "docs/design/brand/ip/riko/entry-hero/character.svg",
+      "export_spec": "docs/design/brand/ip/riko/entry-hero/EXPORT_SPEC.md",
+      "designer": "概念设计师",
+      "date": "2026-12-20"
+    },
+    "review": "用户已认可星音 莉可进入页; refine-v3 重画评审通过后替换（REFINE_V3_REVIEW.md / GPT_REFINE_HANDOFF.md）"
+  },
+  "ui_slot": {
+    "implementation": "code/src/frontend_qt/velvet/velvet_widgets.cpp (ComputeEntryLayout/PaintHero/PaintScrim)",
+    "loader": "code/src/frontend_qt/velvet_mode.cpp (entry/character.{png,webp,jpg})",
+    "wide": { "min_width_exclusive": 900, "height_vh": 108, "aspect": "4:5", "left_vw": -3, "top_vh": -4, "crop": "cover anchor top-center" },
+    "narrow": { "max_width_inclusive": 900, "top_px": 66, "left_vw": -20, "width_vw": 82, "aspect": "1:1", "crop": "cover anchor top-center" },
+    "missing_image": "hide hero, keep painted background/scrim, layout unchanged",
+    "paper_scrim_order": "wide: background -> scrim -> hero -> UI; narrow: background -> hero -> scrim -> UI"
+  },
+  "replacement": {
+    "steps": [
+      "Archive the active file to versions/<version>-<YYYYMMDD>.png without deleting older archives.",
+      "Overwrite res/assets/entry/character.png with the reviewed transparent PNG (long edge >= 2000, 3200+ recommended).",
+      "Update active.{version,width,height,bytes,sha256,archived,source} in this file and res/assets/entry/README.md.",
+      "Rebuild MikuDanceStudioNG (POST_BUILD copies res/assets to out/dist/assets), run velvet|qt_velvet_mode|velvet_ui_capture CTests and a real launch screenshot check.",
+      "Keep docs/design source files unchanged; only the runtime slot is replaced."
+    ],
+    "previous_versions": [
+      { "version": "riko-refine-v2-20261220", "archived": "versions/riko-refine-v2-20261220.png", "sha256": "2bb574895e04b45fa93f77ce931b5ec8da469d54c9a077fa97eca8a8baaf747a" }
+    ]
+  }
+}
