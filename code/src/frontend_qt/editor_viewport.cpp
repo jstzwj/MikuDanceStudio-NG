@@ -3,6 +3,7 @@
 #include "editor_style.hpp"
 #include "mobile_editor.hpp"
 #include "model_physics_dialog.hpp"
+#include "velvet/velvet_widgets.hpp"
 #include "mikudancestudio/sidebar_navigation.hpp"
 #include <QComboBox>
 #include <QAbstractButton>
@@ -10,6 +11,7 @@
 #include <QResizeEvent>
 #include <QScopedValueRollback>
 #include <QScrollBar>
+#include <limits>
 #ifdef __ANDROID__
 #include <QAccessibleWidget>
 #endif
@@ -25,6 +27,9 @@ void EditorWindow::CreateViewport(const rhi::BackendOptions& options) {
     next->SetFrameProfiling(frameTimings_.isOpen());
     lastPresentNs_ = 0;
     auto* container = QWidget::createWindowContainer(next, separate_ ? separate_ : canvas_);
+    container->setObjectName(QStringLiteral("editor.viewportContainer"));
+    if (velvet_)
+        velvet_->SetSceneHost(container);
 #ifdef __ANDROID__
     container->setAccessibleName("Scene viewport");
     // Android enumerates the focused native child's editor root. Keep its
@@ -66,7 +71,16 @@ void EditorWindow::CreateViewport(const rhi::BackendOptions& options) {
         // Camera-only interaction: defer the readout/render work to the next
         // frame tick instead of rebuilding the whole editor UI per wheel event.
         RequestViewRefresh();
+        if (velvet_) {
+            velvet_->NotifyCameraTurned();
+            RequestVelvetModelRect();
+        }
     };
+    next->boneDragStarted = [this] {
+        if (velvet_)
+            velvet_->NotifyBoneDragged();
+    };
+    next->modelClick = [this](QPointF position) { return PickModelAt(position); };
     viewport_->drag = [this](QPoint delta, Qt::MouseButtons buttons,
                              Qt::KeyboardModifiers modifiers) {
         if (!(buttons & Qt::RightButton) && !(buttons & Qt::MiddleButton))
@@ -85,6 +99,10 @@ void EditorWindow::CreateViewport(const rhi::BackendOptions& options) {
         // of times and starves the frame timer; update the readouts and draw on
         // the next timer tick instead.
         RequestViewRefresh();
+        if (velvet_ && ok && (delta.x() || delta.y())) {
+            velvet_->NotifyCameraTurned();
+            RequestVelvetModelRect();
+        }
     };
     Layout();
     // A replacement child of an already-visible QWidget is not implicitly
@@ -207,6 +225,8 @@ void EditorWindow::SetFullScreenViewport(bool enabled) {
     Refresh();
 }
 void EditorWindow::Layout() {
+    if (velvet_)
+        return;
     if (!canvas_)
         return;
     const bool compact = MobileEditorPlatform() && !fullScreen_ && !separate_ &&
@@ -325,7 +345,64 @@ void EditorWindow::Layout() {
 }
 void EditorWindow::resizeEvent(QResizeEvent* event) {
     QMainWindow::resizeEvent(event);
-    Layout();
+    if (velvet_) {
+        velvet_->setGeometry(rect());
+        velvet_->raise();
+    } else
+        Layout();
+}
+
+bool EditorWindow::PickModelAt(const QPointF& viewportPosition) {
+    if (!viewport_ || !viewportContainer_ || session_.Playing())
+        return false;
+    const QSize size = viewport_->size();
+    if (size.width() < 8 || size.height() < 8)
+        return false;
+    const qreal ratio = viewport_->devicePixelRatio();
+    const QPointF physical = viewportPosition * ratio;
+    std::uint8_t picked = 255;
+    qreal pickedArea = std::numeric_limits<qreal>::max();
+    for (const auto& model : session_.Document().models) {
+        std::vector<cpu_bone::ScreenPoint> points;
+        std::string reason;
+        if (!render::SceneBoneScreenPoints(session_.Runtime(), model.slot,
+                                           unsigned(std::max(1, qRound(size.width() * ratio))),
+                                           unsigned(std::max(1, qRound(size.height() * ratio))),
+                                           points, reason, session_.Selected().model))
+            continue;
+        int left = std::numeric_limits<int>::max(), top = left;
+        int right = std::numeric_limits<int>::min(), bottom = right;
+        for (const auto& point : points) {
+            if (point.clipW <= 0 || point.x >= 393939 || point.y >= 393939)
+                continue;
+            left = std::min(left, point.x);
+            right = std::max(right, point.x);
+            top = std::min(top, point.y);
+            bottom = std::max(bottom, point.y);
+        }
+        if (right <= left || bottom <= top)
+            continue;
+        // Skeleton bounds are narrower than the mesh; a small margin makes the
+        // character itself clickable without swallowing neighbouring models.
+        const QRectF bounds(left - 18 * ratio, top - 18 * ratio, (right - left) + 36 * ratio,
+                            (bottom - top) + 36 * ratio);
+        if (!bounds.contains(physical))
+            continue;
+        const qreal area = bounds.width() * bounds.height();
+        if (area < pickedArea) {
+            pickedArea = area;
+            picked = model.slot;
+        }
+    }
+    if (picked == 255)
+        return false;
+    if (picked == session_.Selected().model)
+        return true;
+    std::string reason;
+    const bool ok = Result(session_.SelectModel(picked, reason), reason);
+    if (ok)
+        Refresh();
+    return ok;
 }
 
 }

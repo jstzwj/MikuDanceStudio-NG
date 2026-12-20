@@ -44,8 +44,10 @@ render::SceneDrawItem Draw(std::uint32_t sceneObject, bool additive = false,
 int Run() {
 #if defined(_WIN32)
     _putenv_s("MDS_RAY_CONFIG", "");
+    _putenv_s("MDS_RENDER_PATH", "");
 #else
     unsetenv("MDS_RAY_CONFIG");
+    unsetenv("MDS_RENDER_PATH");
 #endif
     // A scene without unsupported material state stays on the Ray path.
     render::SceneRenderList list;
@@ -68,6 +70,88 @@ int Run() {
     // A plain model draw is supported.
     list.draws = {Draw(1u)};
     CHECK(ray::SupportsRayDefault(list));
+
+    // The shared preview/export policy: a clean frame has no block reason, and
+    // every blocking input has its own stable reason code, in a fixed order.
+    ray::RayDefaultPathInputs inputs;
+    CHECK(ray::RayDefaultUnavailableReason(list, inputs).empty());
+    {
+        auto wireframe = inputs;
+        wireframe.wireframe = true;
+        wireframe.mmeEffects = true;
+        wireframe.transparentModels = true;
+        wireframe.backgroundVideo = true;
+        wireframe.backgroundPicture = true;
+        wireframe.pipelineSupported = false;
+        CHECK(ray::RayDefaultUnavailableReason(list, wireframe) == "wireframe");
+    }
+    {
+        auto effects = inputs;
+        effects.mmeEffects = true;
+        CHECK(ray::RayDefaultUnavailableReason(list, effects) == "mme-effects");
+    }
+    {
+        auto transparent = inputs;
+        transparent.transparentModels = true;
+        CHECK(ray::RayDefaultUnavailableReason(list, transparent) == "transparent-models");
+    }
+    {
+        auto video = inputs;
+        video.backgroundVideo = true;
+        CHECK(ray::RayDefaultUnavailableReason(list, video) == "background-video");
+    }
+    {
+        auto picture = inputs;
+        picture.backgroundPicture = true;
+        CHECK(ray::RayDefaultUnavailableReason(list, picture) == "background-picture");
+    }
+    {
+        auto pipeline = inputs;
+        pipeline.pipelineSupported = false;
+        CHECK(ray::RayDefaultUnavailableReason(list, pipeline) == "ray-pipeline-unsupported");
+    }
+    // Scene-only blockers are consulted after the input flags; an empty list
+    // lets callers classify inputs without extracting the scene first.
+    {
+        render::SceneRenderList unsupported;
+        unsupported.draws = {Draw(1u, true)};
+        CHECK(ray::RayDefaultUnavailableReason(unsupported, inputs) ==
+              "scene-materials-unsupported");
+        CHECK(ray::RayDefaultUnavailableReason(render::SceneRenderList{}, inputs).empty());
+    }
+
+    // MDS_RENDER_PATH overrides the requested path for the renderer and the
+    // exporter alike; clearing it restores the stored display selection.
+    {
+        SceneDisplayOptions display;
+        display.renderPath = SceneRenderPath::Legacy;
+        CHECK(ray::ResolveSceneRenderPath(display) == SceneRenderPath::Legacy);
+#if defined(_WIN32)
+        _putenv_s("MDS_RENDER_PATH", "raytracing");
+#else
+        setenv("MDS_RENDER_PATH", "raytracing", 1);
+#endif
+        CHECK(ray::ResolveSceneRenderPath(display) == SceneRenderPath::RayTracing);
+#if defined(_WIN32)
+        _putenv_s("MDS_RENDER_PATH", "raytracing-gpu");
+#else
+        setenv("MDS_RENDER_PATH", "raytracing-gpu", 1);
+#endif
+        CHECK(ray::ResolveSceneRenderPath(display) == SceneRenderPath::RayTracingGpu);
+#if defined(_WIN32)
+        _putenv_s("MDS_RENDER_PATH", "legacy");
+#else
+        setenv("MDS_RENDER_PATH", "legacy", 1);
+#endif
+        display.renderPath = SceneRenderPath::RayDefault;
+        CHECK(ray::ResolveSceneRenderPath(display) == SceneRenderPath::Legacy);
+#if defined(_WIN32)
+        _putenv_s("MDS_RENDER_PATH", "");
+#else
+        unsetenv("MDS_RENDER_PATH");
+#endif
+        CHECK(ray::ResolveSceneRenderPath(display) == SceneRenderPath::RayDefault);
+    }
 
     // The scene hint resolves `<scene>.ray.txt`, including accessory-only PMMs
     // that carry no model path for the legacy hint. Both the replaced-extension

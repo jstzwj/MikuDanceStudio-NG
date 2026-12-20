@@ -4,6 +4,7 @@
 #include "editor_style.hpp"
 #include "editor_font.hpp"
 #include "export_command.hpp"
+#include "velvet_probe.hpp"
 #include <QApplication>
 #include <QIcon>
 #include <QProxyStyle>
@@ -312,19 +313,23 @@ int main(int argc, char** argv) {
     for (const auto& language : mikudancestudio::qt::Language::Available())
         languageCodes.append(language.code);
     parser.addOption({"language", "UI language: " + languageCodes.join(", "), "language"});
+    parser.addOption({"ui", "Editor UI: classic or velvet", "mode", "classic"});
+    parser.addOption(
+        {"velvet-probe", "Write Velvet native input-routing evidence to <base>.json/.png", "base"});
     parser.addOption({"gpu-driver", "GPU driver: hardware or software", "driver"});
-    parser.addOption({"render-path",
-                      "Scene render path: legacy, ray, raytracing or raytracing-gpu", "path"});
-    parser.addOption({"no-ray-query",
-                      "Use the compute-BVH path for GPU ray tracing even when ray query is available"});
-    parser.addOption({"no-rt-denoise",
-                      "Skip the interactive GPU ray tracing preview denoise/history pass"});
-    parser.addOption({"rt-scheme2",
-                      "Use the legacy scheme-2 GPU ray tracing worker for comparison"});
+    parser.addOption(
+        {"render-path", "Scene render path: legacy, ray, raytracing or raytracing-gpu", "path"});
+    parser.addOption(
+        {"no-ray-query",
+         "Use the compute-BVH path for GPU ray tracing even when ray query is available"});
+    parser.addOption(
+        {"no-rt-denoise", "Skip the interactive GPU ray tracing preview denoise/history pass"});
+    parser.addOption(
+        {"rt-scheme2", "Use the legacy scheme-2 GPU ray tracing worker for comparison"});
     parser.addOption({"rt-preview-edge",
                       "Longest edge of the interactive ray tracing preview in pixels", "pixels"});
-    parser.addOption({"rt-preview-samples",
-                      "Samples per interactive ray tracing preview update", "samples"});
+    parser.addOption(
+        {"rt-preview-samples", "Samples per interactive ray tracing preview update", "samples"});
     parser.addOption({"assets", "Builtin asset directory", "directory",
                       QDir(QCoreApplication::applicationDirPath() + "/../Resources/assets").exists()
                           ? QCoreApplication::applicationDirPath() + "/../Resources/assets"
@@ -409,9 +414,18 @@ int main(int argc, char** argv) {
     if (parser.isSet("android-acceptance") && parser.isSet("android-media-fixtures"))
         acceptanceAudio = mikudancestudio::qt::CreateAudioOutput();
 #endif
-    mikudancestudio::qt::EditorWindow window(assets, testing, std::move(acceptanceAudio));
+    // The probe drives the editor like a user would; keep its settings in a
+    // sidecar next to the probe output instead of the user's editor.json.
+    std::optional<mikudancestudio::qt::EditorSettingsStore> probeSettings;
+    if (parser.isSet("velvet-probe"))
+        probeSettings.emplace(parser.value("velvet-probe") + QStringLiteral(".editor.json"));
+    mikudancestudio::qt::EditorWindow window(assets, testing, std::move(acceptanceAudio),
+                                             probeSettings);
+    // ui.mode from editor settings; an explicit --ui outranks the saved value.
+    window.ApplyStartupUiMode(parser.isSet("ui"), parser.value("ui"));
     if (requestedRenderPath)
-        window.Session().SetRenderPath(*requestedRenderPath);
+        // CLI override is not persisted; it still refreshes menus/readouts.
+        window.SelectRenderPath(*requestedRenderPath, false);
     if (parser.isSet("deployment-check"))
         return DeploymentCheck(window, parser.value("deployment-check"), assets,
                                parser.positionalArguments().value(0));
@@ -431,6 +445,14 @@ int main(int argc, char** argv) {
         window.SetLanguage(parser.value("language"));
     if (!parser.positionalArguments().empty())
         window.Open(mikudancestudio::qt::Path(parser.positionalArguments()[0]));
+    if (parser.isSet("velvet-probe")) {
+        if (!window.VelvetActive())
+            window.EnableVelvetUi();
+        if (mikudancestudio::qt::RunVelvetProbe(window, parser.value("velvet-probe")))
+            return app.exec();
+        qWarning() << "velvet-probe requires native Windows window handles";
+        return 2;
+    }
 #ifdef __ANDROID__
     if (parser.isSet("android-acceptance"))
         return mikudancestudio::qt::RunAndroidAcceptance(app, window,

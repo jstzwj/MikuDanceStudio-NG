@@ -3,6 +3,7 @@
 #include "numeric_dialog.hpp"
 #include "english_name_dialog.hpp"
 #include "model_physics_dialog.hpp"
+#include "velvet/velvet_widgets.hpp"
 #include "mikudancestudio/file_drop.hpp"
 #include <filesystem>
 #include <system_error>
@@ -47,15 +48,26 @@ bool EditorWindow::Open(const std::filesystem::path& path) {
     const bool ok = Result(session_.Open(path, r), r);
     if (ok) {
         mediaInterrupted_ = false;
+        recentProject_ = Path(path);
+        firstRunSeen_ = true;
+        SaveSettings();
         Refresh();
+        if (velvet_) {
+            velvet_->Render()->ResetExportEdits();
+            UpdateVelvetRenderSheet();
+            velvet_->ShowStage();
+        }
     }
     return ok;
 }
 bool EditorWindow::Save(const std::filesystem::path& path) {
     std::string r;
     const bool ok = Result(session_.Save(path, AtomicSave, r), r);
-    if (ok)
+    if (ok) {
+        recentProject_ = Path(path);
+        SaveSettings();
         Refresh();
+    }
     return ok;
 }
 bool EditorWindow::ConfirmUnsaved() {
@@ -85,6 +97,15 @@ void EditorWindow::closeEvent(QCloseEvent* e) {
     } else
         confirmed = ConfirmUnsaved();
     if (confirmed) {
+        if (velvet_ && velvet_->OverlaysTopLevel()) {
+            // Promoted chrome / coach / HUD are parentless tool windows, and
+            // the shell re-shows them from its window event filter while the
+            // stage is active. Bring the shell back to the entry layer so they
+            // are hidden and stay hidden when the main window hides; otherwise
+            // QApplication keeps waiting for them and app.exec() never returns,
+            // so the VelvetShell destructor (which owns them) never runs.
+            velvet_->ShowEntry();
+        }
         if (edgeDialog_)
             edgeDialog_->close();
         if (gravityDialog_)

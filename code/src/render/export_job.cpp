@@ -168,12 +168,20 @@ bool RunExport(const ExportSnapshot& snapshot, const std::filesystem::path& buil
             settings.video = decoded.image;
         }
         rhi::RenderFrame frame;
-        const bool useRayDefault =
-            ray::ResolveSceneRenderPath(settings.display) == SceneRenderPath::RayDefault &&
-            snapshot.effects.assignments.empty() && !settings.display.wireframe &&
-            !settings.display.transparentModels && !settings.video && !snapshot.assets.picture &&
+        // Same policy object as the viewport: the preview and the exporter must
+        // pick the same renderer (and the same fallback) for the same frame.
+        const ray::RayDefaultPathInputs rayInputs{
+            !snapshot.effects.assignments.empty(),
+            settings.display.wireframe,
+            settings.display.transparentModels,
+            settings.video != nullptr,
+            snapshot.assets.picture != nullptr,
             backend.device->BackendType() != rhi::Backend::Null &&
-            backend.device->FormatFeatures(rhi::TextureFormat::Rgba16Float).render;
+                backend.device->FormatFeatures(rhi::TextureFormat::Rgba16Float).render};
+        const bool rayRequested =
+            ray::ResolveSceneRenderPath(settings.display) == SceneRenderPath::RayDefault;
+        const bool useRayDefault =
+            rayRequested && ray::RayDefaultUnavailableReason({}, rayInputs).empty();
         bool rayBuilt = false;
         if (useRayDefault) {
             render::SceneRenderList sceneList;
@@ -181,7 +189,7 @@ bool RunExport(const ExportSnapshot& snapshot, const std::filesystem::path& buil
                 return false;
             // The Ray path cannot express every MMD material yet; keep the
             // legacy pixels instead of silently dropping tint/additive state.
-            if (ray::SupportsRayDefault(sceneList)) {
+            if (ray::RayDefaultUnavailableReason(sceneList, rayInputs).empty()) {
                 // The project path locates `<scene>.ray.txt` for every scene,
                 // including accessory-only ones with no model path.
                 std::filesystem::path hintPath = snapshot.project;

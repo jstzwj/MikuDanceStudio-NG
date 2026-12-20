@@ -147,6 +147,15 @@ function(mds_add_qt_editor)
         add_test(NAME qt_reference_render COMMAND qt_reference_render_test "${root}/../res/assets"
             "${root}/../res/examples/RayTracing/03_cornell_box.pmm")
         set_tests_properties(qt_reference_render PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
+        # Core viewport test: effective render path, fallback reason and the
+        # MDS_RENDER_PATH override as seen by the renderer and export snapshot.
+        qt_add_executable(qt_viewport_path_state_test
+            "${root}/tests/unit/frontend_qt/qt_viewport_path_state_test.cpp")
+        target_link_libraries(qt_viewport_path_state_test PRIVATE mikudancestudio_frontend_qt)
+        add_test(NAME qt_viewport_path_state COMMAND qt_viewport_path_state_test
+            "${root}/../res/assets")
+        set_tests_properties(qt_viewport_path_state PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
         qt_add_executable(qt_mobile_editor_test "${root}/tests/unit/frontend_qt/qt_mobile_editor_test.cpp")
         target_link_libraries(qt_mobile_editor_test PRIVATE mikudancestudio_frontend_qt Qt6::Test)
         add_test(NAME qt_mobile_editor COMMAND ${Python3_EXECUTABLE}
@@ -156,7 +165,7 @@ function(mds_add_qt_editor)
             TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
         qt_add_executable(qt_translation_catalog_test "${root}/tests/unit/frontend_qt/qt_translation_catalog_test.cpp")
         target_link_libraries(qt_translation_catalog_test PRIVATE mikudancestudio_frontend_qt)
-        add_test(NAME qt_translation_runtime COMMAND qt_translation_catalog_test "${root}/../translations")
+        add_test(NAME qt_translation_runtime COMMAND qt_translation_catalog_test "${root}/../res/translations")
         add_test(NAME qt_translation_catalogs COMMAND "${Python3_EXECUTABLE}"
             "${root}/tests/scripts/test_qt_translation_catalogs.py" --lupdate $<TARGET_FILE:Qt6::lupdate>)
         set_tests_properties(qt_translation_runtime qt_translation_catalogs PROPERTIES
@@ -198,6 +207,13 @@ function(mds_add_qt_editor)
             target_link_libraries(qt_shown_ui_test PRIVATE "-framework ApplicationServices")
         endif()
         if(WIN32)
+            # The frozen native-control references below are 96-DPI logical
+            # coordinates (see the trackbar geometry header and the edit-layout
+            # reference JSON).
+            # A DPI-aware process on a scaled host reports physical-pixel native
+            # metrics and misses them by 1 px, so run these legacy-oracle tests
+            # with the Windows QPA's DPI-unaware mode; real fractional-DPR
+            # coverage lives in the qt_*_dpi_* suite.
             qt_add_executable(qt_multiline_paint_test "${root}/tests/unit/frontend_qt/qt_multiline_paint_test.cpp"
                 "${root}/../res/frontend_qt/windows.manifest" "${root}/../res/templates/dialog/dialogs.rc")
             target_link_libraries(qt_multiline_paint_test PRIVATE mikudancestudio_frontend_qt gdi32 user32)
@@ -214,22 +230,22 @@ function(mds_add_qt_editor)
             target_link_libraries(qt_monitor_transition_test PRIVATE mikudancestudio_frontend_qt Qt6::Test user32)
             add_test(NAME qt_multiline_paint COMMAND qt_multiline_paint_test "${CMAKE_BINARY_DIR}/multiline-paint")
             set_tests_properties(qt_multiline_paint PROPERTIES LABELS "p4;hidden;qt;appearance;oracle"
-                TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=windows")
+                TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=windows:dpiawareness=0")
             add_test(NAME qt_multiline_unicode COMMAND qt_multiline_paint_test "${CMAKE_BINARY_DIR}/multiline-unicode" --unicode-contract)
             set_tests_properties(qt_multiline_unicode PROPERTIES LABELS "p4;hidden;qt;appearance;oracle;unicode"
-                TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=windows")
+                TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=windows:dpiawareness=0")
             qt_add_executable(qt_multiline_hit_test "${root}/tests/unit/frontend_qt/qt_multiline_hit_test.cpp")
             target_link_libraries(qt_multiline_hit_test PRIVATE mikudancestudio_frontend_qt)
             add_test(NAME qt_multiline_hit COMMAND qt_multiline_hit_test
                 "${root}/tests/data/reference/original-multiline-hit.json")
             set_tests_properties(qt_multiline_hit PROPERTIES LABELS "p4;hidden;qt;input;oracle"
-                TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=windows")
+                TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=windows:dpiawareness=0")
             qt_add_executable(qt_multiline_drag_test "${root}/tests/unit/frontend_qt/qt_multiline_drag_test.cpp")
             target_link_libraries(qt_multiline_drag_test PRIVATE mikudancestudio_frontend_qt)
             add_test(NAME qt_multiline_drag COMMAND qt_multiline_drag_test
                 "${root}/tests/data/reference/original-multiline-outside.json")
             set_tests_properties(qt_multiline_drag PROPERTIES LABELS "p4;hidden;qt;input;oracle"
-                TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=windows")
+                TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=windows:dpiawareness=0")
             qt_add_executable(qt_multiline_navigation_test "${root}/tests/unit/frontend_qt/qt_multiline_navigation_test.cpp")
             target_link_libraries(qt_multiline_navigation_test PRIVATE mikudancestudio_frontend_qt)
             add_test(NAME qt_multiline_navigation COMMAND qt_multiline_navigation_test
@@ -241,7 +257,7 @@ function(mds_add_qt_editor)
             add_test(NAME qt_multiline_layout COMMAND qt_multiline_layout_test
                 "${root}/tests/data/reference/original-multiline-layout.json")
             set_tests_properties(qt_multiline_layout PROPERTIES LABELS "p4;hidden;qt;appearance;oracle"
-                TIMEOUT 30 ENVIRONMENT "QT_QPA_PLATFORM=windows")
+                TIMEOUT 30 ENVIRONMENT "QT_QPA_PLATFORM=windows:dpiawareness=0")
             target_sources(qt_editor_chrome_test PRIVATE "${root}/../res/frontend_qt/windows.manifest")
         endif()
         add_test(NAME qt_editor_chrome COMMAND qt_editor_chrome_test "${root}/../res/assets" "${CMAKE_BINARY_DIR}/editor-chrome")
@@ -268,13 +284,13 @@ function(mds_add_qt_editor)
                 MDS_EDIT_LAYOUT_REFERENCE="${root}/tests/data/reference/original-edit-layouts.json")
             target_link_libraries(qt_control_style_test PRIVATE mikudancestudio_frontend_qt gdi32 user32 comctl32 uxtheme)
             add_test(NAME qt_control_style COMMAND qt_control_style_test "${CMAKE_BINARY_DIR}/control-style")
-            set_tests_properties(qt_control_style PROPERTIES LABELS "p4;hidden;qt;appearance" TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=windows")
+            set_tests_properties(qt_control_style PROPERTIES LABELS "p4;hidden;qt;appearance" TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=windows:dpiawareness=0")
             add_test(NAME qt_control_text COMMAND qt_control_style_test --text "${CMAKE_BINARY_DIR}/control-text")
-            set_tests_properties(qt_control_text PROPERTIES LABELS "p4;hidden;qt;appearance" TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=windows")
+            set_tests_properties(qt_control_text PROPERTIES LABELS "p4;hidden;qt;appearance" TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=windows:dpiawareness=0")
             add_test(NAME qt_list_content COMMAND qt_control_style_test --content "${CMAKE_BINARY_DIR}/list-content")
-            set_tests_properties(qt_list_content PROPERTIES LABELS "p4;hidden;qt;appearance" TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=windows")
+            set_tests_properties(qt_list_content PROPERTIES LABELS "p4;hidden;qt;appearance" TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=windows:dpiawareness=0")
             add_test(NAME qt_edit_content COMMAND qt_control_style_test --edit-text "${CMAKE_BINARY_DIR}/edit-content")
-            set_tests_properties(qt_edit_content PROPERTIES LABELS "p4;hidden;qt;appearance" TIMEOUT 120 ENVIRONMENT "QT_QPA_PLATFORM=windows")
+            set_tests_properties(qt_edit_content PROPERTIES LABELS "p4;hidden;qt;appearance" TIMEOUT 120 ENVIRONMENT "QT_QPA_PLATFORM=windows:dpiawareness=0")
             target_link_libraries(qt_editor_font_test PRIVATE gdi32)
             qt_add_executable(qt_native_input_test "${root}/tests/unit/frontend_qt/qt_native_input_test.cpp")
             target_link_libraries(qt_native_input_test PRIVATE mikudancestudio_frontend_qt user32)
@@ -295,7 +311,7 @@ function(mds_add_qt_editor)
                 "${root}/../res/templates/dialog/dialogs.rc")
             target_link_libraries(qt_static_label_test PRIVATE gdi32 user32)
             add_test(NAME qt_static_label_native COMMAND qt_static_label_test "${CMAKE_BINARY_DIR}/static-label-native" --native)
-            set_tests_properties(qt_static_label_native PROPERTIES LABELS "p4;hidden;qt;appearance;oracle" TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=windows")
+            set_tests_properties(qt_static_label_native PROPERTIES LABELS "p4;hidden;qt;appearance;oracle" TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=windows:dpiawareness=0")
         endif()
         qt_add_executable(qt_c1_workflow_test "${root}/tests/unit/frontend_qt/qt_c1_workflow_test.cpp")
         target_link_libraries(qt_c1_workflow_test PRIVATE mikudancestudio_frontend_qt)

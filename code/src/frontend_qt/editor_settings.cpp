@@ -38,6 +38,13 @@ void Validate(EditorSettings& settings) {
         settings.renderPath = -1;
     if (settings.rayConfigPath.size() > 32768 || settings.rayConfigPath.contains(QChar::Null))
         settings.rayConfigPath.clear();
+    if (settings.recentProject.size() > 32768 || settings.recentProject.contains(QChar::Null))
+        settings.recentProject.clear();
+    if (settings.uiMode != "velvet" && settings.uiMode != "classic")
+        settings.uiMode = "classic";
+    if (settings.velvetSize.width() < 0 || settings.velvetSize.height() < 0 ||
+        settings.velvetSize.width() > 8192 || settings.velvetSize.height() > 8192)
+        settings.velvetSize = QSize(-1, -1);
 }
 
 enum class ReadState {
@@ -146,6 +153,10 @@ EditorSettings EditorSettingsStore::Load(QString& diagnostic) const {
                                                 QByteArray::AbortOnBase64DecodingErrors);
     s.separateSize = {object["width"].toInt(s.separateSize.width()),
                       object["height"].toInt(s.separateSize.height())};
+    s.firstRunSeen = object["firstRunSeen"].toBool(s.firstRunSeen);
+    s.recentProject = object["recentProject"].toString(s.recentProject);
+    s.uiMode = object["uiMode"].toString(s.uiMode);
+    s.velvetSize = {object["velvetWidth"].toInt(-1), object["velvetHeight"].toInt(-1)};
     Validate(s);
     return s;
 }
@@ -190,7 +201,12 @@ bool EditorSettingsStore::Save(const EditorSettings& input, QString& diagnostic)
                                   {"alwaysOnTop", s.alwaysOnTop},
                                   {"geometry", QString::fromLatin1(s.separateGeometry.toBase64())},
                                   {"width", s.separateSize.width()},
-                                  {"height", s.separateSize.height()}})
+                                  {"height", s.separateSize.height()},
+                                  {"firstRunSeen", s.firstRunSeen},
+                                  {"recentProject", s.recentProject},
+                                  {"uiMode", s.uiMode},
+                                  {"velvetWidth", s.velvetSize.width()},
+                                  {"velvetHeight", s.velvetSize.height()}})
             .toJson();
     QSaveFile file(path_);
     if (data.size() > MaxBytes || !file.open(QIODevice::WriteOnly) ||

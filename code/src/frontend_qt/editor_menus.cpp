@@ -268,6 +268,9 @@ void EditorWindow::BuildMenus() {
         connect(action, &QAction::triggered, this,
                 [this, path = pair.first] { ApplyRenderPath(path); });
     }
+    // The checked entry follows the resolved request (MDS_RENDER_PATH and CLI
+    // overrides included), so refresh it whenever the submenu opens.
+    connect(renderPath, &QMenu::aboutToShow, this, [this] { RefreshMenus(); });
     auto* rayConfig = rendering->addAction(language_.Text("menu.rayconfig"));
     rayConfig->setObjectName("render.rayconfig");
     rayConfig->setProperty("mmdTextId", "menu.rayconfig");
@@ -351,7 +354,7 @@ void EditorWindow::RefreshMenus() {
         for (auto* action : renderPath->actions()) {
             const auto value = action->property("renderPath");
             if (value.isValid())
-                action->setChecked(value.toInt() == int(session_.DisplayOptions().renderPath));
+                action->setChecked(value.toInt() == int(RequestedRenderPath()));
         }
     if (auto* renderer = findChild<QMenu*>("menu.renderer"))
         for (auto* action : renderer->actions())

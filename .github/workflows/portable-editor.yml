@@ -287,6 +287,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:MDS_GPU_BACKEND = 'd3d12'
           python code/tests/scripts/test_runtime_cpu_scene.py --passes out/build/qt_presentation_test.exe --assets res/assets
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Velvet stage/entry UI: pure Qt offscreen tests (no shown display needed).
+          ctest --test-dir out/build -C Release -L velvet --no-tests=error --output-on-failure --output-junit velvet.xml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Hidden control observers only
         if: env.MDS_OBSERVERS_ONLY == 'true'
         run: ctest --test-dir out/build -C Release -R '^(qt_control_style|qt_control_text|qt_list_content|qt_edit_content|qt_multiline_paint)$' --output-on-failure --output-junit p4.xml
@@ -538,6 +542,8 @@ jobs:
           cmake --build out/build --parallel 3
           cmake --build out/build --target qt_wayland_pointer_test --parallel 3
           ctest --test-dir out/build -L 'p4|p5' --output-on-failure --output-junit p4.xml
+          # Velvet stage/entry UI: offscreen Qt tests, same targets as Windows.
+          ctest --test-dir out/build -L velvet --no-tests=error --output-on-failure --output-junit velvet.xml
       - name: Qt X11 and Wayland surfaces in isolated displays
         if: ${{ !inputs.ui_only }}
         env:
@@ -739,6 +745,8 @@ jobs:
           fi
           cmake --build out/build --parallel 3
           ctest --test-dir out/build -L 'p4|p5' --output-on-failure --output-junit p4.xml
+          # Velvet stage/entry UI: offscreen Qt tests, same targets as Windows/Linux.
+          ctest --test-dir out/build -L velvet --no-tests=error --output-on-failure --output-junit velvet.xml
           MDS_QT_ISOLATED_DISPLAY=1 MDS_GPU_BACKEND=metal python code/tests/scripts/test_runtime_cpu_scene.py --passes out/build/qt_presentation_test --assets res/assets
           MDS_QT_ISOLATED_DISPLAY=1 out/build/qt_metal_present_test
           MDS_QT_ISOLATED_DISPLAY=1 QT_SCALE_FACTOR=2 out/build/qt_metal_present_test

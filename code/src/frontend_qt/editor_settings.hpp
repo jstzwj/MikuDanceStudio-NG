@@ -17,6 +17,15 @@ struct EditorSettings {
     bool separate = false, alwaysOnTop = false;
     QByteArray separateGeometry;
     QSize separateSize{800, 657};
+    // Velvet Stage: tutorial completion and the last project the entry screen
+    // may offer. Both are additive JSON keys; older builds ignore them.
+    bool firstRunSeen = false;
+    QString recentProject;
+    // Last UI the user chose ("classic" or "velvet"); --ui overrides it.
+    QString uiMode = "classic";
+    // Last velvet/entry window client size (user-resizable, any aspect).
+    // Invalid (-1,-1) means "use the 16:9 default for the current screen".
+    QSize velvetSize{-1, -1};
 };
 
 class EditorSettingsStore {

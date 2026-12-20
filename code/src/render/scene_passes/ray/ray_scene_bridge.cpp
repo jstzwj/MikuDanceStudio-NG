@@ -466,6 +466,25 @@ bool SupportsRayDefault(const render::SceneRenderList& sceneList) {
     return true;
 }
 
+std::string RayDefaultUnavailableReason(const render::SceneRenderList& sceneList,
+                                        const RayDefaultPathInputs& inputs) {
+    if (inputs.wireframe)
+        return "wireframe";
+    if (inputs.mmeEffects)
+        return "mme-effects";
+    if (inputs.transparentModels)
+        return "transparent-models";
+    if (inputs.backgroundVideo)
+        return "background-video";
+    if (inputs.backgroundPicture)
+        return "background-picture";
+    if (!inputs.pipelineSupported)
+        return "ray-pipeline-unsupported";
+    if (!SupportsRayDefault(sceneList))
+        return "scene-materials-unsupported";
+    return {};
+}
+
 SceneRenderPath ResolveSceneRenderPath(const SceneDisplayOptions& display) {
     if (const char* env = std::getenv("MDS_RENDER_PATH")) {
         std::string v(env);

@@ -58,12 +58,28 @@ public:
     // allocates no MSAA resolve attachments.
     bool RayPathActive() const { return activePath_ == SceneRenderPath::RayDefault; }
     SceneRenderPath ActivePath() const { return activePath_; }
+    // What the renderer actually ran versus what was asked for. The two differ
+    // when Ray-MMD falls back for scene features it cannot express (wireframe,
+    // MME effects, tint morphs...). UI readouts must follow this state instead
+    // of re-deriving the path from the session request.
+    struct PathState {
+        SceneRenderPath requested = SceneRenderPath::RayDefault;
+        SceneRenderPath active = SceneRenderPath::RayDefault;
+        bool prepared = false;
+        std::string fallbackReason;
+    };
+    const PathState& CurrentPathState() const { return pathState_; }
     // Last device selected by the presentation pipeline. The Ray/RT engine
     // names depend on these capabilities, so Android qualification reports them.
     int BackendType() const { return backendType_.load(std::memory_order_relaxed); }
     bool RayQuerySupported() const { return rayQuery_.load(std::memory_order_relaxed); }
     std::function<void(QPoint, Qt::MouseButtons, Qt::KeyboardModifiers)> drag;
     std::function<void(int)> zoom;
+    // Left click on the render surface; returns true when a model was picked.
+    std::function<bool(QPointF)> modelClick;
+    // Raised once per accepted joint drag. Tutorial gating uses it instead of
+    // guessing from the undo stack.
+    std::function<void()> boneDragStarted;
     std::function<bool()> presentationBlocked;
     std::function<void(bool, const std::string&)> changed;
     std::function<render::PhysicsEditView()> physicsEdit;
@@ -78,6 +94,8 @@ public:
     std::uint64_t PreviewDeviceReadbacks() const;
     std::uint64_t PreviewDevicePresentations() const;
     std::uint64_t FrameBuilds() const { return frameBuilds_; }
+    // Last one-second render-frame sample (0 until a frame has been presented).
+    unsigned FramesPerSecond() const { return framesPerSecond_; }
     rhi::PreviewState PresentationState() const;
     const std::string& EffectReport() const {
         return deviceError_.empty() ? effects_.Report() : deviceError_;
@@ -156,6 +174,8 @@ private:
     int ToolAt(QPointF);
     bool frameCached_ = false;
     SceneRenderPath activePath_ = SceneRenderPath::Legacy;
+    PathState pathState_;
+    void RecordPathState(SceneRenderPath requested, SceneRenderPath active, std::string fallback);
     struct ReferenceResult {
         rhi::RenderFrame frame;
         std::string error;
@@ -217,6 +237,7 @@ private:
     QPoint DevicePoint(QPointF) const;
     void FinishBoxSelection();
     bool box_ = false, boxAdditive_ = false;
+    QPointF pressPosition_;
     std::uint8_t boxModel_ = 255;
     QPointF anchor_;
     std::vector<cpu_bone::ScreenPoint> bonePoints_;

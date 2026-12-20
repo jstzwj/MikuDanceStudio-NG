@@ -35,6 +35,28 @@ RayConfig ResolveRayConfig(const SceneDisplayOptions& display,
 // never switches mid-export.
 bool SupportsRayDefault(const render::SceneRenderList& sceneList);
 
+// Inputs outside the scene list that decide whether the Ray-MMD default path
+// can render a frame. The viewport and the export job feed the same inputs into
+// RayDefaultUnavailableReason so preview and export never pick different
+// renderers for the same frame.
+struct RayDefaultPathInputs {
+    bool mmeEffects = false; // effects.assignments is non-empty
+    bool wireframe = false;
+    bool transparentModels = false;
+    bool backgroundVideo = false;   // a background-video frame is present
+    bool backgroundPicture = false; // a loaded background picture is present
+    bool pipelineSupported = true;  // RHI can render Rgba16Float on a real device
+};
+
+// Empty when Ray-MMD may render `sceneList`; otherwise one stable reason code,
+// checked in this order: "wireframe", "mme-effects", "transparent-models",
+// "background-video", "background-picture", "ray-pipeline-unsupported",
+// "scene-materials-unsupported". `sceneList` is only consulted after every
+// input flag has passed, so callers may pass an empty list to classify inputs
+// before extracting the scene.
+std::string RayDefaultUnavailableReason(const render::SceneRenderList& sceneList,
+                                        const RayDefaultPathInputs& inputs);
+
 // Primary entry point: compile a renderer-agnostic SceneRenderList directly
 // into the 19-pass Ray-MMD PBR RenderFrame (or Lavapipe Software RT output
 // when `config.enableSoftwareRT` is enabled and available), without building

@@ -547,6 +547,19 @@ $env:MDS_FRAME_TIMINGS = "$env:TEMP\mds-frame-times.csv"
 
 每条记录对应一次由编辑器定时器驱动、成功呈现的帧。`path` 是实际使用的渲染路径。`fps_limit` 来自项目设置，`screen_hz` 来自当前窗口所在的屏幕。按 `playing` 区分静止与播放，跳过启动、切换模式和窗口大小变化时的样本。取连续样本的 `1000 / 平均 present_interval_ms` 可得到这段时间的窗口呈现速率。
 
+### 渲染路径状态与 Ray-MMD 回退
+
+`Viewport::CurrentPathState()`（`code/src/frontend_qt/viewport.hpp`）是“实际生效渲染路径”的唯一读取口，最近一次成功准备的帧写入：
+
+- `requested`：`ray::ResolveSceneRenderPath` 解析后的请求（含 `MDS_RENDER_PATH` 覆盖）；
+- `active`：该帧实际使用的路径；`ActivePath()` / `RayPathActive()` 与它同源；
+- `prepared`：是否已准备过帧；为 `false` 时读数方应回落到 `requested`；
+- `fallbackReason`：`active != requested` 时的稳定原因码。
+
+Ray-MMD 的可用性判定与原因码集中在 `ray::RayDefaultUnavailableReason`（`code/include/mikudancestudio/ray_scene_frame.hpp`），视口预览（`viewport.cpp`）与导出（`code/src/render/export_job.cpp`）共用同一策略，因此同一帧在预览与导出中选择相同的渲染器。原因码按固定顺序取首个命中：`wireframe`、`mme-effects`、`transparent-models`、`background-video`、`background-picture`、`ray-pipeline-unsupported`、`scene-materials-unsupported`（最后一项来自 `SupportsRayDefault`：模型材质的 additive 混合或材质 tint morph）。
+
+约定：UI 的菜单/渲染面板选中态显示 `requested`，HUD 与“当前渲染路径”读数显示 `active` 并在回退时附上原因；`editor.json` 持久化的是用户选择（`requested`），不是回退后的 `active`。不要直接从 `EditorSession::DisplayOptions().renderPath` 推断实际路径，也不要让导出或用例各自复制一遍可用性条件。相关测试：`ray_support_policy_test`、`qt_viewport_path_state_test`。
+
 所有耗时均为 CPU 端的实际经过时间，单位为毫秒。`scene_update_ms` 包含轨道求值、模型姿势和物理更新。`pose_ms` 与 `physics_ms` 是其中的子项，后者包括刚体同步、Bullet 步进与回读。`frame_build_ms` 覆盖视口帧构建，`prepare_ms`、`submit_ms`、`present_ms`、`collect_ms` 分别记录渲染准备、提交、Present 调用和资源回收。后端可能在提交期间等待交换链图像。`tick_ms` 包含一次编辑器更新及同步绘制，`timer_interval_ms` 则包含相邻回调之间的时间。
 
 `schedule_hit` 为 1 表示这次 Ray 构帧复用了 RHI 调度计划。计划按当前帧的附件描述、读写关系和编译选项匹配，按声明序号比较跨帧目标。动画绘制数据和资源版本取自当前帧。启用 pass 合并或中间存储裁剪的图通过完整编译器处理。

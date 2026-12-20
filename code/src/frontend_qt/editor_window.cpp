@@ -16,9 +16,11 @@
 #include "model_labels.hpp"
 #include "editor_font.hpp"
 #include "editor_style.hpp"
+#include "velvet/velvet_widgets.hpp"
 #include "mikudancestudio/idle_render_gate.hpp"
 #include "mikudancestudio/editor_rotation.hpp"
 #include "mikudancestudio/mmd_control_specs.hpp"
+#include "mikudancestudio/ray_scene_frame.hpp"
 #include "mikudancestudio/text_encoding.hpp"
 #include <QApplication>
 #include <QAbstractButton>
@@ -208,6 +210,10 @@ EditorWindow::EditorWindow(std::filesystem::path assets, bool testing,
         separateSize_ = saved.separateSize;
         separateOnTop_ = saved.alwaysOnTop;
         startSeparate = saved.separate;
+        firstRunSeen_ = saved.firstRunSeen;
+        recentProject_ = saved.recentProject;
+        uiMode_ = saved.uiMode;
+        velvetSize_ = saved.velvetSize;
     }
     BuildMenus();
     Texts();
@@ -231,6 +237,13 @@ EditorWindow::EditorWindow(std::filesystem::path assets, bool testing,
 void EditorWindow::Tick(double seconds) {
     if (!std::isfinite(seconds) || seconds < 0)
         return;
+    if (velvet_) {
+        // 4 Hz is enough for a readable HUD and keeps the scene timer free.
+        if (!velvetStatsClock_.isValid())
+            velvetStatsClock_.start();
+        if (velvetStatsClock_.elapsed() - velvetLastStatsMs_ >= 250)
+            UpdateVelvetStats();
+    }
     AdvanceIdleRenderGate(idleRenderState_, session_.Playing(), lowPower_,
                           (englishDialog_ && englishDialog_->Active()) ||
                               (physicsDialog_ && physicsDialog_->Active()));
@@ -368,6 +381,14 @@ EditorWindow::~EditorWindow() {
     delete effectDialog_.data();
     delete exportDialog_.data();
     SaveSettings();
+    // The shell owns the viewport container while Velvet is active; hand the
+    // surface back before the shell (and its native overlays) are destroyed.
+    if (velvet_) {
+        if (viewportContainer_)
+            viewportContainer_->setParent(canvas_);
+        delete velvet_;
+        velvet_ = nullptr;
+    }
     if (viewportContainer_)
         delete viewportContainer_;
     viewport_ = nullptr;
@@ -415,6 +436,12 @@ void EditorWindow::SaveSettings() {
     settings.backend = viewport_ ? int(viewport_->Options().backend) : -1;
     settings.renderPath = int(session_.DisplayOptions().renderPath);
     settings.rayConfigPath = QString::fromStdString(session_.DisplayOptions().rayConfigPath);
+    settings.firstRunSeen = firstRunSeen_;
+    settings.recentProject = recentProject_.isEmpty() ? Path(session_.Path()) : recentProject_;
+    settings.uiMode = uiMode_;
+    if (velvet_ && !fullScreen_)
+        velvetSize_ = size();
+    settings.velvetSize = velvetSize_;
     QString diagnostic;
     if (!settings_->Save(settings, diagnostic))
         qWarning().noquote() << diagnostic;
@@ -501,10 +528,54 @@ bool EditorWindow::ApplyPreferences(const PreferencesValues& values) {
     return SetLanguage(values.language);
 }
 void EditorWindow::ApplyRenderPath(SceneRenderPath path) {
+    SelectRenderPath(path, true);
+}
+void EditorWindow::SelectRenderPath(SceneRenderPath path, bool persist) {
     session_.SetRenderPath(path);
-    SaveSettings();
+    if (persist)
+        SaveSettings();
     RefreshMenus();
     UpdateFrame();
+    if (velvet_) {
+        UpdateVelvetRenderSheet();
+        UpdateVelvetStats();
+    }
+}
+SceneRenderPath EditorWindow::RequestedRenderPath() const {
+    // Before the first prepared frame there is no viewport state yet; the
+    // resolved session request (MDS_RENDER_PATH included) is the description.
+    // Afterwards the viewport's recorded request is authoritative.
+    if (viewport_ && viewport_->CurrentPathState().prepared)
+        return viewport_->CurrentPathState().requested;
+    return ray::ResolveSceneRenderPath(session_.DisplayOptions());
+}
+SceneRenderPath EditorWindow::EffectiveRenderPath() const {
+    if (viewport_ && viewport_->CurrentPathState().prepared)
+        return viewport_->CurrentPathState().active;
+    return RequestedRenderPath();
+}
+QString EditorWindow::RenderPathFallbackReason() const {
+    if (!viewport_)
+        return {};
+    const auto& state = viewport_->CurrentPathState();
+    if (!state.prepared || state.active == state.requested)
+        return {};
+    const std::string& code = state.fallbackReason;
+    if (code == "wireframe")
+        return QStringLiteral("线框显示");
+    if (code == "mme-effects")
+        return QStringLiteral("MME 效果");
+    if (code == "transparent-models")
+        return QStringLiteral("半透明模型");
+    if (code == "background-video")
+        return QStringLiteral("背景视频");
+    if (code == "background-picture")
+        return QStringLiteral("背景图片");
+    if (code == "ray-pipeline-unsupported")
+        return QStringLiteral("当前图形后端不支持 Ray-MMD");
+    if (code == "scene-materials-unsupported")
+        return QStringLiteral("场景材质超出 Ray-MMD 支持范围");
+    return code.empty() ? QStringLiteral("场景特性当前路径不支持") : QString::fromStdString(code);
 }
 void EditorWindow::ApplyBackend(rhi::Backend backend) {
     if (!viewport_ || !rhi::BackendAvailable(backend))
@@ -636,10 +707,11 @@ void EditorWindow::RefreshWidgets(bool updateLayout) {
         gravityDialog_->Mirror([this] { return session_.Runtime().Session()->Pose().gravity; });
         gravityEpoch_ = session_.GravityEpoch();
     }
-    setWindowTitle(
-        language_.Text("app.title") + " - " +
+    const QString fileLabel =
         (session_.Path().empty() ? QString("untitled.pmm") : Path(session_.Path().filename())) +
-        (session_.Dirty() ? " *" : ""));
+        (session_.Dirty() ? " *" : "");
+    setWindowTitle(velvet_ ? QStringLiteral("MikuDanceStudio-NG · Velvet Stage - ") + fileLabel
+                           : language_.Text("app.title") + " - " + fileLabel);
     const auto edit = [&](int id, auto value) {
         if (auto* e = qobject_cast<QLineEdit*>(Control(id)))
             if (!e->hasFocus())
@@ -789,6 +861,13 @@ void EditorWindow::RefreshWidgets(bool updateLayout) {
     vs->setRange(0, std::max(0, timeline_->RowCount() - 1));
     if (updateLayout)
         Layout();
+    if (velvet_) {
+        velvet_->NotifyModelSelected(session_.Selected().model != 255);
+        if (session_.Selected().model != velvetModelRectSlot_) {
+            velvetModelRectSlot_ = session_.Selected().model;
+            UpdateVelvetModelRect();
+        }
+    }
     refreshing_ = false;
     UpdateFrame();
 }

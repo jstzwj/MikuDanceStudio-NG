@@ -567,6 +567,14 @@ void Viewport::RecordDevice(rhi::ScenePreviewController& controller) {
         rayQuery_.store(device->Features().rayQuery, std::memory_order_relaxed);
     }
 }
+void Viewport::RecordPathState(SceneRenderPath requested, SceneRenderPath active,
+                               std::string fallback) {
+    pathState_.requested = requested;
+    pathState_.active = active;
+    pathState_.prepared = true;
+    pathState_.fallbackReason = std::move(fallback);
+    activePath_ = active;
+}
 bool Viewport::RenderImpl(std::string& reason, bool hiddenAcceptance, bool allowQueue) {
     if (presentationBlocked && presentationBlocked()) {
         reason.clear();
@@ -986,6 +994,9 @@ bool Viewport::PrepareScene(unsigned w, unsigned h, std::string& reason,
     const auto revision = session_.Revision(), updates = session_.Runtime().Counters().frames;
     const bool history = session_.Document().view.captureMode != 0;
     const auto physics = physicsEdit ? physicsEdit() : render::PhysicsEditView{};
+    // MDS_RENDER_PATH is resolved per frame, so a change to it must invalidate
+    // a cached frame even though the session itself did not change.
+    const auto requestedNow = ray::ResolveSceneRenderPath(settings.display);
     if (pipeline_->count || !frameCached_ || history || physics.edit ||
         cachedEffects_ != session_.EffectRevision() || cachedRevision_ != revision ||
         cachedUpdates_ != updates || cachedWidth_ != w || cachedHeight_ != h ||
@@ -994,7 +1005,7 @@ bool Viewport::PrepareScene(unsigned w, unsigned h, std::string& reason,
         cachedSelectedBones_ != session_.Selected().bones || informationChanged ||
         cachedEditMode_ != session_.Document().timeline.editMode ||
         cachedCoordinateSystem_ != session_.CoordinateSystem() ||
-        cachedToolOperation_ != toolOperation_ ||
+        cachedToolOperation_ != toolOperation_ || pathState_.requested != requestedNow ||
         cachedAppearanceRevision_ != session_.AppearanceRevision()) {
         frameCached_ = false;
         const auto& runtime = session_.Runtime();
@@ -1007,8 +1018,15 @@ bool Viewport::PrepareScene(unsigned w, unsigned h, std::string& reason,
         tools.physicsEdit = physics;
         // A single scene request. The UI keeps the borrowed pose stable until
         // translation finishes. Only the assembled RenderFrame crosses into RHI.
+        const ray::RayDefaultPathInputs rayInputs{
+            !effects.assignments.empty(),       settings.display.wireframe,
+            settings.display.transparentModels, settings.video != nullptr,
+            assets.picture != nullptr,          pipeline_->raySupported};
+        const bool rayRequested =
+            ray::ResolveSceneRenderPath(settings.display) == SceneRenderPath::RayDefault;
         bool rayBuilt = false;
-        if (allowQueue && !physics.edit && pipeline_->raySupported) {
+        if (allowQueue && !physics.edit && rayRequested &&
+            ray::RayDefaultUnavailableReason({}, rayInputs).empty()) {
             auto& frame = pipeline_->Next();
             frame = {};
             if (!producer_.ExtractScene(runtime, settings, frame.pose, reason))
@@ -1029,16 +1047,13 @@ bool Viewport::PrepareScene(unsigned w, unsigned h, std::string& reason,
             rayBuilt ||
             (FlushFrames(reason) && translate([&] {
                  const bool useRayDefault =
-                     ray::ResolveSceneRenderPath(settings.display) == SceneRenderPath::RayDefault &&
-                     effects.assignments.empty() && !settings.display.wireframe &&
-                     !settings.display.transparentModels && !settings.video && !assets.picture &&
-                     pipeline_->raySupported;
+                     rayRequested && ray::RayDefaultUnavailableReason({}, rayInputs).empty();
                  if (useRayDefault) {
                      render::SceneRenderList sceneList;
                      if (!producer_.ExtractScene(runtime, settings, sceneList, reason))
                          return false;
                      // Fall back for MMD material state the Ray path does not express.
-                     if (ray::SupportsRayDefault(sceneList)) {
+                     if (ray::RayDefaultUnavailableReason(sceneList, rayInputs).empty()) {
                          // Prefer the project itself so `<scene>.ray.txt` is found for
                          // accessory-only scenes that carry no model path.
                          std::filesystem::path hintPath = project;
@@ -1085,7 +1100,17 @@ bool Viewport::PrepareScene(unsigned w, unsigned h, std::string& reason,
         cachedUpdates_ = updates;
         cachedSamples_ = samples;
         cachedFramesPerSecond_ = framesPerSecond_;
-        activePath_ = rayBuilt ? SceneRenderPath::RayDefault : SceneRenderPath::Legacy;
+        const auto requestedPath = ray::ResolveSceneRenderPath(settings.display);
+        const auto builtPath = rayBuilt ? SceneRenderPath::RayDefault : SceneRenderPath::Legacy;
+        std::string fallback;
+        if (builtPath != requestedPath && requestedPath == SceneRenderPath::RayDefault) {
+            // The same policy produced the decision above; reuse it for the
+            // reason so the UI can say why the selected path is not on screen.
+            fallback = ray::RayDefaultUnavailableReason({}, rayInputs);
+            if (fallback.empty())
+                fallback = "scene-materials-unsupported";
+        }
+        RecordPathState(requestedPath, builtPath, std::move(fallback));
         cachedWidth_ = w;
         cachedHeight_ = h;
         cachedModel_ = session_.Selected().model;
@@ -1253,7 +1278,7 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
             referenceTraceExtent_ = traceExtent;
             previewPose_ = std::make_shared<render::SceneRenderList>(std::move(pose));
             referenceFrame_ = std::move(sky);
-            activePath_ = path;
+            RecordPathState(path, path, {});
             frameCached_ = true;
             ++frameBuilds_;
             reason.clear();
@@ -1333,7 +1358,7 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
             frameCached_ = true;
             referenceSamples_ = completed.samples;
             referenceFrame_ = std::move(completed.frame);
-            activePath_ = path;
+            RecordPathState(path, path, {});
             ++frameBuilds_;
             reason.clear();
             return true;
@@ -1469,7 +1494,7 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
     frameCached_ = true;
     referenceSamples_ = completed.samples;
     referenceFrame_ = std::move(completed.frame);
-    activePath_ = path;
+    RecordPathState(path, path, {});
     ++frameBuilds_;
     return true;
 }
@@ -1742,6 +1767,7 @@ void Viewport::mousePressEvent(QMouseEvent* e) {
     pressed_ = true;
     MarkCameraInteraction();
     previous_ = e->position();
+    pressPosition_ = e->position();
     const int operation = e->button() == Qt::LeftButton ? ToolAt(previous_) : 0;
     if (operation == 21) {
         session_.CycleCoordinateSystem();
@@ -1828,6 +1854,8 @@ void Viewport::mousePressEvent(QMouseEvent* e) {
                 return;
             }
             boneDragMode_ = boneDrag_.mode;
+            if (boneDragStarted)
+                boneDragStarted();
             dragModel_ = session_.Selected().model;
             dragResource_ = session_.Runtime().Resource(dragModel_);
             toolOperation_ = operation;
@@ -1983,6 +2011,7 @@ void Viewport::ToolMotion(QPoint point, Qt::KeyboardModifiers modifiers) {
     }
 }
 void Viewport::mouseReleaseEvent(QMouseEvent* e) {
+    const bool wasBox = box_;
     if ((boneDragMode_ || physicsDragMode_ || sceneDragMode_ || headerDragOperation_) &&
         e->button() == Qt::LeftButton) {
         FinishToolDrag(true);
@@ -1996,6 +2025,10 @@ void Viewport::mouseReleaseEvent(QMouseEvent* e) {
         FinishBoxSelection();
     }
     pressed_ = false;
+    if (e->button() == Qt::LeftButton && !wasBox && !boneDragMode_ && !physicsDragMode_ &&
+        !sceneDragMode_ && !headerDragOperation_ && modelClick &&
+        (e->position() - pressPosition_).manhattanLength() <= 4)
+        modelClick(pressPosition_);
 }
 void Viewport::MarkCameraInteraction() {
     // Keep refinement paused long enough that a slow camera sample plus input
@@ -2060,19 +2093,24 @@ bool RenderImage(const runtime::SceneRuntime& scene, const editor::EditorAssets&
         settings.video = decoded.image;
     }
     rhi::RenderFrame frame;
+    const ray::RayDefaultPathInputs rayInputs{
+        !effectDocument.assignments.empty(),
+        settings.display.wireframe,
+        settings.display.transparentModels,
+        settings.video != nullptr,
+        assets.picture != nullptr,
+        backend.device->BackendType() != rhi::Backend::Null &&
+            backend.device->FormatFeatures(rhi::TextureFormat::Rgba16Float).render};
     const bool useRayDefault =
         ray::ResolveSceneRenderPath(settings.display) == SceneRenderPath::RayDefault &&
-        effectDocument.assignments.empty() && !settings.display.wireframe &&
-        !settings.display.transparentModels && !settings.video && !assets.picture &&
-        backend.device->BackendType() != rhi::Backend::Null &&
-        backend.device->FormatFeatures(rhi::TextureFormat::Rgba16Float).render;
+        ray::RayDefaultUnavailableReason({}, rayInputs).empty();
     bool rayBuilt = false;
     if (useRayDefault) {
         render::SceneRenderList sceneList;
         if (!producer.ExtractScene(scene, settings, sceneList, reason))
             return false;
         // Fall back for MMD material state the Ray path does not express.
-        if (ray::SupportsRayDefault(sceneList)) {
+        if (ray::RayDefaultUnavailableReason(sceneList, rayInputs).empty()) {
             // The project path locates `<scene>.ray.txt` for every scene,
             // including accessory-only ones with no model path.
             std::filesystem::path hintPath = project;
