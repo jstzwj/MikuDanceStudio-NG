@@ -26,6 +26,20 @@
 | 一个 CLI 子命令 | `code/src/cli/`（该目录只放可执行入口，不放脚本） |
 | 一个着色器 | `code/src/render/shaders/`；需要嵌入时在 `code/cmake/*Shaders.cmake` 登记 |
 
+## 第三方代码
+
+按**接入方式**二选一，而不是按是否修改过划分：
+
+| 我要新增 | 放哪 |
+|---|---|
+| 需要独立版本、独立校验/构建/打包，经 Conan 等包管理器或独立 target 消费的第三方库 | `code/recipes/<name>/` |
+| 随主项目 target 直接编译、可以与宿主一起改造的第三方源码 | `code/third_party/<name>/` |
+
+- `recipes/<name>/` 回答“这个库怎么构建”：保留可校验的上游源码（如 `bullet-src/`）、
+  `upstream.json`、许可证和独立的 CMake/Conan 定义；上游源码树保持原样，兼容适配和构建改动放在源码树外。
+- `third_party/<name>/` 是“已经长在本项目里的第三方代码”：直接列入主构建，允许裁剪和内嵌，
+  但必须用 README 记录来源、已做的改动和许可证。
+
 ## 测试
 
 | 我要新增 | 放哪 |
