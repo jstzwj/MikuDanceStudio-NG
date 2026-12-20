@@ -92,6 +92,49 @@ def resolves(raw: str, cmake_path: Path, root: Path) -> bool:
     return False
 
 
+def strip_comments(text: str) -> str:
+    """Drop CMake comments so prose mentioning a file is not a path reference.
+
+    Quoted strings are kept (paths are normally written in quotes). Both line
+    comments and bracket comments ``#[[...]]`` / ``#[=[...]=]`` are skipped.
+    """
+    out = []
+    i = 0
+    length = len(text)
+    in_string = False
+    while i < length:
+        ch = text[i]
+        if in_string:
+            out.append(ch)
+            if ch == "\\" and i + 1 < length:
+                out.append(text[i + 1])
+                i += 2
+                continue
+            if ch == '"':
+                in_string = False
+            i += 1
+            continue
+        if ch == '"':
+            in_string = True
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "#":
+            bracket = re.match(r"#\[(=*)\[", text[i:])
+            if bracket:
+                closing = "]" + bracket.group(1) + "]"
+                end = text.find(closing, i + len(bracket.group(0)))
+                i = length if end < 0 else end + len(closing)
+                out.append(" ")
+                continue
+            newline = text.find("\n", i)
+            i = length if newline < 0 else newline
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", default=".", help="repository root")
@@ -103,7 +146,7 @@ def main() -> int:
     checked = 0
     for cmake_path in files:
         try:
-            text = cmake_path.read_text(encoding="utf-8", errors="replace")
+            text = strip_comments(cmake_path.read_text(encoding="utf-8", errors="replace"))
         except OSError:
             continue
         rel_cmake = cmake_path.relative_to(root).as_posix()
