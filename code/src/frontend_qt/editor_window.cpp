@@ -1,4 +1,5 @@
 #include "editor_window.hpp"
+#include "android_back_guard.hpp"
 #include <QAbstractButton>
 #include <QDesktopServices>
 #include <QDir>
@@ -64,6 +65,11 @@ EditorWindow::EditorWindow(std::filesystem::path assets, bool testing,
     setObjectName("mmd.editor");
     setAcceptDrops(true);
     installEventFilter(this);
+    // W650: persistent Android Back controller (qApp filter for the lifetime of
+    // this window): swallows the armed Key_Back KeyRelease and performs the
+    // explicit root BACK action.
+    backController_ = new AndroidBackController(this);
+    qApp->installEventFilter(backController_);
 #ifdef __ANDROID__
     setMinimumSize(320, 160);
 #else
@@ -173,6 +179,7 @@ EditorWindow::EditorWindow(std::filesystem::path assets, bool testing,
             qWarning().noquote() << diagnostic;
         haveSettings = true;
     }
+    storedUiMode_ = haveSettings ? saved.uiMode : uiMode_;
     const QString tracePath = qEnvironmentVariable("MDS_FRAME_TIMINGS");
     if (!tracePath.isEmpty()) {
         frameTimings_.setFileName(tracePath);
@@ -237,6 +244,7 @@ EditorWindow::EditorWindow(std::filesystem::path assets, bool testing,
 void EditorWindow::Tick(double seconds) {
     if (!std::isfinite(seconds) || seconds < 0)
         return;
+    EnsureViewportWindowShown();
     if (velvet_) {
         // 4 Hz is enough for a readable HUD and keeps the scene timer free.
         if (!velvetStatsClock_.isValid())
@@ -368,6 +376,12 @@ void EditorWindow::StopForMediaFailure(const std::string& reason) {
 }
 EditorWindow::~EditorWindow() {
     timer_.stop();
+    if (backController_) {
+        if (qApp)
+            qApp->removeEventFilter(backController_);
+        delete backController_;
+        backController_ = nullptr;
+    }
     audio_.Stop();
     delete edgeDialog_.data();
     delete groundShadowDialog_.data();
@@ -438,7 +452,7 @@ void EditorWindow::SaveSettings() {
     settings.rayConfigPath = QString::fromStdString(session_.DisplayOptions().rayConfigPath);
     settings.firstRunSeen = firstRunSeen_;
     settings.recentProject = recentProject_.isEmpty() ? Path(session_.Path()) : recentProject_;
-    settings.uiMode = uiMode_;
+    settings.uiMode = storedUiMode_;
     if (velvet_ && !fullScreen_)
         velvetSize_ = size();
     settings.velvetSize = velvetSize_;
@@ -672,8 +686,32 @@ void EditorWindow::RefreshViewReadouts() {
         displayedDistance = 0;
     readout(kReadoutDistEdit, displayedDistance);
 }
+void EditorWindow::EnsureViewportWindowShown() {
+    // W591: the embedded viewport QWindow can be left hidden while its
+    // container widget (editor.viewportContainer) is still visible — observed
+    // on Android after a modal dialog closed or after BACK with the viewport
+    // focused (the platform surface is destroyed and the pipeline closes, so
+    // the stage turns black and stays black through ShowEntry/ShowStage).
+    // Nothing in the editor hides that window on purpose, so re-show it while
+    // the container is visible; the next frame rebuilds the surface.
+    if (!viewport_ || !viewportContainer_ || !viewportContainer_->isVisible())
+        return;
+    if (viewport_->isVisible())
+        return;
+    viewport_->show();
+    viewport_->raise();
+}
 void EditorWindow::Refresh() {
+    EnsureViewportWindowShown();
     RefreshWidgets(true);
+    if (velvet_) {
+        // W-429: the project capsule shows the real project name ("未命名工程"
+        // for an unnamed session) instead of a hardcoded placeholder.
+        const QString projectPath = Path(session_.Path());
+        velvet_->SetProjectLabel(projectPath.isEmpty() ? QStringLiteral("未命名工程")
+                                                       : QFileInfo(projectPath).fileName());
+        velvet_->SetProjectDirty(session_.Dirty());
+    }
 }
 void EditorWindow::RefreshWidgets(bool updateLayout) {
     viewRefreshPending_ = false;

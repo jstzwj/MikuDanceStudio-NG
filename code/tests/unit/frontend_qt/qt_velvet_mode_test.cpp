@@ -11,7 +11,9 @@
 #include <QApplication>
 #include <QDir>
 #include <QFile>
+#include <QMenu>
 #include <QMenuBar>
+#include <QPushButton>
 #include <QMimeData>
 #include <QDragEnterEvent>
 #include <QDropEvent>
@@ -26,6 +28,7 @@
 #include <QUrl>
 #include <QTest>
 #include <QTemporaryDir>
+#include <algorithm>
 #include <iostream>
 #include <memory>
 
@@ -44,11 +47,81 @@ int failures = 0;
             ++failures;                                                                            \
         }                                                                                          \
     } while (false)
+
+// ENTRY_SPEC v3.0 temporary hero (round2 hero-v3, eyeY = 0.29): wide and 4:3
+// fit slots are anchored on the eye line at 38vh (top = 38vh - 0.29H);
+// H = min(108vh, (copyLeft + 3vw - 24px) / 0.8), W = 0.8H, left = -3vw.
+// Copy-column left fractions follow ENTRY_SPEC §2 (21:9 54%, 18:9 55%,
+// <=1080 53%, <=1280 55%, else 58%). Narrow (w <= 900) shows the whole 4:5
+// frame on top: W = min(64vw, 44.8vh), centred, top 72.
+constexpr qreal kHeroEyeY = 0.29;
+qreal ExpectedCopyLeft(qreal w, qreal h) {
+    const qreal aspect = h > 0 ? w / h : 1.8;
+    if (aspect >= 21.0 / 9.0 - 0.01)
+        return w * 0.54;
+    if (aspect >= 17.0 / 9.0 - 0.01)
+        return w * 0.55;
+    if (w <= 1080.0)
+        return w * 0.53;
+    if (w <= 1280.0)
+        return w * 0.55;
+    return w * 0.58;
+}
+QRectF ExpectedWideHero(qreal w, qreal h) {
+    const qreal copyLeft = ExpectedCopyLeft(w, h);
+    const qreal fitH = (copyLeft + w * 0.03 - 24.0) / 0.8;
+    const qreal heroH = std::min(h * 1.08, fitH);
+    return QRectF(-w * 0.03, h * 0.38 - kHeroEyeY * heroH, heroH * 0.8, heroH);
+}
+QRectF ExpectedNarrowHero(qreal w, qreal h) {
+    const qreal heroW = std::min(w * 0.64, h * 0.448);
+    const qreal heroH = heroW / 0.8;
+    return QRectF((w - heroW) / 2.0, 72.0, heroW, heroH);
+}
+bool NearRect(const QRectF& a, const QRectF& b, qreal tol = 0.75) {
+    return qAbs(a.left() - b.left()) < tol && qAbs(a.top() - b.top()) < tol &&
+           qAbs(a.width() - b.width()) < tol && qAbs(a.height() - b.height()) < tol;
+}
 } // namespace
 
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
     STEP("start");
+    // W-332 (Chief W307): Android first launch defaults to Velvet; the desktop
+    // stays classic; an explicitly saved classic is preserved; a missing or
+    // invalid saved uiMode falls back to the platform default.
+    {
+        using namespace qt;
+        CHECK(DefaultUiModeForPlatform(true) == QStringLiteral("velvet"));
+        CHECK(DefaultUiModeForPlatform(false) == QStringLiteral("classic"));
+        CHECK(EditorSettings{}.uiMode == QStringLiteral("classic")); // desktop test host
+        QTemporaryDir uiModeDir;
+        CHECK(uiModeDir.isValid());
+        const QString file = QDir(uiModeDir.path()).filePath(QStringLiteral("editor.json"));
+        EditorSettingsStore modeStore(file);
+        QString diagnostic;
+        {
+            EditorSettings saved;
+            saved.uiMode = QStringLiteral("classic");
+            CHECK(modeStore.Save(saved, diagnostic));
+        }
+        CHECK(modeStore.Load(diagnostic).uiMode == QStringLiteral("classic"));
+        {
+            QFile json(file);
+            CHECK(json.open(QIODevice::WriteOnly));
+            json.write("{\"uiMode\":\"bogus\"}");
+        }
+        CHECK(modeStore.Load(diagnostic).uiMode == QStringLiteral("classic"));
+        {
+            QFile json(file);
+            CHECK(json.open(QIODevice::WriteOnly));
+            json.write("{\"firstRunSeen\":false}");
+        }
+        CHECK(modeStore.Load(diagnostic).uiMode == QStringLiteral("classic"));
+        EditorSettingsStore missingStore(
+            QDir(uiModeDir.path()).filePath(QStringLiteral("missing.json")));
+        CHECK(missingStore.Load(diagnostic).uiMode == QStringLiteral("classic"));
+    }
     CHECK(QGuiApplication::platformName() == QStringLiteral("offscreen"));
     // Window sizing rules (docs/design/system/WINDOW_AND_ASPECT.md).
     {
@@ -92,6 +165,72 @@ int main(int argc, char** argv) {
     STEP("window shown");
 
     // ---------------------------------------------------------------- takeover
+    // W-388 / W-358: the classic NG application menu's first entry switches to
+    // the Velvet stage directly (never the entry picker) and persists uiMode.
+    {
+        QAction* switchToVelvet = window.findChild<QAction*>(QStringLiteral("ng.switchToVelvet"));
+        CHECK(switchToVelvet != nullptr);
+        QMenu* appMenu = window.findChild<QMenu*>(QStringLiteral("menu.application"));
+        CHECK(appMenu != nullptr);
+        if (switchToVelvet) {
+            CHECK(switchToVelvet->text() == QStringLiteral("切换到新界面（Velvet）"));
+            CHECK(switchToVelvet->menuRole() == QAction::NoRole);
+            if (appMenu)
+                CHECK(!appMenu->actions().isEmpty() &&
+                      appMenu->actions().first() == switchToVelvet);
+        }
+    }
+    // The switch itself always lands on the Velvet stage and persists uiMode.
+    {
+        const QString switchPath =
+            QDir(directory.path()).filePath(QStringLiteral("switch-settings.json"));
+        qt::EditorSettingsStore switchStore(switchPath);
+        qt::EditorWindow classicSwitch(std::filesystem::absolute(argv[1]), true, nullptr,
+                                       std::optional<qt::EditorSettingsStore>(switchStore));
+        classicSwitch.resize(1600, 1000);
+        classicSwitch.show();
+        app.processEvents();
+        CHECK(!classicSwitch.VelvetActive());
+        QAction* switchToVelvet =
+            classicSwitch.findChild<QAction*>(QStringLiteral("ng.switchToVelvet"));
+        CHECK(switchToVelvet != nullptr);
+        if (switchToVelvet) {
+            switchToVelvet->trigger();
+            app.processEvents();
+            CHECK(classicSwitch.VelvetActive());
+            CHECK(classicSwitch.VelvetUi() && !classicSwitch.VelvetUi()->Start()->isVisible());
+            QString switchDiagnostic;
+            CHECK(switchStore.Load(switchDiagnostic).uiMode == QStringLiteral("velvet"));
+            classicSwitch.DisableVelvetUi();
+            app.processEvents();
+            CHECK(!classicSwitch.VelvetActive());
+        }
+    }
+    // W-403: the command palette has a visible, accessible close button, and
+    // Esc closes it without executing any command.
+    {
+        qt::CommandPalette palette(nullptr, std::vector<QAction*>{});
+        palette.show();
+        app.processEvents();
+        CHECK(palette.isVisible());
+        QPushButton* close = palette.CloseButton();
+        CHECK(close != nullptr);
+        if (close) {
+            CHECK(close->accessibleName() == QStringLiteral("关闭命令面板"));
+            CHECK(close->objectName() == QStringLiteral("commandPalette.close"));
+            CHECK(close->width() >= 44 && close->height() >= 44);
+            CHECK(close->isVisible());
+            QTest::mouseClick(close, Qt::LeftButton);
+            app.processEvents();
+            CHECK(!palette.isVisible());
+            CHECK(palette.Chosen() == nullptr);
+        }
+        palette.show();
+        app.processEvents();
+        QTest::keyClick(&palette, Qt::Key_Escape);
+        app.processEvents();
+        CHECK(!palette.isVisible());
+    }
     window.EnableVelvetUi();
     app.processEvents();
     STEP("velvet enabled");
@@ -104,20 +243,36 @@ int main(int argc, char** argv) {
     CHECK(window.width() * 9 == window.height() * 16);
     CHECK(window.minimumWidth() == 1024 && window.minimumHeight() == 576);
     CHECK(!window.menuBar()->isVisible());
+    // U-2 (W-281): the Velvet window never shows the light system surface on
+    // first frame / resize; the palette is Velvet-only (classic restores it).
+    CHECK(window.autoFillBackground());
+    CHECK(window.palette().color(QPalette::Window) == qt::velvet::tokens::Ink());
     CHECK(velvet->Start()->isVisible()); // first run shows the entry screen
     CHECK(!velvet->Start()->ResumeAvailable());
     CHECK(window.windowTitle().contains(QStringLiteral("Velvet")));
-    // The Riko head close-up bitmap ships in res/assets/entry and is loaded
-    // by the real editor startup; the 4:5 close-up slot is 108vh tall, top
-    // -4vh and left -3vw (ENTRY_SPEC §3.2 / riko entry-hero EXPORT_SPEC plan B).
+    // Temporary hero (round2 hero-v3, eyeY = 0.29; W-558/W561, ENTRY_SPEC
+    // v3.0) ships in res/assets/entry and is loaded by the real editor startup:
+    // 1600x900 wide slot H = min(108vh, (copyLeft + 3vw - 24px) / 0.8),
+    // W = 0.8H, left -3vw, eye line at 38vh (top = 38vh - 0.29H), 24px gap
+    // before the copy column.
     CHECK(velvet->HeroAvailable());
     {
         auto* heroStart = velvet->Start();
-        CHECK(qAbs(heroStart->HeroRect().height() - heroStart->height() * 1.08) < 0.6);
-        CHECK(qAbs(heroStart->HeroRect().width() / heroStart->HeroRect().height() - 0.8) < 0.01);
-        CHECK(qAbs(heroStart->HeroRect().left() + heroStart->width() * 0.03) < 0.6);
-        CHECK(qAbs(heroStart->HeroRect().top() + heroStart->height() * 0.04) < 0.6);
-        CHECK(heroStart->HeroRect().right() < heroStart->PrimaryRect().left());
+        const QSize size = heroStart->size();
+        const QRectF hero = heroStart->HeroRect();
+        const QRectF expected = ExpectedWideHero(size.width(), size.height());
+        const qreal eyeLine = hero.top() + kHeroEyeY * hero.height();
+        const qreal copyLeft = ExpectedCopyLeft(size.width(), size.height());
+        CHECK(NearRect(hero, expected));
+        CHECK(qAbs(hero.width() / hero.height() - 0.8) < 0.01);
+        CHECK(hero.left() < 0);
+        CHECK(qAbs(eyeLine - size.height() * 0.38) < size.height() * 0.02);
+        CHECK(hero.right() <= copyLeft - 24.0 + 0.75);
+        CHECK(heroStart->PrimaryRect().left() >= copyLeft - 0.75);
+        CHECK(hero.right() < heroStart->PrimaryRect().left());
+        std::cerr << "hero " << size.width() << "x" << size.height() << " rect=" << hero.left()
+                  << "," << hero.top() << " " << hero.width() << "x" << hero.height()
+                  << " eye=" << eyeLine << " copyLeft=" << copyLeft << "\n";
     }
     // Entry-page geometry and hit testing share one layout, with no overlap.
     {
@@ -177,7 +332,8 @@ int main(int argc, char** argv) {
         };
         const Case cases[] = {{{1600, 900}, false},  {{1280, 720}, false},  {{1800, 900}, false},
                               {{2520, 1080}, false}, {{2160, 1080}, false}, {{1024, 576}, false},
-                              {{1600, 900}, true},   {{1280, 720}, true}};
+                              {{1280, 800}, false},  {{1024, 768}, false},  {{1180, 820}, false},
+                              {{1600, 900}, true},   {{1280, 720}, true},   {{1280, 800}, true}};
         for (const Case& c : cases) {
             screen.resize(c.size);
             screen.SetResumeAvailable(c.resume,
@@ -193,18 +349,41 @@ int main(int argc, char** argv) {
                 CHECK(page.contains(screen.ClassicCardRect()));
                 CHECK(!screen.StageCardRect().intersects(screen.ClassicCardRect()));
                 CHECK(screen.HeroRect().right() < screen.StageCardRect().left());
-                // Head close-up slot: display height 108vh, 4:5 frame, left -3vw,
-                // top -4vh, and at least a 24px gap before the copy column.
-                CHECK(qAbs(screen.HeroRect().height() - c.size.height() * 1.08) < 0.6);
-                CHECK(qAbs(screen.HeroRect().width() / screen.HeroRect().height() - 0.8) < 0.01);
-                CHECK(qAbs(screen.HeroRect().left() + c.size.width() * 0.03) < 0.6);
-                CHECK(qAbs(screen.HeroRect().top() + c.size.height() * 0.04) < 0.6);
-                CHECK(screen.HeroRect().right() + 24 <= screen.StageCardRect().left() + 0.6);
             } else {
                 CHECK(page.contains(screen.RecentRect()));
                 CHECK(page.contains(screen.NewProjectRect()));
                 CHECK(screen.TitleText() == QStringLiteral("回到你的舞台"));
                 CHECK(screen.PrimaryLabel().contains(QStringLiteral("demo_project.pmm")));
+            }
+            // ENTRY_SPEC v3.0 temporary hero (eyeY = 0.29): wide (16:9/16:10/
+            // 18:9/21:9/minimum) and 4:3 fit (1024x768/1180x820) share the
+            // eye-anchored slot; the eye line is 38vh +/- 2vh; the 4:5 frame
+            // stays >=24px before the copy column (4:3 fit lands exactly on 24).
+            {
+                const QRectF hero = screen.HeroRect();
+                const QRectF expected = ExpectedWideHero(c.size.width(), c.size.height());
+                const qreal eyeLine = hero.top() + kHeroEyeY * hero.height();
+                const qreal copyLeft = ExpectedCopyLeft(c.size.width(), c.size.height());
+                CHECK(NearRect(hero, expected));
+                CHECK(qAbs(hero.width() / hero.height() - 0.8) < 0.01);
+                CHECK(qAbs(hero.left() + c.size.width() * 0.03) < 0.75);
+                CHECK(eyeLine >= c.size.height() * 0.36 && eyeLine <= c.size.height() * 0.40);
+                CHECK(hero.right() <= copyLeft - 24.0 + 0.75);
+                CHECK(!hero.intersects(screen.PrimaryRect()));
+                CHECK(!hero.intersects(screen.OpenProjectRect()) &&
+                      !hero.intersects(screen.RememberRect()));
+                if (!c.resume) {
+                    CHECK(screen.StageCardRect().left() + 0.75 >= hero.right() + 24.0);
+                    CHECK(!hero.intersects(screen.StageCardRect()) &&
+                          !hero.intersects(screen.ClassicCardRect()));
+                } else {
+                    CHECK(!hero.intersects(screen.RecentRect()) &&
+                          !hero.intersects(screen.NewProjectRect()));
+                }
+                std::cerr << "entry " << c.size.width() << "x" << c.size.height()
+                          << (c.resume ? " resume" : " first") << " hero=" << hero.left() << ","
+                          << hero.top() << " " << hero.width() << "x" << hero.height()
+                          << " eye=" << eyeLine << " copyLeft=" << copyLeft << "\n";
             }
             for (const QString& text : screen.VisibleTexts()) {
                 CHECK(!text.contains(QStringLiteral("18+")) &&
@@ -213,13 +392,72 @@ int main(int argc, char** argv) {
                       !text.contains(QStringLiteral("年龄")));
             }
         }
-        // <=900: hero top-left behind UI, right-aligned copy, touch hit sizes.
+        // Narrow (w <= 900): whole 4:5 hero frame on top (min(64vw, 44.8vh)),
+        // centred at y=72, never cover-cropped. The hero frame itself is gated.
+        // The narrow copy column is still the deferred/old form and can
+        // overlap the new hero at narrow sizes; per W-558 / product scope
+        // narrow and portrait are observation-only for 0.0.10 (0.0.10 supports
+        // landscape >= 1280x800; D-2 / W-15 M2 is 0.0.11), so overlaps and
+        // "copy below hero" are printed as observations, not gated here (they
+        // are reported to 项管 as narrow未达).
+        int narrowOverlapCases = 0;
+        int narrowBelowCases = 0;
+        for (const QSize& size : {QSize(900, 800), QSize(820, 1180), QSize(837, 1280)}) {
+            for (bool resume : {false, true}) {
+                screen.resize(size);
+                screen.SetResumeAvailable(resume,
+                                          resume ? QStringLiteral("demo_project.pmm") : QString());
+                QApplication::processEvents();
+                const QRectF page(0, 0, size.width(), size.height());
+                const QRectF hero = screen.HeroRect();
+                CHECK(NearRect(hero, ExpectedNarrowHero(size.width(), size.height())));
+                CHECK(qAbs(hero.width() / hero.height() - 0.8) < 0.01);
+                CHECK(page.contains(hero));
+                CHECK(hero.top() >= 72.0 - 0.75);
+                CHECK(screen.PrimaryRect().height() >= 44);
+                if (!resume)
+                    CHECK(screen.RememberRect().height() >= 44);
+                CHECK(page.contains(screen.PrimaryRect()));
+                const bool overlap = hero.intersects(screen.OpenProjectRect()) ||
+                                     hero.intersects(screen.StageCardRect()) ||
+                                     hero.intersects(screen.ClassicCardRect()) ||
+                                     hero.intersects(screen.PrimaryRect()) ||
+                                     hero.intersects(screen.SecondaryRect()) ||
+                                     hero.intersects(screen.RememberRect());
+                const bool below = hero.bottom() + 12.0 <= screen.PrimaryRect().top() + 0.75;
+                if (overlap)
+                    ++narrowOverlapCases;
+                if (below)
+                    ++narrowBelowCases;
+                std::cerr << "narrow " << size.width() << "x" << size.height()
+                          << (resume ? " resume" : " first") << " hero=" << hero.left() << ","
+                          << hero.top() << " " << hero.width() << "x" << hero.height()
+                          << " heroBottom=" << hero.bottom()
+                          << " openTop=" << screen.OpenProjectRect().top()
+                          << " primaryTop=" << screen.PrimaryRect().top()
+                          << " rememberTop=" << screen.RememberRect().top()
+                          << " overlapsHero=" << (overlap ? "yes" : "no")
+                          << " ctaBelowHero=" << (below ? "yes" : "no") << "\n";
+            }
+        }
+        std::cerr << "narrow observation: overlapsHero=" << narrowOverlapCases
+                  << "/6 ctaBelowHero=" << narrowBelowCases
+                  << "/6 (known-unfixed narrow overlap; 0.0.10 does not support narrow sizes; "
+                     "D-2 / W-15 M2 0.0.11)\n";
+        // 1024x1366 portrait: ENTRY_SPEC §2 puts it in the stacked branch
+        // (width < height), while the current Qt layout still takes the wide
+        // branch (only w <= 900 is narrow). 0.0.10 supports landscape
+        // >=1280x800 only, so this is recorded as an observation, not gated.
+        screen.resize(1024, 1366);
+        screen.SetResumeAvailable(false, {});
+        QApplication::processEvents();
+        std::cerr << "portrait 1024x1366 observation: hero=" << screen.HeroRect().left() << ","
+                  << screen.HeroRect().top() << " " << screen.HeroRect().width() << "x"
+                  << screen.HeroRect().height() << " copyLeft=" << ExpectedCopyLeft(1024, 1366)
+                  << " (spec: stacked; current: wide two-column)\n";
         screen.resize(900, 800);
         screen.SetResumeAvailable(false, {});
         QApplication::processEvents();
-        CHECK(qAbs(screen.HeroRect().top() - 66.0) < 0.5);
-        CHECK(screen.HeroRect().width() >= 900 * 0.80);
-        CHECK(qAbs(screen.HeroRect().height() - screen.HeroRect().width()) < 0.5);
         CHECK(screen.PrimaryRect().height() >= 44);
         CHECK(screen.RememberRect().height() >= 44);
         CHECK(screen.PrimaryRect().left() > screen.width() * 0.30);
@@ -281,11 +519,296 @@ int main(int argc, char** argv) {
         screen.hide();
     }
 
+    // W-15 M1 T3 (TABLET_SPEC v1.2 §6.1): entry dual-tier hit targets. The hit
+    // layer grows to >=44 (primary >=48) in the touch tier and keeps >=32 in
+    // the pointer tier without touching painted/button geometry. Narrow or
+    // portrait windows are touch-first; real input switches the tier.
+    {
+        using namespace qt::velvet;
+        StartScreen hit;
+        int opens = 0, continues = 0, news = 0, tutorials = 0;
+        hit.onOpenProject = [&opens] { ++opens; };
+        hit.onContinue = [&continues] { ++continues; };
+        hit.onNewProject = [&news] { ++news; };
+        hit.onTutorial = [&tutorials] { ++tutorials; };
+        hit.show();
+        const auto visualOf = [&hit](const QString& id) -> QRectF {
+            if (id == QStringLiteral("open") || id == QStringLiteral("openProject"))
+                return hit.OpenProjectRect();
+            if (id == QStringLiteral("stage"))
+                return hit.StageCardRect();
+            if (id == QStringLiteral("classic"))
+                return hit.ClassicCardRect();
+            if (id == QStringLiteral("primary"))
+                return hit.PrimaryRect();
+            if (id == QStringLiteral("remember"))
+                return hit.RememberRect();
+            if (id == QStringLiteral("recent"))
+                return hit.RecentRect();
+            if (id == QStringLiteral("new"))
+                return hit.NewProjectRect();
+            return hit.TutorialRect();
+        };
+        const auto audit = [&hit, &visualOf](int w, int h, bool resume, bool touchInput) {
+            hit.resize(w, h);
+            hit.SetResumeAvailable(resume, resume ? QStringLiteral("demo_project.pmm") : QString{});
+            hit.SetLastInputTouch(touchInput);
+            QApplication::processEvents();
+            const bool narrow = w <= 900 || w < h;
+            const HitTier tier = hit.EffectiveHitTier();
+            CHECK(tier == ((narrow || touchInput) ? HitTier::Touch : HitTier::Pointer));
+            const qreal minH = tier == HitTier::Touch ? 44.0 : 32.0;
+            const QStringList items =
+                resume ? QStringList{QStringLiteral("primary"), QStringLiteral("recent"),
+                                     QStringLiteral("new"), QStringLiteral("openProject"),
+                                     QStringLiteral("tutorial")}
+                       : QStringList{QStringLiteral("open"), QStringLiteral("stage"),
+                                     QStringLiteral("classic"), QStringLiteral("primary"),
+                                     QStringLiteral("remember")};
+            QVector<QRectF> rects;
+            for (const QString& id : items) {
+                const QRectF r = hit.HitRect(id);
+                const qreal wanted =
+                    (id == QStringLiteral("primary") && tier == HitTier::Touch) ? 48.0 : minH;
+                CHECK(r.isValid());
+                CHECK(r.height() >= wanted - 0.01);
+                CHECK(r.width() >= minH - 0.01);
+                CHECK(r.left() >= -0.01 && r.top() >= -0.01 && r.right() <= w + 0.01 &&
+                      r.bottom() <= h + 0.01);
+                // The visual extent stays inside the hit rectangle: the extra
+                // region is pure hit expansion, never a repaint.
+                const QRectF visual = visualOf(id);
+                CHECK(visual.isValid());
+                CHECK(r.left() <= visual.left() + 0.51);
+                CHECK(r.right() >= visual.right() - 0.51);
+                CHECK(r.top() <= visual.top() + 0.51);
+                CHECK(r.bottom() >= visual.bottom() - 0.51);
+                rects << r;
+            }
+            for (int i = 0; i < rects.size(); ++i) {
+                for (int j = i + 1; j < rects.size(); ++j) {
+                    const QRectF& a = rects[i];
+                    const QRectF& b = rects[j];
+                    const qreal dx =
+                        std::max<qreal>({a.left() - b.right(), b.left() - a.right(), 0.0});
+                    const qreal dy =
+                        std::max<qreal>({a.top() - b.bottom(), b.top() - a.bottom(), 0.0});
+                    CHECK(!a.intersects(b));
+                    if (tier == HitTier::Touch)
+                        CHECK(std::max(dx, dy) >= 8.0 - 0.01);
+                }
+            }
+        };
+        audit(1600, 900, false, false);
+        audit(1600, 900, false, true);
+        audit(1600, 900, true, false);
+        audit(1600, 900, true, true);
+        audit(1280, 720, false, true);
+        audit(1024, 576, false, true);
+        audit(1024, 576, true, true);
+        audit(1024, 768, false, true);
+        audit(820, 1180, false, false);  // narrow: touch tier forced
+        audit(1024, 1366, false, false); // portrait: touch tier forced
+
+        // Pointer -> touch -> pointer: hit geometry changes, visuals and focus
+        // state do not.
+        hit.resize(1600, 900);
+        hit.SetResumeAvailable(true, QStringLiteral("demo_project.pmm"));
+        QApplication::processEvents();
+        hit.SetLastInputTouch(false);
+        const QRectF primaryVisual = hit.PrimaryRect();
+        const QRectF tutorialVisual = hit.TutorialRect();
+        const QRectF pointerTutorial = hit.HitRect(QStringLiteral("tutorial"));
+        const QRectF pointerPrimary = hit.HitRect(QStringLiteral("primary"));
+        CHECK(pointerTutorial == tutorialVisual);
+        CHECK(pointerPrimary == primaryVisual);
+        CHECK(pointerPrimary.height() < 48.0);
+        hit.setFocus();
+        QTest::keyClick(&hit, Qt::Key_Tab);
+        const QString focusedBefore = hit.FocusedItem();
+        CHECK(!focusedBefore.isEmpty());
+        hit.SetLastInputTouch(true);
+        CHECK(hit.EffectiveHitTier() == HitTier::Touch);
+        CHECK(hit.PrimaryRect() == primaryVisual && hit.TutorialRect() == tutorialVisual);
+        CHECK(hit.FocusedItem() == focusedBefore);
+        const QRectF touchTutorial = hit.HitRect(QStringLiteral("tutorial"));
+        const QRectF touchPrimary = hit.HitRect(QStringLiteral("primary"));
+        CHECK(touchTutorial.height() >= 44.0 && touchPrimary.height() >= 48.0);
+        CHECK(touchTutorial != pointerTutorial);
+        hit.SetLastInputTouch(false);
+        CHECK(hit.HitRect(QStringLiteral("tutorial")) == pointerTutorial);
+
+        // Touch-tier boundary activation: centre and all four hit-rect corners
+        // fire; a point 2px outside the hit rectangle does not. A real mouse
+        // press is pointer evidence for the NEXT input, not for itself.
+        hit.SetLastInputTouch(true);
+        QApplication::processEvents();
+        const auto clickTouch = [&hit](const QPointF& point) {
+            hit.SetLastInputTouch(true);
+            QTest::mouseClick(&hit, Qt::LeftButton, Qt::NoModifier, point.toPoint());
+            QApplication::processEvents();
+            hit.SetLastInputTouch(true);
+        };
+        const QStringList resumeItems{QStringLiteral("primary"), QStringLiteral("recent"),
+                                      QStringLiteral("new"), QStringLiteral("openProject"),
+                                      QStringLiteral("tutorial")};
+        const auto expectedDelta = [&](const QString& id, int opensBefore, int continuesBefore,
+                                       int newsBefore, int tutorialsBefore) {
+            if (id == QStringLiteral("primary") || id == QStringLiteral("recent"))
+                return continues == continuesBefore + 1 && opens == opensBefore &&
+                       news == newsBefore && tutorials == tutorialsBefore;
+            if (id == QStringLiteral("new"))
+                return news == newsBefore + 1 && opens == opensBefore &&
+                       continues == continuesBefore && tutorials == tutorialsBefore;
+            if (id == QStringLiteral("openProject"))
+                return opens == opensBefore + 1 && continues == continuesBefore &&
+                       news == newsBefore && tutorials == tutorialsBefore;
+            return tutorials == tutorialsBefore + 1 && opens == opensBefore &&
+                   continues == continuesBefore && news == newsBefore;
+        };
+        for (const QString& id : resumeItems) {
+            const QRectF r = hit.HitRect(id);
+            CHECK(r.height() >= (id == QStringLiteral("primary") ? 48.0 : 44.0) - 0.01);
+            const QPointF points[] = {
+                r.center(),
+                QPointF(r.left() + 1.0, r.top() + 1.0),
+                QPointF(r.right() - 1.0, r.top() + 1.0),
+                QPointF(r.left() + 1.0, r.bottom() - 1.0),
+                QPointF(r.right() - 1.0, r.bottom() - 1.0),
+            };
+            for (const QPointF& point : points) {
+                const int o = opens, c = continues, n = news, t = tutorials;
+                clickTouch(point);
+                CHECK(expectedDelta(id, o, c, n, t));
+            }
+        }
+        // 2px outside the hit rectangles: no activation.
+        {
+            const QRectF t = hit.HitRect(QStringLiteral("tutorial"));
+            const int before = tutorials;
+            hit.SetLastInputTouch(true);
+            QTest::mouseClick(&hit, Qt::LeftButton, Qt::NoModifier,
+                              QPointF(t.center().x(), t.bottom() + 2.5).toPoint());
+            QApplication::processEvents();
+            CHECK(tutorials == before);
+            const QRectF p = hit.HitRect(QStringLiteral("primary"));
+            const int continuesBefore = continues;
+            hit.SetLastInputTouch(true);
+            QTest::mouseClick(&hit, Qt::LeftButton, Qt::NoModifier,
+                              QPointF(p.center().x(), p.top() - 2.5).toPoint());
+            QApplication::processEvents();
+            CHECK(continues == continuesBefore);
+        }
+        // Real mouse/keyboard switch back to the pointer tier: the old touch
+        // expansion ring is no longer a hit target, the button centre still is.
+        {
+            hit.SetLastInputTouch(true);
+            const QRectF t = hit.HitRect(QStringLiteral("tutorial"));
+            CHECK(t.height() >= 44.0);
+            const int before = tutorials;
+            QTest::mouseClick(&hit, Qt::LeftButton, Qt::NoModifier,
+                              QPointF(t.center().x(), t.top() + 1.0).toPoint());
+            QApplication::processEvents();
+            CHECK(tutorials == before + 1); // this press still used the touch tier
+            CHECK(hit.EffectiveHitTier() == HitTier::Pointer);
+            const QRectF pTutorial = hit.HitRect(QStringLiteral("tutorial"));
+            CHECK(pTutorial == tutorialVisual);
+            // Pointer tier: the same ring point is outside the hit rectangle.
+            hit.SetLastInputTouch(false);
+            const int mid = tutorials;
+            QTest::mouseClick(&hit, Qt::LeftButton, Qt::NoModifier,
+                              QPointF(t.center().x(), t.top() + 1.0).toPoint());
+            QApplication::processEvents();
+            CHECK(tutorials == mid);
+            // Keyboard input is pointer evidence too.
+            hit.SetLastInputTouch(true);
+            QTest::keyClick(&hit, Qt::Key_Tab);
+            CHECK(hit.EffectiveHitTier() == HitTier::Pointer);
+            // The button centre still activates in the pointer tier.
+            const int tail = tutorials;
+            QTest::mouseClick(&hit, Qt::LeftButton, Qt::NoModifier, pTutorial.center().toPoint());
+            QApplication::processEvents();
+            CHECK(tutorials == tail + 1);
+        }
+        hit.hide();
+    }
+
     auto* chrome = velvet->Chrome();
     auto* coach = velvet->Coach();
     auto* hud = velvet->Hud();
     const QRectF dock = chrome->DockRect();
     STEP("layers");
+
+    // U-1 (W-281): the project/camera capsules are solid Hud(216) with a Strong
+    // border (previously 50% alpha glass), so the 12px text stays legible on a
+    // bright viewport. Sample the painted capsule fill away from any glyphs.
+    {
+        const QImage shot = chrome->grab().toImage();
+        CHECK(shot.width() > 130 && shot.height() > 45);
+        if (shot.width() > 130 && shot.height() > 45) {
+            CHECK(shot.pixelColor(122, 39).alpha() >= 200); // project capsule
+            CHECK(shot.pixelColor(280, 39).alpha() >= 200); // camera capsule
+        }
+    }
+
+    // U-3 (W-281): Velvet uses its own After-Dark menu and modal instead of the
+    // OS-light QMenu / QMessageBox. Keyboard selection, Esc and the default
+    // focus / inline error reused by W-29's dialogs.
+    {
+        using namespace qt::velvet;
+        AfterDarkMenu menu;
+        menu.SetItems({
+            {QStringLiteral("命令面板…"), QStringLiteral("Ctrl+K"), false, false},
+            {QStringLiteral("模型库…"), QString(), false, false},
+            {QStringLiteral("退出"), QString(), true, false},
+        });
+        menu.OpenAt(QPoint(100, 100));
+        QApplication::processEvents();
+        CHECK(menu.isVisible());
+        CHECK(menu.ItemRect(0).isValid() && menu.ItemRect(2).isValid());
+        CHECK(!menu.ItemRect(0).intersects(menu.ItemRect(1)));
+        QTest::keyClick(&menu, Qt::Key_Down);
+        QTest::keyClick(&menu, Qt::Key_Down);
+        QTest::keyClick(&menu, Qt::Key_Return);
+        QApplication::processEvents();
+        CHECK(menu.Chosen() == 1);
+        CHECK(!menu.isVisible());
+
+        AfterDarkModal modal;
+        modal.SetTitle(QStringLiteral("未保存的更改"));
+        modal.SetMessage(QStringLiteral("当前工程有未保存的更改。"));
+        modal.SetDetail(QStringLiteral("demo_project.pmm"));
+        modal.SetInlineError(QStringLiteral("保存失败：无法写入文件"));
+        modal.SetActions({
+            {QStringLiteral("保存并继续"), AfterDarkRole::Primary, true},
+            {QStringLiteral("不保存，继续打开"), AfterDarkRole::Danger, false},
+            {QStringLiteral("取消"), AfterDarkRole::Normal, false},
+        });
+        CHECK(modal.Title() == QStringLiteral("未保存的更改"));
+        CHECK(modal.InlineError().contains(QStringLiteral("保存失败")));
+        CHECK(modal.ActionButton(0) && modal.ActionButton(1) && modal.ActionButton(2));
+        CHECK(modal.ActionButton(0)->isDefault());
+        CHECK(modal.ActionButton(0)->objectName() == QStringLiteral("afterDark.action0"));
+        CHECK(modal.ActionButton(1)->objectName() == QStringLiteral("afterDark.action1"));
+        CHECK(modal.ActionButton(2)->objectName() == QStringLiteral("afterDark.action2"));
+        CHECK(modal.ActionButton(0)->accessibleName() == QStringLiteral("保存并继续"));
+        CHECK(modal.ActionButton(2)->accessibleName() == QStringLiteral("取消"));
+        CHECK(!modal.ActionButton(1)->isDefault() && !modal.ActionButton(2)->isDefault());
+        modal.show();
+        QApplication::processEvents();
+        CHECK(modal.isVisible());
+        if (modal.ActionButton(2))
+            QTest::mouseClick(modal.ActionButton(2), Qt::LeftButton);
+        QApplication::processEvents();
+        CHECK(modal.Chosen() == 2);
+        modal.SetInlineError({});
+        modal.show();
+        QApplication::processEvents();
+        QTest::keyClick(&modal, Qt::Key_Escape);
+        QApplication::processEvents();
+        CHECK(modal.Chosen() == -1);
+        CHECK(!modal.isVisible());
+    }
 
     // ------------------------------------------------ P0-12 routing contract
     // Empty stage belongs to the viewport. The overlay carries no 1-bit window
@@ -515,6 +1038,7 @@ int main(int argc, char** argv) {
     // A second takeover goes straight to the stage.
     window.DisableVelvetUi();
     app.processEvents();
+    CHECK(window.palette().color(QPalette::Window) != qt::velvet::tokens::Ink());
     window.EnableVelvetUi();
     app.processEvents();
     CHECK(window.VelvetActive());
@@ -649,7 +1173,9 @@ int main(int argc, char** argv) {
 
     // ------------------------------------------------ local PMM import
     {
-        CHECK(qt::EditorWindow::LocalImportFilter().contains(QStringLiteral("*.pmm")));
+        // W-429/S13: local model import is models only; projects open through
+        // the W-29 "打开工程…" flow instead of the model library import.
+        CHECK(!qt::EditorWindow::LocalImportFilter().contains(QStringLiteral("*.pmm")));
         CHECK(qt::EditorWindow::LocalImportFilter().contains(QStringLiteral("*.pmx")));
         QTemporaryDir temp;
         CHECK(temp.isValid());
@@ -735,6 +1261,37 @@ int main(int argc, char** argv) {
         CHECK(!velvet->Chrome()->isVisible());
         CHECK(!velvet->Hud()->isVisible());
         CHECK(!velvet->Coach()->isVisible());
+    }
+
+    // W591: the embedded viewport QWindow can be left hidden while its
+    // container widget is still visible (Android BACK/focus transition after a
+    // modal dialog closed left the stage black; ShowEntry/ShowStage alone did
+    // not bring it back). Refresh() must re-show the window.
+    {
+        window.EnableVelvetUi();
+        window.show();
+        if (window.VelvetUi())
+            window.VelvetUi()->ShowStage();
+        app.processEvents();
+        auto* viewport = window.RenderWindow();
+        CHECK(viewport != nullptr);
+        if (viewport) {
+            CHECK(viewport->isVisible());
+            viewport->hide();
+            app.processEvents();
+            CHECK(!viewport->isVisible());
+            window.Refresh();
+            app.processEvents();
+            CHECK(viewport->isVisible());
+            // A hidden container (background/classic) must not be forced.
+            viewport->hide();
+            window.hide();
+            app.processEvents();
+            window.Refresh();
+            CHECK(!viewport->isVisible());
+            window.show();
+            app.processEvents();
+        }
     }
 
     std::cout << "qt_velvet_mode failures=" << failures << '\n';

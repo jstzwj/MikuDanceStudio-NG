@@ -32,7 +32,8 @@ import subprocess
 import sys
 import tempfile
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# code/scripts/<this file> -> code/scripts -> code -> repository root
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 RES = os.path.join(ROOT, "res")
 DIALOG_RC = os.path.join(RES, "templates", "dialog", "dialogs.rc")
 MENU_RC = os.path.join(RES, "templates", "menu", "menus.rc")

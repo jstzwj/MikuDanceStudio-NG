@@ -12,8 +12,10 @@
 #include <QCompleter>
 #include <QLineEdit>
 #include <QCloseEvent>
+#include <QDir>
 #include <QFile>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QScopeGuard>
 #include <QLayout>
 #include <QImage>
@@ -23,7 +25,9 @@
 #include <cmath>
 #include <fstream>
 #ifdef __ANDROID__
+#include "after_dark_project_file_dialog.hpp"
 #include "android_files.hpp"
+#include "workspace_files.hpp"
 #endif
 
 namespace mikudancestudio::qt {
@@ -42,22 +46,305 @@ bool AtomicSave(const std::filesystem::path& path, const std::vector<std::uint8_
     }
     return true;
 }
+
+QString OpenDisplayName(const std::filesystem::path& path) {
+    const QFileInfo info(Path(path));
+    const QString name = info.fileName();
+    return name.isEmpty() ? Path(path) : name;
 }
+
+OpenProjectResult MakeOpenFailure(const std::filesystem::path& path, OpenFailure error,
+                                  const char* category, const QString& reasonText,
+                                  const QString& detail, const QString& reason, int slot) {
+    OpenProjectResult result;
+    result.ok = false;
+    result.error = error;
+    result.path = Path(path);
+    result.fileName = OpenDisplayName(path);
+    result.category = QString::fromLatin1(category);
+    result.reason = reason;
+    result.reasonText = reasonText;
+    result.message = QStringLiteral("无法打开工程：") + reasonText;
+    result.detail = detail;
+    result.slot = slot;
+    return result;
+}
+
+QString ShortOpenFailureCategory(const QString& reason) {
+    const QString lower = reason.toLower();
+    if (lower.contains(QStringLiteral("model")))
+        return QStringLiteral("模型资源解析失败");
+    if (lower.contains(QStringLiteral("accessory")))
+        return QStringLiteral("附件资源解析失败");
+    if (lower.contains(QStringLiteral("effect")))
+        return QStringLiteral("效果配置读取失败");
+    if (lower.contains(QStringLiteral("wave")) || lower.contains(QStringLiteral("audio")))
+        return QStringLiteral("音频读取失败");
+    if (lower.contains(QStringLiteral("video")))
+        return QStringLiteral("背景视频读取失败");
+    if (lower.contains(QStringLiteral("picture")))
+        return QStringLiteral("背景图片读取失败");
+    return QStringLiteral("底层读取失败");
+}
+}
+
+// W-29: reason mapping for Velvet's After-Dark error modal. Classic Open()
+// keeps the raw EditorSession reason in Result(), so nothing here changes the
+// classic shell's dialogs.
+OpenProjectResult MapOpenProjectFailure(const std::filesystem::path& path,
+                                        const std::string& reason) {
+    const QString raw = QString::fromStdString(reason);
+    const QString name = OpenDisplayName(path);
+    const QString modelPrefix = QStringLiteral("model-resource-resolution-failed:");
+    const QString accessoryPrefix = QStringLiteral("accessory-resource-resolution-failed:");
+    const QString accessoryLoadPrefix = QStringLiteral("accessory-load-failed:");
+    if (raw == QStringLiteral("scene-open-or-resource-resolution-failed")) {
+        return MakeOpenFailure(
+            path, OpenFailure::InvalidProject, "invalid-project",
+            QStringLiteral("%1 已损坏、不是有效的 PMM 工程，或无法读取。").arg(name), raw, raw, -1);
+    }
+    if (raw.startsWith(modelPrefix)) {
+        const QString rest = raw.mid(modelPrefix.size());
+        const int separator = rest.indexOf(QLatin1Char(':'));
+        int slot = -1;
+        if (separator > 0) {
+            bool parsed = false;
+            const int value = rest.left(separator).toInt(&parsed);
+            if (parsed)
+                slot = value;
+        }
+        const QString resource = separator >= 0 ? rest.mid(separator + 1) : rest;
+        const QString text =
+            slot >= 0
+                ? QStringLiteral("缺少模型资源 %1（槽位 %2）。请将模型放回工程引用的位置后重试。")
+                      .arg(resource)
+                      .arg(slot)
+                : QStringLiteral("缺少模型资源 %1。请将模型放回工程引用的位置后重试。")
+                      .arg(resource);
+        return MakeOpenFailure(path, OpenFailure::MissingModel, "missing-model", text, resource,
+                               raw, slot);
+    }
+    if (raw.startsWith(accessoryPrefix)) {
+        const QString rest = raw.mid(accessoryPrefix.size());
+        bool parsed = false;
+        const int slot = rest.toInt(&parsed);
+        const QString text = parsed ? QStringLiteral("缺少附件资源（槽位 %1）。").arg(slot)
+                                    : QStringLiteral("缺少附件资源。");
+        return MakeOpenFailure(path, OpenFailure::MissingAccessory, "missing-accessory", text, {},
+                               raw, parsed ? slot : -1);
+    }
+    if (raw.startsWith(accessoryLoadPrefix)) {
+        const QString rest = raw.mid(accessoryLoadPrefix.size());
+        const int first = rest.indexOf(QLatin1Char(':'));
+        bool parsed = false;
+        const int slot = first > 0 ? rest.left(first).toInt(&parsed) : -1;
+        const QString tail = first >= 0 ? rest.mid(first + 1) : rest;
+        const int last = tail.lastIndexOf(QLatin1Char(':'));
+        const QString resource = last >= 0 ? tail.left(last) : tail;
+        const QString text = resource.isEmpty()
+                                 ? QStringLiteral("附件读取或解析失败。")
+                                 : QStringLiteral("附件 %1 读取或解析失败。").arg(resource);
+        return MakeOpenFailure(path, OpenFailure::AccessoryLoadFailed, "accessory-load-failed",
+                               text, resource, raw, parsed ? slot : -1);
+    }
+    if (raw == QStringLiteral("invalid-wave-path") || raw == QStringLiteral("invalid-video-path") ||
+        raw == QStringLiteral("invalid-picture-path")) {
+        return MakeOpenFailure(path, OpenFailure::InvalidMediaPath, "invalid-media-path",
+                               QStringLiteral("工程中的音频/背景视频/背景图片路径无效或已损坏。"),
+                               raw, raw, -1);
+    }
+    if (raw == QStringLiteral("picture-file-read-failed") ||
+        raw == QStringLiteral("picture-decode-failed")) {
+        return MakeOpenFailure(path, OpenFailure::PictureFailed, "picture-failed",
+                               QStringLiteral("背景图片无法读取或解码。"), raw, raw, -1);
+    }
+    return MakeOpenFailure(
+        path, OpenFailure::Other, "open-failed",
+        QStringLiteral("工程读取失败（%1）。当前工程未改变。").arg(ShortOpenFailureCategory(raw)),
+        raw, raw, -1);
+}
+
+void EditorWindow::StopPlaybackForProjectOpen() {
+    session_.Pause(false);
+    audio_.Stop();
+    // W317: drop viewport touch/drag/box state bound to the old project before
+    // the runtime is replaced; otherwise a release after the switch could act
+    // on the new project with the old slot/bone indices.
+    if (viewport_)
+        viewport_->CancelInput();
+    // Clear the Velvet frame-preview timing window so the next project does not
+    // inherit the previous project's FPS / 1% low samples.
+    velvetFrameIndex_ = 0;
+    velvetFrameCount_ = 0;
+    velvetLastStatsMs_ = 0;
+    velvetLastSubmissions_ = 0;
+    lastPresentNs_ = 0;
+    if (velvetStatsClock_.isValid())
+        velvetStatsClock_.restart();
+    // Reflect the stopped playback in the play button / timeline even when the
+    // following open fails and the current project is kept.
+    Refresh();
+}
+
+void EditorWindow::CompleteProjectOpen(const std::filesystem::path& path) {
+    mediaInterrupted_ = false;
+    recentProject_ = Path(path);
+    firstRunSeen_ = true;
+    SaveSettings();
+    // W317: the old project's model-rect overlay must not survive when the new
+    // project selects the same slot number (0 is the common case); force
+    // Refresh() to recompute it from the new project's selection/pose.
+    velvetModelRectSlot_ = 254;
+    Refresh();
+    if (velvet_) {
+        velvet_->Render()->ResetExportEdits();
+        // The export destination derived from the previous project must not
+        // carry over; clear it so UpdateVelvetRenderSheet() derives one from the
+        // new path. A running export is refused by OpenProjectStructured().
+        velvet_->Render()->SetDestination(QString());
+        UpdateVelvetRenderSheet();
+        velvet_->ShowStage();
+    }
+}
+
+OpenProjectResult EditorWindow::OpenProjectStructured(const std::filesystem::path& path) {
+    if (path.empty()) {
+        const OpenProjectResult result =
+            MakeOpenFailure(path, OpenFailure::InvalidProject, "invalid-project",
+                            QStringLiteral("未选择工程文件。当前工程未改变。"), {}, {}, -1);
+        lastError_ = result.message;
+        return result;
+    }
+    // W317: a Velvet export is a background snapshot job bound to the current
+    // project. Refuse the switch while it is active so its destination/status
+    // cannot be shown on, or reused by, the next project.
+    if (velvetExport_) {
+        const OpenProjectResult result = MakeOpenFailure(
+            path, OpenFailure::Other, "export-running",
+            QStringLiteral(
+                "正在导出当前工程，请等待导出完成或取消导出后再打开其他工程。当前工程未改变。"),
+            {}, {}, -1);
+        lastError_ = result.message;
+        return result;
+    }
+    // The user already confirmed the switch (unsaved prompt/file choice) before
+    // this call. Stop playback/audio/preview and drop old input state now, before
+    // any precheck or EditorSession::Open; a failed open leaves playback stopped
+    // and never restores it.
+    StopPlaybackForProjectOpen();
+    const QFileInfo info(Path(path));
+    if (!info.exists()) {
+        const OpenProjectResult result = MakeOpenFailure(
+            path, OpenFailure::NotFound, "not-found",
+            QStringLiteral("找不到文件 %1，请确认文件未被移动或删除。").arg(OpenDisplayName(path)),
+            {}, {}, -1);
+        lastError_ = result.message;
+        return result;
+    }
+    if (!info.isFile()) {
+        const OpenProjectResult result =
+            MakeOpenFailure(path, OpenFailure::InvalidProject, "invalid-project",
+                            QStringLiteral("%1 已损坏、不是有效的 PMM 工程，或无法读取。")
+                                .arg(OpenDisplayName(path)),
+                            {}, {}, -1);
+        lastError_ = result.message;
+        return result;
+    }
+    if (!info.isReadable()) {
+        const OpenProjectResult result = MakeOpenFailure(
+            path, OpenFailure::NoPermission, "no-permission",
+            QStringLiteral("没有权限读取 %1。").arg(OpenDisplayName(path)), {}, {}, -1);
+        lastError_ = result.message;
+        return result;
+    }
+    std::string reason;
+    if (!session_.Open(path, reason)) {
+        const OpenProjectResult result = MapOpenProjectFailure(path, reason);
+        lastError_ = result.message;
+        return result;
+    }
+    CompleteProjectOpen(path);
+    lastError_.clear();
+    OpenProjectResult result;
+    result.ok = true;
+    result.error = OpenFailure::None;
+    result.path = Path(path);
+    result.fileName = OpenDisplayName(path);
+    return result;
+}
+
+QString EditorWindow::ImportAndroidWorkspaceFolder(QString* error) {
+    if (error)
+        error->clear();
+#ifdef __ANDROID__
+    QString workspacePath;
+    QString reason;
+    if (!::mikudancestudio::qt::ImportAndroidWorkspaceFolder(this, workspacePath, reason)) {
+        if (error)
+            *error = reason;
+        return {};
+    }
+    Refresh();
+    return workspacePath;
+#else
+    if (error)
+        *error = QStringLiteral("仅 Android 支持导入工作区文件夹。");
+    return {};
+#endif
+}
+
+QStringList EditorWindow::WorkspaceProjects() const {
+#ifdef __ANDROID__
+    QString reason;
+    return ::mikudancestudio::qt::WorkspaceProjects(QString(), reason);
+#else
+    return {};
+#endif
+}
+
+QStringList EditorWindow::WorkspaceModels() const {
+#ifdef __ANDROID__
+    QString reason;
+    return ::mikudancestudio::qt::WorkspaceModels(QString(), reason);
+#else
+    return {};
+#endif
+}
+
+OpenProjectResult EditorWindow::OpenWorkspaceProject(const QString& path) {
+    return OpenProjectStructured(Path(path));
+}
+
+bool EditorWindow::SaveForProjectOpen(QString* error) {
+    if (error)
+        error->clear();
+    std::filesystem::path path = session_.Path();
+    if (path.empty()) {
+        // S3b: an unnamed project asks for a destination first; cancelling the
+        // save dialog is not an error and must leave the project untouched.
+        const QString chosen = VelvetChooseProjectFile(true, QStringLiteral("保存工程"),
+                                                       QStringLiteral("MMD Project (*.pmm)"));
+        if (chosen.isEmpty())
+            return false;
+        path = Path(chosen);
+    }
+    std::string reason;
+    if (!session_.Save(path, AtomicSave, reason)) {
+        if (error)
+            *error = reason.empty() ? QStringLiteral("写入失败") : QString::fromStdString(reason);
+        return false;
+    }
+    recentProject_ = Path(path);
+    SaveSettings();
+    Refresh();
+    return true;
+}
+
 bool EditorWindow::Open(const std::filesystem::path& path) {
     std::string r;
     const bool ok = Result(session_.Open(path, r), r);
-    if (ok) {
-        mediaInterrupted_ = false;
-        recentProject_ = Path(path);
-        firstRunSeen_ = true;
-        SaveSettings();
-        Refresh();
-        if (velvet_) {
-            velvet_->Render()->ResetExportEdits();
-            UpdateVelvetRenderSheet();
-            velvet_->ShowStage();
-        }
-    }
+    if (ok)
+        CompleteProjectOpen(path);
     return ok;
 }
 bool EditorWindow::Save(const std::filesystem::path& path) {
@@ -73,6 +360,24 @@ bool EditorWindow::Save(const std::filesystem::path& path) {
 bool EditorWindow::ConfirmUnsaved() {
     if (!session_.Dirty() || testing_)
         return true;
+    if (velvet_) {
+        // U-3 (W290): Velvet prompts with its own After-Dark modal. The classic
+        // shell keeps the system QMessageBox path below unchanged.
+        velvet::AfterDarkModal modal(this);
+        modal.SetTitle(QStringLiteral("未保存的更改"));
+        modal.SetMessage(QStringLiteral("当前工程有未保存的更改。继续前可以先保存这部分修改。"));
+        modal.SetActions({
+            {QStringLiteral("保存并继续"), velvet::AfterDarkRole::Primary, true},
+            {QStringLiteral("不保存，继续"), velvet::AfterDarkRole::Danger, false},
+            {QStringLiteral("取消"), velvet::AfterDarkRole::Normal, false},
+        });
+        const int chosen = modal.ExecModal();
+        if (chosen == 0) {
+            FileAction(QStringLiteral("file.save"));
+            return !session_.Dirty();
+        }
+        return chosen == 1;
+    }
     const auto answer =
         QMessageBox::question(this, language_.Text("app.title"), language_.Text("dialog.unsaved"),
                               QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel);
@@ -86,14 +391,44 @@ bool EditorWindow::ConfirmUnsaved() {
 void EditorWindow::closeEvent(QCloseEvent* e) {
     bool confirmed;
     if (session_.EnhancedModelDirty() && !testing_) {
-        QMessageBox dialog(QMessageBox::NoIcon, language_.Text("dialog.enhance.quit_title"),
-                           language_.Text("dialog.enhance.quit"),
-                           QMessageBox::Ok | QMessageBox::Cancel, this);
-        dialog.setTextFormat(Qt::PlainText);
-        dialog.setOption(QMessageBox::Option::DontUseNativeDialog);
-        dialog.QDialog::setWindowTitle(language_.Text("dialog.enhance.quit_title"));
-        dialog.setWindowFlag(Qt::WindowStaysOnTopHint);
-        confirmed = dialog.exec() == QMessageBox::Ok;
+        if (velvet_) {
+            // U-3 (W290): closing Velvet must not fall back to a system-light
+            // QMessageBox; reuse the After-Dark modal. Cancel is the safe default.
+            velvet::AfterDarkModal modal(this);
+            modal.SetTitle(language_.Text("dialog.enhance.quit_title"));
+            modal.SetMessage(language_.Text("dialog.enhance.quit"));
+            modal.SetActions({
+                {QStringLiteral("仍要关闭"), velvet::AfterDarkRole::Danger, false},
+                {QStringLiteral("取消"), velvet::AfterDarkRole::Primary, true},
+            });
+            confirmed = modal.ExecModal() == 0;
+        } else {
+            QMessageBox dialog(QMessageBox::NoIcon, language_.Text("dialog.enhance.quit_title"),
+                               language_.Text("dialog.enhance.quit"),
+                               QMessageBox::Ok | QMessageBox::Cancel, this);
+            dialog.setTextFormat(Qt::PlainText);
+            dialog.setOption(QMessageBox::Option::DontUseNativeDialog);
+            dialog.QDialog::setWindowTitle(language_.Text("dialog.enhance.quit_title"));
+            dialog.setWindowFlag(Qt::WindowStaysOnTopHint);
+            confirmed = dialog.exec() == QMessageBox::Ok;
+        }
+    } else if (velvet_ && !testing_ && session_.Dirty()) {
+        // U-3 (W290): Velvet close-window unsaved prompt in After-Dark style
+        // (save-and-close / discard / cancel), not the classic QMessageBox.
+        velvet::AfterDarkModal modal(this);
+        modal.SetTitle(QStringLiteral("未保存的更改"));
+        modal.SetMessage(QStringLiteral("当前工程有未保存的更改。关闭前可以先保存这部分修改。"));
+        modal.SetActions({
+            {QStringLiteral("保存并关闭"), velvet::AfterDarkRole::Primary, true},
+            {QStringLiteral("不保存，关闭"), velvet::AfterDarkRole::Danger, false},
+            {QStringLiteral("取消"), velvet::AfterDarkRole::Normal, false},
+        });
+        const int chosen = modal.ExecModal();
+        confirmed = chosen == 1;
+        if (chosen == 0) {
+            FileAction(QStringLiteral("file.save"));
+            confirmed = !session_.Dirty();
+        }
     } else
         confirmed = ConfirmUnsaved();
     if (confirmed) {
@@ -127,6 +462,39 @@ QString EditorWindow::ChooseFile(FileKind kind, bool save, const QString& title,
     ++presentationPauses_;
     const auto resume = qScopeGuard([this] { --presentationPauses_; });
 #endif
+#ifdef __ANDROID__
+    // W-489 / P0-14 (0.0.10 A): only the Android Velvet "打开工程" chooser uses
+    // the After-Dark themed workspace dialog. Classic file dialogs, desktop
+    // Velvet and save dialogs keep the paths below unchanged.
+    if (!save && kind == FileKind::Project && velvet_) {
+        for (;;) {
+            AfterDarkProjectFileDialog dialog(this, AndroidWorkspaceRoot(),
+                                              title.isEmpty() ? QStringLiteral("打开工程") : title);
+            // W-530: keep the dialog's own topmost/frameless flags (set by
+            // the helper); only maximize the window.
+            dialog.setWindowState(Qt::WindowMaximized);
+            const int result = dialog.exec();
+            if (!dialog.ImportRequested()) {
+                if (result != QDialog::Accepted)
+                    return {};
+                const QString chosen = dialog.SelectedPath();
+                if (chosen.isEmpty())
+                    return {};
+                fileHistory_.Confirm(kind, chosen);
+                return chosen;
+            }
+            // Run the existing SAF import only after this dialog has closed;
+            // on success the import flow shows its own toast and reopens the
+            // chooser itself (which returns the chosen path through W-29).
+            const QString before = LastWorkspaceDirectory();
+            VelvetImportWorkspace();
+            if (LastWorkspaceDirectory() != before)
+                return {};
+            // SAF cancelled or the import failed: the user stays in the chooser
+            // instead of being dropped back to the stage/entry.
+        }
+    }
+#endif
     const auto initial = fileHistory_.Initial(kind, QCoreApplication::applicationDirPath());
     QFileDialog dialog(separate_ ? separate_ : this, title, initial, filter);
     dialog.setObjectName("editor.fileDialog");
@@ -140,7 +508,22 @@ QString EditorWindow::ChooseFile(FileKind kind, bool save, const QString& title,
     // SAF folders are imported once with all dependencies. File operations then
     // use that local workspace, preserving the core's filesystem/path contract.
     dialog.setOption(QFileDialog::DontUseNativeDialog, true);
-    dialog.setDirectory(AndroidWorkspaceRoot());
+    // W372: prefer the most recent imported workspace. An empty workspace must
+    // not open a blank file dialog for open-mode requests; the Velvet empty
+    // state shows the import guide instead (the caller sees an empty result).
+    const QString workspace =
+        LastWorkspaceDirectory().isEmpty() ? AndroidWorkspaceRoot() : LastWorkspaceDirectory();
+    if (!save) {
+        QString listingError;
+        const QStringList available =
+            ListWorkspaceFiles(workspace, {QString()}, 4, 5000, &listingError);
+        if (available.isEmpty())
+            return {};
+    } else if (!QDir().mkpath(workspace)) {
+        return {};
+    }
+    dialog.setDirectory(workspace);
+    dialog.setProperty("mmdInitialDirectory", workspace);
     // The desktop QFileDialog minimum can exceed a landscape phone's entire
     // available height, placing Open/Cancel below the navigation bar. Its file
     // views already scroll; let the outer layout fit the actual safe area.

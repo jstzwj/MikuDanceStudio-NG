@@ -16,6 +16,7 @@
 // the viewport underneath.  `AcceptsPointer()` exposes the same routing rule
 // for tests and for platforms without layered hit testing.
 #include "velvet_style.hpp"
+#include <QDialog>
 #include <QPixmap>
 #include <QPushButton>
 #include <QRectF>
@@ -25,8 +26,36 @@
 #include <functional>
 
 class QLineEdit;
+class QCheckBox;
+class QLabel;
 
 namespace mikudancestudio::qt::velvet {
+
+// TABLET_SPEC v1.2 §6.1 dual-tier hit targets. The pointer tier keeps desktop
+// sizes while guaranteeing >= 32 logical px; the touch tier guarantees >= 44
+// (main action >= 48) with an 8px gap between distinct targets. The tier is a
+// property of the hit layer only: visuals and layout never change with it.
+enum class HitTier {
+    Pointer,
+    Touch
+};
+
+// W-578 hero <-> right panel transition band, revision v1.2 (W787):
+// HERO_FADE_TRANSITION_SPEC_v1.2.md. Wide (two-column) entry only.
+// x0 = max(hero.x + 0.62W, copyLeft - 2 * oldBandWidth) keeps the face core
+// (x20-60%W) untouched; the Ink fade rises (smoothstep^2) to full Ink at
+// hero.right and falls (C1 trapezoid ease) to 0 at copyLeft.
+// `xPeak` is hero.x + hero.width.
+struct HeroFadeGeometry {
+    qreal x0 = 0.0;
+    qreal xPeak = 0.0;
+    qreal xEnd = 0.0;
+    qreal peakAlpha = 1.0;
+};
+HeroFadeGeometry ComputeHeroFadeGeometry(const QRectF& hero, qreal copyLeft);
+// Ink alpha in [0, 1] at x. 0 outside (x0, xEnd); rise smoothstep^2, fall a
+// C1 trapezoid-velocity ease (v1.2).
+qreal HeroFadeAlpha(qreal x, const HeroFadeGeometry& geometry);
 
 class StartScreen final : public QWidget {
 public:
@@ -39,11 +68,16 @@ public:
     // image hides the hero and keeps the painted background; layout never moves.
     void SetHeroImage(const QString& path);
     bool HeroAvailable() const { return !hero_.isNull(); }
+    // W-578 band switch. Production keeps the band on; the wide before/after
+    // pixel evidence and tests use this to render the same widget without it.
+    void SetHeroFadeEnabled(bool enabled);
+    bool HeroFadeEnabled() const { return heroFadeEnabled_; }
     // Interface selection card: 0 = 舞台界面 (stage), 1 = 经典界面 (classic).
     void SetInterfaceChoice(int choice);
     int InterfaceChoice() const { return choice_; }
     bool RememberChoice() const { return rememberChoice_; }
     void SetRememberChoice(bool remember);
+    void SetImportWorkspaceVisible(bool visible);
     // Geometry shared by painting and hit testing.
     QRectF StageCardRect() const { return stageCard_; }
     QRectF ClassicCardRect() const { return classicCard_; }
@@ -53,8 +87,22 @@ public:
     QRectF SecondaryRect() const { return secondaryRect_; }
     QRectF TutorialRect() const { return tutorialRect_; }
     QRectF HeroRect() const { return heroRect_; }
+    // Left edge of the right-hand copy column (wide form) / of the stacked
+    // copy column (narrow form). The W-578 band ends here with alpha 0.
+    qreal CopyLeft() const { return copyLeft_; }
     QRectF NewProjectRect() const { return newRect_; }
     QRectF RecentRect() const { return recentRect_; }
+    // Hit target tier for the entry page (TABLET_SPEC v1.2 §6.1). The last real
+    // input switches it: TouchBegin -> touch, real mouse/pen/keyboard ->
+    // pointer; Qt's touch-synthesized mouse events never count as pointer
+    // evidence. Narrow/portrait windows (w <= 900 or w < h) are always touch.
+    void SetLastInputTouch(bool touch);
+    bool LastInputTouch() const { return lastInputTouch_; }
+    HitTier EffectiveHitTier() const;
+    // The single hit rectangle per interactive item (ids match FocusItems());
+    // empty when the item is not visible. Hit testing and pointer input use
+    // these rectangles, and the painted/button geometry is their visual part.
+    QRectF HitRect(const QString& item) const;
     QString PrimaryLabel() const;
     QString TitleText() const;
     // Every visible string the entry page paints (used by the no-18+ gate).
@@ -69,9 +117,12 @@ public:
     std::function<void()> onTutorial;
     std::function<void()> onClassic;
     std::function<void()> onOpenProject;
+    std::function<void()> onImportWorkspace;
+    std::function<void(bool)> onRememberChoice;
     std::function<void()> onNewProject;
 
 protected:
+    bool event(QEvent*) override;
     void paintEvent(QPaintEvent*) override;
     void resizeEvent(QResizeEvent*) override;
     void mousePressEvent(QMouseEvent*) override;
@@ -85,21 +136,34 @@ private:
     void PaintBackground(QPainter& p);
     void PaintScrim(QPainter& p);
     void PaintHero(QPainter& p);
+    void PaintHeroFade(QPainter& p);
     void PaintContent(QPainter& p);
     QPushButton* start_ = nullptr;
     QPushButton* resume_ = nullptr;
     QPushButton* tutorial_ = nullptr;
     QPushButton* newProject_ = nullptr;
+    QPushButton* openProject_ = nullptr;
+    QPushButton* importWorkspace_ = nullptr;
+    QCheckBox* remember_ = nullptr;
     bool resumeAvailable_ = false;
     QString resumeLabel_;
     QPixmap hero_;
+    bool heroFadeEnabled_ = true;
     int choice_ = 0;
     bool rememberChoice_ = true;
     QRectF stageCard_, classicCard_, openRect_, rememberRect_;
     QRectF primaryRect_, secondaryRect_, tutorialRect_, heroRect_;
     QRectF newRect_, recentRect_;
+    qreal copyLeft_ = 0.0;
     int focusIndex_ = -1;
     bool focusVisible_ = false;
+    bool lastInputTouch_ = false;
+    bool importWorkspaceVisible_ =
+#ifdef __ANDROID__
+        true;
+#else
+        false;
+#endif
 };
 
 class CoachOverlay final : public QWidget {
@@ -289,12 +353,14 @@ public:
     void Close();
     bool IsOpen() const { return open_; }
     int SiteCount() const { return sites_.size(); }
-    int CardCount() const { return 6; }
+    int CardCount() const { return 0; }
     // Import result, shown inside the sheet instead of a modal dialog.
     void SetStatus(const QString& status, bool error = false);
     QString Status() const { return status_; }
     bool StatusIsError() const { return statusError_; }
     std::function<void()> onImport;
+    std::function<void()> onOpenProject;
+    std::function<void()> onImportWorkspace;
     std::function<void()> onClose;
 
 protected:
@@ -314,6 +380,8 @@ private:
     bool statusError_ = false;
     QString status_;
     QPushButton* import_ = nullptr;
+    QPushButton* openProject_ = nullptr;
+    QPushButton* importWorkspace_ = nullptr;
     QPushButton* close_ = nullptr;
 };
 
@@ -328,12 +396,16 @@ public:
     int DockAt(const QPointF&) const;
     QRectF DockRect() const;
     QRectF MenuRect() const;
+    QRectF ProjectRect() const;
     QVector<QRectF> DockHits() const;
     // True only inside the painted chrome (pills, menu button, dock). Empty
     // stage pixels stay transparent so the viewport keeps every pointer event.
     bool AcceptsPointer(const QPointF& point) const;
+    void SetProjectLabel(const QString& label);
+    void SetProjectDirty(bool dirty);
     std::function<void(int)> onDock;
     std::function<void()> onMenu;
+    std::function<void()> onProject;
 
 protected:
     void paintEvent(QPaintEvent*) override;
@@ -345,12 +417,19 @@ protected:
 private:
     int active_ = -1;
     int hover_ = -1;
+    QString projectLabel_;
+    bool projectDirty_ = false;
 };
 
 class VelvetShell final : public QWidget {
 public:
     explicit VelvetShell(QWidget* parent = nullptr);
     ~VelvetShell() override;
+    // W-538: reject modal QDialogs owned by this editor (for example a project
+    // picker left hidden with its modal state still active) and clear focus
+    // while the window and its children are still alive. Called before the
+    // StartScreen / shell children are destroyed and before ShowEntry.
+    static void DismissOwnedModalsAndClearFocus(QWidget* owner);
     void ShowEntry();
     void ShowStage();
     void StartCoach(int step);
@@ -384,6 +463,8 @@ public:
 
     void SetDockActive(int index);
     void SetProjectLabel(const QString& label);
+    void SetProjectDirty(bool dirty);
+    void ShowToast(const QString& text, bool error = false);
     void SetResumeAvailable(bool available, const QString& label = {});
     void SetImportStatus(const QString& status, bool error = false);
     bool CoachActive() const { return coach_->isVisible(); }
@@ -401,6 +482,8 @@ public:
     std::function<void()> onMenu;
     std::function<void()> onClassic;
     std::function<void()> onOpenProject;
+    std::function<void()> onImportWorkspace;
+    std::function<void()> onProject;
     std::function<void()> onNewProject;
     std::function<void()> onExit;
     std::function<void()> onCommandPalette;
@@ -445,6 +528,97 @@ private:
     bool stageShown_ = false;
     bool coachWanted_ = false;
     bool hudWanted_ = true;
+    QLabel* toast_ = nullptr;
+};
+
+// U-3 (W-281): After-Dark replacements for the OS-light QMenu / QMessageBox.
+// Used only by the Velvet shell; the classic shell keeps the system widgets
+// unchanged. W-29's unsaved / error / save-failed dialogs reuse AfterDarkModal.
+struct VelvetMenuEntry {
+    QString label;
+    QString shortcut;
+    bool separatorBefore = false;
+    bool danger = false;
+};
+
+class AfterDarkMenu final : public QDialog {
+public:
+    explicit AfterDarkMenu(QWidget* parent = nullptr);
+    ~AfterDarkMenu() override;
+    void SetItems(const QVector<VelvetMenuEntry>& items);
+    QVector<VelvetMenuEntry> Items() const { return items_; }
+    // OpenAt is non-blocking (tests/automation); ExecAt runs a local event loop
+    // and returns the chosen index, or -1 when dismissed (Esc / outside click).
+    void OpenAt(const QPoint& globalPos);
+    int ExecAt(const QPoint& globalPos);
+    int Chosen() const { return chosen_; }
+    QRectF ItemRect(int index) const;
+    // W-468: at most one AfterDarkMenu may be open at a time (re-entrant
+    // ExecAt/OpenAt requests while a menu is open or closing are ignored).
+    static bool AnyOpen();
+
+protected:
+    void paintEvent(QPaintEvent*) override;
+    void mouseMoveEvent(QMouseEvent*) override;
+    void mousePressEvent(QMouseEvent*) override;
+    void keyPressEvent(QKeyEvent*) override;
+    void leaveEvent(QEvent*) override;
+    void hideEvent(QHideEvent*) override;
+
+private:
+    int ItemAt(const QPointF& pos) const;
+    void Choose(int index);
+    QVector<VelvetMenuEntry> items_;
+    int chosen_ = -1;
+    int hover_ = -1;
+    bool arrowsSkipped_ = false;
+    bool closing_ = false;
+};
+
+enum class AfterDarkRole {
+    Normal,
+    Primary,
+    Danger
+};
+
+struct AfterDarkAction {
+    QString label;
+    AfterDarkRole role = AfterDarkRole::Normal;
+    bool defaultFocus = false;
+};
+
+class AfterDarkModal final : public QDialog {
+public:
+    explicit AfterDarkModal(QWidget* parent = nullptr);
+    ~AfterDarkModal() override;
+    void SetTitle(const QString& title);
+    void SetMessage(const QString& message);
+    void SetDetail(const QString& detail);
+    void SetInlineError(const QString& error);
+    void SetActions(const QVector<AfterDarkAction>& actions);
+    // Blocking: returns the chosen action index, or -1 on Esc / close.
+    int ExecModal();
+    int Chosen() const { return chosen_; }
+    QString Title() const { return title_; }
+    QString Message() const { return message_; }
+    QString InlineError() const { return inlineError_; }
+    QPushButton* ActionButton(int index) const;
+    QVector<QPushButton*> actionButtons() const { return buttons_; }
+
+protected:
+    void paintEvent(QPaintEvent*) override;
+    void keyPressEvent(QKeyEvent*) override;
+    void showEvent(QShowEvent*) override;
+    void hideEvent(QHideEvent*) override;
+    bool eventFilter(QObject*, QEvent*) override;
+
+private:
+    void RebuildButtons();
+    void LayoutDialog();
+    QString title_, message_, detail_, inlineError_;
+    QVector<AfterDarkAction> actions_;
+    QVector<QPushButton*> buttons_;
+    int chosen_ = -1;
 };
 
 } // namespace mikudancestudio::qt::velvet

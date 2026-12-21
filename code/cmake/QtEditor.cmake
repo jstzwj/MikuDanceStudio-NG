@@ -40,10 +40,12 @@ function(mds_add_qt_editor)
         "${root}/src/frontend_qt/timeline.cpp"
         "${root}/src/frontend_qt/interpolation.cpp"
         "${root}/src/frontend_qt/editor_window.cpp"
+        "${root}/src/frontend_qt/android_back_guard.cpp"
         "${root}/src/frontend_qt/editor_canvas.cpp"
         "${root}/src/frontend_qt/editor_viewport.cpp"
         "${root}/src/frontend_qt/mobile_editor.cpp"
         "${root}/src/frontend_qt/editor_files.cpp"
+        "${root}/src/frontend_qt/after_dark_project_file_dialog.cpp"
         "${root}/src/frontend_qt/editor_dialogs.cpp"
         "${root}/src/frontend_qt/editor_input.cpp"
         "${root}/src/frontend_qt/edit_navigation.cpp"
@@ -160,6 +162,16 @@ function(mds_add_qt_editor)
         add_test(NAME qt_viewport_path_state COMMAND qt_viewport_path_state_test
             "${root}/../res/assets")
         set_tests_properties(qt_viewport_path_state PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
+        # W-28/W-340: viewport-only display backdrop pass-through (Legacy clear,
+        # cache invalidation, display state kept out of the session).
+        qt_add_executable(qt_viewport_display_background_test
+            "${root}/tests/unit/frontend_qt/qt_viewport_display_background_test.cpp")
+        target_link_libraries(qt_viewport_display_background_test PRIVATE mikudancestudio_frontend_qt)
+        add_test(NAME qt_viewport_display_background COMMAND qt_viewport_display_background_test
+            "${root}/../res/assets")
+        set_tests_properties(qt_viewport_display_background PROPERTIES
+            LABELS "p4;offscreen;qt;viewport;display"
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
         qt_add_executable(qt_mobile_editor_test "${root}/tests/unit/frontend_qt/qt_mobile_editor_test.cpp")
         target_link_libraries(qt_mobile_editor_test PRIVATE mikudancestudio_frontend_qt Qt6::Test)
@@ -391,6 +403,129 @@ function(mds_add_qt_editor)
         add_test(NAME qt_file_drop COMMAND ${Python3_EXECUTABLE} "${root}/tests/scripts/test_runtime_cpu_scene.py"
             --passes $<TARGET_FILE:qt_file_drop_test> --assets "${root}/../res/assets")
         set_tests_properties(qt_file_drop PROPERTIES LABELS "p4;offscreen;qt" TIMEOUT 120
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+        qt_add_executable(qt_open_project_test "${root}/tests/unit/frontend_qt/qt_open_project_test.cpp")
+        target_link_libraries(qt_open_project_test PRIVATE mikudancestudio_frontend_qt)
+        add_test(NAME qt_open_project COMMAND ${Python3_EXECUTABLE} "${root}/tests/scripts/test_runtime_cpu_scene.py"
+            --passes $<TARGET_FILE:qt_open_project_test> --assets "${root}/../res/assets")
+        set_tests_properties(qt_open_project PROPERTIES LABELS "p4;offscreen;qt" TIMEOUT 120
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+        # W-489 / P0-14 (0.0.10 A): After-Dark reskin of the Android Velvet
+        # "打开工程" QFileDialog (palette/QSS, injected header/search/import,
+        # only .pmm rows, empty/no-results/loading/error, touch sizes, Back/Esc).
+        qt_add_executable(qt_after_dark_project_file_dialog_test
+            "${root}/tests/unit/frontend_qt/qt_after_dark_project_file_dialog_test.cpp")
+        target_link_libraries(qt_after_dark_project_file_dialog_test PRIVATE
+            mikudancestudio_frontend_qt Qt6::Test)
+        add_test(NAME qt_after_dark_project_file_dialog
+            COMMAND qt_after_dark_project_file_dialog_test)
+        set_tests_properties(qt_after_dark_project_file_dialog PROPERTIES
+            LABELS "p4;offscreen;qt;velvet" TIMEOUT 120
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+        # W-530/W-531 (0.0.10 P0): independent offscreen checks that the
+        # "打开工程" panel is a topmost frameless application-modal window, hides
+        # competing Velvet-style top-levels (Qt::Tool overlays, toast, host-
+        # parented tool, topmost separate viewport) while visible (also when
+        # re-shown), never touches transient ToolTip windows, keeps the editor
+        # window visible, restores only originally visible competitors with
+        # unchanged geometry/flags on close/delete, does not resurrect windows
+        # hidden before or appearing during the panel, and keeps its flags
+        # across a nested exec() with WindowMaximized (Android ChooseFile path).
+        qt_add_executable(qt_after_dark_project_dialog_topmost_test
+            "${root}/tests/unit/frontend_qt/qt_after_dark_project_dialog_topmost_test.cpp")
+        target_link_libraries(qt_after_dark_project_dialog_topmost_test PRIVATE
+            mikudancestudio_frontend_qt Qt6::Test)
+        add_test(NAME qt_after_dark_project_dialog_topmost
+            COMMAND qt_after_dark_project_dialog_topmost_test)
+        set_tests_properties(qt_after_dark_project_dialog_topmost PROPERTIES
+            LABELS "p4;offscreen;qt;velvet" TIMEOUT 120
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+        # W372/W375: classic <-> Velvet switching keeps the same session
+        # (document/dirty/undo) and persists uiMode; startup honors it.
+        qt_add_executable(qt_velvet_switch_test "${root}/tests/unit/frontend_qt/qt_velvet_switch_test.cpp")
+        target_link_libraries(qt_velvet_switch_test PRIVATE mikudancestudio_frontend_qt)
+        add_test(NAME qt_velvet_switch COMMAND ${Python3_EXECUTABLE} "${root}/tests/scripts/test_runtime_cpu_scene.py"
+            --passes $<TARGET_FILE:qt_velvet_switch_test> --assets "${root}/../res/assets")
+        set_tests_properties(qt_velvet_switch PROPERTIES LABELS "p4;offscreen;qt;velvet" TIMEOUT 120
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+        # W-429: Velvet W-29 open flow (unsaved three-way, S3b save-as, error
+        # modal choose-another/retry/cancel, reentry) and AUD-06 remember
+        # choice persistence (injected modal/chooser responders, no testing_ bypass).
+        qt_add_executable(qt_velvet_open_flow_test "${root}/tests/unit/frontend_qt/qt_velvet_open_flow_test.cpp")
+        target_link_libraries(qt_velvet_open_flow_test PRIVATE mikudancestudio_frontend_qt)
+        add_test(NAME qt_velvet_open_flow COMMAND ${Python3_EXECUTABLE} "${root}/tests/scripts/test_runtime_cpu_scene.py"
+            --passes $<TARGET_FILE:qt_velvet_open_flow_test> --assets "${root}/../res/assets")
+        set_tests_properties(qt_velvet_open_flow PROPERTIES LABELS "p4;offscreen;qt;velvet" TIMEOUT 120
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+        # W-474 (W477): Velvet "更多" menu "返回引导页面" above "退出"; returns to
+        # the entry screen keeping project/session/undo/dirty, no save prompt,
+        # no write; reopen from the entry still runs the W-29 unsaved flow.
+        qt_add_executable(qt_velvet_return_guide_test "${root}/tests/unit/frontend_qt/qt_velvet_return_guide_test.cpp")
+        target_link_libraries(qt_velvet_return_guide_test PRIVATE mikudancestudio_frontend_qt)
+        add_test(NAME qt_velvet_return_guide COMMAND ${Python3_EXECUTABLE} "${root}/tests/scripts/test_runtime_cpu_scene.py"
+            --passes $<TARGET_FILE:qt_velvet_return_guide_test> --assets "${root}/../res/assets")
+        set_tests_properties(qt_velvet_return_guide PROPERTIES LABELS "p4;offscreen;qt;velvet" TIMEOUT 120
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+        # W-484/W-430 (0.0.10 P0): EditorWindow-level command palette BACK
+        # regression: in-process classic -> Velvet, palette button-close,
+        # reopen, BACK delivered to the editor host closes only the palette
+        # (consumed, no Activity/viewport exit, no command, session kept),
+        # 3 rounds + Esc + direct-Velvet controls, single BACK mechanism.
+        qt_add_executable(qt_velvet_palette_back_test
+            "${root}/tests/unit/frontend_qt/qt_velvet_palette_back_test.cpp")
+        target_link_libraries(qt_velvet_palette_back_test PRIVATE mikudancestudio_frontend_qt Qt6::Test)
+        add_test(NAME qt_velvet_palette_back COMMAND ${Python3_EXECUTABLE} "${root}/tests/scripts/test_runtime_cpu_scene.py"
+            --passes $<TARGET_FILE:qt_velvet_palette_back_test> --assets "${root}/../res/assets")
+        set_tests_properties(qt_velvet_palette_back PROPERTIES LABELS "p4;offscreen;qt;velvet" TIMEOUT 120
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+        # W-538 / W516-A (0.0.10 P0): the real After-Dark three-way modal shown
+        # by a dirty Velvet project open closes on Android BACK delivered to the
+        # editor host (or an unrelated top-level window), cancels the open, is
+        # consumed, leaves the session/project untouched and installs no
+        # application-level Key_Back QShortcut; BACK reaches the host after the
+        # modal closes, ESC still cancels, and the command palette's own qApp
+        # filter still handles BACK afterwards.
+        qt_add_executable(qt_after_dark_modal_back_test
+            "${root}/tests/unit/frontend_qt/qt_after_dark_modal_back_test.cpp")
+        target_link_libraries(qt_after_dark_modal_back_test PRIVATE mikudancestudio_frontend_qt)
+        add_test(NAME qt_after_dark_modal_back COMMAND ${Python3_EXECUTABLE} "${root}/tests/scripts/test_runtime_cpu_scene.py"
+            --passes $<TARGET_FILE:qt_after_dark_modal_back_test> --assets "${root}/../res/assets")
+        set_tests_properties(qt_after_dark_modal_back PROPERTIES LABELS "p4;offscreen;qt;velvet" TIMEOUT 120
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+        # W-538 / W516-C (0.0.10 P0): LibrarySheet touch metrics - close button
+        # 48x48 (was 44x48 -> 43.7dp on the tablet) and the three actions >=44
+        # at the tablet/landscape sizes; narrow FitSheet scaling is reported.
+        qt_add_executable(qt_velvet_library_metrics_test
+            "${root}/tests/unit/frontend_qt/qt_velvet_library_metrics_test.cpp")
+        target_link_libraries(qt_velvet_library_metrics_test PRIVATE mikudancestudio_velvet_ui Qt6::Test)
+        add_test(NAME qt_velvet_library_metrics COMMAND qt_velvet_library_metrics_test)
+        set_tests_properties(qt_velvet_library_metrics PROPERTIES
+            LABELS "p4;offscreen;qt;velvet" TIMEOUT 120
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+        # W-591 (0.0.10 P0 regression, client EnsureViewportWindowShown): the
+        # embedded viewport QWindow stays visible across command-palette BACK,
+        # the dirty three-way modal BACK, entry->stage, entry->project, menu
+        # interactions, and a forced hide is restored by Refresh()/Tick();
+        # a hidden editor is never force-shown.
+        qt_add_executable(qt_velvet_viewport_visibility_test
+            "${root}/tests/unit/frontend_qt/qt_velvet_viewport_visibility_test.cpp")
+        target_link_libraries(qt_velvet_viewport_visibility_test PRIVATE mikudancestudio_frontend_qt)
+        add_test(NAME qt_velvet_viewport_visibility COMMAND ${Python3_EXECUTABLE} "${root}/tests/scripts/test_runtime_cpu_scene.py"
+            --passes $<TARGET_FILE:qt_velvet_viewport_visibility_test> --assets "${root}/../res/assets")
+        set_tests_properties(qt_velvet_viewport_visibility PROPERTIES
+            LABELS "p4;offscreen;qt;velvet" TIMEOUT 120
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+        # W-578/W576 hero -> right panel Ink fade band (UI增援2 W594): geometry
+        # oracle, per-pixel alpha, <=0.06 adjacent column step (7 mandatory
+        # viewports; 1024x576 documented known exception), key areas and
+        # x>=copyLeft pixel-identical, no new hard edge, narrow/portrait and
+        # missing hero paint no band. Evidence under <build>/velvet-entry-fade/.
+        qt_add_executable(qt_velvet_entry_fade_test
+            "${root}/tests/unit/frontend_qt/qt_velvet_entry_fade_test.cpp")
+        target_link_libraries(qt_velvet_entry_fade_test PRIVATE mikudancestudio_velvet_ui)
+        add_test(NAME qt_velvet_entry_fade COMMAND qt_velvet_entry_fade_test)
+        set_tests_properties(qt_velvet_entry_fade PROPERTIES
+            LABELS "p4;offscreen;qt;velvet" TIMEOUT 120
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
         target_link_libraries(qt_menu_test PRIVATE mikudancestudio_frontend_qt)
         add_test(NAME qt_menu COMMAND ${Python3_EXECUTABLE} "${root}/tests/scripts/test_qt_menu.py"

@@ -2,10 +2,12 @@
 #include "mikudancestudio/editor_session.hpp"
 #include "mikudancestudio/rhi_scene_preview.hpp"
 #include "mikudancestudio/scene_frame_producer.hpp"
+#include "mikudancestudio/viewport_display_background.hpp"
 #include "mikudancestudio/scene_editor_overlay.hpp"
 #include "mikudancestudio/scene_effects.hpp"
 #include "relative_pointer.hpp"
 #include "background_video.hpp"
+#include "viewport_touch.hpp"
 #include <QElapsedTimer>
 #include <QWindow>
 #include <QImage>
@@ -13,6 +15,7 @@
 #include <chrono>
 #include <functional>
 #include <future>
+#include <optional>
 #include <thread>
 #include <QTimer>
 namespace mikudancestudio::qt {
@@ -46,6 +49,16 @@ public:
     const FrameCpuTimings& CpuTimings() const { return cpuTimings_; }
     void SetOptions(const rhi::BackendOptions&);
     const rhi::BackendOptions& Options() const { return options_; }
+    // W-28/W-340: Velvet-only display backdrop (default absent/disabled). This
+    // is display state only: it is never stored in the session, the scene
+    // document, SceneDisplayOptions, export snapshots, RT, the classic shell or
+    // the global defaults. Only RayDefault and Legacy frame builds receive it;
+    // RenderImage()/exports never do. Setting it invalidates the cached frame.
+    // A background with enabled=false is normalized to std::nullopt.
+    void SetStageDisplayOnlyBackground(std::optional<ViewportDisplayBackground> background);
+    std::optional<ViewportDisplayBackground> StageDisplayOnlyBackground() const {
+        return stageDisplayBackground_;
+    }
     bool Reset(std::string&);
     bool ReloadTextures(std::string&);
     std::string VideoFailure() const;
@@ -160,6 +173,8 @@ private:
     editor::EditorAssets loaded_;
     rhi::RenderFrame cachedFrame_;
     std::uint64_t cachedRevision_ = 0, cachedUpdates_ = 0, frameBuilds_ = 0;
+    std::optional<ViewportDisplayBackground> stageDisplayBackground_;
+    std::optional<ViewportDisplayBackground> cachedDisplayBackground_;
     unsigned cachedWidth_ = 0, cachedHeight_ = 0, cachedSamples_ = 0;
     mutable unsigned supportedSamples_ = 0;
     std::uint8_t cachedModel_ = 255;
@@ -242,9 +257,7 @@ private:
     QPointF anchor_;
     std::vector<cpu_bone::ScreenPoint> bonePoints_;
     QPointF previous_;
-    bool touchNavigation_ = false;
-    QPointF touchCenter_;
-    double touchSpan_ = 0;
+    ViewportTouchNavigation touchNavigation_;
 };
 // Export uses its own scene/renderer. It never reads the editor swapchain.
 bool RenderImage(const runtime::SceneRuntime&, const editor::EditorAssets&,

@@ -1,15 +1,28 @@
 #include "velvet_widgets.hpp"
+#ifdef __ANDROID__
+#include "android_back_guard.hpp"
+#include "android_input.hpp"
+#endif
 
 #include <QDesktopServices>
+#include <QApplication>
+#include <QCheckBox>
+#include <QEventLoop>
 #include <QFontMetrics>
+#include <QGuiApplication>
+#include <QScreen>
 #include <QKeyEvent>
+#include <QLabel>
 #include <QLinearGradient>
 #include <QLineEdit>
 #include <QMouseEvent>
 #include <QPainterPath>
+#include <QPointer>
 #include <QRadialGradient>
 #include <QRegularExpression>
 #include <QResizeEvent>
+#include <QSignalBlocker>
+#include <QTimer>
 #include <QUrl>
 #include <QWindow>
 #include <algorithm>
@@ -230,25 +243,8 @@ EntryLayout ComputeEntryLayout(qreal w, qreal h, bool resume, const QString& pri
     // Footer: only the independence disclaimer.
     l.footer = QRectF(l.edge, h - 20 - 18, w - 2 * l.edge, 18);
 
-    // Hero slot: head close-up on the left, oversized, bleeds off the
-    // left/top/bottom edges. The runtime slot is fixed (4:5 frame, display
-    // height 108vh, left -3vw, top -4vh) for the current Riko close-up asset
-    // (docs/design/brand/ip/riko/entry-hero/EXPORT_SPEC.md §4.2 plan B): the
-    // eye line stays at ~44% of the window and the star ring / sticker / hands /
-    // brooch remain in frame at 16:9, 18:9, 21:9 and the 1024x576 minimum. The
-    // bitmap is cover-cropped into this frame (top-center), never stretched; a
-    // future re-draw replaces the bitmap in the same slot without moving UI.
-    constexpr qreal kHeroAspect = 4.0 / 5.0;
-    if (l.narrow) {
-        // <=900: head close-up frame 1:1 at the top-left, 82vw wide.
-        const qreal heroW = w * 0.82;
-        l.hero = QRectF(-w * 0.20, 66, heroW, heroW);
-    } else {
-        const qreal heroH = h * 1.08;
-        l.hero = QRectF(-w * 0.03, -h * 0.04, heroH * kHeroAspect, heroH);
-    }
-
-    // Copy column on the right.
+    // Copy column on the right. It must be measured before the hero slot: the
+    // W561 hero width is capped so the 4:5 frame never enters the copy column.
     qreal copyX = 0, copyW = 0;
     if (l.narrow) {
         copyW = std::min<qreal>(w - 2 * l.edge, 560);
@@ -276,6 +272,23 @@ EntryLayout ComputeEntryLayout(qreal w, qreal h, bool resume, const QString& pri
         copyW = std::max<qreal>(160, std::min<qreal>(maxW, w - copyX - right));
     }
     l.copyLeft = copyX;
+
+    // W-561 / ENTRY_SPEC v3.0 (temporary hero-v3 round2): 4:5 frame anchored on
+    // the eye line. Wide + 4:3-fit: H = min(108vh, (copyLeft + 3vw - 24px) / 0.8),
+    // W = 0.8H, left = -3vw, top = 38vh - eyeY * H (eyeY = 0.29). Narrow keeps
+    // the 4:5 whole frame (never cover-cropped) centered at the top-left area;
+    // the stacked/scrolling v3.0 narrow form is tracked separately.
+    constexpr qreal kHeroAspect = 4.0 / 5.0;
+    constexpr qreal kHeroEyeY = 0.29;
+    if (l.narrow) {
+        const qreal heroW = std::min(w * 0.64, h * 0.448);
+        const qreal heroH = heroW / kHeroAspect;
+        l.hero = QRectF((w - heroW) / 2.0, 72.0, heroW, heroH);
+    } else {
+        const qreal fitH = (copyX + w * 0.03 - 24.0) / kHeroAspect;
+        const qreal heroH = std::min(h * 1.08, fitH);
+        l.hero = QRectF(-w * 0.03, h * 0.38 - kHeroEyeY * heroH, heroH * kHeroAspect, heroH);
+    }
 
     const int linkH = l.narrow ? 44 : 32;
     const int primaryH = l.narrow ? 48 : 46;
@@ -450,11 +463,182 @@ EntryLayout ComputeEntryLayout(qreal w, qreal h, bool resume, const QString& pri
     return l;
 }
 
+// ------------------------------------------------------ entry hit-target solver
+// TABLET_SPEC v1.2 §6.1: in the touch tier a visual control may be smaller
+// than its hit target. The hit rectangle grows outward from the painted or
+// button rectangle until it reaches the tier minimum (44, main action 48);
+// growth is centred when there is room and slides to the free side otherwise.
+// Controls whose x ranges overlap share the free vertical gap between them and
+// always keep `gap` px apart. Nothing here moves painted geometry.
+constexpr qreal kPointerHitMin = 32.0;
+constexpr qreal kTouchHitMin = 44.0;
+constexpr qreal kTouchPrimaryHitMin = 48.0;
+constexpr qreal kTouchHitGap = 8.0;
+
+struct EntryHitTarget {
+    QString id;
+    QRectF visual;
+    qreal minHeight = kPointerHitMin;
+    qreal up = 0.0;
+    qreal down = 0.0;
+};
+
+bool SpansSameColumns(const QRectF& a, const QRectF& b) {
+    return a.left() < b.right() && b.left() < a.right();
+}
+
+// Part of the free gap between two vertically adjacent targets that `self`
+// would take, shared out by each side's expansion need.
+qreal SharedGapShare(qreal freeGap, qreal ownNeed, qreal neighborNeed) {
+    if (freeGap <= 0.0 || ownNeed <= 0.0)
+        return 0.0;
+    const qreal total = ownNeed + neighborNeed;
+    return total > 0.0 ? freeGap * ownNeed / total : 0.0;
+}
+
+void SolveEntryHitTargets(QVector<EntryHitTarget>& targets, qreal height, qreal gap) {
+    const int count = targets.size();
+    QVector<qreal> need(count, 0.0);
+    for (int i = 0; i < count; ++i)
+        need[i] = std::max<qreal>(0.0, targets[i].minHeight - targets[i].visual.height());
+    for (int i = 0; i < count; ++i) {
+        if (need[i] <= 0.0)
+            continue;
+        const QRectF& self = targets[i].visual;
+        int above = -1;
+        int below = -1;
+        for (int j = 0; j < count; ++j) {
+            if (j == i || !SpansSameColumns(self, targets[j].visual))
+                continue;
+            const QRectF& other = targets[j].visual;
+            if (other.bottom() <= self.top() + 0.01) {
+                if (above < 0 || other.bottom() > targets[above].visual.bottom())
+                    above = j;
+            } else if (other.top() >= self.bottom() - 0.01) {
+                if (below < 0 || other.top() < targets[below].visual.top())
+                    below = j;
+            }
+        }
+        qreal allowedUp = self.top();
+        qreal allowedDown = height - self.bottom();
+        if (above >= 0) {
+            const qreal free = self.top() - targets[above].visual.bottom() - gap;
+            allowedUp = SharedGapShare(free, need[i], need[above]);
+        }
+        if (below >= 0) {
+            const qreal free = targets[below].visual.top() - self.bottom() - gap;
+            allowedDown = SharedGapShare(free, need[i], need[below]);
+        }
+        allowedUp = std::max<qreal>(0.0, allowedUp);
+        allowedDown = std::max<qreal>(0.0, allowedDown);
+        qreal up = need[i] / 2.0;
+        qreal down = need[i] - up;
+        if (down > allowedDown) {
+            up += down - allowedDown;
+            down = allowedDown;
+        }
+        if (up > allowedUp) {
+            down += up - allowedUp;
+            up = allowedUp;
+        }
+        if (down > allowedDown)
+            down = allowedDown;
+        targets[i].up = up;
+        targets[i].down = down;
+        // If the layout leaves too little room the target stays as tall as the
+        // room allows; the hit audit (not this solver) reports the shortfall.
+    }
+}
+
 } // namespace
+
+// ------------------------------------- W-578 / W787 hero fade band (v1.2, wide)
+HeroFadeGeometry ComputeHeroFadeGeometry(const QRectF& hero, qreal copyLeft) {
+    HeroFadeGeometry g;
+    const qreal w = hero.width();
+    // v1.2 (W787): aim at twice the v1.0 band width, capped at 0.62W so the
+    // face core (x20-60%W) stays untouched; the peak still sits at hero.right
+    // and now reaches full Ink (removing the old 8% crop-edge remnant).
+    const qreal margin = std::max<qreal>(8.0, 0.012 * w);
+    const qreal oldX0 = hero.x() + 0.94 * w + margin;
+    const qreal oldWidth = copyLeft - oldX0;
+    g.x0 = std::max(hero.x() + 0.62 * w, copyLeft - 2.0 * oldWidth);
+    g.xPeak = hero.x() + w;
+    g.xEnd = copyLeft;
+    g.peakAlpha = 1.0;
+    return g;
+}
+
+qreal HeroFadeAlpha(qreal x, const HeroFadeGeometry& g) {
+    if (x <= g.x0 || x >= g.xEnd || g.xPeak <= g.x0 || g.xEnd <= g.xPeak)
+        return 0.0;
+    // v1.2 (W787): the rise uses smoothstep(t)^2 for a very gentle start; the
+    // fall is a C1 trapezoid-velocity ease (a=0.20, m=1.25) so even the 24px
+    // 4:3 fall stays under 0.06 alpha per column while the peak is 1.0.
+    const auto smooth = [](qreal t) {
+        t = std::clamp(t, 0.0, 1.0);
+        const qreal s = t * t * (3.0 - 2.0 * t);
+        return s * s;
+    };
+    const auto easeFall = [](qreal t) {
+        t = std::clamp(t, 0.0, 1.0);
+        constexpr qreal a = 0.20;
+        constexpr qreal slope = 1.0 / (1.0 - a); // 1.25
+        if (t <= a)
+            return slope * t * t / (2.0 * a);
+        if (t < 1.0 - a)
+            return slope * (t - a / 2.0);
+        return 1.0 - slope * (1.0 - t) * (1.0 - t) / (2.0 * a);
+    };
+    if (x < g.xPeak)
+        return g.peakAlpha * smooth((x - g.x0) / (g.xPeak - g.x0));
+    return g.peakAlpha * (1.0 - easeFall((x - g.xPeak) / (g.xEnd - g.xPeak)));
+}
+
+void StartScreen::SetHeroFadeEnabled(bool enabled) {
+    if (heroFadeEnabled_ == enabled)
+        return;
+    heroFadeEnabled_ = enabled;
+    update();
+}
+
+void StartScreen::PaintHeroFade(QPainter& p) {
+    // W-578: only the wide two-column form has a hero/panel gap. Stacked entry
+    // (w <= 900 or w < h) never paints this band, and neither does the
+    // missing-hero fallback (no dark stripe over an empty background).
+    if (!heroFadeEnabled_ || hero_.isNull())
+        return;
+    if (width() <= 900 || width() < height())
+        return;
+    const EntryLayout l = ComputeEntryLayout(width(), height(), resumeAvailable_, PrimaryLabel());
+    const HeroFadeGeometry g = ComputeHeroFadeGeometry(l.hero, l.copyLeft);
+    if (!(g.xPeak > g.x0) || !(g.xEnd > g.xPeak))
+        return;
+    // Integer pixel columns strictly inside [x0, xEnd): each column carries the
+    // v1.2 formula's alpha at its centre, sampled per pixel (no coarse gradient
+    // stops) so x <= x0 / x >= xEnd stay untouched.
+    const int xa = int(std::ceil(g.x0));
+    const int xb = int(std::ceil(g.xEnd));
+    if (xb <= xa)
+        return;
+    p.save();
+    p.setClipRect(QRect(xa, 0, xb - xa, height()));
+    p.setRenderHint(QPainter::Antialiasing, false);
+    for (int x = xa; x < xb; ++x) {
+        const qreal a = HeroFadeAlpha(x + 0.5, g);
+        if (a <= 0.0)
+            continue;
+        p.fillRect(QRect(x, 0, 1, height()), WithAlpha(tokens::Ink(), qRound(a * 255.0)));
+    }
+    p.restore();
+}
 
 // ---------------------------------------------------------------- StartScreen
 StartScreen::StartScreen(QWidget* parent) : QWidget(parent) {
     setAttribute(Qt::WA_NoSystemBackground, true);
+    // Observe real touch sequences for the dual-tier hit targets; the touch is
+    // never consumed here, so Qt keeps synthesizing the click for the control.
+    setAttribute(Qt::WA_AcceptTouchEvents, true);
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);
     start_ = new QPushButton(this);
@@ -470,9 +654,47 @@ StartScreen::StartScreen(QWidget* parent) : QWidget(parent) {
     tutorial_ = new QPushButton(QStringLiteral("新手教程 · 90 秒"), this);
     tutorial_->setStyleSheet(StyleTextButton(tokens::TextSecondary(), 13));
     tutorial_->setCursor(Qt::PointingHandCursor);
+    // W-438: real accessible controls over the painted entry-surface links.
+    // The painted surface remains the visual source; these native controls
+    // provide uiautomator/accessibility nodes and reliable pointer activation.
+    openProject_ = new QPushButton(QStringLiteral("打开工程"), this);
+    openProject_->setObjectName(QStringLiteral("velvet.openProject"));
+    openProject_->setAccessibleName(QStringLiteral("打开工程"));
+    openProject_->setFocusPolicy(Qt::NoFocus);
+    openProject_->setStyleSheet(
+        QStringLiteral("QPushButton{background:transparent;border:0;color:transparent;}"));
+    openProject_->setCursor(Qt::PointingHandCursor);
+    importWorkspace_ = new QPushButton(QStringLiteral("导入工作区文件夹…"), this);
+    importWorkspace_->setObjectName(QStringLiteral("velvet.importWorkspace"));
+    importWorkspace_->setAccessibleName(QStringLiteral("导入工作区文件夹…"));
+    importWorkspace_->setStyleSheet(StyleGlassButton(tokens::Text(), 17, 13));
+    importWorkspace_->setCursor(Qt::PointingHandCursor);
+    importWorkspace_->setFocusPolicy(Qt::NoFocus);
+    remember_ = new QCheckBox(QStringLiteral("记住我的选择"), this);
+    remember_->setObjectName(QStringLiteral("velvet.rememberChoice"));
+    remember_->setAccessibleName(QStringLiteral("记住我的选择"));
+    remember_->setFocusPolicy(Qt::NoFocus);
+    remember_->setStyleSheet(QStringLiteral("QCheckBox{background:transparent;color:transparent;}"
+                                            "QCheckBox::indicator{width:0;height:0;}"));
+    remember_->setChecked(rememberChoice_);
+    connect(openProject_, &QPushButton::clicked, this, [this] {
+        if (onOpenProject)
+            onOpenProject();
+    });
+    connect(importWorkspace_, &QPushButton::clicked, this, [this] {
+        if (onImportWorkspace)
+            onImportWorkspace();
+    });
+    connect(remember_, &QCheckBox::toggled, this, [this](bool checked) {
+        rememberChoice_ = checked;
+        update();
+        if (onRememberChoice)
+            onRememberChoice(checked);
+    });
     // Keyboard focus is modelled by StartScreen itself so the Tab order follows
     // the spec (cards and links are painted, not native controls).
-    for (QPushButton* button : {start_, resume_, newProject_, tutorial_})
+    for (QPushButton* button :
+         {start_, resume_, newProject_, tutorial_, openProject_, importWorkspace_})
         button->setFocusPolicy(Qt::NoFocus);
     connect(start_, &QPushButton::clicked, this, [this] {
         if (resumeAvailable_) {
@@ -503,6 +725,9 @@ StartScreen::StartScreen(QWidget* parent) : QWidget(parent) {
     resume_->hide();
     newProject_->hide();
     tutorial_->hide();
+    openProject_->hide();
+    importWorkspace_->hide();
+    remember_->hide();
 }
 
 QString StartScreen::PrimaryLabel() const {
@@ -614,6 +839,74 @@ void StartScreen::SetResumeAvailable(bool available, const QString& label) {
     update();
 }
 
+HitTier StartScreen::EffectiveHitTier() const {
+    // Narrow/portrait layouts are touch-first regardless of the last input.
+    if (width() <= 900 || width() < height())
+        return HitTier::Touch;
+    return lastInputTouch_ ? HitTier::Touch : HitTier::Pointer;
+}
+
+void StartScreen::SetLastInputTouch(bool touch) {
+    // The tier only changes hit geometry; nothing here repaints or re-lays out.
+    lastInputTouch_ = touch;
+}
+
+QRectF StartScreen::HitRect(const QString& item) const {
+    const HitTier tier = EffectiveHitTier();
+    const qreal base = tier == HitTier::Touch ? kTouchHitMin : kPointerHitMin;
+    const qreal primaryMin = tier == HitTier::Touch ? kTouchPrimaryHitMin : kPointerHitMin;
+    QVector<EntryHitTarget> targets;
+    const auto add = [&targets](const QString& id, const QRectF& rect, qreal minHeight) {
+        if (!rect.isEmpty())
+            targets.push_back({id, rect, minHeight, 0.0, 0.0});
+    };
+    if (!resumeAvailable_) {
+        add(QStringLiteral("open"), openRect_, base);
+        add(QStringLiteral("stage"), stageCard_, base);
+        add(QStringLiteral("classic"), classicCard_, base);
+        add(QStringLiteral("primary"), primaryRect_, primaryMin);
+        add(QStringLiteral("remember"), rememberRect_, base);
+    } else {
+        add(QStringLiteral("primary"), primaryRect_, primaryMin);
+        add(QStringLiteral("recent"), recentRect_, base);
+        add(QStringLiteral("new"), newRect_, base);
+        add(QStringLiteral("openProject"), secondaryRect_, base);
+        add(QStringLiteral("tutorial"), tutorialRect_, base);
+    }
+    SolveEntryHitTargets(targets, height(), tier == HitTier::Touch ? kTouchHitGap : 0.0);
+    for (const EntryHitTarget& target : targets) {
+        if (target.id == item)
+            return target.visual.adjusted(0.0, -target.up, 0.0, target.down);
+    }
+    return {};
+}
+
+bool StartScreen::event(QEvent* e) {
+    switch (e->type()) {
+    case QEvent::TouchBegin:
+        SetLastInputTouch(true);
+        // Never swallow the touch: Qt still synthesizes the mouse click that
+        // activates the control under the finger.
+        e->ignore();
+        return false;
+    case QEvent::MouseMove: {
+        const auto* mouse = static_cast<const QMouseEvent*>(e);
+        // Touch-synthesized mouse events are not pointer evidence.
+        if (mouse->source() == Qt::MouseEventNotSynthesized)
+            SetLastInputTouch(false);
+        break;
+    }
+    case QEvent::TabletPress:
+    case QEvent::TabletMove:
+    case QEvent::KeyPress:
+        SetLastInputTouch(false);
+        break;
+    default:
+        break;
+    }
+    return QWidget::event(e);
+}
+
 void StartScreen::SetHeroImage(const QString& path) {
     QPixmap pix;
     if (!path.isEmpty())
@@ -632,6 +925,17 @@ void StartScreen::SetInterfaceChoice(int choice) {
 
 void StartScreen::SetRememberChoice(bool remember) {
     rememberChoice_ = remember;
+    if (remember_) {
+        QSignalBlocker block(remember_);
+        remember_->setChecked(remember);
+    }
+    update();
+}
+
+void StartScreen::SetImportWorkspaceVisible(bool visible) {
+    importWorkspaceVisible_ = visible;
+    if (importWorkspace_)
+        importWorkspace_->setVisible(visible);
     update();
 }
 
@@ -647,6 +951,7 @@ void StartScreen::Layout() {
     newRect_ = l.newProject;
     recentRect_ = l.recentRow;
     heroRect_ = l.hero;
+    copyLeft_ = l.copyLeft;
     start_->setGeometry(l.primary.toAlignedRect());
     resume_->setGeometry(l.openProject.toAlignedRect());
     newProject_->setGeometry(l.newProject.toAlignedRect());
@@ -654,6 +959,33 @@ void StartScreen::Layout() {
     resume_->setVisible(resumeAvailable_);
     newProject_->setVisible(resumeAvailable_);
     tutorial_->setVisible(resumeAvailable_);
+    resume_->setAccessibleName(QStringLiteral("打开工程"));
+    resume_->setObjectName(resumeAvailable_ ? QStringLiteral("velvet.openProject")
+                                            : QStringLiteral("velvet.openProjectResumeHidden"));
+    const QRectF openVisual = resumeAvailable_ ? l.openProject : l.openLink;
+    const QRectF openHit =
+        openVisual.adjusted(0, -std::max<qreal>(0, (44 - openVisual.height()) / 2), 0,
+                            std::max<qreal>(0, (44 - openVisual.height()) / 2));
+    openProject_->setGeometry(openHit.toAlignedRect());
+    openProject_->setVisible(!resumeAvailable_);
+    openProject_->setObjectName(resumeAvailable_ ? QStringLiteral("velvet.openProjectStartHidden")
+                                                 : QStringLiteral("velvet.openProject"));
+    const QRectF rememberVisual = l.remember;
+    const QRectF rememberHit =
+        QRectF(rememberVisual.left(), rememberVisual.center().y() - 22, rememberVisual.width(), 44);
+    if (remember_) {
+        QSignalBlocker block(remember_);
+        remember_->setGeometry(rememberHit.toAlignedRect());
+        remember_->setChecked(rememberChoice_);
+        remember_->setVisible(!resumeAvailable_);
+    }
+    if (importWorkspace_) {
+        const qreal h = 48.0;
+        importWorkspace_->setGeometry(
+            QRect(int(width() - l.edge - 240), int(height() - l.edge - h - 16), 240, int(h)));
+        importWorkspace_->setVisible(importWorkspaceVisible_);
+        importWorkspace_->raise();
+    }
 }
 
 void StartScreen::resizeEvent(QResizeEvent*) {
@@ -1091,6 +1423,7 @@ void StartScreen::paintEvent(QPaintEvent*) {
     } else {
         PaintScrim(p);
         PaintHero(p);
+        PaintHeroFade(p);
     }
     PaintContent(p);
 }
@@ -1099,37 +1432,25 @@ void StartScreen::mousePressEvent(QMouseEvent* e) {
     if (e->button() != Qt::LeftButton)
         return;
     const QPointF pos = e->position();
-    const auto focusOn = [this, pos](const QRectF& rect, const QString& item) {
-        if (!rect.contains(pos))
-            return false;
-        const QStringList items = FocusItems();
+    const QStringList items = FocusItems();
+    // A real mouse press is pointer evidence for the next input; this press is
+    // still hit-tested with the tier in force when the button went down.
+    const bool realMouse = e->source() == Qt::MouseEventNotSynthesized;
+    for (const QString& item : items) {
+        const QRectF hit = HitRect(item);
+        if (hit.isEmpty() || !hit.contains(pos))
+            continue;
         focusIndex_ = items.indexOf(item);
         focusVisible_ = false;
         setFocus();
         update();
-        return true;
-    };
-    if (!resumeAvailable_) {
-        if (focusOn(stageCard_, QStringLiteral("stage"))) {
-            SetInterfaceChoice(0);
-            return;
-        }
-        if (focusOn(classicCard_, QStringLiteral("classic"))) {
-            SetInterfaceChoice(1);
-            return;
-        }
-        if (focusOn(rememberRect_, QStringLiteral("remember"))) {
-            SetRememberChoice(!rememberChoice_);
-            return;
-        }
-        if (focusOn(openRect_, QStringLiteral("open")) && onOpenProject) {
-            onOpenProject();
-            return;
-        }
-    } else if (focusOn(recentRect_, QStringLiteral("recent")) && onContinue) {
-        onContinue();
+        ActivateItem(item);
+        if (realMouse)
+            SetLastInputTouch(false);
         return;
     }
+    if (realMouse)
+        SetLastInputTouch(false);
     QWidget::mousePressEvent(e);
 }
 
@@ -1924,12 +2245,38 @@ LibrarySheet::LibrarySheet(QWidget* parent) : QWidget(parent) {
          QStringLiteral("环境 / HDRI / 道具"),
          {}},
     };
-    import_ = new QPushButton(QStringLiteral("＋ 本地导入（模型 / 工程）"), this);
+    openProject_ = new QPushButton(QStringLiteral("打开工程（.pmm）…"), this);
+    openProject_->setObjectName(QStringLiteral("velvet.library.openProject"));
+    openProject_->setAccessibleName(QStringLiteral("打开工程（.pmm）…"));
+    openProject_->setStyleSheet(StyleGlassButton(tokens::Text(), 17, 12));
+    openProject_->setFocusPolicy(Qt::StrongFocus);
+    importWorkspace_ = new QPushButton(QStringLiteral("导入工作区文件夹…"), this);
+    importWorkspace_->setObjectName(QStringLiteral("velvet.library.importWorkspace"));
+    importWorkspace_->setAccessibleName(QStringLiteral("导入工作区文件夹…"));
+    importWorkspace_->setStyleSheet(StyleGlassButton(tokens::Text(), 17, 12));
+    importWorkspace_->setFocusPolicy(Qt::StrongFocus);
+    import_ = new QPushButton(QStringLiteral("＋ 本地导入模型"), this);
+    import_->setObjectName(QStringLiteral("velvet.library.importModel"));
+    import_->setAccessibleName(QStringLiteral("本地导入模型"));
     import_->setStyleSheet(StyleGlassButton(tokens::Text(), 17, 12));
+    import_->setFocusPolicy(Qt::StrongFocus);
     close_ = new QPushButton(QStringLiteral("✕"), this);
+    close_->setObjectName(QStringLiteral("velvet.library.close"));
+    close_->setAccessibleName(QStringLiteral("关闭模型库"));
     close_->setStyleSheet(StyleGlassButton(tokens::TextSecondary(), 17, 13));
     connect(close_, &QPushButton::clicked, this, [this] { Close(); });
+    connect(openProject_, &QPushButton::clicked, this, [this] {
+        Close();
+        if (onOpenProject)
+            onOpenProject();
+    });
+    connect(importWorkspace_, &QPushButton::clicked, this, [this] {
+        Close();
+        if (onImportWorkspace)
+            onImportWorkspace();
+    });
     connect(import_, &QPushButton::clicked, this, [this] {
+        Close();
         if (onImport)
             onImport();
     });
@@ -1959,8 +2306,14 @@ void LibrarySheet::SetStatus(const QString& status, bool error) {
 void LibrarySheet::resizeEvent(QResizeEvent*) {
     const SheetFit fit = FitSheet(width(), height());
     const QRectF card(0, 0, kSheetDesignW, kSheetDesignH);
-    close_->setGeometry(MapRectInt(fit, QRectF(card.right() - 52, card.top() + 14, 34, 34)));
-    import_->setGeometry(MapRectInt(fit, QRectF(card.right() - 262, card.top() + 14, 204, 34)));
+    openProject_->setGeometry(
+        MapRectInt(fit, QRectF(card.right() - 634, card.top() + 12, 190, 48)));
+    importWorkspace_->setGeometry(
+        MapRectInt(fit, QRectF(card.right() - 436, card.top() + 12, 190, 48)));
+    import_->setGeometry(MapRectInt(fit, QRectF(card.right() - 238, card.top() + 12, 170, 48)));
+    // W-538: the close button measured 43.7x48.7dp on the 480dpi tablet (below
+    // the 44dp touch tier). 48x48 logical keeps >=44dp after rounding.
+    close_->setGeometry(MapRectInt(fit, QRectF(card.right() - 64, card.top() + 12, 48, 48)));
     for (int i = 0; i < sites_.size(); ++i)
         sites_[i].rect = MapRect(fit, QRectF(card.left() + 16, card.top() + 74 + i * 34, 190, 30));
 }
@@ -1993,8 +2346,7 @@ void LibrarySheet::paintEvent(QPaintEvent*) {
     Text(p, QRectF(card.left() + 20, card.top() + 16, 220, 24), QStringLiteral("模型库"),
          Display(16, true), t.text);
     Text(p, QRectF(card.left() + 120, card.top() + 22, 420, 18),
-         QStringLiteral("本地导入（PMD / PMX 模型与 PMM 工程）· 来源站点外链 · 来源卡"), Ui(12),
-         t.text3);
+         QStringLiteral("本地导入与来源入口"), Ui(12), t.text3);
 
     const QRectF left(card.left() + 16, card.top() + 62, 206, 620);
     const QRectF mid(card.left() + 240, card.top() + 62, 600, 620);
@@ -2019,73 +2371,23 @@ void LibrarySheet::paintEvent(QPaintEvent*) {
              "不代理下载。"),
          Ui(12), t.text3, Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap);
 
-    Text(p, QRectF(mid.left(), mid.top(), 400, 18), QStringLiteral("已登记来源 · 3"), Ui(12),
-         t.text3);
-    const QString names[6] = {QStringLiteral("初音ミク · 夜曲"), QStringLiteral("原创角色 · 星野"),
-                              QStringLiteral("舞台 · 教堂"),     QStringLiteral("街头场景"),
-                              QStringLiteral("HDRI · 夜街"),     QStringLiteral("道具 · 麦克风")};
-    const QString meta[6] = {
-        QStringLiteral("作者 A · 模之屋"),    QStringLiteral("本机 · 本地"),
-        QStringLiteral("茶まっちゃ · BOOTH"), QStringLiteral("作者 C · ニコニ立体"),
-        QStringLiteral("Poly Haven · CC0"),   QStringLiteral("作者 D · BowlRoll")};
-    const QString badge[6] = {QStringLiteral("禁止商用"), QStringLiteral("可商用"),
-                              QStringLiteral("需购买"),   QStringLiteral("个人利用"),
-                              QStringLiteral("CC0"),      QStringLiteral("需密码")};
-    for (int i = 0; i < 6; ++i) {
-        const int col = i % 3, row = i / 3;
-        const QRectF c(mid.left() + col * 196, mid.top() + 24 + row * 196, 186, 182);
-        Glass(p, c, 12, Rgb(255, 255, 255, 8), i == 0 ? QColor(255, 95, 139, 170) : t.line);
-        const QRectF thumb(c.left(), c.top(), c.width(), 92);
-        QLinearGradient g(thumb.topLeft(), thumb.bottomRight());
-        g.setColorAt(0, tokens::Velvet());
-        g.setColorAt(1, tokens::Ink2());
-        QPainterPath tp;
-        tp.addRoundedRect(thumb, 12, 12);
-        p.fillPath(tp, g);
-        const QRectF chip(thumb.right() - 74, thumb.top() + 8, 66, 20);
-        Glass(p, chip, 9,
-              i == 0 ? QColor(tokens::Champagne().red(), tokens::Champagne().green(),
-                              tokens::Champagne().blue(), 40)
-                     : Rgb(255, 255, 255, 20));
-        Text(p, chip, badge[i], Ui(12), i == 0 ? tokens::Champagne() : t.text2, Qt::AlignCenter);
-        Text(p, QRectF(c.left() + 10, c.top() + 100, c.width() - 20, 20), names[i], Ui(12, true),
-             t.text);
-        Text(p, QRectF(c.left() + 10, c.top() + 122, c.width() - 20, 16), meta[i], Ui(12), t.text3);
-        Text(p, QRectF(c.left() + 10, c.top() + 148, c.width() - 20, 28),
-             i == 0 ? QStringLiteral("禁止再配布 · 需署名") : QStringLiteral("导入时登记来源"),
-             Ui(12), t.text3);
-    }
-
-    Text(p, QRectF(right.left(), right.top(), 200, 16), QStringLiteral("来源卡 · 选中条目"), Ui(12),
-         t.text3);
-    Text(p, QRectF(right.left(), right.top() + 22, right.width(), 22),
-         QStringLiteral("初音ミク · 夜曲"), Display(13, true), t.text);
-    Text(p, QRectF(right.left(), right.top() + 46, right.width(), 16),
-         QStringLiteral("导入于 2026-12-20 · 用户已确认来源"), Ui(12), t.text3);
-    const QString keys[7] = {QStringLiteral("作者"),     QStringLiteral("来源"),
-                             QStringLiteral("商用"),     QStringLiteral("修改"),
-                             QStringLiteral("再配布"),   QStringLiteral("署名"),
-                             QStringLiteral("法人/企业")};
-    const QString vals[7] = {QStringLiteral("作者 A"), QStringLiteral("aplaybox.com/…"),
-                             QStringLiteral("禁止"),   QStringLiteral("可"),
-                             QStringLiteral("禁止"),   QStringLiteral("必须"),
-                             QStringLiteral("禁止")};
-    for (int i = 0; i < 7; ++i) {
-        const QRectF r(right.left(), right.top() + 74 + i * 28, right.width(), 26);
-        Text(p, r, keys[i], Ui(12), t.text2);
-        Text(p, r, vals[i], Ui(12), t.text, Qt::AlignRight | Qt::AlignVCenter);
-    }
-    const QRectF warn(right.left(), right.top() + 282, right.width(), 64);
-    Glass(p, warn, 8,
-          QColor(tokens::Warning().red(), tokens::Warning().green(), tokens::Warning().blue(), 18),
-          QColor(tokens::Warning().red(), tokens::Warning().green(), tokens::Warning().blue(), 90));
-    Text(p, warn.adjusted(10, 8, -10, -8),
-         QStringLiteral("商用导出与直播会被阻止；该模型条款还禁止用于企业开发的软件，请自行核对作者"
-                        "原文。"),
-         Ui(12), tokens::Warning(), Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap);
-    Text(p, QRectF(right.left(), right.bottom() - 48, right.width(), 38),
-         QStringLiteral("应用只记录来源与许可，不上传、不再分发模型数据。"), Ui(12), t.text3,
+    Text(p, QRectF(mid.left(), mid.top(), mid.width(), 32), QStringLiteral("打开工程"),
+         Display(16, true), t.text);
+    Text(p, QRectF(mid.left(), mid.top() + 42, mid.width(), 44),
+         QStringLiteral("从当前工作区选择 .pmm 工程；Android 请先导入工作区文件夹。"), Ui(13),
+         t.text2, Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap);
+    Text(p, QRectF(mid.left(), mid.top() + 112, mid.width(), 26), QStringLiteral("本地导入模型"),
+         Display(16, true), t.text);
+    Text(p, QRectF(mid.left(), mid.top() + 154, mid.width(), 44),
+         QStringLiteral("仅支持 PMD / PMX 模型；不要用这里导入 PMM 工程。"), Ui(13), t.text2,
          Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap);
+    Text(p, QRectF(right.left(), right.top(), right.width(), 26), QStringLiteral("许可与来源"),
+         Display(16, true), t.text);
+    Text(
+        p, QRectF(right.left(), right.top() + 42, right.width(), 120),
+        QStringLiteral(
+            "应用只记录导入来源与许可信息，不上传、不再分发模型数据；商用或发布前请自行核对作者条款。"),
+        Ui(13), t.text2, Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap);
 
     if (!status_.isEmpty()) {
         const QRectF bar(card.left() + 20, card.bottom() - 92, card.width() - 40, 40);
@@ -2125,6 +2427,10 @@ QRectF ChromeOverlay::MenuRect() const {
     return QRectF(width() - 68, 24, 40, 30);
 }
 
+QRectF ChromeOverlay::ProjectRect() const {
+    return QRectF(114, 24, 150, 30);
+}
+
 QVector<QRectF> ChromeOverlay::DockHits() const {
     const QRectF dock = DockRect();
     QVector<QRectF> hits;
@@ -2147,10 +2453,22 @@ bool ChromeOverlay::AcceptsPointer(const QPointF& point) const {
     if (MenuRect().contains(point))
         return true;
     const QRectF live(28, 24, 78, 30);
-    const QRectF project(114, 24, 150, 30);
+    const QRectF project = ProjectRect().adjusted(0, -7, 0, 7);
     const QRectF camera(272, 24, 120, 30);
     return live.contains(point) || project.contains(point) || camera.contains(point) ||
            DockRect().contains(point);
+}
+
+void ChromeOverlay::SetProjectLabel(const QString& label) {
+    projectLabel_ = label;
+    update();
+}
+
+void ChromeOverlay::SetProjectDirty(bool dirty) {
+    if (projectDirty_ == dirty)
+        return;
+    projectDirty_ = dirty;
+    update();
 }
 
 void ChromeOverlay::SetDockActive(int index) {
@@ -2170,6 +2488,10 @@ void ChromeOverlay::mousePressEvent(QMouseEvent* e) {
         SetDockActive(dock);
         if (onDock)
             onDock(dock);
+        return;
+    }
+    if (ProjectRect().adjusted(0, -7, 0, 7).contains(e->position()) && onProject) {
+        onProject();
         return;
     }
     if (MenuRect().contains(e->position()) && onMenu)
@@ -2206,9 +2528,20 @@ void ChromeOverlay::paintEvent(QPaintEvent*) {
     p.setPen(Qt::NoPen);
     p.drawEllipse(QPointF(46, 39), 4, 4);
     Text(p, QRectF(56, 24, 44, 30), QStringLiteral("LIVE"), Ui(12), tokens::RoseSoft());
-    Glass(p, QRectF(114, 24, 150, 30), 15, Rgb(10, 10, 14, 128));
-    Text(p, QRectF(126, 24, 130, 30), QStringLiteral("miku_stage.pmm"), Ui(12), t.text2);
-    Glass(p, QRectF(272, 24, 120, 30), 15, Rgb(10, 10, 14, 128));
+    // U-1 (W-281): solid Hud(216) + Strong border instead of the old 50% alpha
+    // glass, so the 12px pill text keeps >= 4.5:1 on bright viewports.
+    Glass(p, QRectF(114, 24, 150, 30), 15, tokens::Hud(216), tokens::Strong());
+    const QString projectText =
+        projectLabel_.isEmpty() ? QStringLiteral("未命名工程") : projectLabel_;
+    const QFontMetrics projectFm(Ui(12));
+    const QString elided = projectFm.elidedText(projectText, Qt::ElideRight, 104);
+    Text(p, QRectF(126, 24, 108, 30), elided, Ui(12), t.text2);
+    if (projectDirty_) {
+        p.setPen(Qt::NoPen);
+        p.setBrush(tokens::RoseSoft());
+        p.drawEllipse(QPointF(242, 39), 3.0, 3.0);
+    }
+    Glass(p, QRectF(272, 24, 120, 30), 15, tokens::Hud(216), tokens::Strong());
     Text(p, QRectF(284, 24, 100, 30), QStringLiteral("镜头 · 自由"), Ui(12), t.text2);
 
     const QRectF menu = MenuRect();
@@ -2275,6 +2608,10 @@ VelvetShell::VelvetShell(QWidget* parent) : QWidget(parent) {
         if (onOpenProject)
             onOpenProject();
     };
+    start_->onImportWorkspace = [this] {
+        if (onImportWorkspace)
+            onImportWorkspace();
+    };
     start_->onNewProject = [this] {
         if (onNewProject)
             onNewProject();
@@ -2288,6 +2625,10 @@ VelvetShell::VelvetShell(QWidget* parent) : QWidget(parent) {
     chrome_->onMenu = [this] {
         if (onMenu)
             onMenu();
+    };
+    chrome_->onProject = [this] {
+        if (onProject)
+            onProject();
     };
     render_->onPathSelect = [this](int index) {
         if (onRenderPath)
@@ -2314,13 +2655,55 @@ VelvetShell::VelvetShell(QWidget* parent) : QWidget(parent) {
         if (onImport)
             onImport();
     };
+    library_->onOpenProject = [this] {
+        if (onOpenProject)
+            onOpenProject();
+    };
+    library_->onImportWorkspace = [this] {
+        if (onImportWorkspace)
+            onImportWorkspace();
+    };
     library_->onClose = [this] { UpdateOverlayVisibility(); };
 
     hud_->SetStats(PerfHud::Stats{});
     ApplyCoachHole();
 }
 
+// W-538: never destroy the StartScreen / shell children while a modal QDialog
+// owned by this editor is still in QApplication's modal stack or while a child
+// still holds focus. On Android the shutdown path
+// QWidget::~QWidget -> clearFocus -> QWindow::focusObjectChanged ->
+// QGuiApplicationPrivate::_q_updateFocusObject crashed (tombstone_01) when a
+// hidden project picker had left its modal state active. Reject owned modal
+// dialogs and clear focus while everything is still alive.
+void VelvetShell::DismissOwnedModalsAndClearFocus(QWidget* owner) {
+    if (!owner)
+        return;
+    QWidget* ownerWindow = owner->window();
+    for (int pass = 0; pass < 8; ++pass) {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (!dialog)
+            break;
+        const bool ours = dialog == owner || owner->isAncestorOf(dialog) ||
+                          dialog->parentWidget() == ownerWindow ||
+                          (ownerWindow && ownerWindow->isAncestorOf(dialog));
+        if (!ours)
+            break;
+        dialog->reject();
+        if (QApplication::activeModalWidget() == dialog)
+            dialog->hide();
+    }
+    if (QWidget* focus = QApplication::focusWidget()) {
+        if (focus == owner || owner->isAncestorOf(focus) ||
+            (ownerWindow && ownerWindow->isAncestorOf(focus)))
+            focus->clearFocus();
+    }
+}
+
 VelvetShell::~VelvetShell() {
+    DismissOwnedModalsAndClearFocus(this);
+    delete toast_;
+    toast_ = nullptr;
     if (overlaysTopLevel_) {
         // Promoted overlays are top-level windows with no Qt parent.
         delete chrome_;
@@ -2349,6 +2732,27 @@ void VelvetShell::PromoteOverlays() {
     }
     AttachOverlayOwnership();
     MakeClickThrough(hud_);
+#ifdef __ANDROID__
+    // W-385 / CTO W372 (touch plan A): Android pins a gesture to the window
+    // that received ACTION_DOWN. Register which overlay pixels are real input
+    // targets (chrome / coach interactive regions) and which are pure visuals
+    // (hud always; chrome / coach outside AcceptsPointer) so the client can
+    // redirect the whole gesture to the viewport. Destroyed clears these.
+    if (chrome_) {
+        QPointer<ChromeOverlay> guard(chrome_);
+        SetOverlayTouchAccepts(chrome_, [guard](const QPointF& point) {
+            return guard && guard->AcceptsPointer(point);
+        });
+    }
+    if (coach_) {
+        QPointer<CoachOverlay> guard(coach_);
+        SetOverlayTouchAccepts(coach_, [guard](const QPointF& point) {
+            return guard && guard->AcceptsPointer(point);
+        });
+    }
+    if (hud_)
+        SetOverlayTouchAccepts(hud_, [](const QPointF&) { return false; });
+#endif
     if (window())
         window()->installEventFilter(this);
 }
@@ -2534,6 +2938,7 @@ void VelvetShell::UpdateCoachGoal() {
 }
 
 void VelvetShell::ShowEntry() {
+    DismissOwnedModalsAndClearFocus(this);
     start_->show();
     start_->raise();
     start_->setFocus();
@@ -2703,7 +3108,54 @@ void VelvetShell::SetDockActive(int index) {
     chrome_->SetDockActive(index);
 }
 
-void VelvetShell::SetProjectLabel(const QString&) {
+void VelvetShell::SetProjectLabel(const QString& label) {
+    if (chrome_)
+        chrome_->SetProjectLabel(label);
+}
+
+void VelvetShell::SetProjectDirty(bool dirty) {
+    if (chrome_)
+        chrome_->SetProjectDirty(dirty);
+}
+
+void VelvetShell::ShowToast(const QString& text, bool error) {
+    if (!text.isEmpty()) {
+        if (toast_) {
+            delete toast_;
+            toast_ = nullptr;
+        }
+        toast_ = new QLabel(nullptr, Qt::Tool | Qt::FramelessWindowHint |
+                                         Qt::NoDropShadowWindowHint | Qt::WindowDoesNotAcceptFocus);
+        toast_->setObjectName(QStringLiteral("velvet.toast"));
+        toast_->setAccessibleName(text);
+        toast_->setAttribute(Qt::WA_TranslucentBackground, true);
+        toast_->setAttribute(Qt::WA_NoSystemBackground, true);
+        toast_->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+        toast_->setAttribute(Qt::WA_ShowWithoutActivating, true);
+        toast_->setText(text);
+        toast_->setStyleSheet(
+            QStringLiteral("QLabel{background:rgba(20,10,16,235);color:%1;"
+                           "border:1px solid rgba(236,201,166,150);border-radius:16px;"
+                           "padding:10px 18px;font-size:13px;}")
+                .arg(error ? QStringLiteral("#FF9AA8") : QStringLiteral("#F8EEF2")));
+        toast_->adjustSize();
+        const QPoint origin = mapToGlobal(QPoint(0, 0));
+        toast_->move(origin.x() + std::max(0, (width() - toast_->width()) / 2),
+                     origin.y() + std::max(0, height() - toast_->height() - 112));
+        MakeClickThrough(toast_);
+        toast_->show();
+#ifdef __ANDROID__
+        SetOverlayTouchAccepts(toast_, [](const QPointF&) { return false; });
+#endif
+        QLabel* shown = toast_;
+        QTimer::singleShot(4000, this, [this, shown] {
+            if (toast_ == shown) {
+                toast_->hide();
+                toast_->deleteLater();
+                toast_ = nullptr;
+            }
+        });
+    }
 }
 
 void VelvetShell::SetResumeAvailable(bool available, const QString& label) {
@@ -2820,6 +3272,466 @@ void VelvetShell::paintEvent(QPaintEvent*) {
                                {cx, m.top() + 300}};
     for (const auto& j : joints)
         p.drawEllipse(j, 8, 8);
+}
+
+// -------------------------------------------------- U-3 After-Dark menu/modal
+namespace {
+
+constexpr qreal kMenuRadius = 16;
+constexpr qreal kMenuPad = 8;
+constexpr qreal kMenuItemH = 40;
+constexpr qreal kMenuSepH = 9;
+constexpr int kMenuPx = 14;
+
+struct AfterDarkModalLayout {
+    QRectF title, message, detail, error;
+    QVector<QRectF> buttons;
+    qreal height = 0;
+};
+
+AfterDarkModalLayout ComputeModalLayout(const QString& title, const QString& message,
+                                        const QString& detail, const QString& error,
+                                        const QVector<AfterDarkAction>& actions) {
+    constexpr qreal pad = 28;
+    constexpr qreal width = 520;
+    const qreal contentW = width - 2 * pad;
+    AfterDarkModalLayout l;
+    qreal y = pad;
+    const auto wrapped = [contentW](const QFontMetrics& fm, const QString& text) {
+        return fm.boundingRect(QRect(0, 0, int(contentW), 4000), Qt::TextWordWrap, text).height();
+    };
+    if (!title.isEmpty()) {
+        const qreal h = wrapped(QFontMetrics(Ui(20, true)), title);
+        l.title = QRectF(pad, y, contentW, h);
+        y += h + 12;
+    }
+    if (!message.isEmpty()) {
+        const qreal h = wrapped(QFontMetrics(Ui(14)), message);
+        l.message = QRectF(pad, y, contentW, h);
+        y += h + 10;
+    }
+    const QFontMetrics smallFm(Ui(12));
+    if (!detail.isEmpty()) {
+        const qreal h = wrapped(smallFm, detail);
+        l.detail = QRectF(pad, y, contentW, h);
+        y += h + 10;
+    }
+    if (!error.isEmpty()) {
+        const qreal h = wrapped(smallFm, error);
+        l.error = QRectF(pad, y, contentW, h);
+        y += h + 10;
+    }
+    y += 8;
+    const QFontMetrics btnFm(Ui(14, true));
+    QVector<qreal> widths;
+    qreal totalW = 0;
+    for (const AfterDarkAction& action : actions) {
+        const qreal minWidth = action.role == AfterDarkRole::Primary ? 160.0 : 112.0;
+        const qreal bw = std::max<qreal>(minWidth, btnFm.horizontalAdvance(action.label) + 48);
+        if (!widths.isEmpty())
+            totalW += 12;
+        widths.push_back(bw);
+        totalW += bw;
+    }
+    qreal x = width - pad - totalW;
+    for (int i = 0; i < widths.size(); ++i) {
+        l.buttons.push_back(QRectF(x, y, widths[i], 48));
+        x += widths[i] + 12;
+    }
+    y += 48 + pad;
+    l.height = y;
+    return l;
+}
+
+} // namespace
+
+namespace {
+// W-468: the one AfterDarkMenu that is currently open (QPointer so a menu
+// destroyed without hideEvent cannot leave a dangling "active" marker).
+QPointer<AfterDarkMenu>& ActiveAfterDarkMenu() {
+    static QPointer<AfterDarkMenu> active;
+    return active;
+}
+} // namespace
+
+AfterDarkMenu::AfterDarkMenu(QWidget* parent) : QDialog(parent) {
+    setObjectName("velvet.afterDarkMenu");
+    setWindowFlags(Qt::Popup | Qt::FramelessWindowHint);
+    setAttribute(Qt::WA_TranslucentBackground, true);
+    setMouseTracking(true);
+    setFocusPolicy(Qt::StrongFocus);
+}
+
+AfterDarkMenu::~AfterDarkMenu() {
+    if (ActiveAfterDarkMenu() == this)
+        ActiveAfterDarkMenu() = nullptr;
+}
+
+bool AfterDarkMenu::AnyOpen() {
+    return ActiveAfterDarkMenu() != nullptr;
+}
+
+void AfterDarkMenu::SetItems(const QVector<VelvetMenuEntry>& items) {
+    items_ = items;
+    chosen_ = -1;
+    hover_ = -1;
+    const QFontMetrics fm(Ui(kMenuPx));
+    qreal w = 220;
+    qreal h = kMenuPad * 2;
+    for (const VelvetMenuEntry& entry : items_) {
+        w = std::max(w, fm.horizontalAdvance(entry.label) + 72.0);
+        if (!entry.shortcut.isEmpty())
+            w = std::max(w, fm.horizontalAdvance(entry.label) + 48.0 +
+                                fm.horizontalAdvance(entry.shortcut));
+        h += kMenuItemH + (entry.separatorBefore ? kMenuSepH : 0.0);
+    }
+    setFixedSize(int(std::ceil(w)), int(std::ceil(h)));
+    update();
+}
+
+QRectF AfterDarkMenu::ItemRect(int index) const {
+    if (index < 0 || index >= items_.size())
+        return {};
+    qreal y = kMenuPad;
+    for (int i = 0; i <= index; ++i) {
+        if (items_[i].separatorBefore)
+            y += kMenuSepH;
+        if (i == index)
+            return QRectF(kMenuPad, y, width() - 2 * kMenuPad, kMenuItemH);
+        y += kMenuItemH;
+    }
+    return {};
+}
+
+int AfterDarkMenu::ItemAt(const QPointF& pos) const {
+    for (int i = 0; i < items_.size(); ++i)
+        if (ItemRect(i).contains(pos))
+            return i;
+    return -1;
+}
+
+void AfterDarkMenu::OpenAt(const QPoint& globalPos) {
+    // W-468: at most one menu is open at a time. A re-entrant open request
+    // (rapid repeated taps on the ellipsis) is ignored while another menu is
+    // open/closing or while this one is already visible/closing.
+    if (closing_ || isVisible())
+        return;
+    if (ActiveAfterDarkMenu() && ActiveAfterDarkMenu() != this)
+        return;
+    ActiveAfterDarkMenu() = this;
+    closing_ = false;
+    chosen_ = -1;
+    hover_ = -1;
+    QPoint pos = globalPos;
+    if (const QScreen* screen = QGuiApplication::screenAt(globalPos)) {
+        const QRect avail = screen->availableGeometry();
+        pos.setX(std::max(avail.left(), std::min(pos.x(), avail.right() - width())));
+        pos.setY(std::max(avail.top(), std::min(pos.y(), avail.bottom() - height())));
+    }
+    move(pos);
+    show();
+    raise();
+    activateWindow();
+    setFocus();
+}
+
+int AfterDarkMenu::ExecAt(const QPoint& globalPos) {
+    // W-468: never start a nested event loop for a second menu (or a menu that
+    // is already visible / closing): rapid repeated taps used to stack
+    // AfterDarkMenu popups and nested QEventLoops.
+    if (closing_ || isVisible() || (ActiveAfterDarkMenu() && ActiveAfterDarkMenu() != this))
+        return -1;
+    chosen_ = -1;
+    OpenAt(globalPos);
+    if (!isVisible() || ActiveAfterDarkMenu() != this)
+        return -1;
+    QEventLoop loop;
+    QPointer<AfterDarkMenu> guard(this);
+    connect(this, &QDialog::finished, &loop, &QEventLoop::quit);
+    if (isVisible())
+        loop.exec();
+    if (guard) {
+        closing_ = true;
+        if (ActiveAfterDarkMenu() == this)
+            ActiveAfterDarkMenu() = nullptr;
+    }
+    return chosen_;
+}
+
+void AfterDarkMenu::Choose(int index) {
+    // W-468: the first choice wins; a second Choose/reject from the same or a
+    // duplicated event is ignored while the popup is closing.
+    if (closing_ || chosen_ >= 0)
+        return;
+    if (index < 0 || index >= items_.size())
+        return;
+    chosen_ = index;
+    closing_ = true;
+    accept();
+}
+
+void AfterDarkMenu::hideEvent(QHideEvent* e) {
+    closing_ = true;
+    if (ActiveAfterDarkMenu() == this)
+        ActiveAfterDarkMenu() = nullptr;
+    QDialog::hideEvent(e);
+}
+
+void AfterDarkMenu::paintEvent(QPaintEvent*) {
+    QPainter p(this);
+    p.setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing);
+    const QRectF card = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+    QPainterPath path;
+    path.addRoundedRect(card, kMenuRadius, kMenuRadius);
+    p.fillPath(path, tokens::Hud(250));
+    p.setPen(QPen(tokens::Strong(), 1.0));
+    p.drawPath(path);
+    for (int i = 0; i < items_.size(); ++i) {
+        const VelvetMenuEntry& entry = items_[i];
+        const QRectF r = ItemRect(i);
+        if (entry.separatorBefore) {
+            const qreal y = r.top() - kMenuSepH / 2.0;
+            p.setPen(QPen(WithAlpha(tokens::Text(), 28), 1.0));
+            p.drawLine(QPointF(r.left() + 8, y), QPointF(r.right() - 8, y));
+        }
+        if (i == hover_) {
+            p.setPen(Qt::NoPen);
+            p.setBrush(WithAlpha(tokens::Rose(), 36));
+            p.drawRoundedRect(r, 10, 10);
+        }
+        const QColor fg = entry.danger ? tokens::Rose() : tokens::Text();
+        p.setPen(fg);
+        p.setFont(Ui(kMenuPx));
+        p.drawText(QRectF(r.left() + 12, r.top(), r.width() - 24, r.height()),
+                   Qt::AlignVCenter | Qt::AlignLeft, entry.label);
+        if (!entry.shortcut.isEmpty()) {
+            p.setPen(WithAlpha(fg, 150));
+            p.drawText(QRectF(r.left() + 12, r.top(), r.width() - 24, r.height()),
+                       Qt::AlignVCenter | Qt::AlignRight, entry.shortcut);
+        }
+    }
+}
+
+void AfterDarkMenu::mouseMoveEvent(QMouseEvent* e) {
+    const int hover = ItemAt(e->position());
+    if (hover != hover_) {
+        hover_ = hover;
+        update();
+    }
+}
+
+void AfterDarkMenu::mousePressEvent(QMouseEvent* e) {
+    if (closing_)
+        return;
+    if (e->button() == Qt::LeftButton)
+        Choose(ItemAt(e->position()));
+}
+
+void AfterDarkMenu::leaveEvent(QEvent*) {
+    if (hover_ != -1) {
+        hover_ = -1;
+        update();
+    }
+}
+
+void AfterDarkMenu::keyPressEvent(QKeyEvent* e) {
+    if (closing_)
+        return;
+    const int count = items_.size();
+    if (e->key() == Qt::Key_Escape) {
+        chosen_ = -1;
+        closing_ = true;
+        reject();
+        return;
+    }
+    if (count == 0) {
+        QDialog::keyPressEvent(e);
+        return;
+    }
+    if (e->key() == Qt::Key_Down || e->key() == Qt::Key_Up) {
+        const int step = e->key() == Qt::Key_Down ? 1 : -1;
+        const int start = hover_ < 0 ? (step > 0 ? -1 : 0) : hover_;
+        hover_ = (start + step + count) % count;
+        update();
+        e->accept();
+        return;
+    }
+    if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter || e->key() == Qt::Key_Space) {
+        Choose(hover_ >= 0 ? hover_ : 0);
+        e->accept();
+        return;
+    }
+    QDialog::keyPressEvent(e);
+}
+
+AfterDarkModal::AfterDarkModal(QWidget* parent) : QDialog(parent) {
+    setObjectName("velvet.afterDarkModal");
+    setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
+    setAttribute(Qt::WA_TranslucentBackground, true);
+    setModal(true);
+    setFocusPolicy(Qt::StrongFocus);
+}
+
+AfterDarkModal::~AfterDarkModal() {
+    if (QCoreApplication::instance())
+        QCoreApplication::instance()->removeEventFilter(this);
+}
+
+void AfterDarkModal::SetTitle(const QString& title) {
+    title_ = title;
+    LayoutDialog();
+    update();
+}
+
+void AfterDarkModal::SetMessage(const QString& message) {
+    message_ = message;
+    LayoutDialog();
+    update();
+}
+
+void AfterDarkModal::SetDetail(const QString& detail) {
+    detail_ = detail;
+    LayoutDialog();
+    update();
+}
+
+void AfterDarkModal::SetInlineError(const QString& error) {
+    inlineError_ = error;
+    LayoutDialog();
+    update();
+}
+
+void AfterDarkModal::SetActions(const QVector<AfterDarkAction>& actions) {
+    actions_ = actions;
+    RebuildButtons();
+    LayoutDialog();
+    update();
+}
+
+void AfterDarkModal::RebuildButtons() {
+    qDeleteAll(buttons_);
+    buttons_.clear();
+    for (int i = 0; i < actions_.size(); ++i) {
+        const AfterDarkAction& action = actions_[i];
+        auto* button = new QPushButton(action.label, this);
+        // W-436: stable names for accessibility/UI automation on every modal
+        // (empty workspace, unsaved three-way, open-failed, etc.).
+        button->setObjectName(QStringLiteral("afterDark.action%1").arg(i));
+        button->setAccessibleName(action.label);
+        if (action.role == AfterDarkRole::Primary)
+            button->setStyleSheet(StyleButton(tokens::RoseSoft(), tokens::Rose(),
+                                              tokens::TextOnRose(), tokens::kRadiusCard, 14, true));
+        else if (action.role == AfterDarkRole::Danger)
+            button->setStyleSheet(StyleButton(tokens::Rose(), tokens::Rose(), tokens::TextOnRose(),
+                                              tokens::kRadiusCard, 14, true));
+        else
+            button->setStyleSheet(StyleGlassButton(tokens::Text(), 11, 13));
+        button->setCursor(Qt::PointingHandCursor);
+        button->setDefault(action.defaultFocus);
+        connect(button, &QPushButton::clicked, this, [this, i] {
+            chosen_ = i;
+            accept();
+        });
+        button->show();
+        buttons_.push_back(button);
+    }
+}
+
+void AfterDarkModal::LayoutDialog() {
+    const AfterDarkModalLayout l =
+        ComputeModalLayout(title_, message_, detail_, inlineError_, actions_);
+    setFixedSize(520, int(std::ceil(l.height)));
+    for (int i = 0; i < buttons_.size() && i < l.buttons.size(); ++i)
+        buttons_[i]->setGeometry(l.buttons[i].toAlignedRect());
+}
+
+QPushButton* AfterDarkModal::ActionButton(int index) const {
+    return index >= 0 && index < buttons_.size() ? buttons_[index] : nullptr;
+}
+
+int AfterDarkModal::ExecModal() {
+    chosen_ = -1;
+    LayoutDialog();
+    return exec() == QDialog::Accepted ? chosen_ : -1;
+}
+
+void AfterDarkModal::showEvent(QShowEvent* e) {
+    if (QWidget* owner = parentWidget()) {
+        const QPoint center = owner->mapToGlobal(owner->rect().center());
+        move(center - QPoint(width() / 2, height() / 2));
+    }
+    QDialog::showEvent(e);
+    // W-538: Android BACK must close the active After-Dark modal instead of
+    // finishing the Activity. Watch Key_Back application-wide only while this
+    // dialog is visible and is the active modal widget; the filter is removed
+    // on hide/destruction so it never swallows keys afterwards.
+    qApp->installEventFilter(this);
+    for (int i = 0; i < buttons_.size(); ++i) {
+        if (buttons_[i]->isDefault()) {
+            buttons_[i]->setFocus();
+            break;
+        }
+    }
+}
+
+void AfterDarkModal::hideEvent(QHideEvent* e) {
+    if (QCoreApplication::instance())
+        QCoreApplication::instance()->removeEventFilter(this);
+    QDialog::hideEvent(e);
+}
+
+bool AfterDarkModal::eventFilter(QObject* watched, QEvent* event) {
+    if (event->type() == QEvent::KeyPress) {
+        auto* key = static_cast<QKeyEvent*>(event);
+        if (key->key() == Qt::Key_Back && isVisible() &&
+            QApplication::activeModalWidget() == this) {
+#ifdef __ANDROID__
+            // W671/W673: consuming BACK's KeyPress is not enough on Android;
+            // Qt 6.8 decides the default BACK close on KeyRelease, so arm the
+            // release guard before accepting/rejecting (same as CommandPalette).
+            mikudancestudio::qt::ArmAndroidBackReleaseGuard(1000);
+#endif
+            key->accept();
+            chosen_ = -1;
+            reject();
+            return true;
+        }
+    }
+    return QDialog::eventFilter(watched, event);
+}
+
+void AfterDarkModal::paintEvent(QPaintEvent*) {
+    QPainter p(this);
+    p.setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing);
+    const QRectF card = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+    QPainterPath path;
+    path.addRoundedRect(card, 20, 20);
+    p.fillPath(path, tokens::Hud(252));
+    p.setPen(QPen(tokens::Strong(), 1.0));
+    p.drawPath(path);
+    const AfterDarkModalLayout l =
+        ComputeModalLayout(title_, message_, detail_, inlineError_, actions_);
+    const auto drawWrapped = [&p](const QRectF& r, const QString& text, const QFont& font,
+                                  const QColor& color) {
+        if (r.isEmpty() || text.isEmpty())
+            return;
+        p.setFont(font);
+        p.setPen(color);
+        p.drawText(r, Qt::TextWordWrap | Qt::AlignLeft | Qt::AlignTop, text);
+    };
+    drawWrapped(l.title, title_, Ui(20, true), tokens::Text());
+    drawWrapped(l.message, message_, Ui(14), tokens::Text());
+    drawWrapped(l.detail, detail_, Ui(12), tokens::TextSecondary());
+    drawWrapped(l.error, inlineError_, Ui(12), tokens::RoseSoft());
+}
+
+void AfterDarkModal::keyPressEvent(QKeyEvent* e) {
+    if (e->key() == Qt::Key_Escape) {
+        chosen_ = -1;
+        reject();
+        return;
+    }
+    QDialog::keyPressEvent(e);
 }
 
 } // namespace mikudancestudio::qt::velvet

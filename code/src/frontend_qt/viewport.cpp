@@ -75,6 +75,7 @@ struct Viewport::Pipeline {
         render::SceneRenderList pose;
         rhi::RenderFrame overlay, commands;
         SceneDisplayOptions display;
+        std::optional<ViewportDisplayBackground> displayBackground;
         std::filesystem::path project;
         std::string error;
         std::future<void> translation, presentation;
@@ -86,7 +87,8 @@ struct Viewport::Pipeline {
             auto config = ray::ResolveRayConfig(display, project);
             if (!display.antialiasing)
                 config.aaMode = ray::RayAntiAliasingMode::Off;
-            return ray::BuildRaySceneFrame(pose, config, commands, error, nullptr, hiz) &&
+            return ray::BuildRaySceneFrame(pose, config, commands, error, nullptr, hiz,
+                                           displayBackground ? &*displayBackground : nullptr) &&
                    render::SceneEditorOverlay::Compose(commands, std::move(overlay), error);
         }
     };
@@ -518,6 +520,16 @@ bool Viewport::ReloadTextures(std::string& reason) {
     loadedAssets_ = true;
     frameCached_ = false;
     return true;
+}
+void Viewport::SetStageDisplayOnlyBackground(std::optional<ViewportDisplayBackground> background) {
+    if (background && !background->enabled)
+        background.reset();
+    if (stageDisplayBackground_ == background)
+        return;
+    stageDisplayBackground_ = background;
+    // The next PrepareScene() must rebuild the frame: the backdrop is part of
+    // the built clear/sky values, not an overlay applied at presentation.
+    frameCached_ = false;
 }
 bool Viewport::Render(std::string& reason, bool hiddenAcceptance) {
     return FlushFrames(reason) && RenderImpl(reason, hiddenAcceptance, false);
@@ -1006,7 +1018,8 @@ bool Viewport::PrepareScene(unsigned w, unsigned h, std::string& reason,
         cachedEditMode_ != session_.Document().timeline.editMode ||
         cachedCoordinateSystem_ != session_.CoordinateSystem() ||
         cachedToolOperation_ != toolOperation_ || pathState_.requested != requestedNow ||
-        cachedAppearanceRevision_ != session_.AppearanceRevision()) {
+        cachedAppearanceRevision_ != session_.AppearanceRevision() ||
+        cachedDisplayBackground_ != stageDisplayBackground_) {
         frameCached_ = false;
         const auto& runtime = session_.Runtime();
         const auto& effects = session_.Effects();
@@ -1033,6 +1046,7 @@ bool Viewport::PrepareScene(unsigned w, unsigned h, std::string& reason,
                 return false;
             if (ray::SupportsRayDefault(frame.pose)) {
                 frame.display = settings.display;
+                frame.displayBackground = stageDisplayBackground_;
                 frame.project = project;
                 if (project.empty() && !assets.modelPaths.empty())
                     frame.project = assets.modelPaths.begin()->second;
@@ -1062,15 +1076,18 @@ bool Viewport::PrepareScene(unsigned w, unsigned h, std::string& reason,
                          auto rayCfg = ray::ResolveRayConfig(settings.display, hintPath);
                          if (!settings.display.antialiasing)
                              rayCfg.aaMode = ray::RayAntiAliasingMode::Off;
-                         if (!ray::BuildRaySceneFrame(sceneList, rayCfg, cachedFrame_, reason,
-                                                      profileFrame_ ? &cpuTimings_.reusedSchedule
-                                                                    : nullptr))
+                         if (!ray::BuildRaySceneFrame(
+                                 sceneList, rayCfg, cachedFrame_, reason,
+                                 profileFrame_ ? &cpuTimings_.reusedSchedule : nullptr, {},
+                                 stageDisplayBackground_ ? &*stageDisplayBackground_ : nullptr))
                              return false;
                          rayBuilt = true;
                      }
                  }
                  if (!rayBuilt) {
-                     if (!producer_.BuildLegacy(runtime, settings, cachedFrame_, reason))
+                     if (!producer_.BuildLegacy(runtime, settings, cachedFrame_, reason,
+                                                stageDisplayBackground_ ? &*stageDisplayBackground_
+                                                                        : nullptr))
                          return false;
                      rhi::RenderFrame effected;
                      if (!effects_.Build(effects, effectRevision, runtime, sources, settings,
@@ -1120,6 +1137,7 @@ bool Viewport::PrepareScene(unsigned w, unsigned h, std::string& reason,
         cachedCoordinateSystem_ = session_.CoordinateSystem();
         cachedToolOperation_ = toolOperation_;
         cachedPlaying_ = session_.Playing();
+        cachedDisplayBackground_ = stageDisplayBackground_;
         frameCached_ = !history;
     } else if (submitted) {
         return translate([] { return true; });
@@ -1314,7 +1332,7 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
     if (referenceJob_.valid()) {
         const bool draggingSameView =
             path == SceneRenderPath::RayTracingGpu && referencePath_ == path &&
-            (pressed_ || touchNavigation_ || sceneDragMode_ || headerDragOperation_) &&
+            (pressed_ || touchNavigation_.Active() || sceneDragMode_ || headerDragOperation_) &&
             referenceExtent_ == extent && referenceTraceExtent_ == traceExtent &&
             referenceProject_ == session_.Path() &&
             referenceAppearance_ == session_.AppearanceRevision() &&
@@ -1682,54 +1700,42 @@ void Viewport::CancelInput() {
     FinishToolDrag();
     FinishBoxSelection();
     pressed_ = false;
-    touchNavigation_ = false;
-    touchSpan_ = 0;
+    touchNavigation_.Reset();
     if (active && changed)
         changed(true, {});
 }
 bool Viewport::event(QEvent* event) {
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(Q_OS_WIN)
     if (event->type() == QEvent::TouchBegin || event->type() == QEvent::TouchUpdate ||
         event->type() == QEvent::TouchEnd || event->type() == QEvent::TouchCancel) {
         auto* touch = static_cast<QTouchEvent*>(event);
-        const auto& points = touch->points();
-        if (event->type() == QEvent::TouchCancel || event->type() == QEvent::TouchEnd) {
-            const bool handled = touchNavigation_;
-            touchNavigation_ = false;
-            touchSpan_ = 0;
-            if (handled) {
+        QList<QPointF> positions;
+        positions.reserve(touch->points().size());
+        for (const auto& point : touch->points())
+            positions.append(point.position());
+        const auto step = touchNavigation_.Handle(
+            event->type(), positions,
+            [this](QPointF point) {
+                return session_.Selected().model == 255 && ToolAt(point) == 0;
+            },
+            [this] { CancelInput(); });
+        if (step.handled) {
+            if (step.ended) {
                 // The one-finger orbit is over. The mouse/wheel grace period
                 // bridges separate moves while a drag is still in progress; a
                 // completed touch gesture must not keep refinement idle for a
                 // second after the finger is lifted.
                 cameraInteractionUntil_ = {};
-                touch->accept();
-                return true;
-            }
-        } else if (!points.isEmpty() &&
-                   (touchNavigation_ || points.size() > 1 ||
-                    (session_.Selected().model == 255 && ToolAt(points[0].position()) == 0))) {
-            const auto center = points.size() > 1
-                                    ? (points[0].position() + points[1].position()) / 2
-                                    : points[0].position();
-            const double span =
-                points.size() > 1 ? QLineF(points[0].position(), points[1].position()).length() : 0;
-            if (touchNavigation_ && (span > 0) == (touchSpan_ > 0)) {
-                const auto delta = DevicePoint(center - touchCenter_);
-                if (drag && !delta.isNull())
-                    drag(delta, span > 0 ? Qt::MiddleButton : Qt::RightButton, Qt::NoModifier);
-                if (zoom && span > 0 && touchSpan_ > 0) {
-                    const int wheel = qRound(120 * std::log(span / touchSpan_) / std::log(1.1));
-                    if (wheel)
-                        zoom(wheel);
-                }
             } else {
-                CancelInput();
+                if (drag && step.hasDrag) {
+                    const QPoint delta = DevicePoint(step.dragDelta);
+                    if (!delta.isNull())
+                        drag(delta, step.buttons, Qt::NoModifier);
+                }
+                if (zoom && step.wheelDelta)
+                    zoom(step.wheelDelta);
+                MarkCameraInteraction();
             }
-            touchNavigation_ = true;
-            MarkCameraInteraction();
-            touchCenter_ = center;
-            touchSpan_ = span;
             touch->accept();
             return true;
         }
@@ -2036,7 +2042,7 @@ void Viewport::MarkCameraInteraction() {
     cameraInteractionUntil_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(1000);
 }
 bool Viewport::CameraInteracting() const {
-    return pressed_ || touchNavigation_ ||
+    return pressed_ || touchNavigation_.Active() ||
            std::chrono::steady_clock::now() < cameraInteractionUntil_;
 }
 void Viewport::wheelEvent(QWheelEvent* e) {

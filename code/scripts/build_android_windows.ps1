@@ -37,7 +37,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 if (-not $QtRoot) { $QtRoot = Join-Path $repo 'out\qt\6.8.3' }
 if (-not $OutputDir) { $OutputDir = Join-Path $repo 'out\releases' }
 $qtAndroid = Join-Path $QtRoot 'android_arm64_v8a'
@@ -103,7 +103,7 @@ if (-not $FfmpegSource) {
 if (-not $FontFile) {
     $FontFile = Join-Path $repo 'out\editor-fonts\NotoSansCJK-Regular.ttc'
     if (-not (Test-Path $FontFile)) {
-        & python (Join-Path $repo 'tools\fetch_editor_fonts.py') --output (Join-Path $repo 'out\editor-fonts')
+        & python (Join-Path $repo 'code\tools\build\fetch_editor_fonts.py') --output (Join-Path $repo 'out\editor-fonts')
         if ($LASTEXITCODE -ne 0) { throw 'Fetching the pinned Noto CJK font failed; pass -FontFile.' }
     }
 }
@@ -117,7 +117,7 @@ $env:ANDROID_NDK_ROOT = Join-Path $AndroidSdk "ndk\$NdkVersion"
 New-Item -ItemType Directory -Force -Path $BuildDir | Out-Null
 $cache = Join-Path $BuildDir 'CMakeCache.txt'
 $configureArgs = @(
-    '-S', (Join-Path $repo 'cmake\portable-editor'), '-B', $BuildDir, '-G', 'Ninja',
+    '-S', (Join-Path $repo 'code\cmake\portable-editor'), '-B', $BuildDir, '-G', 'Ninja',
     '-DCMAKE_BUILD_TYPE=Release', '-DBUILD_TESTING=OFF',
     "-DANDROID_SDK_ROOT=$AndroidSdk", "-DANDROID_NDK_ROOT=$(Join-Path $AndroidSdk "ndk\$NdkVersion")",
     "-DQT_HOST_PATH=$((Resolve-Path $qtHost).Path)",
@@ -136,7 +136,10 @@ if ($Reconfigure -or -not (Test-Path $cache)) {
 }
 
 if (-not $SkipBuild) {
-    & $CMake --build $BuildDir --target apk --parallel 8
+    # Local Windows: only the shipping app APK. The generic `apk` target also
+    # builds test executables' APKs, which share android-build/ and fail in
+    # androiddeployqt on Windows; CI's Linux profile keeps using `apk`.
+    & $CMake --build $BuildDir --target MikuDanceStudioNG_make_apk --parallel 8
     if ($LASTEXITCODE -ne 0) { throw "Android APK build failed: $LASTEXITCODE" }
 }
 
@@ -159,6 +162,6 @@ if (-not $env:ANDROID_KEYSTORE_PASSWORD) { $env:ANDROID_KEYSTORE_PASSWORD = 'and
 if (-not $env:ANDROID_KEY_ALIAS) { $env:ANDROID_KEY_ALIAS = 'qualification' }
 if (-not $env:ANDROID_KEY_PASSWORD) { $env:ANDROID_KEY_PASSWORD = 'android' }
 
-& python (Join-Path $repo 'tools\package_android.py') --apk $unsigned.FullName `
+& python (Join-Path $repo 'code\tools\release\package_android.py') --apk $unsigned.FullName `
     --build-tools (Join-Path $AndroidSdk 'build-tools\35.0.0') --output $OutputDir
 if ($LASTEXITCODE -ne 0) { throw "APK signing failed: $LASTEXITCODE" }

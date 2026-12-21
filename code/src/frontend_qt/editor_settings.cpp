@@ -13,6 +13,12 @@
 #include <QStandardPaths>
 #include <QUuid>
 
+#if defined(Q_OS_ANDROID)
+constexpr bool kMdsAndroidBuild = true;
+#else
+constexpr bool kMdsAndroidBuild = false;
+#endif
+
 namespace mikudancestudio::qt {
 namespace {
 constexpr int Version = 1;
@@ -41,7 +47,7 @@ void Validate(EditorSettings& settings) {
     if (settings.recentProject.size() > 32768 || settings.recentProject.contains(QChar::Null))
         settings.recentProject.clear();
     if (settings.uiMode != "velvet" && settings.uiMode != "classic")
-        settings.uiMode = "classic";
+        settings.uiMode = DefaultUiModeForPlatform(kMdsAndroidBuild);
     if (settings.velvetSize.width() < 0 || settings.velvetSize.height() < 0 ||
         settings.velvetSize.width() > 8192 || settings.velvetSize.height() > 8192)
         settings.velvetSize = QSize(-1, -1);

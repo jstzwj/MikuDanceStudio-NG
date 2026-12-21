@@ -24,8 +24,9 @@ Embedding is byte-exact per leaf:
   .bmp                                     -> file bytes minus the 14-byte
                                               BITMAPFILEHEADER (RT_BITMAP is
                                               a bare DIB)
-  .ico                                     -> split into RT_ICON 1..6 (image
-                                              blobs) + RT_GROUP_ICON 100
+  .ico                                     -> split into RT_ICON 1..N (image
+                                              blobs, N = ICONDIR count) +
+                                              RT_GROUP_ICON 100
                                               (ICONDIR + first 12 bytes of
                                               each ICONDIRENTRY + WORD id)
 
@@ -46,7 +47,9 @@ import os
 import struct
 import sys
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# code/scripts/<this file> -> code/scripts -> code -> repository root
+# (since the repo refactor grouped sources under code/ and resources under res/)
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 RES = os.path.join(ROOT, "res")
 
 RT_BITMAP, RT_ICON, RT_MENU, RT_DIALOG = 2, 3, 4, 5
@@ -101,18 +104,22 @@ def dialog_ids():
     return sorted(n for t, n in templates() if t == RT_DIALOG)
 
 
-def record_specs(manifest):
+def record_specs(manifest, icon_count=None):
     """Yield (type, name, lang, res-relative path) in .rsrc tree order.
 
     A None path marks a template record: its blob comes from compiling the
     res/templates/**/*.rc sources (see templates()).
+    icon_count is the number of images in assets/app.ico (defaults to the
+    actual ICONDIR count so the RT_ICON id range always matches the icon).
     """
+    if icon_count is None:
+        icon_count = len(load_ico_images(os.path.join(RES, APP_ICON))[0])
     for rid, fname in PNG_MAP:
         yield ("PNG", rid, LANG_JP, f"assets/{fname}")
     yield ("XFILE", 115, LANG_JP, "assets/axis.x")
     yield (RT_BITMAP, 101, LANG_JP, "assets/sidebar_icon_sheet.bmp")
     yield (RT_BITMAP, 119, LANG_JP, "assets/playing_indicator.bmp")
-    for i in range(1, 7):                     # RT_ICON leaves from app.ico
+    for i in range(1, icon_count + 1):        # RT_ICON leaves from app.ico (1..N)
         yield (RT_ICON, i, LANG_JP, APP_ICON)
     for nm in ("SAMPLE02", "SAMPLE02E"):
         yield (RT_MENU, nm, LANG_JP, None)
@@ -195,7 +202,7 @@ def build_records(manifest):
     images = {rid: blob for rid, blob in ico_images}
     tmpl = templates()
     records = []
-    for t, n, lang, rel in record_specs(manifest):
+    for t, n, lang, rel in record_specs(manifest, len(ico_images)):
         if rel is None:                       # template from the .rc sources
             blob = tmpl[(t, n)]
         else:
@@ -252,7 +259,7 @@ def cmd_init():
         open(os.path.join(assets, fname), "wb").write(
             bmp_file_header(dib) + dib)
 
-    # app.ico: reassemble from RT_GROUP_ICON 100 + RT_ICON 1..6
+    # app.ico: reassemble from RT_GROUP_ICON 100 + RT_ICON 1..N
     group = open(os.path.join(rsrc, "GROUP_ICON",
                               f"100_{LANG_JP:04X}.bin"), "rb").read()
     count = struct.unpack_from("<H", group, 4)[0]

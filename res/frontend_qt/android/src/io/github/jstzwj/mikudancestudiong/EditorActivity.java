@@ -2,6 +2,7 @@ package io.github.jstzwj.mikudancestudiong;
 
 import android.content.res.Configuration;
 import android.content.res.TypedArray;
+import android.content.Intent;
 import android.os.Bundle;
 import android.view.MotionEvent;
 import android.view.View;
@@ -10,6 +11,7 @@ import java.util.WeakHashMap;
 import androidx.core.view.WindowCompat;
 import org.qtproject.qt.android.bindings.QtActivity;
 import org.qtproject.qt.android.EditorTouchAdapter;
+import org.qtproject.qt.android.AndroidWorkspaceImporter;
 
 /** The platform boundary for the pinned Qt 6.8.3 Android window adapter. */
 public class EditorActivity extends QtActivity {
@@ -47,6 +49,15 @@ public class EditorActivity extends QtActivity {
         // to that popup; otherwise it falls back to Qt's mixed-coordinate JNI.
         installTouchAdapter(getWindow().getDecorView());
         return super.dispatchTouchEvent(event);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        // W372: the SAF workspace picker result goes straight to the Java
+        // importer; every other request keeps Qt's own activity-result path.
+        if (AndroidWorkspaceImporter.handleActivityResult(requestCode, resultCode, data))
+            return;
+        super.onActivityResult(requestCode, resultCode, data);
     }
 
     private void installTouchAdapter(View view) {

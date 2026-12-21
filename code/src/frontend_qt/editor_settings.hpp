@@ -2,8 +2,16 @@
 #include <QByteArray>
 #include <QSize>
 #include <QStringList>
+#include <QtGlobal>
 
 namespace mikudancestudio::qt {
+// W-332 (Chief W307): a first launch or a missing/invalid saved uiMode defaults
+// to Velvet on Android; the desktop default stays classic. An explicitly saved
+// "classic" is still read back as classic on every platform.
+inline QString DefaultUiModeForPlatform(bool android) {
+    return android ? QStringLiteral("velvet") : QStringLiteral("classic");
+}
+
 struct EditorSettings {
     QString language = "system";
     bool lowPower = false;
@@ -22,7 +30,11 @@ struct EditorSettings {
     bool firstRunSeen = false;
     QString recentProject;
     // Last UI the user chose ("classic" or "velvet"); --ui overrides it.
-    QString uiMode = "classic";
+#if defined(Q_OS_ANDROID)
+    QString uiMode = DefaultUiModeForPlatform(true);
+#else
+    QString uiMode = DefaultUiModeForPlatform(false);
+#endif
     // Last velvet/entry window client size (user-resizable, any aspect).
     // Invalid (-1,-1) means "use the 16:9 default for the current screen".
     QSize velvetSize{-1, -1};

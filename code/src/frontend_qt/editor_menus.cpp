@@ -237,6 +237,25 @@ void EditorWindow::BuildMenus() {
         actions_[name] = action;
         return action;
     };
+    // W-388 / W-358: the first entry of the NG application menu switches the
+    // classic shell to the Velvet stage. Same session / undo / dirty; no save
+    // prompt and no document write; playback is stopped and stays stopped;
+    // the choice is persisted and an explicit switch always lands on the stage.
+    auto* switchVelvet = extensions->addAction(QStringLiteral("切换到新界面（Velvet）"));
+    switchVelvet->setObjectName("ng.switchToVelvet");
+    switchVelvet->setProperty("mmdTextId", "ng.switchToVelvet");
+    switchVelvet->setProperty("ngExtension", true);
+    switchVelvet->setMenuRole(QAction::NoRole);
+    actions_[QStringLiteral("ng.switchToVelvet")] = switchVelvet;
+    connect(switchVelvet, &QAction::triggered, this, [this] {
+        if (VelvetActive())
+            return;
+        StopPlaybackForProjectOpen();
+        firstRunSeen_ = true; // explicit switch lands on the stage, never the entry
+        EnableVelvetUi();
+        SaveSettings();
+    });
+    extensions->addSeparator();
     connect(add("undo", "control.400", QKeySequence::Undo), &QAction::triggered, this,
             [this] { Dispatch(panel::kUndoButton); });
     connect(add("redo", "control.401", QKeySequence::Redo), &QAction::triggered, this,

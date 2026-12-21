@@ -14,6 +14,7 @@
 #include <limits>
 #ifdef __ANDROID__
 #include <QAccessibleWidget>
+#include "android_input.hpp"
 #endif
 
 namespace mikudancestudio::qt {
@@ -28,7 +29,7 @@ void EditorWindow::CreateViewport(const rhi::BackendOptions& options) {
     lastPresentNs_ = 0;
     auto* container = QWidget::createWindowContainer(next, separate_ ? separate_ : canvas_);
     container->setObjectName(QStringLiteral("editor.viewportContainer"));
-    if (velvet_)
+    if (velvet_ && !classicViewportRebuild_)
         velvet_->SetSceneHost(container);
 #ifdef __ANDROID__
     container->setAccessibleName("Scene viewport");
@@ -42,6 +43,10 @@ void EditorWindow::CreateViewport(const rhi::BackendOptions& options) {
 #endif
     auto* old = viewportContainer_;
     viewport_ = next;
+#ifdef __ANDROID__
+    // W372 touch scheme A: overlay pass-through gestures are delivered here.
+    SetAndroidViewportTouchWindow(next);
+#endif
     viewport_->presentationBlocked = [this] { return presentationPauses_ > 0; };
     viewport_->installEventFilter(this);
     viewportContainer_ = container;
@@ -109,6 +114,26 @@ void EditorWindow::CreateViewport(const rhi::BackendOptions& options) {
     // shown. Ensure Qt attaches/maps the new native child on every platform.
     // A hidden ancestor still keeps hidden-window acceptance off the desktop.
     container->show();
+}
+
+void EditorWindow::ReattachViewportForClassic() {
+    if (!viewport_ || !viewportContainer_)
+        return;
+    // W402: the container that lived inside the Velvet shell is a native child
+    // window (QtWindow). Reparenting it back into the hidden, non-native classic
+    // canvas makes Qt create a native QWidgetWindow for canvas_ and its whole
+    // widget tree (178 QWindows on the tablet), which leaves the classic shell
+    // black until the next cold start. Detach it from the Velvet shell (so
+    // deleting velvet_ cannot destroy the viewport) and build a fresh viewport +
+    // container on canvas_, exactly like a cold classic start.
+    viewportContainer_->hide();
+    viewportContainer_->setParent(nullptr);
+    auto options = viewport_->Options();
+    options.surface.reset();
+    const bool previous = classicViewportRebuild_;
+    classicViewportRebuild_ = true;
+    CreateViewport(options);
+    classicViewportRebuild_ = previous;
 }
 void EditorWindow::SetSeparateWindow(bool enabled) {
     if (enabled == (separate_ != nullptr))

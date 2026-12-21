@@ -1,6 +1,8 @@
 #include "android_input.hpp"
+#include "touch_route.hpp"
 #include <QCoreApplication>
 #include <QComboBox>
+#include <QHash>
 #include <QAbstractItemView>
 #include <QMouseEvent>
 #include <QBackingStore>
@@ -23,11 +25,25 @@
 #include <qpa/qplatformintegration.h>
 #include <qpa/qplatformwindow.h>
 #include <qpa/qwindowsysteminterface.h>
+#include <algorithm>
 #include <cmath>
 #include <vector>
 
 namespace mikudancestudio::qt {
 namespace {
+QHash<QWindow*, std::function<bool(const QPointF&)>>& OverlayTouchPredicates() {
+    static QHash<QWindow*, std::function<bool(const QPointF&)>> predicates;
+    return predicates;
+}
+QPointer<QWindow>& ViewportTouchWindow() {
+    static QPointer<QWindow> viewport;
+    return viewport;
+}
+TouchGesturePin& ActiveTouchGesture() {
+    static TouchGesturePin pin;
+    return pin;
+}
+
 // Qt's Android accessibility query can prevent the first EGL Surface from
 // being created. Android's native Surface may become valid without another Qt
 // expose event. Retry the actual backing-store flush, not just native readiness.
@@ -205,6 +221,13 @@ const QPointingDevice* TouchDevice() {
     }
     return device;
 }
+// W-469: after an outside tap closes an After-Dark popup menu, the rest of
+// that gesture (MOVE/UP) must not leak through to the stage behind it.
+bool& SwallowGesture() {
+    static bool swallow = false;
+    return swallow;
+}
+
 void SendTouch(JNIEnv* env, jclass, jint windowId, jlong time, jint action, jint changed,
                jintArray identifiers, jfloatArray coordinates) {
     const auto count = env->GetArrayLength(identifiers);
@@ -223,18 +246,98 @@ void SendTouch(JNIEnv* env, jclass, jint windowId, jlong time, jint action, jint
             auto* window = Window(windowId);
             if (!window)
                 return;
+            // Android view coordinates are local native pixels. Qt's virtual
+            // desktop starts inside the available content area, which need not
+            // share MotionEvent.getRawX/Y's physical-screen origin.
+            const auto origin = window->handle()->mapToGlobal(QPoint());
+            // W372 scheme A: an overlay that rejects the DOWN point passes the
+            // whole gesture to the viewport; the target is pinned until UP/CANCEL
+            // and never changes mid-gesture (even if the finger moves over a
+            // button). Coordinates for the predicate are overlay-local logical.
+            const auto& predicates = OverlayTouchPredicates();
+            const auto predicate = predicates.constFind(window);
+            const bool overlay = predicate != predicates.constEnd();
+            const int changedIndex = std::clamp(int(changed), 0, int(ids.size()) - 1);
+            const QPointF logical =
+                TouchLogicalPoint(QPointF(values[std::size_t(changedIndex) * 6],
+                                          values[std::size_t(changedIndex) * 6 + 1]),
+                                  window->devicePixelRatio());
+            const bool accepts = !overlay || predicate.value()(logical);
+            // W-469: on Android an open After-Dark popup menu never receives a
+            // touch outside its own window (the touch goes to the overlay/view
+            // behind it), so outside taps left the menu open and leaked through
+            // to the stage (the camera rotated behind the menu). Close the menu
+            // on an outside DOWN and swallow the rest of that gesture.
+            if (QWidget* popup = QApplication::activePopupWidget()) {
+                if (popup->objectName() == QLatin1String("velvet.afterDarkMenu")) {
+                    QWindow* popupWindow = popup->windowHandle();
+                    if (popupWindow && popupWindow->handle()) {
+                        const int pointer = std::clamp(int(changed), 0, int(ids.size()) - 1);
+                        const QPointF global =
+                            origin + QPointF(values[std::size_t(pointer) * 6],
+                                             values[std::size_t(pointer) * 6 + 1]);
+                        if (!popupWindow->handle()->geometry().contains(global.toPoint()) &&
+                            (action == 0 || action == 5)) {
+                            SwallowGesture() = true;
+                            popup->close();
+                            return;
+                        }
+                    }
+                }
+            }
+            if (SwallowGesture()) {
+                if (action == 0 || action == 5) {
+                    SwallowGesture() = false; // a fresh gesture: handle normally
+                } else {
+                    if (action == 1 || action == 6 || action == 3)
+                        SwallowGesture() = false; // the swallowed gesture ended
+                    return;
+                }
+            }
+            auto& pin = ActiveTouchGesture();
+            QWindow* viewport = ViewportTouchWindow().data();
+            // W-403/W-407: a fullscreen Velvet overlay (chrome/hud) can be
+            // stacked above a modal dialog on Android, so touches over the
+            // dialog are delivered to the overlay view. When an active modal
+            // dialog window covers the DOWN point, pin the whole gesture to it.
+            QWindow* modalWindow = nullptr;
+            if (QWidget* modal = QApplication::activeModalWidget()) {
+                QWindow* candidate = modal->windowHandle();
+                if (candidate && candidate->handle()) {
+                    const int pointer = std::clamp(int(changed), 0, int(ids.size()) - 1);
+                    const QPointF global = origin + QPointF(values[std::size_t(pointer) * 6],
+                                                            values[std::size_t(pointer) * 6 + 1]);
+                    const bool covers = candidate->handle()->geometry().contains(global.toPoint());
+                    modalWindow = static_cast<QWindow*>(
+                        const_cast<void*>(ModalTouchCapture(window, candidate, covers)));
+                }
+            }
+            if (pin.active && pin.source != window && pin.source != nullptr) {
+                // Android delivers a whole gesture to one view; a different
+                // source means the previous gesture was never closed.
+                pin = {};
+            }
+            if (pin.active && pin.target != window && pin.target != viewport &&
+                pin.target != modalWindow)
+                pin = {}; // the pinned viewport/dialog was destroyed
+            const auto route = TouchActionFromAndroid(action);
+            const void* target = modalWindow
+                                     ? RouteTouch(window, modalWindow, true, false, route, pin)
+                                     : RouteTouch(window, viewport, overlay, accepts, route, pin);
+            auto* targetWindow = static_cast<QWindow*>(const_cast<void*>(target));
+            if (!targetWindow)
+                targetWindow = window;
             const auto* device = TouchDevice();
             if (action == 3) { // Android ACTION_CANCEL
-                QWindowSystemInterface::handleTouchCancelEvent(window, ulong(time), device);
+                QWindowSystemInterface::handleTouchCancelEvent(targetWindow, ulong(time), device);
+                // W-461: deliver the cancel before the next queued SendTouch
+                // runs; the target window may be destroyed by this event.
+                QWindowSystemInterface::flushWindowSystemEvents();
                 return;
             }
             QList<QWindowSystemInterface::TouchPoint> points;
             const auto screen = window->screen();
             const auto size = screen->size() * screen->devicePixelRatio();
-            // Android view coordinates are local native pixels. Qt's virtual
-            // desktop starts inside the available content area, which need not
-            // share MotionEvent.getRawX/Y's physical-screen origin.
-            const auto origin = window->handle()->mapToGlobal(QPoint());
             for (std::size_t i = 0; i < ids.size(); ++i) {
                 const auto* p = values.data() + i * 6;
                 QWindowSystemInterface::TouchPoint point;
@@ -260,7 +363,18 @@ void SendTouch(JNIEnv* env, jclass, jint windowId, jlong time, jint action, jint
                                               Q_ARG(int, qRound(origin.y() + values[1])));
             // QPA takes global native pixels. It performs the one conversion into
             // Qt logical/window coordinates, including DPI, parents and safe areas.
-            QWindowSystemInterface::handleTouchEvent(window, ulong(time), device, points);
+            QWindowSystemInterface::handleTouchEvent(targetWindow, ulong(time), device, points);
+            // W-461: handleTouchEvent only queues the event. Without flushing
+            // here, a later queued SendTouch (for example the UP of the same
+            // tap) resolves its target window before this DOWN is delivered.
+            // When the DOWN closes a popup/dialog whose QWindow dies with it
+            // (AfterDarkMenu closes on press and is destroyed when ExecAt
+            // returns), the already-queued touch event keeps a dangling
+            // QWindow* and QGuiApplicationPrivate::processTouchEvent crashes
+            // (SIGSEGV, tombstone_00 2026-12-21 01:01:02, w420-fix1). Flushing
+            // restores Qt's own ordering: each touch is delivered before the
+            // next one resolves its window.
+            QWindowSystemInterface::flushWindowSystemEvents();
         },
         Qt::QueuedConnection);
 }
@@ -278,6 +392,26 @@ void LongPress(JNIEnv*, jclass, jint windowId, jfloat x, jfloat y) {
         },
         Qt::QueuedConnection);
 }
+}
+void SetOverlayTouchAccepts(QWindow* overlay, std::function<bool(const QPointF&)> accepts) {
+    if (!overlay)
+        return;
+    auto& predicates = OverlayTouchPredicates();
+    if (!accepts) {
+        predicates.remove(overlay);
+        return;
+    }
+    if (!predicates.contains(overlay)) {
+        QObject::connect(overlay, &QObject::destroyed, qApp,
+                         [overlay] { OverlayTouchPredicates().remove(overlay); });
+    }
+    predicates.insert(overlay, std::move(accepts));
+}
+void SetOverlayTouchAccepts(QWidget* overlay, std::function<bool(const QPointF&)> accepts) {
+    SetOverlayTouchAccepts(overlay ? overlay->windowHandle() : nullptr, std::move(accepts));
+}
+void SetAndroidViewportTouchWindow(QWindow* viewport) {
+    ViewportTouchWindow() = viewport;
 }
 void InstallAndroidInput() {
     qApp->installEventFilter(new RasterWindowObserver(qApp));

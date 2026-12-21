@@ -10,6 +10,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QTextStream>
+#include <algorithm>
 #include <vector>
 #include <cmath>
 
@@ -42,6 +43,38 @@ struct Result {
 void Save(QWidget& widget, const QDir& dir, const QString& name) {
     const QImage image = widget.grab().toImage();
     image.save(dir.filePath(name));
+}
+
+// W-562 temporary hero (round2 hero-v3, eyeY = 0.29; ENTRY_SPEC v3.0):
+// same oracle as qt_velvet_mode_test - wide/4:3-fit eye-anchored slot, narrow
+// whole 4:5 frame on top at y=72.
+constexpr qreal kHeroEyeY = 0.29;
+qreal HeroCopyLeft(qreal w, qreal h) {
+    const qreal aspect = h > 0 ? w / h : 1.8;
+    if (aspect >= 21.0 / 9.0 - 0.01)
+        return w * 0.54;
+    if (aspect >= 17.0 / 9.0 - 0.01)
+        return w * 0.55;
+    if (w <= 1080.0)
+        return w * 0.53;
+    if (w <= 1280.0)
+        return w * 0.55;
+    return w * 0.58;
+}
+QRectF HeroWideRect(qreal w, qreal h) {
+    const qreal copyLeft = HeroCopyLeft(w, h);
+    const qreal fitH = (copyLeft + w * 0.03 - 24.0) / 0.8;
+    const qreal heroH = std::min(h * 1.08, fitH);
+    return QRectF(-w * 0.03, h * 0.38 - kHeroEyeY * heroH, heroH * 0.8, heroH);
+}
+QRectF HeroNarrowRect(qreal w, qreal h) {
+    const qreal heroW = std::min(w * 0.64, h * 0.448);
+    const qreal heroH = heroW / 0.8;
+    return QRectF((w - heroW) / 2.0, 72.0, heroW, heroH);
+}
+bool NearRect2(const QRectF& a, const QRectF& b, qreal tol = 0.75) {
+    return qAbs(a.left() - b.left()) < tol && qAbs(a.top() - b.top()) < tol &&
+           qAbs(a.width() - b.width()) < tol && qAbs(a.height() - b.height()) < tol;
 }
 
 // Renders one overlay at a fractional device-pixel-ratio scale (with no 1-bit
@@ -415,7 +448,7 @@ int main(int argc, char** argv) {
     r.Check(shell.Library()->IsOpen(), QStringLiteral("library opens"));
     r.Check(shell.Library()->SiteCount() == 7, QStringLiteral("7 source sites"),
             QString::number(shell.Library()->SiteCount()));
-    r.Check(shell.Library()->CardCount() == 6, QStringLiteral("6 asset cards"));
+    r.Check(shell.Library()->CardCount() == 0, QStringLiteral("no fake asset cards"));
     Save(shell, out, QStringLiteral("08-library.png"));
 
     shell.ToggleHud();
@@ -459,13 +492,13 @@ int main(int argc, char** argv) {
         if (QFile::exists(runtimeHero)) {
             r.Check(aspect.HeroAvailable(),
                     QStringLiteral("runtime Riko entry hero loads into StartScreen"));
-            r.Check(
-                qAbs(aspect.Start()->HeroRect().height() - 720 * 1.08) < 0.6 &&
-                    qAbs(aspect.Start()->HeroRect().width() / aspect.Start()->HeroRect().height() -
-                         0.8) < 0.01 &&
-                    qAbs(aspect.Start()->HeroRect().top() + 720 * 0.04) < 0.6 &&
-                    qAbs(aspect.Start()->HeroRect().left() + 1280 * 0.03) < 0.6,
-                QStringLiteral("close-up hero slot: 108vh tall 4:5, top -4vh, left -3vw"));
+            const QRectF hero = aspect.Start()->HeroRect();
+            const QRectF expected = HeroWideRect(1280, 720);
+            r.Check(NearRect2(hero, expected) &&
+                        qAbs((hero.top() + kHeroEyeY * hero.height()) - 720 * 0.38) < 720 * 0.02 &&
+                        hero.right() <= HeroCopyLeft(1280, 720) - 24.0 + 0.75,
+                    QStringLiteral("temp hero slot (round2 hero-v3, eyeY 0.29): 4:5 eye-anchored "
+                                   "at 38vh, left -3vw, >=24px before copy"));
         }
         r.Check(!haveHero || aspect.HeroAvailable(),
                 QStringLiteral("concept hero layer loads for the capture"));
@@ -558,10 +591,10 @@ int main(int argc, char** argv) {
         narrow.resize(900, 800);
         narrow.show();
         app.processEvents();
-        r.Check(qAbs(narrow.HeroRect().top() - 66.0) < 0.5 && narrow.PrimaryRect().height() >= 44 &&
-                    narrow.RememberRect().height() >= 44 &&
-                    qAbs(narrow.HeroRect().height() - narrow.HeroRect().width()) < 0.5,
-                QStringLiteral("<=900 entry: hero top-left, touch-sized controls"));
+        r.Check(NearRect2(narrow.HeroRect(), HeroNarrowRect(900, 800)) &&
+                    narrow.PrimaryRect().height() >= 44 && narrow.RememberRect().height() >= 44,
+                QStringLiteral("<=900 entry: whole 4:5 hero on top (min(64vw,44.8vh) at y=72), "
+                               "touch-sized controls"));
         Save(narrow, out, QStringLiteral("18-entry-900x800.png"));
         narrow.resize(390, 844);
         app.processEvents();
@@ -570,6 +603,106 @@ int main(int argc, char** argv) {
                 QStringLiteral("<=560 entry: single-column cards and full-width CTA"));
         Save(narrow, out, QStringLiteral("19-entry-390x844.png"));
         narrow.hide();
+    }
+
+    // W-562 temporary hero matrix (round2 hero-v3, eyeY = 0.29): geometry
+    // assertions + screenshots at the 0.0.10 support sizes and the observation
+    // sizes requested for the review (wide/4:3 fit/narrow/portrait).
+    {
+        const QString runtimeHero =
+            QDir(QCoreApplication::applicationDirPath())
+                .filePath(QStringLiteral("../../res/assets/entry/character.png"));
+        const bool haveHero = QFile::exists(runtimeHero);
+        r.Check(haveHero,
+                QStringLiteral("temporary hero bitmap present at res/assets/entry/character.png"));
+        struct HeroSize {
+            int w;
+            int h;
+            const char* kind;
+        };
+        const HeroSize sizes[] = {{1600, 900, "wide16x9"}, {1280, 800, "wide16x10"},
+                                  {1800, 900, "wide18x9"}, {2520, 1080, "wide21x9"},
+                                  {1024, 576, "min16x9"},  {1024, 768, "fit4x3"},
+                                  {1180, 820, "fit4x3"},   {820, 1180, "narrow"},
+                                  {837, 1280, "narrow"},   {1024, 1366, "portrait"}};
+        VelvetShell heroShell;
+        if (haveHero)
+            heroShell.SetHeroImage(runtimeHero);
+        for (const HeroSize& s : sizes) {
+            heroShell.resize(s.w, s.h);
+            heroShell.show();
+            heroShell.ShowEntry();
+            app.processEvents();
+            auto* start = heroShell.Start();
+            const QRectF page(0, 0, s.w, s.h);
+            const QRectF hero = start->HeroRect();
+            const bool narrow = s.w <= 900;
+            const qreal copyLeft = HeroCopyLeft(s.w, s.h);
+            QTextStream(stdout) << "hero-matrix " << s.kind << " " << s.w << "x" << s.h
+                                << " hero=" << hero.left() << "," << hero.top() << " "
+                                << hero.width() << "x" << hero.height()
+                                << " eye=" << (hero.top() + kHeroEyeY * hero.height())
+                                << " copyLeft=" << copyLeft << "\n";
+            const bool heroInPage =
+                narrow ? page.contains(hero)
+                       : (hero.left() >= -s.w * 0.03 - 0.75 && hero.left() < 0 &&
+                          hero.right() <= s.w + 0.75 && hero.top() >= -0.75 && hero.top() < s.h);
+            r.Check(heroInPage && qAbs(hero.width() / hero.height() - 0.8) < 0.01,
+                    QStringLiteral("hero %1x%2: 4:5 frame in place (wide bleeds -3vw left)")
+                        .arg(s.w)
+                        .arg(s.h));
+            if (s.w == 1024 && s.h == 1366) {
+                // ENTRY_SPEC §2 expects the stacked branch for width < height;
+                // current Qt layout still takes the wide branch (w <= 900 is
+                // narrow). 0.0.10 supports landscape >=1280x800 only -> record
+                // the observation without gating.
+                QTextStream(stdout) << "hero-matrix portrait 1024x1366 observation: spec=stacked, "
+                                       "current=wide-two-column (not a 0.0.10 supported size)\n";
+            } else if (narrow) {
+                const QRectF expected = HeroNarrowRect(s.w, s.h);
+                r.Check(NearRect2(hero, expected) && hero.top() >= 72.0 - 0.75,
+                        QStringLiteral("hero %1x%2: narrow whole 4:5 at y=72, min(64vw,44.8vh)")
+                            .arg(s.w)
+                            .arg(s.h));
+                // Narrow copy column is still the deferred/old form and can
+                // overlap the new hero; 0.0.10 supports landscape >=1280x800
+                // only (W-558; D-2 / W-15 M2 is 0.0.11), so this is recorded
+                // as an observation and reported to 项管 as narrow未达.
+                const bool overlap = hero.intersects(start->OpenProjectRect()) ||
+                                     hero.intersects(start->StageCardRect()) ||
+                                     hero.intersects(start->ClassicCardRect()) ||
+                                     hero.intersects(start->PrimaryRect()) ||
+                                     hero.intersects(start->RememberRect());
+                const bool below = hero.bottom() + 12.0 <= start->PrimaryRect().top() + 0.75;
+                QTextStream(stdout)
+                    << "hero-matrix narrow " << s.w << "x" << s.h
+                    << " observation: overlapsHero=" << (overlap ? "yes" : "no")
+                    << " ctaBelowHero=" << (below ? "yes" : "no") << " heroBottom=" << hero.bottom()
+                    << " primaryTop=" << start->PrimaryRect().top()
+                    << " (known-unfixed narrow overlap; not a 0.0.10 supported size)\n";
+            } else {
+                const QRectF expected = HeroWideRect(s.w, s.h);
+                const qreal eyeLine = hero.top() + kHeroEyeY * hero.height();
+                r.Check(NearRect2(hero, expected) && qAbs(eyeLine - s.h * 0.38) < s.h * 0.02,
+                        QStringLiteral("hero %1x%2: eye-anchored slot (eyeY 0.29, eye line 38vh)")
+                            .arg(s.w)
+                            .arg(s.h));
+                r.Check(hero.right() <= copyLeft - 24.0 + 0.75 &&
+                            !hero.intersects(start->OpenProjectRect()) &&
+                            !hero.intersects(start->StageCardRect()) &&
+                            !hero.intersects(start->ClassicCardRect()) &&
+                            !hero.intersects(start->PrimaryRect()) &&
+                            !hero.intersects(start->RememberRect()),
+                        QStringLiteral("hero %1x%2: >=24px before copy, clear of buttons/cards")
+                            .arg(s.w)
+                            .arg(s.h),
+                        QStringLiteral("heroRight=%1 copyLeft=%2")
+                            .arg(hero.right(), 0, 'f', 1)
+                            .arg(copyLeft, 0, 'f', 1));
+            }
+            Save(heroShell, out, QStringLiteral("hero-%1x%2.png").arg(s.w).arg(s.h));
+        }
+        heroShell.hide();
     }
 
     PaintIconSheet(out);

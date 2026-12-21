@@ -25,7 +25,7 @@ endforeach()
 configure_file("${root}/../res/frontend_qt/android/icon.png" "${mds_android_package}/res/drawable/icon.png" COPYONLY)
 set(MDS_RELEASE_TAG "" CACHE STRING "Exact version tag for release APKs; empty for development")
 execute_process(COMMAND "${Python3_EXECUTABLE}" "${root}/tools/build/android_build_info.py"
-    --source "${root}" --output "${mds_android_package}/assets/build-info.json"
+    --source "${root}/.." --output "${mds_android_package}/assets/build-info.json"
     --abi "${ANDROID_ABI}" --qt "${Qt6_VERSION}" --tag "${MDS_RELEASE_TAG}" --abis ${QT_ANDROID_ABIS}
     RESULT_VARIABLE mds_android_identity_error)
 if(NOT mds_android_identity_error EQUAL 0)
