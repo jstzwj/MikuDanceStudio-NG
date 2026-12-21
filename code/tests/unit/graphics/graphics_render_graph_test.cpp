@@ -733,7 +733,22 @@ int TestShadowMainSharedTarget(GraphicsHost& host, std::string& reason) {
 
     RenderTargetReadback shadowReadback;
     CHECK(host.ReadTarget(exported, shadowReadback, reason));
-    CHECK(PixelIs(shadowReadback, 128, 64, 255, reason));
+    // The clear color is (0.5, 0.25, 1.0, 1.0). In UNORM8 the 0.5 channel is
+    // 127.5, which a device may resolve to either 127 or 128; allow exactly
+    // that one-step tie on the 0.5 channel only. The 0.25 (64) and 1.0 (255)
+    // channels stay exact, as does alpha.
+    const auto& shadowBytes = shadowReadback.bytes;
+    const bool shadowClearOk =
+        shadowBytes.size() >= 4 && (shadowBytes[0] == 127 || shadowBytes[0] == 128) &&
+        shadowBytes[1] == 64 && shadowBytes[2] == 255 && shadowBytes[3] == 255;
+    if (!shadowClearOk) {
+        std::printf("shadow readback: size=%zu pixel=%u %u %u %u\n", shadowBytes.size(),
+                    shadowBytes.size() > 0 ? shadowBytes[0] : 0,
+                    shadowBytes.size() > 1 ? shadowBytes[1] : 0,
+                    shadowBytes.size() > 2 ? shadowBytes[2] : 0,
+                    shadowBytes.size() > 3 ? shadowBytes[3] : 0);
+    }
+    CHECK(shadowClearOk);
     RenderTargetReadback readback;
     CHECK(host.ReadTarget(finalTarget, readback, reason));
     if (readback.bytes.size() < 4) {

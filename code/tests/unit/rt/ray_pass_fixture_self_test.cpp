@@ -93,6 +93,15 @@ RenderTargetReadback Image(std::uint32_t width, std::uint32_t height, GraphicsFo
     return image;
 }
 
+// UNORM8 clear of (0.25, 0.5, 1.0, 1.0). Only the 0.5 channel is an exact
+// half-way tie (127.5) and may round to 127 or 128. 0.25 must be exactly 64
+// (63.75 rounds to 64), 1.0 and alpha must be exactly 255. W292/T-008: no
+// tolerance on the 0.25 channel and any difference of two or more fails.
+bool ClearReadbackAccepted(std::uint8_t red, std::uint8_t green, std::uint8_t blue,
+                           std::uint8_t alpha) {
+    return red == 64 && (green == 127 || green == 128) && blue == 255 && alpha == 255;
+}
+
 int CheckExtentRules() {
     // Truncation, then a one-texel clamp: the Ray downscaler rule.
     CHECK(RayScaledExtent(1600, 0.5f) == 800);
@@ -346,10 +355,29 @@ int CheckStructureHarness(GraphicsDeviceType deviceType) {
     CHECK(readback.format == GraphicsFormat::Rgba8Unorm);
     CHECK(readback.bytes.size() == 8 * 4 * 4);
     // Null fills a clear-only image with the clear value (packed little-endian
-    // RGBA).
-    CHECK(readback.bytes[0] == 64 && readback.bytes[1] == 128 && readback.bytes[2] == 255 &&
-          readback.bytes[3] == 255);
-    CHECK(readback.bytes[4] == 64);
+    // RGBA). The clear is (0.25, 0.5, 1.0, 1.0): in UNORM8 only the 0.5 channel
+    // is an exact half-way tie (127.5) and may resolve to 127 or 128. The 0.25
+    // channel stays exact at 64, and 1.0/alpha stay exact at 255.
+    CHECK(ClearReadbackAccepted(64, 127, 255, 255));
+    CHECK(ClearReadbackAccepted(64, 128, 255, 255));
+    CHECK(!ClearReadbackAccepted(63, 127, 255, 255)); // 0.25 exact: 63 fails
+    CHECK(!ClearReadbackAccepted(65, 127, 255, 255));
+    CHECK(!ClearReadbackAccepted(62, 127, 255, 255)); // difference of 2 fails
+    CHECK(!ClearReadbackAccepted(64, 126, 255, 255)); // 0.5 tie: only 127/128
+    CHECK(!ClearReadbackAccepted(64, 129, 255, 255));
+    CHECK(!ClearReadbackAccepted(64, 125, 255, 255)); // difference of 2 fails
+    CHECK(!ClearReadbackAccepted(64, 130, 255, 255));
+    CHECK(!ClearReadbackAccepted(64, 127, 254, 255)); // 1.0 / alpha exact
+    CHECK(!ClearReadbackAccepted(64, 127, 255, 254));
+    const auto& clearBytes = readback.bytes;
+    const bool clearOk =
+        ClearReadbackAccepted(clearBytes[0], clearBytes[1], clearBytes[2], clearBytes[3]);
+    if (!clearOk) {
+        std::printf("clear readback: %u %u %u %u\n", clearBytes[0], clearBytes[1], clearBytes[2],
+                    clearBytes[3]);
+    }
+    CHECK(clearOk);
+    CHECK(clearBytes[4] == 64);
 
     RenderTargetReadback halfReadback;
     CHECK(harness.Read("half", halfReadback, reason));

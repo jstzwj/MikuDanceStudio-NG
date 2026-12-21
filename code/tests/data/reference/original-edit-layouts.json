@@ -1,6 +1,16 @@
 {
   "original_sha256": "07516fd3bf1e6b1339836b6773a156f61bdd6f848eeb621fdda012375df313a1",
   "source": "CreateDialogParamW using hash-verified original RT_DIALOG; EM_GETRECT/EM_GETMARGINS/GetWindowLongPtrW/GetClientRect/GetWindowRect, 96 DPI",
+  "environment": {
+    "os": "Windows Server 2022 Version 21H2 (GitHub-hosted runner; exact OS build number not recorded)",
+    "theme": "windowsvista",
+    "dpi": 96,
+    "font": "not recorded in this reference; original EDIT validation covered Arial/Tahoma and MS PGothic (see editor_style_windows.cpp)",
+    "runner": "isolated GitHub Windows runner; test-owned shown windows only; no desktop input",
+    "captured": "2026-11-04, commit 76c6c48f",
+    "source_evidence": "docs/evidence/cross-platform-p4-controls.json",
+    "note": "Metadata added 2026-12-20 for reproducibility; controls array unchanged. Reproduce this native EDIT reference on Windows Server 2022 21H2 / windowsvista / 96 DPI."
+  },
   "controls": [
     {"client": [57, 19], "control": 637, "extendedStyle": 516, "format": [4, 1, 53, 16], "margins": [3, 3], "style": 1342242816, "template": 663, "window": [61, 23], "clientOffset": [2, 2]},
     {"client": [57, 19], "control": 638, "extendedStyle": 516, "format": [4, 1, 53, 16], "margins": [3, 3], "style": 1342242816, "template": 663, "window": [61, 23], "clientOffset": [2, 2]},
