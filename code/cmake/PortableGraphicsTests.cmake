@@ -52,6 +52,12 @@ target_compile_definitions(ray_stage1_passes_test PRIVATE
 add_test(NAME ray_stage1_passes COMMAND ray_stage1_passes_test)
 set_tests_properties(ray_stage1_passes PROPERTIES LABELS "graphics;gpu;ray;ab"
     SKIP_RETURN_CODE 77)
+add_executable(viewport_display_background_test
+    code/tests/unit/rt/viewport_display_background_test.cpp)
+target_link_libraries(viewport_display_background_test PRIVATE mikudancestudio_ray_scene_passes)
+add_test(NAME viewport_display_background COMMAND viewport_display_background_test)
+set_tests_properties(viewport_display_background PROPERTIES
+    LABELS "headless;portable;graphics;ray")
 add_executable(ray_shadow_alpha_dither_test code/tests/unit/rt/ray_shadow_alpha_dither_test.cpp)
 target_link_libraries(ray_shadow_alpha_dither_test PRIVATE mikudancestudio_ray_scene_passes)
 add_test(NAME ray_shadow_alpha_dither COMMAND ray_shadow_alpha_dither_test)

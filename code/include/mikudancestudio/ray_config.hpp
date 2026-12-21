@@ -237,6 +237,10 @@ struct RayConfig {
     std::unordered_map<std::string, RayMaterialOverride> materialOverrides;
     // Base directory of loaded `.ray.txt` for resolving relative texture paths
     std::filesystem::path baseDir;
+    // Parse-time provenance, never serialized: true when a loaded config
+    // explicitly set a `sky_*` colour. Viewport-only display backdrops skip
+    // projects with an explicit sky.
+    bool skyColorExplicit = false;
 };
 
 // Parse `key = value` text into `out` (starting from `out`'s existing defaults).

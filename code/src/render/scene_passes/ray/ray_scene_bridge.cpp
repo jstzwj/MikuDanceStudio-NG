@@ -519,7 +519,7 @@ RayConfig ResolveRayConfig(const SceneDisplayOptions& display,
 
 bool BuildRaySceneFrame(const render::SceneRenderList& sceneList, const RayConfig& inConfig,
                         RenderFrame& outFrame, std::string& reason, bool* reusedSchedule,
-                        const HiZDispatch& hiz) {
+                        const HiZDispatch& hiz, const ViewportDisplayBackground* display) {
     if (reusedSchedule)
         *reusedSchedule = false;
     const std::uint32_t width = sceneList.camera.width;
@@ -687,6 +687,9 @@ bool BuildRaySceneFrame(const render::SceneRenderList& sceneList, const RayConfi
     if (!scene.config.skyboxTexturePath.empty()) {
         scene.skyboxTexture = getCachedEnv(scene.config.skyboxTexturePath, scene.skyboxMaxRange);
     }
+    if (ViewportDisplayRaySkyAllowed(display, static_cast<bool>(scene.skyboxTexture),
+                                     inConfig.skyColorExplicit, inConfig.enableSoftwareRT))
+        scene.displaySkyLinear = ViewportDisplayRaySkyLinear(*display);
     for (std::size_t li = 0; li < scene.config.lights.size(); ++li) {
         if (!scene.config.lights[li].iesProfilePath.empty())
             scene.lightIesTextures[li] = getCachedIes(scene.config.lights[li].iesProfilePath);

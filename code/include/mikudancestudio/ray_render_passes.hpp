@@ -8,6 +8,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -145,7 +146,19 @@ struct RaySceneInputs {
     // Optional per-light IES angular profile LUT textures (indexed parallel to config.lights[0..3]).
     std::array<graphics::TextureHandle, 4> lightIesTextures{};
     std::uint32_t lightShadowMapSize = 512;
+    // Viewport-only display sky (W-28): when set, the visible procedural sky
+    // (ForwardSkyPS) uses this linear colour for all three bands. RayConfig,
+    // IBL, reflections, fog and RT keep their existing values.
+    std::optional<std::array<float, 3>> displaySkyLinear;
 };
+
+// The three ForwardSkyPS band colours (zenith, horizon, ground). Display-only
+// backdrop override applies only without a skybox.
+inline std::array<std::array<float, 3>, 3> RayForwardSkyColors(const RaySceneInputs& scene) {
+    if (scene.displaySkyLinear && !scene.skyboxTexture)
+        return {*scene.displaySkyLinear, *scene.displaySkyLinear, *scene.displaySkyLinear};
+    return {scene.config.skyZenithColor, scene.config.skyHorizonColor, scene.config.skyGroundColor};
+}
 
 // User-layer program/material/utility cache owning compiled SPIR-V+HLSL Ray-MMD
 // shader programs, fullscreen triangle mesh, and default white/checker textures.

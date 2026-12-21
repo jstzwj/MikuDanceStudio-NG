@@ -262,13 +262,16 @@ bool ParseRayConfigText(std::string_view text, RayConfig& out, std::string* warn
         else if (key == "env_shadow_strength")
             ok = ParseFloat(val, out.envShadowStrength);
 
-        else if (key == "sky_zenith_color")
+        else if (key == "sky_zenith_color") {
             ok = ParseFloatArray(val, out.skyZenithColor);
-        else if (key == "sky_horizon_color")
+            out.skyColorExplicit |= ok;
+        } else if (key == "sky_horizon_color") {
             ok = ParseFloatArray(val, out.skyHorizonColor);
-        else if (key == "sky_ground_color")
+            out.skyColorExplicit |= ok;
+        } else if (key == "sky_ground_color") {
             ok = ParseFloatArray(val, out.skyGroundColor);
-        else if (key == "ibl_sky_color")
+            out.skyColorExplicit |= ok;
+        } else if (key == "ibl_sky_color")
             ok = ParseFloatArray(val, out.iblSkyColor);
         else if (key == "ibl_ground_color")
             ok = ParseFloatArray(val, out.iblGroundColor);

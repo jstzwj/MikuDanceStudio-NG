@@ -4,6 +4,7 @@
 #include "mikudancestudio/rhi_frame_passes.hpp"
 #include "mikudancestudio/scene_display_options.hpp"
 #include "mikudancestudio/scene_render_list.hpp"
+#include "mikudancestudio/viewport_display_background.hpp"
 
 #include <cstdint>
 #include <filesystem>
@@ -63,7 +64,8 @@ std::string RayDefaultUnavailableReason(const render::SceneRenderList& sceneList
 // or scraping a legacy fixed-function RenderFrame.
 bool BuildRaySceneFrame(const render::SceneRenderList& sceneList, const RayConfig& config,
                         rhi::RenderFrame& outFrame, std::string& reason,
-                        bool* reusedSchedule = nullptr, const HiZDispatch& hiz = {});
+                        bool* reusedSchedule = nullptr, const HiZDispatch& hiz = {},
+                        const ViewportDisplayBackground* display = nullptr);
 
 // Compatibility bridge: extracts a SceneRenderList from an already-built legacy
 // RenderFrame and delegates to the primary SceneRenderList overload.

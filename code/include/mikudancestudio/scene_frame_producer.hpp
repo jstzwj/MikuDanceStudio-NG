@@ -6,6 +6,7 @@
 #include "render_self_shadow.hpp"
 #include "bone_selection.hpp"
 #include "scene_display_options.hpp"
+#include "viewport_display_background.hpp"
 #include <filesystem>
 #include <functional>
 #include <atomic>
@@ -122,11 +123,12 @@ public:
                       SceneRenderList& outList, std::string& reason, bool includeGroundGrid = true);
     // Build the legacy MMD v9.32 fixed-function toon RenderFrame.
     bool BuildLegacy(const runtime::SceneRuntime& scene, const SceneRenderSettings& settings,
-                     rhi::RenderFrame& frame, std::string& reason) {
-        return Build(scene, settings, frame, reason);
+                     rhi::RenderFrame& frame, std::string& reason,
+                     const ViewportDisplayBackground* display = nullptr) {
+        return Build(scene, settings, frame, reason, display);
     }
     bool Build(const runtime::SceneRuntime&, const SceneRenderSettings&, rhi::RenderFrame&,
-               std::string& reason);
+               std::string& reason, const ViewportDisplayBackground* display = nullptr);
     // Shadow-only frame: the self-shadow cast pass and its color/depth targets,
     // suitable for a ShadowGraph producer. Forces self-shadow on for this build.
     bool BuildShadow(const runtime::SceneRuntime&, const SceneRenderSettings&, rhi::RenderFrame&,

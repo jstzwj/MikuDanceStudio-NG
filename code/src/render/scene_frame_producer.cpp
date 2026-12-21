@@ -702,7 +702,7 @@ bool SceneFrameProducer::ReloadTextures(const runtime::SceneRuntime& scene,
 
 bool SceneFrameProducer::Build(const runtime::SceneRuntime& scene,
                                const SceneRenderSettings& settings, RenderFrame& output,
-                               std::string& reason) try {
+                               std::string& reason, const ViewportDisplayBackground* display) try {
     if (impl_)
         impl_->pending = false;
     if (!impl_ || !settings.width || !settings.height || settings.width > 4096 ||
@@ -793,10 +793,16 @@ bool SceneFrameProducer::Build(const runtime::SceneRuntime& scene,
     FramePass main;
     main.name = "scene";
     main.color = FrameAttachment{1};
-    main.color->clear =
-        doc && doc->appearance.blackBackground ? ClearColor{0, 0, 0, 0} : ClearColor{1, 1, 1, 0};
-    main.depthStencil = FrameAttachment{2};
+    const bool blackBackground = doc && doc->appearance.blackBackground;
     const bool picture = doc && doc->picture.enabled && impl_->picture;
+    const bool videoBackground = doc && doc->avi.enabled;
+    main.color->clear = blackBackground ? ClearColor{0, 0, 0, 0} : ClearColor{1, 1, 1, 0};
+    const bool displayBackdrop =
+        ViewportDisplayLegacyAllowed(display, blackBackground, picture, videoBackground);
+    if (displayBackdrop)
+        main.color->clear = ClearColor{display->rgb[0] / 255.0f, display->rgb[1] / 255.0f,
+                                       display->rgb[2] / 255.0f, 1.0f};
+    main.depthStencil = FrameAttachment{2};
     const auto background = [&](const format::PmmBackgroundReference& placement,
                                 const RgbaImage& image, ModelReplayResource& vb,
                                 ReplayResourceKey texture, bool video) {
@@ -992,6 +998,18 @@ bool SceneFrameProducer::Build(const runtime::SceneRuntime& scene,
             ModelReplayStream ground;
             if (!BuildGroundDraw(frame, family, {}, history, main.color->clear, ground))
                 return Fail(reason, "scene_ground_pipeline");
+            if (family == SceneDrawFamily::GroundPlane && displayBackdrop)
+                for (auto& resource : ground.resources) {
+                    if (resource.key.id != 1 ||
+                        resource.vertexLayout != VertexLayout::PositionColor)
+                        continue;
+                    for (std::size_t at = 12; at + 4 <= resource.bytes.size(); at += 16) {
+                        resource.bytes[at] = display->rgb[0];
+                        resource.bytes[at + 1] = display->rgb[1];
+                        resource.bytes[at + 2] = display->rgb[2];
+                        resource.bytes[at + 3] = 0;
+                    }
+                }
             const std::uint64_t offset = family == SceneDrawFamily::GroundPlane ? 2 : 0;
             for (auto& resource : ground.resources)
                 resource.key.id += offset;

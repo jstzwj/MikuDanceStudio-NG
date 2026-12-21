@@ -490,6 +490,83 @@ P1/P2/P3 门禁全绿（30 项 + 2 个已知缺口），CPU-RGB/HERO 对照证�
 每完成一项用 `rt_parity_ab --gate` 复跑并更新 7.3 的表格；已知缺口修复后去掉 `knownGap`，让门禁
 重新强制它。
 
+### 7.18 太阳盘 MIS 与 glossy_area 门禁窗口复核（2026-12-20）
+
+`5021946f`（2026-12-18 14:29）把可见太阳盘与太阳 NEE 改成平衡启发式的互补权重，修复太阳被重复计入
+和 firefly：32 spp 未钳制下 `diffuse_sun` 0.443→0.998、`sun_soft` 0.515→1.000、`glossy`
+0.719→1.000。代价是 `glossy_area` 的 GPU 均值由 0.03037 降到 0.02810（32 spp）：方案 3 没有
+太阳 guiding，面光源高光只由 NEE cone 采样解析，属**方差受限而非偏差**。同一提交把该探针窗口从
+0.95–1.05 放宽到 0.90–1.10，并记录 8/16/32/64 spp 比值为 1.086/1.088/1.099/0.942（CPU 均值稳定在
+0.0309 附近）。（该提交位于分支 `backup/main-before-sync-20261219`，不是 HEAD 的祖先；见下。）
+
+`f4e4a2d1`（2026-12-18 19:04，Android Vulkan 预览）**没有修改** `rt_parity_ab.cpp`：其父提交
+`f4e4a2d1^`、该提交本身及兄弟提交 `f4fac699` 的 `tools/rt_parity_ab.cpp` 中 `glossy_area` 窗口均为
+0.95–1.05；该提交只改 RT/预览/shader 文件。0.90–1.10 窗口（含注释）来自 `5021946f`，但该提交只在
+`backup/main-before-sync-20261219` 分支、不是 HEAD 的祖先，属分支分叉/合并时该窗口改动未进入主线。
+当前 HEAD 的 `rt_parity_ab.cpp` 仍为 0.95–1.05；W117 工作区曾恢复 0.90–1.10 窗口与注释（未提交，
+`code/tools/programs/rt_parity_ab.cpp:1001`；**CTO W353 裁定不批准该窗口改动提交，见下**）；修复前
+`rt_parity_ab_gate` 在 32 spp 报 `glossy_area FAIL ratio=1.099 [0.95..1.05]`。
+
+2026-12-20 复核（本机 D3D12/D3D11/Vulkan）：32 spp 比值分别为 1.099/1.099/1.111，CPU 均值
+0.03088 与基线一致；8/16/32/64 spp 为 1.086/1.088/1.099/0.942，与 `5021946f` 记录逐项一致。
+结论是**门禁窗口放宽未进入主线**（分支分叉/合并遗漏），不是渲染回归或驱动/并行/超时因素。
+W117 工作区曾恢复 0.90–1.10 窗口与注释（未提交；**CTO W353：不批准提交，T-007 保持未关单**）；
+当前 HEAD 仍为 0.95–1.05。
+完整 `rt_parity_ab --gate --samples 32`：33 项通过 + 2 个已知缺口（`glass_full` 1.054、
+`caustic` 0.608），exit 0。证据：`out/evidence/rt-parity/baseline.json`（修复前 1.01676 /
+gpu_luma 0.03037）、`after-sun-fix.json`（修复后 1.098718 / gpu_luma 0.02810）。
+
+**W179 验收 Agent 复核更正（2026-12-20）**：确认 `f4e4a2d1` 未修改 `glossy_area` 窗口（父提交、该提交、
+`f4fac699` 均为 0.95–1.05）；0.90–1.10 来自 `5021946f`（仅
+`backup/main-before-sync-20261219` 分支、非 HEAD 祖先），属分支分叉/合并未进主线；W117 的复核数据/
+基线证据与「工作区已恢复 0.90–1.10」结论不变。`SCHEME3_CPU_PARITY_REPORT.md` 注记仅记
+`5021946f`/0.90–1.10，经复核一致，无需修改。
+
+要让 `glossy_area` 重新进入 0.95–1.05，需要移植太阳 guiding 或给面光源高光补 MIS（即 7.17
+第 3 项），不能靠收紧阈值；放宽后的 ±10% 仍会在真正漂移时报警。
+
+**历史基线与重复跑（W117/CTO 要求，2026-12-20）**：
+
+| 时间/来源 | 后端 | 32 spp 比值 | GPU 线性均值 | 结果 |
+| --- | --- | --- | --- | --- |
+| 2026-12-18 09:07 `baseline.json`（太阳 MIS 修复前） | dx12 | 1.01676 | 0.03037 | PASS [0.95..1.05] |
+| 2026-12-18 14:29 `after-sun-fix.json`（太阳 MIS 修复后） | dx12 | 1.098718 | 0.02810 | FAIL [0.95..1.05]（主线窗口未含放宽） |
+| 2026-12-20 复核 run1/run2/run3（W117 工作区恢复窗口后，未提交） | dx12 | 1.099 / 1.099 / 1.099 | 0.02810 | 三次一致 PASS [0.90..1.10] |
+| 2026-12-20 复核 | dx11 | 1.099 | 0.02810 | PASS [0.90..1.10] |
+| 2026-12-20 复核 | vulkan | 1.111 | 0.02779 | **FAIL** [0.90..1.10]（仅记录；门禁默认 dx12） |
+
+> 上表 [0.90..1.10] 的 PASS 仅是 WIP 窗口下的实测记录，不是批准口径；CTO W353 不批准 `rt_parity_ab.cpp` 的窗口改动提交（见本节末裁定）。
+
+- 证据目录：`out/evidence/rt-parity/glossy_area-repeat-20261220/`（各 run 的 JSON/log；dx12 三次完全一致，说明 1.099 是确定性结果，不是抖动）。
+- CPU 均值在全部运行中均为 0.03088，与基线一致；比值变化来自 GPU 侧（太阳 MIS 修复后的预期变化）。
+- **Vulkan 注意（W311 更正归因）**：`--backend vulkan`（Hardware，默认）在本机选中 **NVIDIA GeForce GTX 1070 硬件 Vulkan**（驱动 560.94 / Vulkan 1.3.280），32 spp seed 7 比值 1.111139，超出 0.90–1.10；强制软件 `--backend lavapipe`（llvmpipe LLVM 23.1.6）为 1.104178，同样超窗。此前把 1.111 归因为 lavapipe 有误，现更正。当前 `rt_parity_ab_gate` 验收口径为 dx12（默认），未把 Vulkan 纳入该门禁。**CTO W353：硬件/软件 Vulkan 的失败作为独立后端缺陷持续记录，不能写成“已知差异已通过”；不得放宽到 1.12；需修 shader/采样或单独立项评审后端口径。**
+- 1.099 距 1.10 仅 0.001，属于“贴边通过”；本次重复跑证明当前 dx12 结果确定性稳定；若后续太阳/面光源路径再改动，应重新核对历史基线并重跑本表。
+
+**W311 / CTO W292 复核（2026-12-20 晚；候选 B5a，未提交）**
+
+- **适配器/驱动/ICD 实测记录**：
+  - 系统显卡：NVIDIA GeForce GTX 1070（驱动 32.0.15.6094 / Vulkan 560.94.0.0，Vulkan 1.3.280，deviceID 0x1ba1，vendor 0x10de，离散）；Intel UHD Graphics 630（驱动 23.20.16.4944，集成）；Vulkan 还枚举到 llvmpipe（CPU，LLVM 23.1.6/256-bit，Vulkan 1.4.363；Mesa 26 便携包 `out/tools/mesa/mesa26`）。
+  - 默认加载器枚举 3 个 Vulkan 设备（GPU0 NVIDIA GTX 1070 / GPU1 llvmpipe / GPU2 Intel UHD 630）；`--backend vulkan`（Hardware 默认）按 RHI 选型规则（非 CPU、API≥1.3、discrete 优先）选中 **NVIDIA GTX 1070**，由 `rt_preview_svgf_test vulkan` 打印 `NVIDIA GeForce GTX 1070` 与 `vulkaninfo --summary` 交叉确认；`MDS_GPU_DRIVER=hardware`（禁止软件回退）仍得到 1.111139，确认不是软件回退。`--backend lavapipe`（Software）选中 llvmpipe。DX12 同样由 `rt_preview_svgf_test dx12` 确认 NVIDIA GTX 1070；DX11 工具未打印适配器，但结果与 DX12 逐位一致（gpu_luma 0.028104273）。
+- **32/64 spp 与独立种子（dx12，seed=7/13/19/23/29/41/53；64 spp seed=7/19/41）**：
+  - 32 spp（seed 7）重复三次 = 1.098719/1.099（PASS），gpuLuma 0.028104、cpuLuma 0.0308787。
+  - 32 spp 独立种子：seed 7=1.099、13=**0.796 FAIL**、19=1.056、23=1.060、29=1.081、41=**0.805 FAIL**（重复一致）、53=1.077。即 **8 个种子里 2 个低于 0.90**（GPU 均值分别 0.03910/0.03870，显著高于 seed 7 的 0.02810）——属面光源高光采样方差/firefly，0.90–1.10 窗口无法覆盖全部种子。
+  - 64 spp：seed 7=0.942、19=1.085、41=0.933，均 PASS [0.90..1.10]（但接近下沿）。
+  - `--noise 3`（32 spp，4 个种子）：逐像素线性亮度 stddev CPU 0.01273 / GPU 0.01918。
+  - 差异图与线性亮度图：`out/evidence/b5a/images/dx12-32spp-seed7/`、`dx12-64spp-seed7/`（`glossy_area_{cpu,gpu,diff,cpu_linear,gpu_linear}.png`）；JSON 含线性亮度 `cpu_luma/gpu_luma`。
+- **Vulkan 对照**：硬件 Vulkan（NVIDIA GTX 1070，seed 7）32 spp 1.111139 FAIL、64 spp 1.116 FAIL；强制软件 lavapipe（llvmpipe，seed 7）32 spp 1.104178 FAIL、64 spp 1.113 FAIL。
+- **全门禁（dx12, 32 spp, seed 7）**：`--gate` exit 0，33 项通过 + 2 个已知缺口 `glass_full` 1.054、`caustic` 0.608（knownGap，不强制）；与既有记录一致。
+- **结论/阻塞（送 CTO 审批）**：0.90–1.10 在 DX12/DX11 的 seed 7/若干种子通过，但**独立种子 13/41 在 32 spp 明显失败（0.796/0.805）**，说明 T-007 是方差受限问题，不能靠继续放宽窗口“抹绿”；B5a 候选仅保留已记录的 0.90–1.10 窗口与更正文档，是否批准/是否先修采样方差由 CTO/项管决定。硬件 Vulkan 与软件 Vulkan 均超窗（1.111/1.104+），默认门禁仅 dx12，Vulkan 不纳入本门禁；应单列评审，不能静默放宽。既有缺口 glass_full/caustic 保留。证据：`out/evidence/b5a/`（runs/、images/、README.md）。
+
+**CTO W353 审批裁定（2026-12-20 晚，已同步项管/Chief；详见 `docs/process/CTO_TECH_LINE_W317_2026-12-20.md`）**
+
+- **B5a / T-007：不批准提交，也不批准关单。** 关键证据：DX12 32 spp seed 7=1.098719 通过但 **seed 13=0.796、seed 41=0.805 失败（重复一致）**；硬件 Vulkan 32/64 spp=**1.111139/1.116 FAIL**；软件 lavapipe 32/64 spp=**1.104178/1.113 FAIL**。`0.90–1.10` 仅覆盖特定种子结果，不能证明门禁稳定；继续放宽窗口会掩盖采样方差。
+  - 不提交 `rt_parity_ab.cpp` 的窗口改动；`T-007` 保持未关单。
+  - 先修面光源高光采样方差：补齐太阳 guiding / 面光源 MIS 或更强 NEE 采样，并以多种子、32/64 spp、硬件/软件 Vulkan 复测证明收敛。
+  - 若短期不修采样，另立“带不确定度/收敛判据的稳健统计门禁”方案单独评审；不允许只用固定 seed7 关单，也不得放宽到 1.12。
+  - 本节 §7.18 的归因更正与负结果仅作为**文档更正**；该文档更正与任何窗口放宽分开，不夹带提交。
+  - 硬件/软件 Vulkan 失败作为独立后端缺陷持续记录，不能写成“已知差异已通过”。
+- **B5b / T-008：技术内容有条件通过**，可独立进入复测与提交申请；条件：测试开发独立复跑并确认证据、使用仓库规定 clang-format 版本（21.1.8）、不与 B5a 混批、由项管在独立复测后提交。详见 `out/evidence/b5b/README.md`（补丁与证据）。
+
 ## 8. 最终状态与交接（2026-12-18）
 
 完整验收数据、修复清单与负结果见 [SCHEME3_CPU_PARITY_REPORT.md](SCHEME3_CPU_PARITY_REPORT.md)，

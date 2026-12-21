@@ -36,12 +36,10 @@ void RayForwardBasePass::Execute(RenderGraphContext& context) {
     RayPassConstants skyC{};
     skyC.matAux0 = scene_.camera.viewInverse;
     SetViewportConstants(skyC, scene_.width, scene_.height);
-    SetVec4(skyC.param0, scene_.config.skyZenithColor[0], scene_.config.skyZenithColor[1],
-            scene_.config.skyZenithColor[2], 1.0f);
-    SetVec4(skyC.param1, scene_.config.skyHorizonColor[0], scene_.config.skyHorizonColor[1],
-            scene_.config.skyHorizonColor[2], 1.0f);
-    SetVec4(skyC.param2, scene_.config.skyGroundColor[0], scene_.config.skyGroundColor[1],
-            scene_.config.skyGroundColor[2], 1.0f);
+    const auto skyBands = RayForwardSkyColors(scene_);
+    SetVec4(skyC.param0, skyBands[0][0], skyBands[0][1], skyBands[0][2], 1.0f);
+    SetVec4(skyC.param1, skyBands[1][0], skyBands[1][1], skyBands[1][2], 1.0f);
+    SetVec4(skyC.param2, skyBands[2][0], skyBands[2][1], skyBands[2][2], 1.0f);
     const float skyMaxRange = scene_.skyboxTexture ? scene_.skyboxMaxRange : 0.0f;
     SetVec4(skyC.param3, skyMaxRange, scene_.config.skyboxRotation, scene_.config.skyboxExposure,
             0.0f);

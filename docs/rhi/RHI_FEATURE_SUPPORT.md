@@ -119,6 +119,25 @@ The test colors avoid UNORM half-byte rounding boundaries; no image tolerance is
 introduced. All five x64 generated-scene variants passed on this workstation,
 including hardware, WARP and the DX12 debug layer. Portable resource tests: 15/15.
 
+Documented exception, narrowed by W292/T-008 (`b5b`): the two Vulkan
+clear-color tests `graphics_render_graph` and `ray_pass_fixture_self_vulkan`
+clear to (0.5, 0.25, 1.0, 1.0) in UNORM8. Only the 0.5 channel is an exact
+half-way tie (127.5) and may resolve to **127 or 128**; the 0.25 channel must
+be **exactly 64** and 1.0/alpha **exactly 255**. There is no tolerance on the
+0.25 channel (the earlier 63/64 allowance was removed), and the self-test has
+negative cases proving a difference of two fails (125/126/129/130 on the 0.5
+channel, 62/63/65/66 on the 0.25 channel, 254 on 1.0/alpha).
+
+Verified 2026-12-20 with this narrowed rule on **hardware Vulkan** (NVIDIA
+GeForce GTX 1070, driver 560.94 / Vulkan 1.3.280; `rt_preview_svgf_test vulkan`
+reports the adapter) and **software Vulkan** (lavapipe, LLVM 23.1.6, Vulkan
+1.4.363; `--software`): both `graphics_render_graph` and
+`ray_pass_fixture_self_vulkan` pass. `Vulkan` in this doc is the hardware
+device selected by the loader; the earlier note claiming Vulkan was lavapipe
+only was incorrect. D3D11/D3D12 do not use these assertions. Evidence:
+`out/evidence/b5b/`; related RT parity evidence and §7.18 corrections:
+`out/evidence/b5a/` and `docs/ray/SCHEME3_CPU_PARITY_PLAN.md`.
+
 The built-in shadow shader is a separate program from fixed-function model
 emulation. Its contract follows the stock effect's depth plot and shadow
 comparison (1500 / 8000, perspective Y factor, 0.3 threshold), material/toon and
