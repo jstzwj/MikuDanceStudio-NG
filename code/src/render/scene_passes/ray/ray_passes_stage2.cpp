@@ -473,9 +473,10 @@ void AddRayDeferredTransparentPasses(RenderGraph& graph, const RayProgramLibrary
 
 RaySSRPass::RaySSRPass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
                        RayGraphHandles& handles, SubStage stage, RenderGraphTextureHandle inputA,
-                       RenderGraphTextureHandle inputB, RenderGraphTextureHandle outputTarget)
+                       RenderGraphTextureHandle inputB, RenderGraphTextureHandle outputTarget,
+                       bool hybridMode)
     : lib_(lib), scene_(scene), handles_(handles), stage_(stage), inputA_(inputA), inputB_(inputB),
-      outputTarget_(outputTarget) {
+      outputTarget_(outputTarget), hybridMode_(hybridMode) {
 }
 
 void RaySSRPass::Setup(RenderGraphPassBuilder& builder) {
@@ -500,9 +501,14 @@ void RaySSRPass::Setup(RenderGraphPassBuilder& builder) {
     } else {
         builder.SetName("RaySSRCombinePass");
         builder.ReadTexture(handles_.shadingAfterTransparent);
-        builder.ReadTexture(inputA_);
-        builder.ReadTexture(inputB_);
-        builder.ReadTexture(handles_.gbufferOpaque[0]);
+        if (!hybridMode_ || !handles_.hybridReflectionTex) {
+            if (inputA_)
+                builder.ReadTexture(inputA_);
+            if (inputB_)
+                builder.ReadTexture(inputB_);
+        }
+        for (int i = 0; i < 4; ++i)
+            builder.ReadTexture(handles_.gbufferOpaque[i]);
         handles_.shadingAfterSSR = EnsureColor(builder, outputTarget_, scene_.width, scene_.height,
                                                GraphicsFormat::Rgba16Float);
         handles_.shadingMap = handles_.shadingAfterSSR;
@@ -523,7 +529,8 @@ void RaySSRPass::Execute(RenderGraphContext& context) {
         SetViewportConstants(c, scene_.width, scene_.height);
         SetVec4(c.param0, scene_.config.ssrStepLength, scene_.config.ssrThickness,
                 scene_.config.ssrMinSmoothness, scene_.config.ssrIntensity);
-        SetVec4(c.param1, scene_.camera.tanHalfFovX, scene_.camera.tanHalfFovY, 0.0f, 0.0f);
+        SetVec4(c.param1, scene_.camera.tanHalfFovX, scene_.camera.tanHalfFovY,
+                hybridMode_ ? 1.0f : 0.0f, 0.0f);
         UploadConstants(cmd, c);
         cmd.SetTexture(0, context.ResolveSampled(inputA_));
         for (std::uint32_t i = 0; i < 4; ++i)
@@ -540,11 +547,23 @@ void RaySSRPass::Execute(RenderGraphContext& context) {
         cmd.SetTexture(0, context.ResolveSampled(inputA_));
         cmd.DrawMesh(lib_.FullscreenMesh(), RayIdentityMatrix(), lib_.GaussianBlurMat());
     } else {
+        const bool useHybridRefl = hybridMode_ && static_cast<bool>(handles_.hybridReflectionTex);
         cmd.SetViewport(Viewport{0, 0, scene_.width, scene_.height, 0.0f, 1.0f});
+        RayPassConstants c{};
+        SetViewportConstants(c, scene_.width, scene_.height);
+        SetVec4(c.param0, scene_.config.ssrIntensity, scene_.camera.tanHalfFovX,
+                scene_.camera.tanHalfFovY, useHybridRefl ? 1.0f : 0.0f);
+        UploadConstants(cmd, c);
         cmd.SetTexture(0, context.ResolveSampled(handles_.shadingAfterTransparent));
-        cmd.SetTexture(1, context.ResolveSampled(inputA_));
-        cmd.SetTexture(2, context.ResolveSampled(inputB_));
-        cmd.SetTexture(3, context.ResolveSampled(handles_.gbufferOpaque[0]));
+        if (useHybridRefl) {
+            cmd.SetTexture(1, handles_.hybridReflectionTex);
+            cmd.SetTexture(2, lib_.WhiteTexture());
+        } else {
+            cmd.SetTexture(1, context.ResolveSampled(inputA_));
+            cmd.SetTexture(2, context.ResolveSampled(inputB_));
+        }
+        for (std::uint32_t i = 0; i < 4; ++i)
+            cmd.SetTexture(3 + i, context.ResolveSampled(handles_.gbufferOpaque[i]));
         cmd.DrawMesh(lib_.FullscreenMesh(), RayIdentityMatrix(), lib_.SSRCombineMat());
     }
 }

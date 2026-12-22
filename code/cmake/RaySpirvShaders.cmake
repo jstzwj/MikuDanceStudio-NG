@@ -112,6 +112,10 @@ mds_ray_pt_spirv(ray_hybrid_surfel_trace_bvh_cs RayHybridSurfelTraceCS "${MDS_RA
 mds_ray_pt_spirv(ray_hybrid_surfel_sample_cs RayHybridSurfelSampleCS "${MDS_RAY_HYBRID_SURFEL_SHADER}" -DMDS_SURFEL_SAMPLE=1)
 mds_ray_pt_spirv(ray_hybrid_gi_svgf_temporal_cs RayHybridGiSvgfTemporalCS "${MDS_RAY_HYBRID_SURFEL_SHADER}" -DMDS_GI_SVGF_TEMPORAL=1)
 mds_ray_pt_spirv(ray_hybrid_gi_svgf_atrous_cs RayHybridGiSvgfAtrousCS "${MDS_RAY_HYBRID_SURFEL_SHADER}" -DMDS_GI_SVGF_ATROUS=1)
+mds_ray_pt_spirv(ray_hybrid_ssr_pt_query_cs RayHybridSsrPtFallbackCS "${MDS_RAY_HYBRID_SSR_PT_SHADER}" -DMDS_HYBRID_SSR_PT=1 -DMDS_RAY_QUERY=1)
+mds_ray_pt_spirv(ray_hybrid_ssr_pt_bvh_cs RayHybridSsrPtFallbackCS "${MDS_RAY_HYBRID_SSR_PT_SHADER}" -DMDS_HYBRID_SSR_PT=1)
+mds_ray_pt_spirv(ray_hybrid_refl_svgf_temporal_cs RayHybridReflSvgfTemporalCS "${MDS_RAY_HYBRID_SSR_PT_SHADER}" -DMDS_REFL_SVGF_TEMPORAL=1)
+mds_ray_pt_spirv(ray_hybrid_refl_svgf_atrous_cs RayHybridReflSvgfAtrousCS "${MDS_RAY_HYBRID_SSR_PT_SHADER}" -DMDS_REFL_SVGF_ATROUS=1)
 mds_ray_pt_spirv(ray_hiz_cs HiZCS "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_hiz.hlsl")
 
 set(MDS_RAY_SPIRV_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/ray_builtin_spirv.hpp")

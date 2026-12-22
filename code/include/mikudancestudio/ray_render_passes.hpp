@@ -318,6 +318,7 @@ struct RayGraphHandles {
     graphics::ComputeTextureHandle hybridShadowTex{};
     graphics::ComputeTextureHandle hybridSsdoTex{};
     graphics::ComputeTextureHandle hybridGiTex{};
+    graphics::ComputeTextureHandle hybridReflectionTex{};
     graphics::RenderGraphTextureHandle shadingTemp{};
     graphics::RenderGraphTextureHandle shadingSpec{};
     graphics::RenderGraphTextureHandle transparentColor{};
@@ -699,7 +700,7 @@ public:
     RaySSRPass(const RayProgramLibrary& lib, const RaySceneInputs& scene, RayGraphHandles& handles,
                SubStage stage, graphics::RenderGraphTextureHandle inputA = {},
                graphics::RenderGraphTextureHandle inputB = {},
-               graphics::RenderGraphTextureHandle outputTarget = {});
+               graphics::RenderGraphTextureHandle outputTarget = {}, bool hybridMode = false);
     void Setup(graphics::RenderGraphPassBuilder& builder) override;
     void Execute(graphics::RenderGraphContext& context) override;
 
@@ -711,6 +712,7 @@ private:
     graphics::RenderGraphTextureHandle inputA_{};
     graphics::RenderGraphTextureHandle inputB_{};
     graphics::RenderGraphTextureHandle outputTarget_{};
+    bool hybridMode_ = false;
 };
 
 void AddRaySSRPasses(graphics::RenderGraph& graph, const RayProgramLibrary& lib,

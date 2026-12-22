@@ -1,0 +1,881 @@
+// MikuDanceStudio-NG Hybrid Real-Time SSR Hit-Miss PT Fallback + Reflection SVGF Shaders
+// (HLSL SM5.0/SM6.0/SM6.5 / SPIR-V 1.3)
+// Three compute entry points with disjoint slots strictly within D3D11/D3D12/Vulkan
+// limits (b0, u<=7, t<=15):
+//   1. MDS_HYBRID_SSR_PT        -> RayHybridSsrPtFallbackCS (+ optional MDS_RAY_QUERY=1)
+//   2. MDS_REFL_SVGF_TEMPORAL   -> RayHybridReflSvgfTemporalCS
+//   3. MDS_REFL_SVGF_ATROUS     -> RayHybridReflSvgfAtrousCS
+
+#ifdef __spirv__
+#define BIND(n) [[vk::binding(n, 0)]]
+#define IMAGE_FORMAT(fmt) [[vk::image_format(fmt)]]
+#else
+#define BIND(n)
+#define IMAGE_FORMAT(fmt)
+#endif
+
+static const float SSR_PI = 3.14159265359f;
+static const float SSR_INV_PI = 0.31830988618f;
+static const float SSR_TWO_PI = 6.28318530718f;
+static const uint SURFEL_HASH_CELLS = 8192u;
+static const uint SURFEL_SLOTS_PER_CELL = 4u;
+static const uint SURFEL_MAX_AGE = 16u;
+
+struct SurfelData {
+    float4 posRadius;
+    float4 normalWeight;
+    float4 radianceAge;
+};
+
+struct SurfelMaterialGpu {
+    float4 albedoPad;
+    float4 emissionPad;
+};
+
+struct HybridReflHistory {
+    uint rgbRG;
+    uint rgbBHitDist;
+    float mean;
+    float secondMoment;
+    float historyLen;
+    float linearDepth;
+    uint packedWorldNormal;
+    uint packedSmooth;
+};
+
+float3 DecodeGbufferNormal(float3 enc) {
+    float nz = floor(enc.z * 255.0f);
+    enc.xy += float2(floor(nz / 16.0f), fmod(nz, 16.0f)) / 16.0f / 255.0f;
+    float2 fenc = enc.xy * 4.0f - 2.0f;
+    float f = dot(fenc, fenc);
+    float g = sqrt(max(1.0f - f / 4.0f, 0.0f));
+    float3 normal;
+    normal.xy = fenc * g;
+    normal.z = f / 2.0f - 1.0f;
+    return normalize(normal);
+}
+
+float2 OctWrap(float2 v) {
+    return (1.0f - abs(v.yx)) * float2(v.x >= 0.0f ? 1.0f : -1.0f, v.y >= 0.0f ? 1.0f : -1.0f);
+}
+
+float2 EncodeOctahedral(float3 n) {
+    float l1 = abs(n.x) + abs(n.y) + abs(n.z);
+    float2 p = n.xy / max(l1, 1e-6f);
+    return (n.z >= 0.0f) ? p : OctWrap(p);
+}
+
+float3 DecodeOctahedral(float2 e) {
+    float3 n = float3(e.x, e.y, 1.0f - abs(e.x) - abs(e.y));
+    float t = saturate(-n.z);
+    n.xy += float2(n.x >= 0.0f ? -t : t, n.y >= 0.0f ? -t : t);
+    return normalize(n);
+}
+
+uint PackHalf2(float2 v) {
+    return f32tof16(v.x) | (f32tof16(v.y) << 16u);
+}
+
+float2 UnpackHalf2(uint bits) {
+    return float2(f16tof32(bits & 0xffffu), f16tof32(bits >> 16u));
+}
+
+float Luminance(float3 rgb) {
+    return dot(rgb, float3(0.2126f, 0.7152f, 0.0722f));
+}
+
+float3 TransformPointRowMajor(float3 p, float4 r0, float4 r1, float4 r2, float4 r3) {
+    return p.x * r0.xyz + p.y * r1.xyz + p.z * r2.xyz + r3.xyz;
+}
+
+float4 TransformPointRowMajor4(float3 p, float4 r0, float4 r1, float4 r2, float4 r3) {
+    return p.x * r0 + p.y * r1 + p.z * r2 + r3;
+}
+
+float3 TransformDirRowMajor(float3 d, float4 r0, float4 r1, float4 r2) {
+    return d.x * r0.xyz + d.y * r1.xyz + d.z * r2.xyz;
+}
+
+float3 ReconstructViewPos(int2 pixel, uint2 size, float linearDepth, float2 tanHalfFov) {
+    float2 uv = (float2(pixel) + 0.5f) / float2(size);
+    float2 ndc = float2(uv.x * 2.0f - 1.0f, 1.0f - uv.y * 2.0f);
+    return float3(ndc.x * tanHalfFov.x, ndc.y * tanHalfFov.y, 1.0f) * linearDepth;
+}
+
+uint PcgHash(uint v) {
+    uint state = v * 747796405u + 2891336453u;
+    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return (word >> 22u) ^ word;
+}
+
+float NextFloat01(inout uint state) {
+    state = PcgHash(state);
+    return float(state >> 8u) * (1.0f / 16777216.0f);
+}
+
+void BuildOrthonormalBasis(float3 n, out float3 t, out float3 b) {
+    float3 up = (abs(n.y) < 0.99f) ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f);
+    t = normalize(cross(up, n));
+    b = cross(n, t);
+}
+
+float3 SampleGgxHalfVector(float3 N, float alpha, float u1, float u2) {
+    float a2 = alpha * alpha;
+    float phi = SSR_TWO_PI * u1;
+    float cosTheta = sqrt(saturate((1.0f - u2) / max(1.0f + (a2 - 1.0f) * u2, 1e-6f)));
+    float sinTheta = sqrt(max(1.0f - cosTheta * cosTheta, 0.0f));
+    float3 t, b;
+    BuildOrthonormalBasis(N, t, b);
+    return normalize(t * (sinTheta * cos(phi)) + b * (sinTheta * sin(phi)) + N * cosTheta);
+}
+
+// ============================================================================
+// Kernel 1: Selective Out-of-Screen / Hit-Miss PT Reflection Fallback
+// ============================================================================
+#if defined(MDS_HYBRID_SSR_PT)
+
+BIND(0) cbuffer SsrPtParams : register(b0) {
+    float4 gViewInvRow0;
+    float4 gViewInvRow1;
+    float4 gViewInvRow2;
+    float4 gViewInvRow3;
+    float4 gCamPosCellSize;  // xyz = camera world pos, w = surfel base cell size
+    float4 gSunDirIntensity; // xyz = unit world sun dir, w = sun intensity
+    float4 gSunColorBounce;  // rgb = sun color, w = surfel bounce attenuation
+    float4 gSkyZenithIbl;    // rgb = sky zenith, w = ibl intensity
+    float4 gSkyHorizonMax;   // rgb = sky horizon, w = max radiance clamp
+    float4 gSkyGroundBias;   // rgb = sky ground, w = ray bias
+    float4 gCameraSsr;       // x tanHalfFovX, y tanHalfFovY, z ssrMinSmoothness, w ptSamples
+    uint4 gDimsFrame;        // x width, y height, z frameIndex, w flags (bit0=useSurfelGi, bit1=sunShadow)
+    uint4 gBvhMatInfo;       // x bvhNodeCount, y bvhTriOffset, z materialCount, w surfelFrameStamp
+};
+
+BIND(1) IMAGE_FORMAT("rgba16f") RWTexture2D<float4> gRawReflOut : register(u1);
+BIND(2) Texture2D<float4> gGBuffer1 : register(t2);
+BIND(3) Texture2D<float4> gGBuffer2 : register(t3);
+BIND(4) Texture2D<float4> gGBuffer4 : register(t4);
+BIND(5) Texture2D<float4> gSsrRaw : register(t5);
+#if defined(MDS_RAY_QUERY)
+BIND(6) RaytracingAccelerationStructure gTlas : register(t6);
+#else
+BIND(6) StructuredBuffer<float4> gBvh : register(t6);
+#endif
+BIND(7) StructuredBuffer<float4> gPositions : register(t7);
+BIND(8) StructuredBuffer<float4> gNormals : register(t8);
+BIND(9) StructuredBuffer<uint> gIndices : register(t9);
+BIND(10) StructuredBuffer<uint> gTriMaterial : register(t10);
+BIND(11) StructuredBuffer<SurfelMaterialGpu> gMaterials : register(t11);
+BIND(12) StructuredBuffer<SurfelData> gSurfelGrid : register(t12);
+BIND(13) StructuredBuffer<uint> gSurfelStamp : register(t13);
+
+struct TraceHit {
+    bool hit;
+    float t;
+    uint primitive;
+    float2 bary;
+};
+
+#if defined(MDS_RAY_QUERY)
+TraceHit TraceClosestHit(float3 origin, float3 direction, float tMin, float tMax) {
+    RayDesc ray;
+    ray.Origin = origin;
+    ray.Direction = direction;
+    ray.TMin = tMin;
+    ray.TMax = tMax;
+    RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
+    q.TraceRayInline(gTlas, RAY_FLAG_FORCE_OPAQUE, 0xFF, ray);
+    q.Proceed();
+    TraceHit res;
+    res.hit = (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT);
+    res.t = res.hit ? q.CommittedRayT() : 0.0f;
+    res.primitive = res.hit ? q.CommittedPrimitiveIndex() : 0u;
+    res.bary = res.hit ? q.CommittedTriangleBarycentrics() : float2(0.0f, 0.0f);
+    return res;
+}
+
+bool TraceAnyHit(float3 origin, float3 direction, float tMin, float tMax) {
+    RayDesc ray;
+    ray.Origin = origin;
+    ray.Direction = direction;
+    ray.TMin = tMin;
+    ray.TMax = tMax;
+    RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
+    q.TraceRayInline(gTlas, RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, 0xFF,
+                     ray);
+    q.Proceed();
+    return q.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+}
+#else
+bool SlabHit(float3 boundsMin, float3 boundsMax, float3 origin, float3 invDir, float tMin,
+             float tMax) {
+    float3 t0 = (boundsMin - origin) * invDir;
+    float3 t1 = (boundsMax - origin) * invDir;
+    float3 lo = min(t0, t1);
+    float3 hi = max(t0, t1);
+    float tNear = max(max(lo.x, lo.y), max(lo.z, tMin));
+    float tFar = min(min(hi.x, hi.y), min(hi.z, tMax));
+    return tFar >= tNear;
+}
+
+bool IntersectTriangle(float3 p0, float3 p1, float3 p2, float3 origin, float3 dir, float tMin,
+                       inout float bestT, out float2 bary) {
+    float3 e1 = p1 - p0;
+    float3 e2 = p2 - p0;
+    float3 p = cross(dir, e2);
+    float det = dot(e1, p);
+    if (abs(det) < 1e-12f) {
+        bary = float2(0.0f, 0.0f);
+        return false;
+    }
+    float invDet = 1.0f / det;
+    float3 s = origin - p0;
+    float u = dot(s, p) * invDet;
+    if (u < 0.0f || u > 1.0f) {
+        bary = float2(0.0f, 0.0f);
+        return false;
+    }
+    float3 q = cross(s, e1);
+    float v = dot(dir, q) * invDet;
+    if (v < 0.0f || u + v > 1.0f) {
+        bary = float2(0.0f, 0.0f);
+        return false;
+    }
+    float t = dot(e2, q) * invDet;
+    if (t < tMin || t > bestT) {
+        bary = float2(0.0f, 0.0f);
+        return false;
+    }
+    bestT = t;
+    bary = float2(u, v);
+    return true;
+}
+
+TraceHit TraceBvh(float3 origin, float3 direction, float tMin, float tMax, bool anyHit) {
+    TraceHit res;
+    res.hit = false;
+    res.t = tMax;
+    res.primitive = 0u;
+    res.bary = float2(0.0f, 0.0f);
+
+    float3 safeDir = float3(
+        abs(direction.x) < 1e-8f ? (direction.x < 0.0f ? -1e-8f : 1e-8f) : direction.x,
+        abs(direction.y) < 1e-8f ? (direction.y < 0.0f ? -1e-8f : 1e-8f) : direction.y,
+        abs(direction.z) < 1e-8f ? (direction.z < 0.0f ? -1e-8f : 1e-8f) : direction.z);
+    float3 invDir = 1.0f / safeDir;
+    float bestT = tMax;
+    uint node = 0u;
+    [loop]
+    while (node < gBvhMatInfo.x) {
+        float4 a = gBvh[node * 2u];
+        float4 b = gBvh[node * 2u + 1u];
+        uint firstOrEnd = asuint(a.w);
+        uint count = asuint(b.w);
+        ++node;
+        if (!SlabHit(a.xyz, b.xyz, origin, invDir, tMin, bestT)) {
+            if (count == 0u)
+                node = firstOrEnd;
+            continue;
+        }
+        for (uint i = 0u; i < count; ++i) {
+            uint triId = asuint(gBvh[gBvhMatInfo.y + firstOrEnd + i].x);
+            uint i0 = gIndices[triId * 3u + 0u];
+            uint i1 = gIndices[triId * 3u + 1u];
+            uint i2 = gIndices[triId * 3u + 2u];
+            float2 bary;
+            if (IntersectTriangle(gPositions[i0].xyz, gPositions[i1].xyz, gPositions[i2].xyz,
+                                  origin, direction, tMin, bestT, bary)) {
+                res.hit = true;
+                res.t = bestT;
+                res.primitive = triId;
+                res.bary = bary;
+                if (anyHit)
+                    return res;
+            }
+        }
+    }
+    return res;
+}
+
+TraceHit TraceClosestHit(float3 origin, float3 direction, float tMin, float tMax) {
+    return TraceBvh(origin, direction, tMin, tMax, false);
+}
+
+bool TraceAnyHit(float3 origin, float3 direction, float tMin, float tMax) {
+    return TraceBvh(origin, direction, tMin, tMax, true).hit;
+}
+#endif
+
+uint ComputeSurfelCascade(float3 worldPos, float3 camPos, float baseCellSize) {
+    float dist = length(worldPos - camPos);
+    float ratio = dist / max(baseCellSize * 12.0f, 1.0f);
+    if (ratio <= 1.0f)
+        return 0u;
+    return min(uint(floor(log2(ratio))), 4u);
+}
+
+float CascadeCellSize(float baseCellSize, uint cascade) {
+    return baseCellSize * exp2(float(cascade));
+}
+
+uint HashSurfelCell(int3 coord, uint cascade) {
+    uint h = (uint(coord.x) * 73856093u) ^ (uint(coord.y) * 19349663u) ^
+             (uint(coord.z) * 83492791u) ^ (cascade * 2654435761u);
+    return PcgHash(h) & (SURFEL_HASH_CELLS - 1u);
+}
+
+float SurfelWeight(float3 queryPos, float3 queryNormal, SurfelData s) {
+    float radius = s.posRadius.w;
+    if (radius <= 0.0f)
+        return 0.0f;
+    float nDot = dot(queryNormal, s.normalWeight.xyz);
+    if (nDot <= 0.15f)
+        return 0.0f;
+    float3 diff = queryPos - s.posRadius.xyz;
+    float distSq = dot(diff, diff);
+    float maxDist = radius * 1.5f;
+    if (distSq >= maxDist * maxDist)
+        return 0.0f;
+    float planeDist = abs(dot(diff, s.normalWeight.xyz));
+    float planeW = saturate(1.0f - planeDist / max(radius * 0.55f, 1e-3f));
+    if (planeW <= 1e-4f)
+        return 0.0f;
+    float spatialW = exp(-2.0f * distSq / max(radius * radius, 1e-4f));
+    float normalW = pow(saturate(nDot), 4.0f);
+    return spatialW * normalW * planeW;
+}
+
+float3 LookupSurfelGi(float3 worldPos, float3 worldN, uint frameStamp) {
+    uint cascade = ComputeSurfelCascade(worldPos, gCamPosCellSize.xyz, gCamPosCellSize.w);
+    float cellSize = CascadeCellSize(gCamPosCellSize.w, cascade);
+    int3 baseCell = int3(floor(worldPos / cellSize - 0.5f));
+    float3 irradSum = float3(0.0f, 0.0f, 0.0f);
+    float wSum = 0.0f;
+    [loop]
+    for (int oz = 0; oz < 2; ++oz) {
+        [loop]
+        for (int oy = 0; oy < 2; ++oy) {
+            [loop]
+            for (int ox = 0; ox < 2; ++ox) {
+                uint cellIdx = HashSurfelCell(baseCell + int3(ox, oy, oz), cascade);
+                uint baseSlot = cellIdx * SURFEL_SLOTS_PER_CELL;
+                [unroll]
+                for (uint s = 0u; s < SURFEL_SLOTS_PER_CELL; ++s) {
+                    uint slot = baseSlot + s;
+                    uint stamp = gSurfelStamp[slot];
+                    if (stamp == 0u || (frameStamp - stamp) > SURFEL_MAX_AGE)
+                        continue;
+                    SurfelData sd = gSurfelGrid[slot];
+                    if (sd.normalWeight.w <= 0.5f)
+                        continue;
+                    float w = SurfelWeight(worldPos, worldN, sd);
+                    if (w > 0.0f) {
+                        irradSum += w * sd.radianceAge.rgb;
+                        wSum += w;
+                    }
+                }
+            }
+        }
+    }
+    return (wSum > 1e-4f) ? (irradSum / wSum) : float3(0.0f, 0.0f, 0.0f);
+}
+
+float3 EvaluateSkyRadiance(float3 dir, float3 sunDir, float rough) {
+    float up = dir.y;
+    float3 sky = (up >= 0.0f)
+                     ? lerp(gSkyHorizonMax.rgb, gSkyZenithIbl.rgb, pow(saturate(up), 0.6f))
+                     : lerp(gSkyHorizonMax.rgb, gSkyGroundBias.rgb, saturate(-up * 2.0f));
+    float sunLobe = pow(saturate(dot(dir, sunDir)), lerp(96.0f, 6.0f, rough));
+    float3 sunGlow = gSunColorBounce.rgb * sunLobe * gSunDirIntensity.w * (1.0f - rough * 0.75f) * 0.25f;
+    return sky * gSkyZenithIbl.w + sunGlow;
+}
+
+float3 EvaluateAmbientSky(float3 worldN) {
+    float up = saturate(worldN.y * 0.5f + 0.5f);
+    return lerp(gSkyGroundBias.rgb, gSkyZenithIbl.rgb, up) * gSkyZenithIbl.w;
+}
+
+[numthreads(8, 8, 1)]
+void RayHybridSsrPtFallbackCS(uint3 tid : SV_DispatchThreadID) {
+    if (tid.x >= gDimsFrame.x || tid.y >= gDimsFrame.y)
+        return;
+
+    int2 p = int2(tid.xy);
+    float4 gb1 = gGBuffer1.Load(int3(p, 0));
+    float linearDepth = gGBuffer4.Load(int3(p, 0)).x;
+    float smoothness = gb1.w;
+    if (linearDepth <= 0.0f || smoothness < gCameraSsr.z) {
+        gRawReflOut[p] = float4(0.0f, 0.0f, 0.0f, -1.0f);
+        return;
+    }
+
+    float4 ssr = gSsrRaw.Load(int3(p, 0));
+    float ssrConf = saturate(ssr.a);
+    float3 ssrRgb = max(ssr.rgb, 0.0f);
+
+    // Fast path: clean interior screen-space hit skips RT ray tracing entirely.
+    if (ssrConf >= 0.99f) {
+        gRawReflOut[p] = float4(clamp(ssrRgb, 0.0f, 65504.0f), 1.0f);
+        return;
+    }
+
+    float3 viewN = DecodeGbufferNormal(gGBuffer2.Load(int3(p, 0)).xyz);
+    float3 viewPos = ReconstructViewPos(p, gDimsFrame.xy, linearDepth, gCameraSsr.xy);
+    float3 worldPos =
+        TransformPointRowMajor(viewPos, gViewInvRow0, gViewInvRow1, gViewInvRow2, gViewInvRow3);
+    float3 worldN = normalize(TransformDirRowMajor(viewN, gViewInvRow0, gViewInvRow1, gViewInvRow2));
+    float3 worldV = normalize(gCamPosCellSize.xyz - worldPos);
+
+    float rough = clamp(1.0f - smoothness, 0.02f, 1.0f);
+    float alpha = rough * rough;
+    float bias = max(gSkyGroundBias.w, linearDepth * 0.002f);
+    float3 origin = worldPos + worldN * bias;
+
+    uint ptSamples = max(1u, uint(gCameraSsr.w + 0.5f));
+    if (rough <= 0.05f)
+        ptSamples = 1u; // Perfect mirror needs only 1 deterministic ray.
+
+    uint seed = PcgHash(tid.x + PcgHash(tid.y + PcgHash(gDimsFrame.z * 7919u + 101u)));
+    float3 sunDir = normalize(gSunDirIntensity.xyz);
+    float3 sunRad = gSunColorBounce.rgb * gSunDirIntensity.w;
+    bool useSurfelGi = (gDimsFrame.w & 1u) != 0u;
+    bool traceSunShadow = (gDimsFrame.w & 2u) != 0u;
+    float bounceAtten = saturate(gSunColorBounce.w);
+    float maxRad = max(gSkyHorizonMax.w, 1.0f);
+    uint matCount = max(gBvhMatInfo.z, 1u);
+    uint surfelStamp = max(gBvhMatInfo.w, 1u);
+
+    float3 idealR = normalize(reflect(-worldV, worldN));
+    float3 radAccum = float3(0.0f, 0.0f, 0.0f);
+    float hitDistAccum = 0.0f;
+
+    [loop]
+    for (uint s = 0u; s < ptSamples; ++s) {
+        float3 dir = idealR;
+        if (rough > 0.05f) {
+            float u1 = (float(s) + NextFloat01(seed)) / float(ptSamples);
+            float u2 = NextFloat01(seed);
+            float3 H = SampleGgxHalfVector(worldN, alpha, u1, u2);
+            float3 cand = reflect(-worldV, H);
+            dir = (dot(cand, worldN) > 0.001f) ? normalize(cand) : idealR;
+        }
+
+        TraceHit hit = TraceClosestHit(origin, dir, bias, 10000.0f);
+        float3 li = float3(0.0f, 0.0f, 0.0f);
+        float hitDist = 1000.0f;
+
+        if (!hit.hit) {
+            li = EvaluateSkyRadiance(dir, sunDir, rough);
+        } else {
+            hitDist = hit.t;
+            uint triId = hit.primitive;
+            uint i0 = gIndices[triId * 3u + 0u];
+            uint i1 = gIndices[triId * 3u + 1u];
+            uint i2 = gIndices[triId * 3u + 2u];
+            float3 p0 = gPositions[i0].xyz;
+            float3 p1 = gPositions[i1].xyz;
+            float3 p2 = gPositions[i2].xyz;
+            float w0 = max(0.0f, 1.0f - hit.bary.x - hit.bary.y);
+            float3 hitN = gNormals[i0].xyz * w0 + gNormals[i1].xyz * hit.bary.x +
+                          gNormals[i2].xyz * hit.bary.y;
+            if (dot(hitN, hitN) < 1e-6f)
+                hitN = cross(p1 - p0, p2 - p0);
+            hitN = normalize(hitN);
+            if (dot(hitN, dir) > 0.0f)
+                hitN = -hitN;
+
+            float3 hitPos = origin + dir * hit.t;
+            uint matIdx = min(gTriMaterial[triId], matCount - 1u);
+            SurfelMaterialGpu mat = gMaterials[matIdx];
+            float3 hitAlbedo = saturate(mat.albedoPad.rgb);
+
+            // 1) Emissive surface
+            li += max(mat.emissionPad.rgb, 0.0f);
+
+            // 2) Direct sun reflection bounce (with optional 1-ray shadow test)
+            float nl = dot(hitN, sunDir);
+            if (gSunDirIntensity.w > 0.0f && nl > 0.0f) {
+                bool occluded = false;
+                if (traceSunShadow) {
+                    float hitBias = max(gSkyGroundBias.w, hit.t * 0.002f);
+                    occluded = TraceAnyHit(hitPos + hitN * hitBias, sunDir, hitBias, 10000.0f);
+                }
+                if (!occluded)
+                    li += (hitAlbedo * SSR_INV_PI) * sunRad * nl;
+            }
+
+            // 3) Indirect lighting at reflected hit point (SurfelGI or sky ambient fallback)
+            if (useSurfelGi && bounceAtten > 0.0f) {
+                li += hitAlbedo * LookupSurfelGi(hitPos, hitN, surfelStamp) * bounceAtten;
+            } else {
+                li += hitAlbedo * EvaluateAmbientSky(hitN) * SSR_INV_PI;
+            }
+        }
+
+        float lum = Luminance(li);
+        if (lum > maxRad)
+            li *= (maxRad / lum);
+        radAccum += max(li, 0.0f);
+        hitDistAccum += hitDist;
+    }
+
+    float3 ptRad = radAccum / float(ptSamples);
+    float avgHitDist = hitDistAccum / float(ptSamples);
+    float3 combined = lerp(ptRad, ssrRgb, ssrConf);
+    gRawReflOut[p] = float4(clamp(combined, 0.0f, 65504.0f), max(avgHitDist, 0.01f));
+}
+
+// ============================================================================
+// Kernel 2: Reflection SVGF Temporal Reprojection (Virtual Parallax + Surface)
+// ============================================================================
+#elif defined(MDS_REFL_SVGF_TEMPORAL)
+
+BIND(0) cbuffer ReflSvgfTemporalParams : register(b0) {
+    float4 gViewInvRow0;
+    float4 gViewInvRow1;
+    float4 gViewInvRow2;
+    float4 gViewInvRow3;
+    float4 gPrevViewRow0;
+    float4 gPrevViewRow1;
+    float4 gPrevViewRow2;
+    float4 gPrevViewRow3;
+    float4 gPrevViewProjRow0;
+    float4 gPrevViewProjRow1;
+    float4 gPrevViewProjRow2;
+    float4 gPrevViewProjRow3;
+    float4 gCameraParams;   // x tanHalfFovX, y tanHalfFovY, z depthRel, w normalDot
+    float4 gTemporalParams; // x maxHistory, y alphaMin, z camPosX, w camPosY
+    float4 gCamPosZPad;     // x camPosZ, y/z/w reserved
+    uint4 gDimsFlags;       // x width, y height, z reuseHistory, w bypassSvgf
+};
+
+BIND(1) Texture2D<float4> gGBuffer1 : register(t1);
+BIND(2) Texture2D<float4> gGBuffer2 : register(t2);
+BIND(3) Texture2D<float4> gGBuffer4 : register(t3);
+BIND(4) Texture2D<float4> gRawReflIn : register(t4);
+BIND(5) StructuredBuffer<HybridReflHistory> gPrevReflHistory : register(t5);
+BIND(6) RWStructuredBuffer<HybridReflHistory> gCurrReflHistory : register(u6);
+BIND(7) IMAGE_FORMAT("rgba16f") RWTexture2D<float4> gReflAtrousInit : register(u7);
+
+uint PixelIndex(int2 p) {
+    return uint(p.y) * gDimsFlags.x + uint(p.x);
+}
+
+bool InBounds(int2 p) {
+    return p.x >= 0 && p.y >= 0 && p.x < int(gDimsFlags.x) && p.y < int(gDimsFlags.y);
+}
+
+[numthreads(8, 8, 1)]
+void RayHybridReflSvgfTemporalCS(uint3 tid : SV_DispatchThreadID) {
+    if (tid.x >= gDimsFlags.x || tid.y >= gDimsFlags.y)
+        return;
+
+    int2 p = int2(tid.xy);
+    uint idx = PixelIndex(p);
+    float4 raw = gRawReflIn.Load(int3(p, 0));
+    float linearDepth = gGBuffer4.Load(int3(p, 0)).x;
+
+    if (linearDepth <= 0.0f || raw.a < 0.0f) {
+        HybridReflHistory emptyH;
+        emptyH.rgbRG = 0u;
+        emptyH.rgbBHitDist = 0u;
+        emptyH.mean = 0.0f;
+        emptyH.secondMoment = 0.0f;
+        emptyH.historyLen = 0.0f;
+        emptyH.linearDepth = 0.0f;
+        emptyH.packedWorldNormal = 0u;
+        emptyH.packedSmooth = 0u;
+        gCurrReflHistory[idx] = emptyH;
+        gReflAtrousInit[p] = float4(0.0f, 0.0f, 0.0f, -1.0f);
+        return;
+    }
+
+    float smoothness = gGBuffer1.Load(int3(p, 0)).w;
+    float3 viewN = DecodeGbufferNormal(gGBuffer2.Load(int3(p, 0)).xyz);
+    float3 viewPos = ReconstructViewPos(p, gDimsFlags.xy, linearDepth, gCameraParams.xy);
+    float3 worldPos =
+        TransformPointRowMajor(viewPos, gViewInvRow0, gViewInvRow1, gViewInvRow2, gViewInvRow3);
+    float3 worldN = normalize(TransformDirRowMajor(viewN, gViewInvRow0, gViewInvRow1, gViewInvRow2));
+    float3 camPos = float3(gTemporalParams.z, gTemporalParams.w, gCamPosZPad.x);
+
+    float3 rgb = max(raw.rgb, 0.0f);
+    float hitDist = max(raw.a, 0.01f);
+    float lum = Luminance(rgb);
+    float m1 = lum;
+    float m2 = lum * lum;
+    float historyLen = 1.0f;
+
+    bool bypass = (gDimsFlags.w != 0u);
+    if (!bypass && gDimsFlags.z != 0u) {
+        // Use virtual reflection point parallax for smooth mirrors so moving-camera
+        // reflections track the reflected object instead of smearing across the mirror surface.
+        float3 reprojPos = worldPos;
+        if (smoothness > 0.75f && hitDist < 500.0f) {
+            float3 viewRay = normalize(worldPos - camPos);
+            float parallaxW = saturate((smoothness - 0.75f) * 4.0f);
+            reprojPos = worldPos + viewRay * (hitDist * parallaxW);
+        }
+
+        float4 prevClip = TransformPointRowMajor4(reprojPos, gPrevViewProjRow0, gPrevViewProjRow1,
+                                                  gPrevViewProjRow2, gPrevViewProjRow3);
+        float3 prevSurfaceView = TransformPointRowMajor(worldPos, gPrevViewRow0, gPrevViewRow1,
+                                                        gPrevViewRow2, gPrevViewRow3);
+        float prevExpectedZ = prevSurfaceView.z;
+        if (prevClip.w > 1e-4f && prevExpectedZ > 1e-4f) {
+            float2 prevNdc = prevClip.xy / prevClip.w;
+            float2 prevUv = float2(prevNdc.x * 0.5f + 0.5f, 0.5f - prevNdc.y * 0.5f);
+            if (all(prevUv >= 0.0f) && all(prevUv <= 1.0f)) {
+                float2 prevCoord = prevUv * float2(gDimsFlags.xy) - 0.5f;
+                int2 base = int2(floor(prevCoord));
+                float2 f = frac(prevCoord);
+
+                float wSum = 0.0f;
+                float3 oldRgb = float3(0.0f, 0.0f, 0.0f);
+                float oldM1 = 0.0f;
+                float oldM2 = 0.0f;
+                float oldLen = 0.0f;
+                float depthTol = gCameraParams.z * max(prevExpectedZ, 0.1f);
+
+                [unroll]
+                for (int dy = 0; dy < 2; ++dy) {
+                    [unroll]
+                    for (int dx = 0; dx < 2; ++dx) {
+                        int2 tap = base + int2(dx, dy);
+                        if (!InBounds(tap))
+                            continue;
+                        float bw = (dx == 0 ? (1.0f - f.x) : f.x) * (dy == 0 ? (1.0f - f.y) : f.y);
+                        if (bw <= 1e-5f)
+                            continue;
+                        HybridReflHistory h = gPrevReflHistory[PixelIndex(tap)];
+                        if (h.historyLen <= 0.0f || h.linearDepth <= 0.0f)
+                            continue;
+                        if (abs(h.linearDepth - prevExpectedZ) > depthTol)
+                            continue;
+                        float3 prevN = DecodeOctahedral(UnpackHalf2(h.packedWorldNormal));
+                        if (dot(worldN, prevN) < gCameraParams.w)
+                            continue;
+                        float prevSmooth = UnpackHalf2(h.packedSmooth).x;
+                        if (abs(prevSmooth - smoothness) > 0.15f)
+                            continue;
+                        float2 rg = UnpackHalf2(h.rgbRG);
+                        float2 bd = UnpackHalf2(h.rgbBHitDist);
+                        wSum += bw;
+                        oldRgb += bw * float3(rg, bd.x);
+                        oldM1 += bw * h.mean;
+                        oldM2 += bw * h.secondMoment;
+                        oldLen += bw * h.historyLen;
+                    }
+                }
+
+                if (wSum > 0.25f) {
+                    oldRgb /= wSum;
+                    oldM1 /= wSum;
+                    oldM2 /= wSum;
+                    oldLen /= wSum;
+
+                    // Tight 3x3 neighborhood clamp (tighter on glossy/mirror reflections to prevent lag)
+                    float3 lo = rgb;
+                    float3 hi = rgb;
+                    [unroll]
+                    for (int ny = -1; ny <= 1; ++ny) {
+                        [unroll]
+                        for (int nx = -1; nx <= 1; ++nx) {
+                            if (nx == 0 && ny == 0)
+                                continue;
+                            int2 q = p + int2(nx, ny);
+                            if (!InBounds(q))
+                                continue;
+                            float qDepth = gGBuffer4.Load(int3(q, 0)).x;
+                            if (qDepth <= 0.0f || abs(qDepth - linearDepth) > depthTol)
+                                continue;
+                            float3 qN = DecodeGbufferNormal(gGBuffer2.Load(int3(q, 0)).xyz);
+                            if (dot(viewN, qN) < gCameraParams.w)
+                                continue;
+                            float4 qRaw = gRawReflIn.Load(int3(q, 0));
+                            if (qRaw.a >= 0.0f) {
+                                lo = min(lo, max(qRaw.rgb, 0.0f));
+                                hi = max(hi, max(qRaw.rgb, 0.0f));
+                            }
+                        }
+                    }
+                    float3 slack = 0.02f + 0.10f * hi;
+                    oldRgb = clamp(oldRgb, max(lo - slack, 0.0f), min(hi + slack, 65504.0f));
+
+                    historyLen = min(oldLen + 1.0f, max(gTemporalParams.x, 1.0f));
+                    float alpha = max(gTemporalParams.y, 1.0f / historyLen);
+                    float oldVar = max(0.0f, oldM2 - oldM1 * oldM1);
+                    rgb = lerp(oldRgb, rgb, alpha);
+                    float oldClampedL = Luminance(oldRgb);
+                    m1 = lerp(oldClampedL, lum, alpha);
+                    m2 = lerp(oldClampedL * oldClampedL + oldVar, lum * lum, alpha);
+                }
+            }
+        }
+    }
+
+    float lumaVar = max(0.0f, m2 - m1 * m1);
+    if (!bypass && historyLen < 4.0f && smoothness < 0.94f) {
+        float wSum = 1.0f;
+        float lSum = m1;
+        float l2Sum = m1 * m1;
+        float depthTol = gCameraParams.z * max(linearDepth, 0.1f);
+        [unroll]
+        for (int dy = -1; dy <= 1; ++dy) {
+            [unroll]
+            for (int dx = -1; dx <= 1; ++dx) {
+                if (dx == 0 && dy == 0)
+                    continue;
+                int2 q = p + int2(dx, dy);
+                if (!InBounds(q))
+                    continue;
+                float qDepth = gGBuffer4.Load(int3(q, 0)).x;
+                if (qDepth <= 0.0f)
+                    continue;
+                float3 qN = DecodeGbufferNormal(gGBuffer2.Load(int3(q, 0)).xyz);
+                float wn = pow(saturate(dot(viewN, qN)), 32.0f);
+                float wz = exp(-abs(qDepth - linearDepth) / max(depthTol, 1e-3f));
+                float w = wn * wz;
+                if (w > 1e-4f) {
+                    float4 qRaw = gRawReflIn.Load(int3(q, 0));
+                    if (qRaw.a >= 0.0f) {
+                        float ql = Luminance(max(qRaw.rgb, 0.0f));
+                        wSum += w;
+                        lSum += w * ql;
+                        l2Sum += w * ql * ql;
+                    }
+                }
+            }
+        }
+        float invW = 1.0f / max(wSum, 1e-4f);
+        float mean = lSum * invW;
+        lumaVar = max(lumaVar, max(0.0f, l2Sum * invW - mean * mean));
+    }
+
+    HybridReflHistory outH;
+    outH.rgbRG = PackHalf2(clamp(rgb.rg, 0.0f, 65504.0f));
+    outH.rgbBHitDist = PackHalf2(float2(clamp(rgb.b, 0.0f, 65504.0f), min(hitDist, 65504.0f)));
+    outH.mean = m1;
+    outH.secondMoment = m2;
+    outH.historyLen = historyLen;
+    outH.linearDepth = linearDepth;
+    outH.packedWorldNormal = PackHalf2(EncodeOctahedral(worldN));
+    outH.packedSmooth = PackHalf2(float2(smoothness, 0.0f));
+    gCurrReflHistory[idx] = outH;
+
+    gReflAtrousInit[p] = float4(clamp(rgb, 0.0f, 65504.0f), lumaVar);
+}
+
+// ============================================================================
+// Kernel 3: Roughness-Aware Reflection SVGF À-Trous Wavelet Filter
+// ============================================================================
+#elif defined(MDS_REFL_SVGF_ATROUS)
+
+BIND(0) cbuffer ReflSvgfAtrousParams : register(b0) {
+    uint4 gDimsStep;   // x width, y height, z stepSize (0 = bypass copy), w isFinalPass
+    float4 gPhiParams; // x phiColor, y phiNormal, z phiDepth, w reserved
+};
+
+BIND(1) Texture2D<float4> gGBuffer1 : register(t1);
+BIND(2) Texture2D<float4> gGBuffer2 : register(t2);
+BIND(3) Texture2D<float4> gGBuffer4 : register(t3);
+BIND(4) Texture2D<float4> gReflAtrousIn : register(t4);
+BIND(5) IMAGE_FORMAT("rgba16f") RWTexture2D<float4> gReflAtrousOut : register(u5);
+BIND(6) IMAGE_FORMAT("rgba16f") RWTexture2D<float4> gOutputRefl : register(u6);
+
+bool InBounds(int2 p) {
+    return p.x >= 0 && p.y >= 0 && p.x < int(gDimsStep.x) && p.y < int(gDimsStep.y);
+}
+
+[numthreads(8, 8, 1)]
+void RayHybridReflSvgfAtrousCS(uint3 tid : SV_DispatchThreadID) {
+    if (tid.x >= gDimsStep.x || tid.y >= gDimsStep.y)
+        return;
+
+    int2 p = int2(tid.xy);
+    float4 center = gReflAtrousIn.Load(int3(p, 0));
+    float centerDepth = gGBuffer4.Load(int3(p, 0)).x;
+    float centerSmooth = gGBuffer1.Load(int3(p, 0)).w;
+
+    // Preserve razor-sharp reflections on near-perfect mirrors (smoothness >= 0.94)
+    // and bypass invalid/uncovered pixels.
+    if (centerDepth <= 0.0f || center.a < 0.0f || gDimsStep.z == 0u || centerSmooth >= 0.94f) {
+        gReflAtrousOut[p] = center;
+        if (gDimsStep.w != 0u) {
+            float valid = (centerDepth > 0.0f && center.a >= 0.0f) ? 1.0f : 0.0f;
+            gOutputRefl[p] = float4(max(center.rgb, 0.0f), valid);
+        }
+        return;
+    }
+
+    float3 centerN = DecodeGbufferNormal(gGBuffer2.Load(int3(p, 0)).xyz);
+    float centerLum = Luminance(max(center.rgb, 0.0f));
+    float rough = clamp(1.0f - centerSmooth, 0.06f, 1.0f);
+
+    static const float kGauss[3] = {0.25f, 0.5f, 0.25f};
+    float filtVar = 0.0f;
+    float varW = 0.0f;
+    [unroll]
+    for (int vy = -1; vy <= 1; ++vy) {
+        [unroll]
+        for (int vx = -1; vx <= 1; ++vx) {
+            int2 q = p + int2(vx, vy);
+            if (!InBounds(q))
+                continue;
+            float qVar = gReflAtrousIn.Load(int3(q, 0)).a;
+            if (qVar < 0.0f)
+                continue;
+            float w = kGauss[vx + 1] * kGauss[vy + 1];
+            filtVar += w * qVar;
+            varW += w;
+        }
+    }
+    filtVar /= max(varW, 1e-4f);
+
+    int stepSize = int(gDimsStep.z);
+    float phiColor = max(gPhiParams.x, 0.1f) * lerp(0.5f, 1.35f, rough);
+    float phiNormal = max(gPhiParams.y, 1.0f);
+    float phiDepth = max(gPhiParams.z, 0.05f);
+    float depthScale = phiDepth * max(centerDepth * 0.02f * float(stepSize), 1e-3f) + 1e-4f;
+    float sigmaL = phiColor * sqrt(max(filtVar, 1e-4f)) + 1e-3f;
+
+    float3 sumRgb = max(center.rgb, 0.0f);
+    float sumVar = max(center.a, 0.0f);
+    float wSum = 1.0f;
+
+    static const float kKernel[3] = {0.5f, 1.0f, 0.5f};
+    [unroll]
+    for (int dy = -1; dy <= 1; ++dy) {
+        [unroll]
+        for (int dx = -1; dx <= 1; ++dx) {
+            if (dx == 0 && dy == 0)
+                continue;
+            int2 q = p + int2(dx, dy) * stepSize;
+            if (!InBounds(q))
+                continue;
+            float qDepth = gGBuffer4.Load(int3(q, 0)).x;
+            if (qDepth <= 0.0f)
+                continue;
+            float4 qVal = gReflAtrousIn.Load(int3(q, 0));
+            if (qVal.a < 0.0f)
+                continue;
+            float qSmooth = gGBuffer1.Load(int3(q, 0)).w;
+            float3 qN = DecodeGbufferNormal(gGBuffer2.Load(int3(q, 0)).xyz);
+            float h = kKernel[dx + 1] * kKernel[dy + 1];
+            float wn = pow(saturate(dot(centerN, qN)), phiNormal);
+            float wz = exp(-abs(centerDepth - qDepth) / depthScale);
+            float ws = exp(-abs(centerSmooth - qSmooth) * 16.0f);
+            float wl = exp(-abs(centerLum - Luminance(max(qVal.rgb, 0.0f))) / sigmaL);
+            float w = h * wn * wz * ws * wl;
+            sumRgb += w * max(qVal.rgb, 0.0f);
+            sumVar += w * w * max(qVal.a, 0.0f);
+            wSum += w;
+        }
+    }
+
+    float3 outRgb = clamp(sumRgb / max(wSum, 1e-5f), 0.0f, 65504.0f);
+    float outVar = sumVar / max(wSum * wSum, 1e-6f);
+    gReflAtrousOut[p] = float4(outRgb, outVar);
+    if (gDimsStep.w != 0u)
+        gOutputRefl[p] = float4(outRgb, 1.0f);
+}
+
+#endif

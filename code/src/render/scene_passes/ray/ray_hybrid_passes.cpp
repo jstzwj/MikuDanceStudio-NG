@@ -8,8 +8,12 @@
 typedef unsigned char BYTE;
 #include "ray_hybrid_gi_svgf_atrous_dxil.hpp"
 #include "ray_hybrid_gi_svgf_temporal_dxil.hpp"
+#include "ray_hybrid_refl_svgf_atrous_dxil.hpp"
+#include "ray_hybrid_refl_svgf_temporal_dxil.hpp"
 #include "ray_hybrid_shadow_ao_bvh_dxil.hpp"
 #include "ray_hybrid_shadow_ao_query_cs.hpp"
+#include "ray_hybrid_ssr_pt_bvh_dxil.hpp"
+#include "ray_hybrid_ssr_pt_query_cs.hpp"
 #include "ray_hybrid_surfel_allocate_dxil.hpp"
 #include "ray_hybrid_surfel_sample_dxil.hpp"
 #include "ray_hybrid_surfel_trace_bvh_dxil.hpp"
@@ -149,6 +153,56 @@ struct alignas(16) SurfelSampleParamsGpu {
 };
 static_assert(sizeof(SurfelSampleParamsGpu) == 112,
               "SurfelSampleParamsGpu must match HLSL cbuffer");
+
+struct alignas(16) HybridReflHistoryGpu {
+    std::uint32_t rgbRG = 0u;
+    std::uint32_t rgbBHitDist = 0u;
+    float mean = 0.0f;
+    float secondMoment = 0.0f;
+    float historyLen = 0.0f;
+    float linearDepth = 0.0f;
+    std::uint32_t packedWorldNormal = 0u;
+    std::uint32_t packedSmooth = 0u;
+};
+static_assert(sizeof(HybridReflHistoryGpu) == 32, "HybridReflHistoryGpu must match HLSL layout");
+
+struct alignas(16) SsrPtParamsGpu {
+    float viewInvRow0[4]{};
+    float viewInvRow1[4]{};
+    float viewInvRow2[4]{};
+    float viewInvRow3[4]{};
+    float camPosCellSize[4]{};
+    float sunDirIntensity[4]{};
+    float sunColorBounce[4]{};
+    float skyZenithIbl[4]{};
+    float skyHorizonMax[4]{};
+    float skyGroundBias[4]{};
+    float cameraSsr[4]{};
+    std::uint32_t dimsFrame[4]{};
+    std::uint32_t bvhMatInfo[4]{};
+};
+static_assert(sizeof(SsrPtParamsGpu) == 208, "SsrPtParamsGpu must match HLSL cbuffer");
+
+struct alignas(16) ReflSvgfTemporalParamsGpu {
+    float viewInvRow0[4]{};
+    float viewInvRow1[4]{};
+    float viewInvRow2[4]{};
+    float viewInvRow3[4]{};
+    float prevViewRow0[4]{};
+    float prevViewRow1[4]{};
+    float prevViewRow2[4]{};
+    float prevViewRow3[4]{};
+    float prevViewProjRow0[4]{};
+    float prevViewProjRow1[4]{};
+    float prevViewProjRow2[4]{};
+    float prevViewProjRow3[4]{};
+    float cameraParams[4]{};
+    float temporalParams[4]{};
+    float camPosZPad[4]{};
+    std::uint32_t dimsFlags[4]{};
+};
+static_assert(sizeof(ReflSvgfTemporalParamsGpu) == 256,
+              "ReflSvgfTemporalParamsGpu must match HLSL cbuffer");
 
 void CopyRow(float dst[4], const graphics::Matrix4x4& m, int row) {
     dst[0] = m.m[row * 4 + 0];
@@ -518,6 +572,119 @@ graphics::ComputeProgramHandle CreateGiSvgfAtrousProgram(std::string& reason) {
     return graphics::Graphics::CreateComputeProgram(desc, reason);
 }
 
+graphics::ComputeProgramHandle CreateSsrPtProgram(bool useRayQuery, std::string& reason) {
+    graphics::ComputeProgramDesc desc;
+    desc.name = useRayQuery ? "ray_hybrid_ssr_pt_query" : "ray_hybrid_ssr_pt_bvh";
+    desc.entry = "RayHybridSsrPtFallbackCS";
+    if (!useRayQuery) {
+        desc.hlsl = "#define MDS_HYBRID_SSR_PT 1\n";
+        desc.hlsl.append(reinterpret_cast<const char*>(rhi::hlsl::ray_hybrid_ssr_pt),
+                         rhi::hlsl::ray_hybrid_ssr_pt_size);
+    }
+#if defined(MIKUDANCESTUDIO_RAY_DXIL)
+    if (graphics::SystemInfo::Current().deviceType == graphics::GraphicsDeviceType::Direct3D12) {
+        if (useRayQuery) {
+            desc.dxil.assign(ray_hybrid_ssr_pt_query_cs,
+                             ray_hybrid_ssr_pt_query_cs + sizeof(ray_hybrid_ssr_pt_query_cs));
+        } else {
+            desc.dxil.assign(ray_hybrid_ssr_pt_bvh_dxil,
+                             ray_hybrid_ssr_pt_bvh_dxil + sizeof(ray_hybrid_ssr_pt_bvh_dxil));
+            desc.hlsl.clear();
+        }
+    }
+#endif
+#if defined(MIKUDANCESTUDIO_RAY_SPIRV)
+    if (useRayQuery) {
+        const auto* bytes =
+            reinterpret_cast<const std::uint8_t*>(rhi::spirv::ray_hybrid_ssr_pt_query_cs);
+        desc.spirv.assign(bytes, bytes + sizeof(rhi::spirv::ray_hybrid_ssr_pt_query_cs));
+    } else {
+        const auto* bytes =
+            reinterpret_cast<const std::uint8_t*>(rhi::spirv::ray_hybrid_ssr_pt_bvh_cs);
+        desc.spirv.assign(bytes, bytes + sizeof(rhi::spirv::ray_hybrid_ssr_pt_bvh_cs));
+    }
+#endif
+    AddBinding(desc, graphics::ShaderBindingKind::Constants, 0, sizeof(SsrPtParamsGpu));
+    AddBinding(desc, graphics::ShaderBindingKind::StorageTexture, 1);
+    AddBinding(desc, graphics::ShaderBindingKind::Texture, 2);
+    AddBinding(desc, graphics::ShaderBindingKind::Texture, 3);
+    AddBinding(desc, graphics::ShaderBindingKind::Texture, 4);
+    AddBinding(desc, graphics::ShaderBindingKind::Texture, 5);
+    if (useRayQuery)
+        AddBinding(desc, graphics::ShaderBindingKind::AccelerationStructure, 6);
+    else
+        AddBinding(desc, graphics::ShaderBindingKind::StorageBuffer, 6, 0, true);
+    AddBinding(desc, graphics::ShaderBindingKind::StorageBuffer, 7, 0, true);
+    AddBinding(desc, graphics::ShaderBindingKind::StorageBuffer, 8, 0, true);
+    AddBinding(desc, graphics::ShaderBindingKind::StorageBuffer, 9, 0, true);
+    AddBinding(desc, graphics::ShaderBindingKind::StorageBuffer, 10, 0, true);
+    AddBinding(desc, graphics::ShaderBindingKind::StorageBuffer, 11, 0, true);
+    AddBinding(desc, graphics::ShaderBindingKind::StorageBuffer, 12, 0, true);
+    AddBinding(desc, graphics::ShaderBindingKind::StorageBuffer, 13, 0, true);
+    return graphics::Graphics::CreateComputeProgram(desc, reason);
+}
+
+graphics::ComputeProgramHandle CreateReflSvgfTemporalProgram(std::string& reason) {
+    graphics::ComputeProgramDesc desc;
+    desc.name = "ray_hybrid_refl_svgf_temporal";
+    desc.entry = "RayHybridReflSvgfTemporalCS";
+    desc.hlsl = "#define MDS_REFL_SVGF_TEMPORAL 1\n";
+    desc.hlsl.append(reinterpret_cast<const char*>(rhi::hlsl::ray_hybrid_ssr_pt),
+                     rhi::hlsl::ray_hybrid_ssr_pt_size);
+#if defined(MIKUDANCESTUDIO_RAY_DXIL)
+    if (graphics::SystemInfo::Current().deviceType == graphics::GraphicsDeviceType::Direct3D12) {
+        desc.dxil.assign(ray_hybrid_refl_svgf_temporal_dxil,
+                         ray_hybrid_refl_svgf_temporal_dxil +
+                             sizeof(ray_hybrid_refl_svgf_temporal_dxil));
+        desc.hlsl.clear();
+    }
+#endif
+#if defined(MIKUDANCESTUDIO_RAY_SPIRV)
+    const auto* bytes =
+        reinterpret_cast<const std::uint8_t*>(rhi::spirv::ray_hybrid_refl_svgf_temporal_cs);
+    desc.spirv.assign(bytes, bytes + sizeof(rhi::spirv::ray_hybrid_refl_svgf_temporal_cs));
+#endif
+    AddBinding(desc, graphics::ShaderBindingKind::Constants, 0, sizeof(ReflSvgfTemporalParamsGpu));
+    AddBinding(desc, graphics::ShaderBindingKind::Texture, 1);
+    AddBinding(desc, graphics::ShaderBindingKind::Texture, 2);
+    AddBinding(desc, graphics::ShaderBindingKind::Texture, 3);
+    AddBinding(desc, graphics::ShaderBindingKind::Texture, 4);
+    AddBinding(desc, graphics::ShaderBindingKind::StorageBuffer, 5, 0, true);
+    AddBinding(desc, graphics::ShaderBindingKind::StorageBuffer, 6, 0, false);
+    AddBinding(desc, graphics::ShaderBindingKind::StorageTexture, 7);
+    return graphics::Graphics::CreateComputeProgram(desc, reason);
+}
+
+graphics::ComputeProgramHandle CreateReflSvgfAtrousProgram(std::string& reason) {
+    graphics::ComputeProgramDesc desc;
+    desc.name = "ray_hybrid_refl_svgf_atrous";
+    desc.entry = "RayHybridReflSvgfAtrousCS";
+    desc.hlsl = "#define MDS_REFL_SVGF_ATROUS 1\n";
+    desc.hlsl.append(reinterpret_cast<const char*>(rhi::hlsl::ray_hybrid_ssr_pt),
+                     rhi::hlsl::ray_hybrid_ssr_pt_size);
+#if defined(MIKUDANCESTUDIO_RAY_DXIL)
+    if (graphics::SystemInfo::Current().deviceType == graphics::GraphicsDeviceType::Direct3D12) {
+        desc.dxil.assign(ray_hybrid_refl_svgf_atrous_dxil,
+                         ray_hybrid_refl_svgf_atrous_dxil +
+                             sizeof(ray_hybrid_refl_svgf_atrous_dxil));
+        desc.hlsl.clear();
+    }
+#endif
+#if defined(MIKUDANCESTUDIO_RAY_SPIRV)
+    const auto* bytes =
+        reinterpret_cast<const std::uint8_t*>(rhi::spirv::ray_hybrid_refl_svgf_atrous_cs);
+    desc.spirv.assign(bytes, bytes + sizeof(rhi::spirv::ray_hybrid_refl_svgf_atrous_cs));
+#endif
+    AddBinding(desc, graphics::ShaderBindingKind::Constants, 0, sizeof(HybridSvgfAtrousParamsGpu));
+    AddBinding(desc, graphics::ShaderBindingKind::Texture, 1);
+    AddBinding(desc, graphics::ShaderBindingKind::Texture, 2);
+    AddBinding(desc, graphics::ShaderBindingKind::Texture, 3);
+    AddBinding(desc, graphics::ShaderBindingKind::Texture, 4);
+    AddBinding(desc, graphics::ShaderBindingKind::StorageTexture, 5);
+    AddBinding(desc, graphics::ShaderBindingKind::StorageTexture, 6);
+    return graphics::Graphics::CreateComputeProgram(desc, reason);
+}
+
 } // namespace
 
 bool ExtractRayPTMeshFromSceneRenderList(const render::SceneRenderList& sceneList,
@@ -557,10 +724,18 @@ bool ExtractRayPTMeshFromSceneRenderList(const render::SceneRenderList& sceneLis
         const std::uint32_t materialIdx =
             outMaterials ? static_cast<std::uint32_t>(outMaterials->size()) : 0u;
         if (outMaterials) {
+            const float colorScale = (item.sceneObject >= 257u) ? 10.0f : 1.0f;
+            const float r = std::clamp(item.material.diffuse[0] * colorScale +
+                                           item.material.ambient[0] * colorScale * 0.5f,
+                                       0.0f, 1.0f);
+            const float g = std::clamp(item.material.diffuse[1] * colorScale +
+                                           item.material.ambient[1] * colorScale * 0.5f,
+                                       0.0f, 1.0f);
+            const float b = std::clamp(item.material.diffuse[2] * colorScale +
+                                           item.material.ambient[2] * colorScale * 0.5f,
+                                       0.0f, 1.0f);
             RayPTMaterial mat;
-            mat.albedo = {SrgbToLinear(item.material.diffuse[0]),
-                          SrgbToLinear(item.material.diffuse[1]),
-                          SrgbToLinear(item.material.diffuse[2])};
+            mat.albedo = {SrgbToLinear(r), SrgbToLinear(g), SrgbToLinear(b)};
             mat.emission = {SrgbToLinear(item.material.emissive[0]),
                             SrgbToLinear(item.material.emissive[1]),
                             SrgbToLinear(item.material.emissive[2])};
@@ -734,7 +909,48 @@ void RayHybridRtResources::ReleaseSurfelGiResources() {
     surfelGiPrepared_ = false;
 }
 
+void RayHybridRtResources::ReleaseSsrPtResources() {
+    for (auto* prog : {&ssrPtProgram_, &reflSvgfTemporalProgram_, &reflSvgfAtrousProgram_}) {
+        if (*prog) {
+            graphics::Graphics::Destroy(*prog);
+            *prog = {};
+        }
+    }
+    ssrPtProgramIsRayQuery_ = false;
+
+    for (auto* buf :
+         {&ssrPtParams_, &reflSvgfTemporalParams_, &dummySurfelPool_, &dummySurfelStamp_}) {
+        if (*buf) {
+            graphics::Graphics::Destroy(*buf);
+            *buf = {};
+        }
+    }
+    for (auto& buf : reflSvgfAtrousParams_) {
+        if (buf) {
+            graphics::Graphics::Destroy(buf);
+            buf = {};
+        }
+    }
+    for (auto& buf : reflHistoryBuffers_) {
+        if (buf) {
+            graphics::Graphics::Destroy(buf);
+            buf = {};
+        }
+    }
+    for (auto* tex :
+         {&rawReflection_, &reflAtrousPing_[0], &reflAtrousPing_[1], &outputReflection_}) {
+        if (*tex) {
+            graphics::Graphics::Destroy(*tex);
+            *tex = {};
+        }
+    }
+    reflWidth_ = reflHeight_ = 0;
+    hasReflHistory_ = false;
+    reflPrepared_ = false;
+}
+
 void RayHybridRtResources::Release() {
+    ReleaseSsrPtResources();
     ReleaseSurfelGiResources();
     ReleaseRenderTargets();
     ReleaseGeometry();
@@ -744,11 +960,14 @@ void RayHybridRtResources::Release() {
 void RayHybridRtResources::ResetHistory() {
     hasHistory_ = false;
     hasGiHistory_ = false;
+    hasReflHistory_ = false;
     shadowAoPrepared_ = false;
     surfelGiPrepared_ = false;
+    reflPrepared_ = false;
     frameIndex_ = 0;
     historyIndex_ = 0;
     giHistoryIndex_ = 0;
+    reflHistoryIndex_ = 0;
     // Advancing surfelFrameStamp_ by > SURFEL_MAX_AGE invalidates all cached surfels in O(1).
     surfelFrameStamp_ += kSurfelMaxAge + 2u;
     prevView_ = RayIdentityMatrix();
@@ -935,9 +1154,15 @@ bool RayHybridRtResources::BuildGeometry(const RayPTMesh& mesh, std::string& rea
         graphics::Graphics::Destroy(surfelTraceProgram_);
         surfelTraceProgram_ = {};
     }
+    if (ssrPtProgram_ && ssrPtProgramIsRayQuery_ != usesRayQuery_) {
+        graphics::Graphics::Destroy(ssrPtProgram_);
+        ssrPtProgram_ = {};
+    }
     if (width_ > 0 && height_ > 0 && !EnsurePrograms(reason))
         return false;
     if (giWidth_ > 0 && giHeight_ > 0 && !EnsureSurfelGiPrograms(reason))
+        return false;
+    if (reflWidth_ > 0 && reflHeight_ > 0 && !EnsureSsrPtPrograms(reason))
         return false;
 
     ResetHistory();
@@ -998,6 +1223,30 @@ bool RayHybridRtResources::EnsureSurfelGiPrograms(std::string& reason) {
     if (!giSvgfAtrousProgram_) {
         giSvgfAtrousProgram_ = CreateGiSvgfAtrousProgram(reason);
         if (!giSvgfAtrousProgram_)
+            return false;
+    }
+    return true;
+}
+
+bool RayHybridRtResources::EnsureSsrPtPrograms(std::string& reason) {
+    if (!ssrPtProgram_ || ssrPtProgramIsRayQuery_ != usesRayQuery_) {
+        if (ssrPtProgram_) {
+            graphics::Graphics::Destroy(ssrPtProgram_);
+            ssrPtProgram_ = {};
+        }
+        ssrPtProgram_ = CreateSsrPtProgram(usesRayQuery_, reason);
+        if (!ssrPtProgram_)
+            return false;
+        ssrPtProgramIsRayQuery_ = usesRayQuery_;
+    }
+    if (!reflSvgfTemporalProgram_) {
+        reflSvgfTemporalProgram_ = CreateReflSvgfTemporalProgram(reason);
+        if (!reflSvgfTemporalProgram_)
+            return false;
+    }
+    if (!reflSvgfAtrousProgram_) {
+        reflSvgfAtrousProgram_ = CreateReflSvgfAtrousProgram(reason);
+        if (!reflSvgfAtrousProgram_)
             return false;
     }
     return true;
@@ -1185,6 +1434,96 @@ bool RayHybridRtResources::EnsureSurfelGiResources(std::uint32_t width, std::uin
     giWidth_ = width;
     giHeight_ = height;
     hasGiHistory_ = false;
+    return true;
+}
+
+bool RayHybridRtResources::EnsureSsrPtResources(std::uint32_t width, std::uint32_t height,
+                                                std::string& reason) {
+    reason.clear();
+    const std::uint64_t pixels = std::uint64_t(width) * height;
+    constexpr std::uint64_t kMaxStorageBytes = 128ull * 1024ull * 1024ull;
+    if (!pixels || pixels > kMaxStorageBytes / sizeof(HybridReflHistoryGpu)) {
+        reason = "hybrid_ssr_pt_invalid_extent";
+        return false;
+    }
+    if (reflWidth_ == width && reflHeight_ == height && rawReflection_ && outputReflection_ &&
+        dummySurfelPool_ && dummySurfelStamp_ && EnsureSsrPtPrograms(reason)) {
+        return true;
+    }
+
+    ReleaseSsrPtResources();
+    if (!EnsureSsrPtPrograms(reason)) {
+        ReleaseSsrPtResources();
+        return false;
+    }
+
+    const SsrPtParamsGpu initSsr{};
+    ssrPtParams_ =
+        graphics::Graphics::CreateBuffer({graphics::BufferUsage::Constant, sizeof(initSsr), true},
+                                         {&initSsr, sizeof(initSsr)}, reason);
+    const ReflSvgfTemporalParamsGpu initTemp{};
+    reflSvgfTemporalParams_ =
+        graphics::Graphics::CreateBuffer({graphics::BufferUsage::Constant, sizeof(initTemp), true},
+                                         {&initTemp, sizeof(initTemp)}, reason);
+    if (!ssrPtParams_ || !reflSvgfTemporalParams_) {
+        ReleaseSsrPtResources();
+        return false;
+    }
+
+    const HybridSvgfAtrousParamsGpu initAtrous{};
+    for (auto& buf : reflSvgfAtrousParams_) {
+        buf = graphics::Graphics::CreateBuffer(
+            {graphics::BufferUsage::Constant, sizeof(initAtrous), true},
+            {&initAtrous, sizeof(initAtrous)}, reason);
+        if (!buf) {
+            ReleaseSsrPtResources();
+            return false;
+        }
+    }
+
+    const std::vector<HybridReflHistoryGpu> zeroReflHist(static_cast<std::size_t>(pixels));
+    for (auto& buf : reflHistoryBuffers_) {
+        graphics::BufferDesc hd{graphics::BufferUsage::Structured,
+                                zeroReflHist.size() * sizeof(HybridReflHistoryGpu), false};
+        hd.stride = sizeof(HybridReflHistoryGpu);
+        buf = graphics::Graphics::CreateBuffer(
+            hd, {zeroReflHist.data(), zeroReflHist.size() * sizeof(HybridReflHistoryGpu)}, reason);
+        if (!buf) {
+            ReleaseSsrPtResources();
+            return false;
+        }
+    }
+
+    // 1-element dummy SurfelGI buffers bound when SurfelGI is disabled.
+    const SurfelDataGpu dummySurfel{};
+    graphics::BufferDesc dsd{graphics::BufferUsage::Structured, sizeof(dummySurfel), false};
+    dsd.stride = sizeof(SurfelDataGpu);
+    dummySurfelPool_ =
+        graphics::Graphics::CreateBuffer(dsd, {&dummySurfel, sizeof(dummySurfel)}, reason);
+    const std::uint32_t dummyStamp = 0u;
+    graphics::BufferDesc dst{graphics::BufferUsage::Structured, sizeof(dummyStamp), false};
+    dst.stride = sizeof(std::uint32_t);
+    dummySurfelStamp_ =
+        graphics::Graphics::CreateBuffer(dst, {&dummyStamp, sizeof(dummyStamp)}, reason);
+    if (!dummySurfelPool_ || !dummySurfelStamp_) {
+        ReleaseSsrPtResources();
+        return false;
+    }
+
+    const graphics::ComputeTextureDesc hdrDesc{width, height,
+                                               graphics::GraphicsFormat::Rgba16Float};
+    for (auto* tex :
+         {&rawReflection_, &reflAtrousPing_[0], &reflAtrousPing_[1], &outputReflection_}) {
+        *tex = graphics::Graphics::CreateComputeTexture(hdrDesc, reason);
+        if (!*tex) {
+            ReleaseSsrPtResources();
+            return false;
+        }
+    }
+
+    reflWidth_ = width;
+    reflHeight_ = height;
+    hasReflHistory_ = false;
     return true;
 }
 
@@ -1435,8 +1774,127 @@ bool RayHybridRtResources::UpdateSurfelGiParams(const RaySceneInputs& scene, std
     return true;
 }
 
+bool RayHybridRtResources::UpdateSsrPtParams(const RaySceneInputs& scene, bool useSurfelGi,
+                                             std::string& reason, bool allowHistory) {
+    reflPrepared_ = false;
+    if (!SsrPtValid() || scene.width != reflWidth_ || scene.height != reflHeight_) {
+        reason = "hybrid_ssr_pt_not_ready";
+        return false;
+    }
+
+    const graphics::Matrix4x4 view = scene.camera.view;
+    const graphics::Matrix4x4 viewInv =
+        IsZeroMatrix(scene.camera.viewInverse) ? RayInverseRigid(view) : scene.camera.viewInverse;
+    const graphics::Matrix4x4 currViewProj = RayMultiplyMatrix(view, scene.camera.proj);
+    const auto sunDirW = RayNormalize3(scene.config.sunDirection);
+    const float cellSize = std::clamp(scene.config.hybridSurfelCellSize, 0.05f, 8.0f);
+    const bool surfelReady = useSurfelGi && SurfelGiValid();
+
+    SsrPtParamsGpu pSsr{};
+    CopyRow(pSsr.viewInvRow0, viewInv, 0);
+    CopyRow(pSsr.viewInvRow1, viewInv, 1);
+    CopyRow(pSsr.viewInvRow2, viewInv, 2);
+    CopyRow(pSsr.viewInvRow3, viewInv, 3);
+    pSsr.camPosCellSize[0] = viewInv.m[12];
+    pSsr.camPosCellSize[1] = viewInv.m[13];
+    pSsr.camPosCellSize[2] = viewInv.m[14];
+    pSsr.camPosCellSize[3] = cellSize;
+    pSsr.sunDirIntensity[0] = sunDirW[0];
+    pSsr.sunDirIntensity[1] = sunDirW[1];
+    pSsr.sunDirIntensity[2] = sunDirW[2];
+    pSsr.sunDirIntensity[3] = (std::max)(scene.config.sunIntensity, 0.0f);
+    pSsr.sunColorBounce[0] = scene.config.sunColor[0];
+    pSsr.sunColorBounce[1] = scene.config.sunColor[1];
+    pSsr.sunColorBounce[2] = scene.config.sunColor[2];
+    pSsr.sunColorBounce[3] = surfelReady ? 0.95f : 0.0f;
+    pSsr.skyZenithIbl[0] = scene.config.skyZenithColor[0];
+    pSsr.skyZenithIbl[1] = scene.config.skyZenithColor[1];
+    pSsr.skyZenithIbl[2] = scene.config.skyZenithColor[2];
+    pSsr.skyZenithIbl[3] = (std::max)(scene.config.iblIntensity, 0.0f);
+    pSsr.skyHorizonMax[0] = scene.config.skyHorizonColor[0];
+    pSsr.skyHorizonMax[1] = scene.config.skyHorizonColor[1];
+    pSsr.skyHorizonMax[2] = scene.config.skyHorizonColor[2];
+    pSsr.skyHorizonMax[3] = std::clamp(scene.config.hybridSsrMaxRadiance, 1.0f, 1000.0f);
+    pSsr.skyGroundBias[0] = scene.config.skyGroundColor[0];
+    pSsr.skyGroundBias[1] = scene.config.skyGroundColor[1];
+    pSsr.skyGroundBias[2] = scene.config.skyGroundColor[2];
+    pSsr.skyGroundBias[3] = std::clamp(scene.config.hybridRtaoBias, 0.001f, 0.5f);
+    pSsr.cameraSsr[0] = scene.camera.tanHalfFovX;
+    pSsr.cameraSsr[1] = scene.camera.tanHalfFovY;
+    pSsr.cameraSsr[2] = std::clamp(scene.config.ssrMinSmoothness, 0.0f, 1.0f);
+    pSsr.cameraSsr[3] = float(std::clamp(scene.config.hybridSsrPtSamples, 1u, 8u));
+    pSsr.dimsFrame[0] = reflWidth_;
+    pSsr.dimsFrame[1] = reflHeight_;
+    pSsr.dimsFrame[2] = frameIndex_;
+    pSsr.dimsFrame[3] = (surfelReady ? 1u : 0u) | (scene.config.enableShadows ? 2u : 0u);
+    pSsr.bvhMatInfo[0] = bvhNodeCount_;
+    pSsr.bvhMatInfo[1] = bvhTriangleOffset_;
+    pSsr.bvhMatInfo[2] = (std::max)(materialCount_, 1u);
+    pSsr.bvhMatInfo[3] = surfelFrameStamp_;
+    if (!graphics::Graphics::WriteBuffer(ssrPtParams_, {&pSsr, sizeof(pSsr)}, reason))
+        return false;
+
+    const bool useSvgf = scene.config.hybridSvgf;
+    const bool reuseHistory = useSvgf && allowHistory && hasReflHistory_;
+    const graphics::Matrix4x4 prevV = reuseHistory ? prevView_ : view;
+    const graphics::Matrix4x4 prevVP = reuseHistory ? prevViewProj_ : currViewProj;
+
+    ReflSvgfTemporalParamsGpu pTemp{};
+    CopyRow(pTemp.viewInvRow0, viewInv, 0);
+    CopyRow(pTemp.viewInvRow1, viewInv, 1);
+    CopyRow(pTemp.viewInvRow2, viewInv, 2);
+    CopyRow(pTemp.viewInvRow3, viewInv, 3);
+    CopyRow(pTemp.prevViewRow0, prevV, 0);
+    CopyRow(pTemp.prevViewRow1, prevV, 1);
+    CopyRow(pTemp.prevViewRow2, prevV, 2);
+    CopyRow(pTemp.prevViewRow3, prevV, 3);
+    CopyRow(pTemp.prevViewProjRow0, prevVP, 0);
+    CopyRow(pTemp.prevViewProjRow1, prevVP, 1);
+    CopyRow(pTemp.prevViewProjRow2, prevVP, 2);
+    CopyRow(pTemp.prevViewProjRow3, prevVP, 3);
+    pTemp.cameraParams[0] = scene.camera.tanHalfFovX;
+    pTemp.cameraParams[1] = scene.camera.tanHalfFovY;
+    pTemp.cameraParams[2] = std::clamp(scene.config.svgfDepthRel, 0.01f, 0.25f);
+    pTemp.cameraParams[3] = std::clamp(scene.config.svgfNormalDot, 0.5f, 0.999f);
+    pTemp.temporalParams[0] = float(std::clamp(scene.config.hybridSvgfMaxHistory, 1u, 64u));
+    pTemp.temporalParams[1] = std::clamp(scene.config.hybridSvgfTemporalAlpha, 0.01f, 1.0f);
+    pTemp.temporalParams[2] = viewInv.m[12];
+    pTemp.temporalParams[3] = viewInv.m[13];
+    pTemp.camPosZPad[0] = viewInv.m[14];
+    pTemp.dimsFlags[0] = reflWidth_;
+    pTemp.dimsFlags[1] = reflHeight_;
+    pTemp.dimsFlags[2] = reuseHistory ? 1u : 0u;
+    pTemp.dimsFlags[3] = useSvgf ? 0u : 1u;
+    if (!graphics::Graphics::WriteBuffer(reflSvgfTemporalParams_, {&pTemp, sizeof(pTemp)}, reason))
+        return false;
+
+    const std::uint32_t iterations =
+        useSvgf ? std::clamp(scene.config.hybridSvgfAtrousIterations, 1u, kMaxAtrousIterations)
+                : 1u;
+    activeReflAtrousIterations_ = iterations;
+    for (std::uint32_t iter = 0; iter < iterations; ++iter) {
+        HybridSvgfAtrousParamsGpu pAtrous{};
+        pAtrous.dimsStep[0] = reflWidth_;
+        pAtrous.dimsStep[1] = reflHeight_;
+        pAtrous.dimsStep[2] = useSvgf ? (1u << iter) : 0u;
+        pAtrous.dimsStep[3] = (iter + 1u == iterations) ? 1u : 0u;
+        pAtrous.phiParams[0] = std::clamp(scene.config.hybridSvgfPhiColor, 0.1f, 64.0f);
+        pAtrous.phiParams[1] = std::clamp(scene.config.hybridSvgfPhiNormal, 1.0f, 256.0f);
+        pAtrous.phiParams[2] = std::clamp(scene.config.hybridSvgfPhiDepth, 0.05f, 32.0f);
+        if (!graphics::Graphics::WriteBuffer(reflSvgfAtrousParams_[iter],
+                                             {&pAtrous, sizeof(pAtrous)}, reason))
+            return false;
+    }
+
+    pendingView_ = view;
+    pendingViewProj_ = currViewProj;
+    reflPrepared_ = true;
+    reason.clear();
+    return true;
+}
+
 void RayHybridRtResources::CommitFrame() {
-    if (!shadowAoPrepared_ && !surfelGiPrepared_)
+    if (!shadowAoPrepared_ && !surfelGiPrepared_ && !reflPrepared_)
         return;
     if (shadowAoPrepared_) {
         historyIndex_ ^= 1u;
@@ -1449,6 +1907,11 @@ void RayHybridRtResources::CommitFrame() {
         hasGiHistory_ = true;
         ++surfelFrameStamp_;
         surfelGiPrepared_ = false;
+    }
+    if (reflPrepared_) {
+        reflHistoryIndex_ ^= 1u;
+        hasReflHistory_ = true;
+        reflPrepared_ = false;
     }
     prevView_ = pendingView_;
     prevViewProj_ = pendingViewProj_;
@@ -1475,6 +1938,16 @@ bool RayHybridRtResources::ReadRawSurfelGi(std::vector<float>& outRgba, std::str
 bool RayHybridRtResources::ReadOutputSurfelGi(std::vector<float>& outRgba,
                                               std::string& reason) const {
     return ReadRgba16FloatTexture(outputGi_, giWidth_, giHeight_, outRgba, reason);
+}
+
+bool RayHybridRtResources::ReadRawReflection(std::vector<float>& outRgba,
+                                             std::string& reason) const {
+    return ReadRgba16FloatTexture(rawReflection_, reflWidth_, reflHeight_, outRgba, reason);
+}
+
+bool RayHybridRtResources::ReadOutputReflection(std::vector<float>& outRgba,
+                                                std::string& reason) const {
+    return ReadRgba16FloatTexture(outputReflection_, reflWidth_, reflHeight_, outRgba, reason);
 }
 
 // ============================================================================
@@ -1860,6 +2333,186 @@ bool AddRayHybridSurfelGiPasses(graphics::RenderGraph& graph, RayHybridRtResourc
     }
 
     handles.hybridGiTex = resources.OutputGiTexture();
+    return true;
+}
+
+// ============================================================================
+// M3 RenderGraphPass Implementations: Selective SSR PT Fallback + Refl SVGF
+// ============================================================================
+
+RayHybridSsrPtFallbackPass::RayHybridSsrPtFallbackPass(
+    const RayHybridRtResources& resources, graphics::RenderGraphTextureHandle gbufferAlbedo,
+    graphics::RenderGraphTextureHandle gbufferNormal,
+    graphics::RenderGraphTextureHandle gbufferDepth, graphics::RenderGraphTextureHandle ssrRaw,
+    graphics::RenderGraphBufferHandle paramsBuf,
+    graphics::RenderGraphAccelerationStructureHandle tlas, graphics::RenderGraphBufferHandle bvhBuf,
+    graphics::RenderGraphBufferHandle positionsBuf, graphics::RenderGraphBufferHandle normalsBuf,
+    graphics::RenderGraphBufferHandle indicesBuf, graphics::RenderGraphBufferHandle triMaterialBuf,
+    graphics::RenderGraphBufferHandle materialsBuf, graphics::RenderGraphBufferHandle surfelGridBuf,
+    graphics::RenderGraphBufferHandle surfelStampBuf, graphics::ComputeTextureHandle rawReflOut)
+    : resources_(resources), gbufferAlbedo_(gbufferAlbedo), gbufferNormal_(gbufferNormal),
+      gbufferDepth_(gbufferDepth), ssrRaw_(ssrRaw), paramsBuf_(paramsBuf), tlas_(tlas),
+      bvhBuf_(bvhBuf), positionsBuf_(positionsBuf), normalsBuf_(normalsBuf),
+      indicesBuf_(indicesBuf), triMaterialBuf_(triMaterialBuf), materialsBuf_(materialsBuf),
+      surfelGridBuf_(surfelGridBuf), surfelStampBuf_(surfelStampBuf), rawReflOut_(rawReflOut) {
+}
+
+void RayHybridSsrPtFallbackPass::Setup(graphics::RenderGraphPassBuilder& builder) {
+    builder.SetName("RayHybridSsrPtFallbackPass");
+    graphics::RenderGraphComputeBindings bindings;
+    bindings.buffers.push_back({0, paramsBuf_});
+    bindings.graphStorageTextures.push_back({1, rawReflOut_});
+    bindings.graphRenderTextures.push_back({2, gbufferAlbedo_});
+    bindings.graphRenderTextures.push_back({3, gbufferNormal_});
+    bindings.graphRenderTextures.push_back({4, gbufferDepth_});
+    bindings.graphRenderTextures.push_back({5, ssrRaw_});
+    bindings.buffers.push_back({7, positionsBuf_});
+    bindings.buffers.push_back({8, normalsBuf_});
+    bindings.buffers.push_back({9, indicesBuf_});
+    bindings.buffers.push_back({10, triMaterialBuf_});
+    bindings.buffers.push_back({11, materialsBuf_});
+    bindings.buffers.push_back({12, surfelGridBuf_});
+    bindings.buffers.push_back({13, surfelStampBuf_});
+    const std::uint32_t gx = GroupCount(resources_.ReflWidth());
+    const std::uint32_t gy = GroupCount(resources_.ReflHeight());
+    if (resources_.UsesRayQuery()) {
+        bindings.accelerationStructures.push_back({6, tlas_});
+        builder.DispatchRayQuery(resources_.SsrPtProgram(), bindings, gx, gy, 1);
+    } else {
+        bindings.buffers.push_back({6, bvhBuf_});
+        builder.DispatchCompute(resources_.SsrPtProgram(), bindings, gx, gy, 1);
+    }
+}
+
+void RayHybridSsrPtFallbackPass::Execute(graphics::RenderGraphContext&) {
+}
+
+RayHybridReflSvgfTemporalPass::RayHybridReflSvgfTemporalPass(
+    const RayHybridRtResources& resources, graphics::RenderGraphTextureHandle gbufferAlbedo,
+    graphics::RenderGraphTextureHandle gbufferNormal,
+    graphics::RenderGraphTextureHandle gbufferDepth, graphics::RenderGraphBufferHandle paramsBuf,
+    graphics::RenderGraphBufferHandle prevHistory, graphics::RenderGraphBufferHandle currHistory,
+    graphics::ComputeTextureHandle rawReflIn, graphics::ComputeTextureHandle atrousInit)
+    : resources_(resources), gbufferAlbedo_(gbufferAlbedo), gbufferNormal_(gbufferNormal),
+      gbufferDepth_(gbufferDepth), paramsBuf_(paramsBuf), prevHistory_(prevHistory),
+      currHistory_(currHistory), rawReflIn_(rawReflIn), atrousInit_(atrousInit) {
+}
+
+void RayHybridReflSvgfTemporalPass::Setup(graphics::RenderGraphPassBuilder& builder) {
+    builder.SetName("RayHybridReflSvgfTemporalPass");
+    graphics::RenderGraphComputeBindings bindings;
+    bindings.buffers.push_back({0, paramsBuf_});
+    bindings.graphRenderTextures.push_back({1, gbufferAlbedo_});
+    bindings.graphRenderTextures.push_back({2, gbufferNormal_});
+    bindings.graphRenderTextures.push_back({3, gbufferDepth_});
+    bindings.graphSampledComputeTextures.push_back({4, rawReflIn_});
+    bindings.buffers.push_back({5, prevHistory_});
+    bindings.buffers.push_back({6, currHistory_});
+    bindings.graphStorageTextures.push_back({7, atrousInit_});
+    builder.DispatchCompute(resources_.ReflSvgfTemporalProgram(), bindings,
+                            GroupCount(resources_.ReflWidth()), GroupCount(resources_.ReflHeight()),
+                            1);
+}
+
+void RayHybridReflSvgfTemporalPass::Execute(graphics::RenderGraphContext&) {
+}
+
+RayHybridReflSvgfAtrousPass::RayHybridReflSvgfAtrousPass(
+    const RayHybridRtResources& resources, graphics::RenderGraphTextureHandle gbufferAlbedo,
+    graphics::RenderGraphTextureHandle gbufferNormal,
+    graphics::RenderGraphTextureHandle gbufferDepth, graphics::RenderGraphBufferHandle paramsBuf,
+    graphics::ComputeTextureHandle atrousIn, graphics::ComputeTextureHandle atrousOut,
+    graphics::ComputeTextureHandle outputRefl)
+    : resources_(resources), gbufferAlbedo_(gbufferAlbedo), gbufferNormal_(gbufferNormal),
+      gbufferDepth_(gbufferDepth), paramsBuf_(paramsBuf), atrousIn_(atrousIn),
+      atrousOut_(atrousOut), outputRefl_(outputRefl) {
+}
+
+void RayHybridReflSvgfAtrousPass::Setup(graphics::RenderGraphPassBuilder& builder) {
+    graphics::RenderGraphComputeBindings bindings;
+    bindings.buffers.push_back({0, paramsBuf_});
+    bindings.graphRenderTextures.push_back({1, gbufferAlbedo_});
+    bindings.graphRenderTextures.push_back({2, gbufferNormal_});
+    bindings.graphRenderTextures.push_back({3, gbufferDepth_});
+    bindings.graphSampledComputeTextures.push_back({4, atrousIn_});
+    bindings.graphStorageTextures.push_back({5, atrousOut_});
+    bindings.graphStorageTextures.push_back({6, outputRefl_});
+    builder.DispatchCompute(resources_.ReflSvgfAtrousProgram(), bindings,
+                            GroupCount(resources_.ReflWidth()), GroupCount(resources_.ReflHeight()),
+                            1);
+}
+
+void RayHybridReflSvgfAtrousPass::Execute(graphics::RenderGraphContext&) {
+}
+
+bool AddRayHybridSsrPtPasses(graphics::RenderGraph& graph, RayHybridRtResources& resources,
+                             const RaySceneInputs& scene, RayGraphHandles& handles,
+                             graphics::RenderGraphTextureHandle ssrRaw, bool useSurfelGi,
+                             std::string* reason) {
+    std::string localReason;
+    if (!resources.EnsureSsrPtResources(scene.width, scene.height, localReason)) {
+        if (reason)
+            *reason = localReason;
+        return false;
+    }
+    if (!resources.UpdateSsrPtParams(scene, useSurfelGi, localReason)) {
+        if (reason)
+            *reason = localReason;
+        return false;
+    }
+
+    const auto gGb1 = handles.gbufferOpaque[0];
+    const auto gGb2 = handles.gbufferOpaque[1];
+    const auto gGb4 = handles.gbufferOpaque[3];
+
+    const auto gSsrParams = graph.ImportBuffer(resources.SsrPtParamsBuffer());
+    const auto gTempParams = graph.ImportBuffer(resources.ReflSvgfTemporalParamsBuffer());
+    const auto gPrevHist = graph.ImportBuffer(resources.PrevReflHistoryBuffer());
+    const auto gCurrHist = graph.ImportBuffer(resources.CurrReflHistoryBuffer());
+
+    const auto gPositions = graph.ImportBuffer(resources.PositionsBuffer());
+    const auto gNormals = graph.ImportBuffer(resources.NormalsBuffer());
+    const auto gIndices = graph.ImportBuffer(resources.IndicesBuffer());
+    const auto gTriMat = graph.ImportBuffer(resources.TriMaterialBuffer());
+    const auto gMaterials = graph.ImportBuffer(resources.MaterialsBuffer());
+
+    const bool surfelReady = useSurfelGi && resources.SurfelGiValid();
+    const auto gSurfelGrid = graph.ImportBuffer(surfelReady ? resources.SurfelPoolOutBuffer()
+                                                            : resources.DummySurfelPoolBuffer());
+    const auto gSurfelStamp = graph.ImportBuffer(surfelReady ? resources.SurfelStampBuffer()
+                                                             : resources.DummySurfelStampBuffer());
+
+    graphics::RenderGraphAccelerationStructureHandle gTlas{};
+    graphics::RenderGraphBufferHandle gBvh{};
+    if (resources.UsesRayQuery())
+        gTlas = graph.ImportAccelerationStructure(resources.Tlas());
+    else
+        gBvh = graph.ImportBuffer(resources.BvhBuffer());
+
+    const auto gRawRefl = graph.ImportComputeTexture(resources.RawReflectionTexture());
+    const auto gPing0 = graph.ImportComputeTexture(resources.ReflAtrousTexture(0));
+    const auto gPing1 = graph.ImportComputeTexture(resources.ReflAtrousTexture(1));
+    const auto gOutRefl = graph.ImportComputeTexture(resources.OutputReflectionTexture());
+
+    graph.AddPass<RayHybridSsrPtFallbackPass>(
+        "RayHybridSsrPtFallbackPass", resources, gGb1, gGb2, gGb4, ssrRaw, gSsrParams, gTlas, gBvh,
+        gPositions, gNormals, gIndices, gTriMat, gMaterials, gSurfelGrid, gSurfelStamp, gRawRefl);
+
+    graph.AddPass<RayHybridReflSvgfTemporalPass>("RayHybridReflSvgfTemporalPass", resources, gGb1,
+                                                 gGb2, gGb4, gTempParams, gPrevHist, gCurrHist,
+                                                 gRawRefl, gPing0);
+
+    const std::uint32_t iterations = resources.ActiveReflAtrousIterations();
+    for (std::uint32_t iter = 0; iter < iterations; ++iter) {
+        const auto gAtrousParams = graph.ImportBuffer(resources.ReflSvgfAtrousParamsBuffer(iter));
+        const auto inTex = (iter & 1u) == 0u ? gPing0 : gPing1;
+        const auto outTex = (iter & 1u) == 0u ? gPing1 : gPing0;
+        graph.AddPass<RayHybridReflSvgfAtrousPass>(
+            "RayHybridReflSvgfAtrousPass" + std::to_string(iter), resources, gGb1, gGb2, gGb4,
+            gAtrousParams, inTex, outTex, gOutRefl);
+    }
+
+    handles.hybridReflectionTex = resources.OutputReflectionTexture();
     return true;
 }
 

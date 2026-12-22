@@ -673,8 +673,27 @@ bool BuildRayPipelineGraph(RenderGraph& graph, const RayProgramLibrary& lib,
                                         imp(imports.deferredTransparentOut));
     }
 
+    const bool useHybridSsrPt =
+        hybridAvailable && scene.config.hybridSsrPtFallback && scene.config.enableSSR;
     if (scene.config.enableSSR) {
-        AddRaySSRPasses(graph, lib, scene, handles, imp(imports.ssrOut));
+        if (useHybridSsrPt) {
+            const auto baseShading = handles.shadingAfterTransparent
+                                         ? handles.shadingAfterTransparent
+                                         : handles.shadingMap;
+            handles.shadingAfterTransparent = baseShading;
+            graph.AddPass<RaySSRPass>("RaySSRConeTracePass", lib, scene, handles,
+                                      RaySSRPass::SubStage::ConeTrace, baseShading,
+                                      RenderGraphTextureHandle{}, RenderGraphTextureHandle{}, true);
+            const auto ssrRaw = handles.shadingAfterSSR;
+            if (!AddRayHybridSsrPtPasses(graph, *imports.hybrid, scene, handles, ssrRaw,
+                                         useHybridSurfelGi))
+                return false;
+            graph.AddPass<RaySSRPass>("RaySSRCombinePass", lib, scene, handles,
+                                      RaySSRPass::SubStage::Combine, ssrRaw,
+                                      RenderGraphTextureHandle{}, imp(imports.ssrOut), true);
+        } else {
+            AddRaySSRPasses(graph, lib, scene, handles, imp(imports.ssrOut));
+        }
     }
 
     // === STAGE 3 (Passes 15 - 19) ===

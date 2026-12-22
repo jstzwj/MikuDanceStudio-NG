@@ -72,4 +72,7 @@ bool BuildRaySceneFrame(const rhi::RenderFrame& legacyFrame, const RayConfig& co
                         std::uint32_t width, std::uint32_t height, rhi::RenderFrame& outFrame,
                         std::string& reason);
 
+// Releases cached GPU resources held by the live hybrid Ray-MMD execution bridge.
+void ResetRayHybridBridge();
+
 } // namespace mikudancestudio::ray

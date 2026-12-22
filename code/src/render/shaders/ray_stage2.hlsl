@@ -369,6 +369,10 @@ float4 OutlineCompositePS(FullscreenVSOut i) : SV_TARGET0 {
 }
 
 // 14. Screen-Space Reflections (Shader/PostProcessSSR.fxsub)
+// Adaptive 24-step view-space march + 4-step binary search refinement.
+// When Param1.z > 0.5 (hybrid PT fallback mode), outputs un-Fresnel'd incoming HDR radiance
+// in .rgb and pure geometric screen-hit confidence [0..1] in .a so RayHybridSsrPtFallbackCS
+// traces path-traced reflection rays ONLY for off-screen / edge-faded / missed pixels.
 float4 SSRConeTracePS(FullscreenVSOut i) : SV_TARGET0 {
     float4 gb1 = Tex1.SampleLevel(SampPoint, i.uv, 0);
     float4 gb2 = Tex2.SampleLevel(SampPoint, i.uv, 0);
@@ -383,30 +387,86 @@ float4 SSRConeTracePS(FullscreenVSOut i) : SV_TARGET0 {
     float3 viewPos = float3(ndc.x * Param1.x, ndc.y * Param1.y, 1.0f) * m.linearDepth;
     float3 V = normalize(-viewPos);
     float3 R = reflect(-V, m.normal);
-    if (R.z <= -0.8f)
+    if (R.z <= -0.85f)
         return 0.0f;
 
-    float stepLen = Param0.x;
-    float thickness = Param0.y;
-    float3 F = FresnelSchlick(m.specular, saturate(dot(m.normal, V)));
-    float3 p = viewPos + m.normal * 0.03f;
-    float4 best = 0.0f;
-    [unroll]
-    for (int s = 1; s <= 8; ++s) {
-        p += R * stepLen * (1.0f + 0.30f * (float)s);
-        float4 clipP = mul(float4(p, 1.0f), MatAux0);
-        float invW = 1.0f / max(clipP.w, 1e-4f);
+    float stepLen = max(Param0.x, 0.02f);
+    float baseThickness = max(Param0.y, 0.05f);
+    bool hybridMaskMode = (Param1.z > 0.5f);
+
+    float3 prevP = viewPos + m.normal * max(0.03f, m.linearDepth * 0.002f);
+    float3 curP = prevP;
+    bool found = false;
+    float2 hitUv = 0.0f;
+    float hitStepFrac = 1.0f;
+
+    [loop]
+    for (int s = 1; s <= 24; ++s) {
+        float stride = stepLen * (0.45f + 0.12f * (float)s);
+        curP = prevP + R * stride;
+        if (curP.z <= 0.05f)
+            break;
+        float4 clipP = mul(float4(curP, 1.0f), MatAux0);
+        if (clipP.w <= 1e-4f)
+            break;
+        float invW = 1.0f / clipP.w;
         float2 suv = float2(clipP.x * invW * 0.5f + 0.5f, 0.5f - clipP.y * invW * 0.5f);
-        float inB = step(0.05f, p.z) * step(0.0f, suv.x) * step(suv.x, 1.0f) * step(0.0f, suv.y) * step(suv.y, 1.0f);
-        float2 cUv = saturate(suv);
-        float sceneZ = Tex4.SampleLevel(SampPoint, cUv, 0).x;
-        float hit = inB * step(0.001f, sceneZ) * step(sceneZ, p.z) * step(p.z - sceneZ, thickness) * step(best.a, 0.0001f);
-        float2 edge = saturate(min(cUv, 1.0f - cUv) * 10.0f);
-        float fade = edge.x * edge.y * (1.0f - (float)s * 0.125f);
-        float3 hitColor = Tex0.SampleLevel(SampLinear, cUv, 0).rgb;
-        best = lerp(best, float4(hitColor * F, fade * m.smoothness * Param0.w), hit);
+        if (suv.x < 0.0f || suv.x > 1.0f || suv.y < 0.0f || suv.y > 1.0f)
+            break;
+
+        float sceneZ = Tex4.SampleLevel(SampPoint, suv, 0).x;
+        float thickness = baseThickness + stride * 0.75f;
+        if (sceneZ > 0.001f && curP.z >= sceneZ && (curP.z - sceneZ) <= thickness) {
+            // 4-step binary refinement between prevP and curP
+            float3 lo = prevP;
+            float3 hi = curP;
+            float2 bestUv = suv;
+            [unroll]
+            for (int b = 0; b < 4; ++b) {
+                float3 mid = 0.5f * (lo + hi);
+                float4 mClip = mul(float4(mid, 1.0f), MatAux0);
+                float mInvW = 1.0f / max(mClip.w, 1e-4f);
+                float2 mUv = saturate(float2(mClip.x * mInvW * 0.5f + 0.5f,
+                                             0.5f - mClip.y * mInvW * 0.5f));
+                float mSceneZ = Tex4.SampleLevel(SampPoint, mUv, 0).x;
+                if (mSceneZ > 0.001f && mid.z >= mSceneZ && (mid.z - mSceneZ) <= thickness) {
+                    hi = mid;
+                    bestUv = mUv;
+                } else {
+                    lo = mid;
+                }
+            }
+            float finalSceneZ = Tex4.SampleLevel(SampPoint, bestUv, 0).x;
+            float finalErr = hi.z - finalSceneZ;
+            if (finalSceneZ > 0.001f && finalErr >= -baseThickness * 0.25f &&
+                finalErr <= max(baseThickness, stride * 0.35f)) {
+                float2 pxDelta = abs(bestUv - i.uv) * ViewportParams.zw;
+                if (max(pxDelta.x, pxDelta.y) >= 1.5f) {
+                    found = true;
+                    hitUv = bestUv;
+                    hitStepFrac = (float)s / 24.0f;
+                    break;
+                }
+            }
+        }
+        prevP = curP;
     }
-    return best;
+
+    if (!found)
+        return 0.0f;
+
+    float2 edge = saturate(min(hitUv, 1.0f - hitUv) * 12.5f);
+    float edgeFade = edge.x * edge.y;
+    float distFade = saturate((1.0f - hitStepFrac) * 4.0f);
+    float viewFacingFade = saturate((0.85f + R.z) * 2.5f);
+    float confidence = saturate(edgeFade * distFade * viewFacingFade);
+    float3 hitColor = max(Tex0.SampleLevel(SampLinear, hitUv, 0).rgb, 0.0f);
+
+    if (hybridMaskMode)
+        return float4(hitColor, confidence);
+
+    float3 F = FresnelSchlick(m.specular, saturate(dot(m.normal, V)));
+    return float4(hitColor * F, confidence * m.smoothness * Param0.w);
 }
 
 float4 GaussianBlurPS(FullscreenVSOut i) : SV_TARGET0 {
@@ -421,6 +481,28 @@ float4 GaussianBlurPS(FullscreenVSOut i) : SV_TARGET0 {
 
 float4 SSRCombinePS(FullscreenVSOut i) : SV_TARGET0 {
     float4 base = Tex0.SampleLevel(SampPoint, i.uv, 0);
+    if (Param0.w > 0.5f) {
+        float4 gb1 = Tex3.SampleLevel(SampPoint, i.uv, 0);
+        float4 gb2 = Tex4.SampleLevel(SampPoint, i.uv, 0);
+        float4 gb3 = Tex5.SampleLevel(SampPoint, i.uv, 0);
+        float4 gb4 = Tex6.SampleLevel(SampPoint, i.uv, 0);
+        if (gb4.x <= 0.0f)
+            return base;
+        float4 refl = Tex1.SampleLevel(SampPoint, i.uv, 0);
+        if (refl.a <= 0.001f)
+            return base;
+        MaterialParam m;
+        DecodeGbuffer(gb1, gb2, gb3, gb4, m);
+        float2 ndc = float2(i.uv.x * 2.0f - 1.0f, 1.0f - i.uv.y * 2.0f);
+        float3 viewPos = float3(ndc.x * Param0.y, ndc.y * Param0.z, 1.0f) * m.linearDepth;
+        float3 V = normalize(-viewPos);
+        float3 F = FresnelSchlick(m.specular, saturate(dot(m.normal, V)));
+        float rough = SmoothnessToRoughness(m.smoothness);
+        float weight = saturate(refl.a * m.smoothness * Param0.x);
+        float3 blendFactor = saturate(F * weight);
+        float3 specRefl = max(refl.rgb, 0.0f) * (1.0f - rough * 0.35f);
+        return float4(base.rgb * (1.0f - blendFactor) + specRefl * blendFactor, base.a);
+    }
     float smoothness = Tex3.SampleLevel(SampPoint, i.uv, 0).w;
     float4 ssrSharp = Tex1.SampleLevel(SampLinear, i.uv, 0);
     float4 ssrBlur = Tex2.SampleLevel(SampLinear, i.uv, 0);

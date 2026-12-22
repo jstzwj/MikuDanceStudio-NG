@@ -247,6 +247,8 @@ struct RayConfig {
     std::uint32_t hybridSurfelRaysPerSurfel = 6;
     float hybridSurfelGiIntensity = 1.0f;
     float hybridSurfelMaxRadiance = 12.0f;
+    std::uint32_t hybridSsrPtSamples = 1;
+    float hybridSsrMaxRadiance = 16.0f;
 
     // Optional up to 4 analytic lights configured directly in ray.txt
     std::array<RayAnalyticLight, 4> lights{};

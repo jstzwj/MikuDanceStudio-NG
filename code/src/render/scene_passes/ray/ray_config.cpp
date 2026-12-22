@@ -265,6 +265,10 @@ bool ParseRayConfigText(std::string_view text, RayConfig& out, std::string* warn
                 ok = ParseFloat(val, out.hybridSurfelGiIntensity);
             else if (key == "hybrid_surfel_max_radiance")
                 ok = ParseFloat(val, out.hybridSurfelMaxRadiance);
+            else if (key == "hybrid_ssr_pt_samples")
+                ok = ParseUint(val, out.hybridSsrPtSamples);
+            else if (key == "hybrid_ssr_max_radiance")
+                ok = ParseFloat(val, out.hybridSsrMaxRadiance);
             if (!ok)
                 warn(key);
             continue;
@@ -598,6 +602,8 @@ bool ParseRayConfigText(std::string_view text, RayConfig& out, std::string* warn
     out.hybridSurfelRaysPerSurfel = std::clamp(out.hybridSurfelRaysPerSurfel, 1u, 32u);
     out.hybridSurfelGiIntensity = std::clamp(out.hybridSurfelGiIntensity, 0.0f, 4.0f);
     out.hybridSurfelMaxRadiance = std::clamp(out.hybridSurfelMaxRadiance, 1.0f, 100.0f);
+    out.hybridSsrPtSamples = std::clamp(out.hybridSsrPtSamples, 1u, 8u);
+    out.hybridSsrMaxRadiance = std::clamp(out.hybridSsrMaxRadiance, 1.0f, 1000.0f);
     out.contrast = std::max(out.contrast, 0.05f);
     out.saturation = std::max(out.saturation, 0.0f);
     out.gamma = std::max(out.gamma, 0.1f);
@@ -767,6 +773,8 @@ std::string SerializeRayConfigText(const RayConfig& c) {
     o << "hybrid_surfel_rays_per_surfel = " << c.hybridSurfelRaysPerSurfel << "\n";
     o << "hybrid_surfel_gi_intensity = " << c.hybridSurfelGiIntensity << "\n";
     o << "hybrid_surfel_max_radiance = " << c.hybridSurfelMaxRadiance << "\n";
+    o << "hybrid_ssr_pt_samples = " << c.hybridSsrPtSamples << "\n";
+    o << "hybrid_ssr_max_radiance = " << c.hybridSsrMaxRadiance << "\n";
     return o.str();
 }
 

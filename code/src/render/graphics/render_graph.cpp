@@ -1719,6 +1719,54 @@ bool RenderGraph::CompileImpl(CommandBuffer& commands, RenderTextureHandle& fina
             steps.push_back(std::move(step));
         }
 
+        // Preserve replay resources whose lifetime spans across an intermediate
+        // graphics segment sharing the same renderScene, so SceneRenderer::Prepare
+        // does not prematurely retire a resource in segment M that segment B > M
+        // still references.
+        std::vector<std::size_t> graphicsStepIndices;
+        for (std::size_t i = 0; i < steps.size(); ++i)
+            if (steps[i].kind == detail::CompiledGraphStep::Kind::Graphics)
+                graphicsStepIndices.push_back(i);
+        if (graphicsStepIndices.size() >= 3u) {
+            struct ResourceSpan {
+                std::size_t first = 0;
+                std::size_t last = 0;
+                std::size_t sampleIndex = 0;
+            };
+            std::map<rhi::ReplayResourceKey, ResourceSpan> spans;
+            for (std::size_t gi = 0; gi < graphicsStepIndices.size(); ++gi) {
+                const auto& resList = steps[graphicsStepIndices[gi]].graphics.frame.resources;
+                for (std::size_t ri = 0; ri < resList.size(); ++ri) {
+                    auto it = spans.find(resList[ri].key);
+                    if (it == spans.end()) {
+                        spans.emplace(resList[ri].key, ResourceSpan{gi, gi, ri});
+                    } else {
+                        it->second.last = gi;
+                    }
+                }
+            }
+            std::vector<std::vector<rhi::ModelReplayResource>> keepAlive(
+                graphicsStepIndices.size());
+            for (std::size_t gi = 1; gi + 1 < graphicsStepIndices.size(); ++gi) {
+                const auto& resList = steps[graphicsStepIndices[gi]].graphics.frame.resources;
+                std::set<rhi::ReplayResourceKey> present;
+                for (const auto& r : resList)
+                    present.insert(r.key);
+                for (const auto& [key, span] : spans) {
+                    if (span.first < gi && gi < span.last && !present.count(key)) {
+                        const auto& src = steps[graphicsStepIndices[span.first]]
+                                              .graphics.frame.resources[span.sampleIndex];
+                        keepAlive[gi].push_back(src);
+                    }
+                }
+            }
+            for (std::size_t gi = 1; gi + 1 < graphicsStepIndices.size(); ++gi) {
+                auto& dst = steps[graphicsStepIndices[gi]].graphics.frame.resources;
+                for (auto& r : keepAlive[gi])
+                    dst.push_back(std::move(r));
+            }
+        }
+
         if (!resolvedFinal) {
             if (const auto* finalTex = impl_->FindTexture(impl_->finalOutput);
                 finalTex && finalTex->isImported) {

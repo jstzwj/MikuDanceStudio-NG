@@ -34,6 +34,8 @@ if(ray_dxil_compiler)
         "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_hybrid_rt.hlsl" -DMDS_HYBRID_SHADOW_AO=1 -DMDS_RAY_QUERY=1)
     mds_ray_dxil_flags(ray_hybrid_surfel_trace_query_cs RayHybridSurfelTraceCS
         "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_hybrid_surfel_gi.hlsl" -DMDS_SURFEL_TRACE=1 -DMDS_RAY_QUERY=1)
+    mds_ray_dxil_flags(ray_hybrid_ssr_pt_query_cs RayHybridSsrPtFallbackCS
+        "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_hybrid_ssr_pt.hlsl" -DMDS_HYBRID_SSR_PT=1 -DMDS_RAY_QUERY=1)
     # Compute-BVH path for D3D12: precompile the same entry with DXC so the
     # runtime never has to feed this large kernel through D3DCompile.
     set(MDS_RAY_DXIL_TARGET cs_6_0)
@@ -55,6 +57,12 @@ if(ray_dxil_compiler)
         "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_hybrid_surfel_gi.hlsl" -DMDS_GI_SVGF_TEMPORAL=1)
     mds_ray_dxil_flags(ray_hybrid_gi_svgf_atrous_dxil RayHybridGiSvgfAtrousCS
         "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_hybrid_surfel_gi.hlsl" -DMDS_GI_SVGF_ATROUS=1)
+    mds_ray_dxil_flags(ray_hybrid_ssr_pt_bvh_dxil RayHybridSsrPtFallbackCS
+        "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_hybrid_ssr_pt.hlsl" -DMDS_HYBRID_SSR_PT=1)
+    mds_ray_dxil_flags(ray_hybrid_refl_svgf_temporal_dxil RayHybridReflSvgfTemporalCS
+        "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_hybrid_ssr_pt.hlsl" -DMDS_REFL_SVGF_TEMPORAL=1)
+    mds_ray_dxil_flags(ray_hybrid_refl_svgf_atrous_dxil RayHybridReflSvgfAtrousCS
+        "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_hybrid_ssr_pt.hlsl" -DMDS_REFL_SVGF_ATROUS=1)
     set(MDS_RAY_DXIL_TARGET cs_6_5)
 
     # Compute-BVH fallback for the same pass: plain HLSL embedded as text and

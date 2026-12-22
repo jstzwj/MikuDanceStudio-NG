@@ -24,6 +24,7 @@ bool ExtractRayPTMeshFromSceneRenderList(const render::SceneRenderList& sceneLis
 //   plus geometry/material SSBOs shared by Shadow/AO, SurfelGI, and SSR fallback
 // - M1: RT soft sun shadows + RTAO + BentNormal + SVGF temporal/à-trous buffers
 // - M2: World-space multi-scale spatial hash SurfelGI pool + GI SVGF buffers
+// - M3: Selective SSR hit-miss PT fallback + roughness-aware Reflection SVGF buffers
 class RayHybridRtResources {
 public:
     RayHybridRtResources() = default;
@@ -42,6 +43,9 @@ public:
     // Lazily allocate or resize M2 SurfelGI pool, GI SVGF buffers, and programs.
     bool EnsureSurfelGiResources(std::uint32_t width, std::uint32_t height, std::string& reason);
 
+    // Lazily allocate or resize M3 SSR PT fallback + Reflection SVGF resources and programs.
+    bool EnsureSsrPtResources(std::uint32_t width, std::uint32_t height, std::string& reason);
+
     // Convenience helper: BuildGeometry + EnsureRenderTargets in one call.
     bool Build(const RayPTMesh& mesh, std::uint32_t width, std::uint32_t height,
                std::string& reason, RayPTTraversal traversal = RayPTTraversal::Auto,
@@ -52,6 +56,8 @@ public:
                       std::string& reason, bool allowHistory = true);
     bool UpdateSurfelGiParams(const RaySceneInputs& scene, std::string& reason,
                               bool allowHistory = true);
+    bool UpdateSsrPtParams(const RaySceneInputs& scene, bool useSurfelGi, std::string& reason,
+                           bool allowHistory = true);
 
     // Advance temporal ping-pong states and record previous camera matrices after Execute().
     void CommitFrame();
@@ -64,6 +70,8 @@ public:
     bool ReadOutputSsdo(std::vector<float>& outRgba, std::string& reason) const;
     bool ReadRawSurfelGi(std::vector<float>& outRgba, std::string& reason) const;
     bool ReadOutputSurfelGi(std::vector<float>& outRgba, std::string& reason) const;
+    bool ReadRawReflection(std::vector<float>& outRgba, std::string& reason) const;
+    bool ReadOutputReflection(std::vector<float>& outRgba, std::string& reason) const;
 
     bool HasGeometry() const { return bool(tlas_) || bool(bvhBuffer_); }
     bool Valid() const {
@@ -77,16 +85,26 @@ public:
                bool(giSvgfTemporalProgram_) && bool(giSvgfAtrousProgram_) && bool(surfelPool_[0]) &&
                bool(surfelPool_[1]) && bool(surfelStamp_) && bool(rawSurfelGi_) && bool(outputGi_);
     }
+    bool SsrPtValid() const {
+        return HasGeometry() && reflWidth_ > 0 && reflHeight_ > 0 && bool(ssrPtProgram_) &&
+               bool(reflSvgfTemporalProgram_) && bool(reflSvgfAtrousProgram_) &&
+               bool(rawReflection_) && bool(outputReflection_) && bool(dummySurfelPool_) &&
+               bool(dummySurfelStamp_);
+    }
     bool UsesRayQuery() const { return usesRayQuery_; }
     std::uint32_t Width() const { return width_; }
     std::uint32_t Height() const { return height_; }
     std::uint32_t GiWidth() const { return giWidth_; }
     std::uint32_t GiHeight() const { return giHeight_; }
+    std::uint32_t ReflWidth() const { return reflWidth_; }
+    std::uint32_t ReflHeight() const { return reflHeight_; }
     std::uint32_t FrameIndex() const { return frameIndex_; }
     std::uint32_t ActiveAtrousIterations() const { return activeAtrousIterations_; }
     std::uint32_t ActiveGiAtrousIterations() const { return activeGiAtrousIterations_; }
+    std::uint32_t ActiveReflAtrousIterations() const { return activeReflAtrousIterations_; }
     bool HasHistory() const { return hasHistory_; }
     bool HasGiHistory() const { return hasGiHistory_; }
+    bool HasReflHistory() const { return hasReflHistory_; }
 
     // Shared geometry/accel accessors
     graphics::AccelerationStructureHandle Tlas() const { return tlas_; }
@@ -158,6 +176,34 @@ public:
     graphics::ComputeProgramHandle GiSvgfTemporalProgram() const { return giSvgfTemporalProgram_; }
     graphics::ComputeProgramHandle GiSvgfAtrousProgram() const { return giSvgfAtrousProgram_; }
 
+    // M3 SSR PT Fallback + Reflection SVGF accessors
+    graphics::GraphicsBufferHandle SsrPtParamsBuffer() const { return ssrPtParams_; }
+    graphics::GraphicsBufferHandle ReflSvgfTemporalParamsBuffer() const {
+        return reflSvgfTemporalParams_;
+    }
+    graphics::GraphicsBufferHandle ReflSvgfAtrousParamsBuffer(std::uint32_t iteration) const {
+        return iteration < kMaxAtrousIterations ? reflSvgfAtrousParams_[iteration]
+                                                : graphics::GraphicsBufferHandle{};
+    }
+    graphics::GraphicsBufferHandle PrevReflHistoryBuffer() const {
+        return reflHistoryBuffers_[reflHistoryIndex_];
+    }
+    graphics::GraphicsBufferHandle CurrReflHistoryBuffer() const {
+        return reflHistoryBuffers_[reflHistoryIndex_ ^ 1u];
+    }
+    graphics::GraphicsBufferHandle DummySurfelPoolBuffer() const { return dummySurfelPool_; }
+    graphics::GraphicsBufferHandle DummySurfelStampBuffer() const { return dummySurfelStamp_; }
+    graphics::ComputeTextureHandle RawReflectionTexture() const { return rawReflection_; }
+    graphics::ComputeTextureHandle ReflAtrousTexture(std::uint32_t index) const {
+        return reflAtrousPing_[index & 1u];
+    }
+    graphics::ComputeTextureHandle OutputReflectionTexture() const { return outputReflection_; }
+    graphics::ComputeProgramHandle SsrPtProgram() const { return ssrPtProgram_; }
+    graphics::ComputeProgramHandle ReflSvgfTemporalProgram() const {
+        return reflSvgfTemporalProgram_;
+    }
+    graphics::ComputeProgramHandle ReflSvgfAtrousProgram() const { return reflSvgfAtrousProgram_; }
+
     static constexpr std::uint32_t kMaxAtrousIterations = 5;
     static constexpr std::uint32_t kSurfelHashCells = 8192;
     static constexpr std::uint32_t kSurfelSlotsPerCell = 4;
@@ -167,9 +213,11 @@ public:
 private:
     bool EnsurePrograms(std::string& reason);
     bool EnsureSurfelGiPrograms(std::string& reason);
+    bool EnsureSsrPtPrograms(std::string& reason);
     void ReleaseGeometry();
     void ReleaseRenderTargets();
     void ReleaseSurfelGiResources();
+    void ReleaseSsrPtResources();
 
     // Shared acceleration & geometry/material buffers
     bool usesRayQuery_ = false;
@@ -247,6 +295,30 @@ private:
     graphics::ComputeTextureHandle rawSurfelGi_{};
     std::array<graphics::ComputeTextureHandle, 2> giAtrousPing_{};
     graphics::ComputeTextureHandle outputGi_{};
+
+    // M3 SSR PT Fallback + Reflection SVGF state
+    std::uint32_t reflWidth_ = 0;
+    std::uint32_t reflHeight_ = 0;
+    std::uint32_t reflHistoryIndex_ = 0;
+    std::uint32_t activeReflAtrousIterations_ = 1;
+    bool hasReflHistory_ = false;
+    bool reflPrepared_ = false;
+
+    graphics::ComputeProgramHandle ssrPtProgram_{};
+    bool ssrPtProgramIsRayQuery_ = false;
+    graphics::ComputeProgramHandle reflSvgfTemporalProgram_{};
+    graphics::ComputeProgramHandle reflSvgfAtrousProgram_{};
+
+    graphics::GraphicsBufferHandle ssrPtParams_{};
+    graphics::GraphicsBufferHandle reflSvgfTemporalParams_{};
+    std::array<graphics::GraphicsBufferHandle, kMaxAtrousIterations> reflSvgfAtrousParams_{};
+    std::array<graphics::GraphicsBufferHandle, 2> reflHistoryBuffers_{};
+    graphics::GraphicsBufferHandle dummySurfelPool_{};
+    graphics::GraphicsBufferHandle dummySurfelStamp_{};
+
+    graphics::ComputeTextureHandle rawReflection_{};
+    std::array<graphics::ComputeTextureHandle, 2> reflAtrousPing_{};
+    graphics::ComputeTextureHandle outputReflection_{};
 };
 
 // ============================================================================
@@ -453,5 +525,101 @@ private:
 bool AddRayHybridSurfelGiPasses(graphics::RenderGraph& graph, RayHybridRtResources& resources,
                                 const RaySceneInputs& scene, RayGraphHandles& handles,
                                 std::string* reason = nullptr);
+
+// ============================================================================
+// M3 RenderGraphPasses: Selective SSR Hit-Miss PT Fallback + Reflection SVGF
+// ============================================================================
+
+class RayHybridSsrPtFallbackPass final : public graphics::RenderGraphPass {
+public:
+    RayHybridSsrPtFallbackPass(
+        const RayHybridRtResources& resources, graphics::RenderGraphTextureHandle gbufferAlbedo,
+        graphics::RenderGraphTextureHandle gbufferNormal,
+        graphics::RenderGraphTextureHandle gbufferDepth, graphics::RenderGraphTextureHandle ssrRaw,
+        graphics::RenderGraphBufferHandle paramsBuf,
+        graphics::RenderGraphAccelerationStructureHandle tlas,
+        graphics::RenderGraphBufferHandle bvhBuf, graphics::RenderGraphBufferHandle positionsBuf,
+        graphics::RenderGraphBufferHandle normalsBuf, graphics::RenderGraphBufferHandle indicesBuf,
+        graphics::RenderGraphBufferHandle triMaterialBuf,
+        graphics::RenderGraphBufferHandle materialsBuf,
+        graphics::RenderGraphBufferHandle surfelGridBuf,
+        graphics::RenderGraphBufferHandle surfelStampBuf,
+        graphics::ComputeTextureHandle rawReflOut);
+    void Setup(graphics::RenderGraphPassBuilder& builder) override;
+    void Execute(graphics::RenderGraphContext& context) override;
+
+private:
+    const RayHybridRtResources& resources_;
+    graphics::RenderGraphTextureHandle gbufferAlbedo_{};
+    graphics::RenderGraphTextureHandle gbufferNormal_{};
+    graphics::RenderGraphTextureHandle gbufferDepth_{};
+    graphics::RenderGraphTextureHandle ssrRaw_{};
+    graphics::RenderGraphBufferHandle paramsBuf_{};
+    graphics::RenderGraphAccelerationStructureHandle tlas_{};
+    graphics::RenderGraphBufferHandle bvhBuf_{};
+    graphics::RenderGraphBufferHandle positionsBuf_{};
+    graphics::RenderGraphBufferHandle normalsBuf_{};
+    graphics::RenderGraphBufferHandle indicesBuf_{};
+    graphics::RenderGraphBufferHandle triMaterialBuf_{};
+    graphics::RenderGraphBufferHandle materialsBuf_{};
+    graphics::RenderGraphBufferHandle surfelGridBuf_{};
+    graphics::RenderGraphBufferHandle surfelStampBuf_{};
+    graphics::ComputeTextureHandle rawReflOut_{};
+};
+
+class RayHybridReflSvgfTemporalPass final : public graphics::RenderGraphPass {
+public:
+    RayHybridReflSvgfTemporalPass(const RayHybridRtResources& resources,
+                                  graphics::RenderGraphTextureHandle gbufferAlbedo,
+                                  graphics::RenderGraphTextureHandle gbufferNormal,
+                                  graphics::RenderGraphTextureHandle gbufferDepth,
+                                  graphics::RenderGraphBufferHandle paramsBuf,
+                                  graphics::RenderGraphBufferHandle prevHistory,
+                                  graphics::RenderGraphBufferHandle currHistory,
+                                  graphics::ComputeTextureHandle rawReflIn,
+                                  graphics::ComputeTextureHandle atrousInit);
+    void Setup(graphics::RenderGraphPassBuilder& builder) override;
+    void Execute(graphics::RenderGraphContext& context) override;
+
+private:
+    const RayHybridRtResources& resources_;
+    graphics::RenderGraphTextureHandle gbufferAlbedo_{};
+    graphics::RenderGraphTextureHandle gbufferNormal_{};
+    graphics::RenderGraphTextureHandle gbufferDepth_{};
+    graphics::RenderGraphBufferHandle paramsBuf_{};
+    graphics::RenderGraphBufferHandle prevHistory_{};
+    graphics::RenderGraphBufferHandle currHistory_{};
+    graphics::ComputeTextureHandle rawReflIn_{};
+    graphics::ComputeTextureHandle atrousInit_{};
+};
+
+class RayHybridReflSvgfAtrousPass final : public graphics::RenderGraphPass {
+public:
+    RayHybridReflSvgfAtrousPass(const RayHybridRtResources& resources,
+                                graphics::RenderGraphTextureHandle gbufferAlbedo,
+                                graphics::RenderGraphTextureHandle gbufferNormal,
+                                graphics::RenderGraphTextureHandle gbufferDepth,
+                                graphics::RenderGraphBufferHandle paramsBuf,
+                                graphics::ComputeTextureHandle atrousIn,
+                                graphics::ComputeTextureHandle atrousOut,
+                                graphics::ComputeTextureHandle outputRefl);
+    void Setup(graphics::RenderGraphPassBuilder& builder) override;
+    void Execute(graphics::RenderGraphContext& context) override;
+
+private:
+    const RayHybridRtResources& resources_;
+    graphics::RenderGraphTextureHandle gbufferAlbedo_{};
+    graphics::RenderGraphTextureHandle gbufferNormal_{};
+    graphics::RenderGraphTextureHandle gbufferDepth_{};
+    graphics::RenderGraphBufferHandle paramsBuf_{};
+    graphics::ComputeTextureHandle atrousIn_{};
+    graphics::ComputeTextureHandle atrousOut_{};
+    graphics::ComputeTextureHandle outputRefl_{};
+};
+
+bool AddRayHybridSsrPtPasses(graphics::RenderGraph& graph, RayHybridRtResources& resources,
+                             const RaySceneInputs& scene, RayGraphHandles& handles,
+                             graphics::RenderGraphTextureHandle ssrRaw, bool useSurfelGi,
+                             std::string* reason = nullptr);
 
 } // namespace mikudancestudio::ray

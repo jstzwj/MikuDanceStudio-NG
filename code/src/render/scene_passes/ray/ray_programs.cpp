@@ -849,9 +849,9 @@ bool RayProgramLibrary::Initialize(std::string& reason) {
                         MDS_RAY_SPIRV(ray_gaussian_blur_ps), kStagePS, {0}, {1}, 1);
         matGaussianBlur_ = makeMat(pGauss, FullscreenRaster());
 
-        auto pSsrComb =
-            makeProgram("ray_ssr_combine", "FullscreenVS", fsVsBytes, false, "SSRCombinePS",
-                        MDS_RAY_SPIRV(ray_ssr_combine_ps), 0, {0, 1, 2, 3}, {0, 1}, 1);
+        auto pSsrComb = makeProgram("ray_ssr_combine", "FullscreenVS", fsVsBytes, false,
+                                    "SSRCombinePS", MDS_RAY_SPIRV(ray_ssr_combine_ps), kStagePS,
+                                    {0, 1, 2, 3, 4, 5, 6}, {0, 1}, 1);
         matSSRCombine_ = makeMat(pSsrComb, FullscreenRaster());
     }
 
