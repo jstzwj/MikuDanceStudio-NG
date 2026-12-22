@@ -129,9 +129,7 @@ mds_ray_pt_spirv(ray_pt_preview_scale_cs PreviewScaleCS "${MDS_RAY_PT_PREVIEW_SH
 mds_ray_pt_spirv(ray_pt_preview_svgf_temporal_cs PreviewSvgfTemporalCS "${MDS_RAY_PT_PREVIEW_SVGF_SHADER}" -DMDS_SVGF_TEMPORAL=1)
 mds_ray_pt_spirv(ray_pt_preview_svgf_atrous_cs PreviewSvgfAtrousCS "${MDS_RAY_PT_PREVIEW_SVGF_SHADER}" -DMDS_SVGF_ATROUS_FIRST=1)
 mds_ray_pt_spirv(ray_pt_preview_svgf_resolve_cs PreviewSvgfResolveCS "${MDS_RAY_PT_PREVIEW_SVGF_SHADER}")
-mds_ray_pt_spirv(reference_compute_cs ReferenceCS "${reference_shader}")
 mds_ray_pt_spirv(ray_hiz_cs HiZCS "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_hiz.hlsl")
-mds_ray_pt_spirv(reference_query_cs ReferenceCS "${reference_shader}" -DMDS_RAY_QUERY=1)
 
 if(NOT MDS_SHARC_SDK_ROOT STREQUAL "")
     set(sharc_source "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_pt_passes.hlsl")

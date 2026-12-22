@@ -3,6 +3,14 @@
 
 # Scheme3 追平 Scheme2 / Scheme2 清退：盘点与定稿计划 v0.2
 
+> **2026-12-22 清理完成（用户批准）**：在 `720aef62` 完成 Scheme 3 主要能力追平（完整介质栈、玻璃双端点、HERO/色散、面光源 MIS、太阳 guiding、D3D11/D3D12 预编译 compute-BVH）并将 caustic/glint 搁置为非阻塞已知缺口后，经用户确认在**不改动 RHI 层**的前提下直接执行 Scheme 2 清退：
+> - 抽离 `DispatchHiZ` 至 `code/src/render/rt/ray_hiz.cpp`；
+> - 删除 `rt_gpu.cpp`、`reference_pt.hlsl`、`reference_temporal.hlsli`、`ReferenceDxbc.cmake`、`ReferenceDxil.cmake`、`rt_gpu_reference_test.cpp` 与 SPIR-V `reference_compute_cs`/`reference_query_cs`；
+> - 移除 `rt_scene.hpp`、`rt_scene_frame.cpp`、`rt_render.cpp`、`main.cpp`、`viewport.cpp` 中的方案 2 入口、回退与开关（`--rt-scheme2`、`MDS_RT_SCHEME3*`、`MDS_RT_LEGACY_WORKER`、`requestSharedFrame`）；
+> - `rt_preview_ab` 改为 CPU 参考 vs Scheme 3 预览对照，`rt_scheme_ab_test` 补回 HDR 线性 film 读回契约；
+> - 保留 CPU 参考 `rt_scene.cpp`、`reference_transport.hlsli`、`ray_rt_passes`、SHaRC 与 Photon Pass。
+> 以下保留原 v0.2 计划正文作为历史记录。
+
 > 2026-12-21 · W557/W555 · 牵头：技术总监 · 配合：图形图像、测试开发、构建发布、客户端（Android 设备）
 > 状态：**inventory done；计划 v0.2 定稿；等待 0.0.11 放行后的资源窗口。当前不改生产代码、不删 Scheme2、不启动追平编码、不引依赖、不操作设备。**
 > 执行基线：Chief 口径 **按 Scheme2 实际 GPU 能力完全追平，不静默降级、不走丢功能的 3 周捷径**；G1–G5 通过后才清理。

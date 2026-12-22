@@ -475,11 +475,9 @@ bool BuildReferenceScene(const SceneRenderList& list, const ray::RayConfig& conf
 bool CanUseDefaultReferenceSky(const SceneDisplayOptions& display,
                                const std::filesystem::path& project) {
     const char* explicitConfig = std::getenv("MDS_RAY_CONFIG");
-    const char* scheme3 = std::getenv("MDS_RT_SCHEME3_PREVIEW");
     if (ray::ResolveSceneRenderPath(display) != SceneRenderPath::RayTracingGpu ||
         !display.rayConfigPath.empty() || (explicitConfig && *explicitConfig) ||
-        std::getenv("MDS_SCHEME3_CLAMP") || std::getenv("MDS_SCHEME3_FORCE_CLAMP") ||
-        (scheme3 && std::string_view(scheme3) == "0"))
+        std::getenv("MDS_SCHEME3_CLAMP") || std::getenv("MDS_SCHEME3_FORCE_CLAMP"))
         return false;
 
     // Check presence, not successful parsing: a malformed/unreadable sidecar
@@ -667,10 +665,6 @@ static bool TraceSceneFrameImpl(const SceneRenderList& list, const SceneDisplayO
         reason = "reference-render-cancelled";
         return false;
     }
-    // Scheme 3 is the default, except for features it cannot render (e.g. spot
-    // lights or dispersion). MDS_RT_SCHEME3_PREVIEW=0 selects the legacy worker.
-    const char* scheme3Env = std::getenv("MDS_RT_SCHEME3_PREVIEW");
-    const bool scheme3Enabled = !scheme3Env || std::string_view(scheme3Env) != "0";
     const auto cancelledNow = [&] {
         if (!cancelled || !cancelled->load())
             return false;
@@ -688,22 +682,13 @@ static bool TraceSceneFrameImpl(const SceneRenderList& list, const SceneDisplayO
         return submitGpu ? submitGpu(dispatch) : dispatch();
     };
     const auto publishScheme3 = [&] {
-        preview->sharedFrame.reset();
-        preview->gpu.reset();
         preview->samples = preview->scheme3.samples;
         return true;
     };
     rt::ResidentScheme3Preview::Result resident;
-    bool legacyTemporal = false;
-    const auto legacyOptions = [&] {
-        auto legacy = opts;
-        if (!legacyTemporal)
-            legacy.previewHistoryMax = 0;
-        return legacy;
-    };
     const auto tryResident = [&](const rt::RtScene* scene, const rt::RtCamera* camera,
                                  const rt::Float3* sun) {
-        if (!scheme3Enabled || !dispatchResident || !residentOwner || cancelledNow())
+        if (!dispatchResident || !residentOwner || cancelledNow())
             return false;
         if (!dispatchResident([&](rt::ResidentScheme3Preview& devicePreview) {
                 return devicePreview.Advance(residentOwner, scene, camera, sun, opts, backend,
@@ -715,47 +700,29 @@ static bool TraceSceneFrameImpl(const SceneRenderList& list, const SceneDisplayO
             return false;
         }
         preview->scheme3 = {};
-        preview->gpu.reset();
-        preview->sharedFrame.reset();
         preview->samples = resident.samples;
         return true;
     };
     auto advance = [&](rt::RtScene* scene) {
         if (!gpu) {
             preview->scheme3 = {};
-            preview->gpu.reset();
-            preview->sharedFrame.reset();
             return rt::AdvanceCpuPreview(*preview, scene, opts, rgba, reason, cancelled);
         }
         if (dispatchResident && preview &&
-            (scene ? rt::CanRenderWithScheme3(*scene)
-                   : !preview->gpu && !preview->scheme3.samples) &&
+            (scene ? rt::CanRenderWithScheme3(*scene) : !preview->scheme3.samples) &&
             tryResident(scene, nullptr, nullptr))
             return true;
         if (cancelledNow() || sharcDispatchFailed())
             return false;
         return onGpu([&] {
-            if (!preview) {
-                if (scheme3Enabled && rt::CanRenderWithScheme3(*scene) &&
-                    rt::RenderRtSceneScheme3(*scene, opts, backend, rgba, engine, reason,
-                                             cancelled))
-                    return true;
-                if (cancelledNow())
-                    return false;
-                reason.clear();
-                return rt::RenderRtSceneGpu(*scene, opts, backend, rgba, engine, reason, cancelled);
-            }
-            if (scheme3Enabled &&
-                (scene ? rt::CanRenderWithScheme3(*scene) : preview->scheme3.samples != 0) &&
-                rt::AdvanceScheme3Preview(preview->scheme3, scene, opts, backend, rgba, engine,
-                                          reason, cancelled, scene != nullptr))
-                return publishScheme3();
-            if (cancelledNow() || sharcDispatchFailed() || (!scene && !preview->gpu))
+            if (!preview)
+                return rt::RenderRtSceneScheme3(*scene, opts, backend, rgba, engine, reason,
+                                                cancelled);
+            if (!scene && !preview->scheme3.samples)
                 return false;
-            preview->scheme3 = {};
-            reason.clear();
-            return rt::AdvanceGpuPreview(*preview, scene, legacyOptions(), backend, rgba, engine,
-                                         reason, cancelled);
+            return rt::AdvanceScheme3Preview(preview->scheme3, scene, opts, backend, rgba, engine,
+                                             reason, cancelled, scene != nullptr) &&
+                   publishScheme3();
         });
     };
     // A camera move starts a new film for that view. Interactive SVGF display
@@ -769,7 +736,6 @@ static bool TraceSceneFrameImpl(const SceneRenderList& list, const SceneDisplayO
         // Keep the batch size, exposure and preview filters that started this film.
         const auto initial = opts;
         opts = preview->frameOptions;
-        legacyTemporal = preview->frameLegacyTemporal;
         continued = advance(nullptr);
         if (!continued)
             opts = initial;
@@ -810,11 +776,9 @@ static bool TraceSceneFrameImpl(const SceneRenderList& list, const SceneDisplayO
             quality == ReferenceQuality::Preview && !std::getenv("MDS_SCHEME3_NO_DENOISE");
         const char* sharcEnv = std::getenv("MDS_SCHEME3_SHARC");
         opts.previewSharc = interactiveGpuPreview && sharcEnv && std::string_view(sharcEnv) == "1";
-        legacyTemporal = interactiveGpuPreview && config.svgfEnabled;
-        const bool scheme3Temporal = interactiveGpuPreview && scheme3Enabled &&
-                                     opts.previewDenoise &&
+        const bool scheme3Temporal = interactiveGpuPreview && opts.previewDenoise &&
                                      (!config.svgfEnabledSpecified || config.svgfEnabled);
-        if (scheme3Temporal || legacyTemporal) {
+        if (scheme3Temporal) {
             opts.previewHistoryMax = config.svgfHistoryMax;
             opts.previewDepthRel = config.svgfDepthRel;
             opts.previewNormalDot = config.svgfNormalDot;
@@ -829,27 +793,17 @@ static bool TraceSceneFrameImpl(const SceneRenderList& list, const SceneDisplayO
             if (!UpdateReferenceCamera(list, camera, undoOrbit, reason))
                 return false;
             const auto sun = ReferenceSunDirection(list, undoOrbit);
-            if (!preview->gpu && !preview->scheme3.samples && tryResident(nullptr, &camera, &sun)) {
+            if (!preview->scheme3.samples && tryResident(nullptr, &camera, &sun)) {
                 advanced = true;
             } else if (sharcDispatchFailed()) {
                 return false;
-            } else if (scheme3Enabled && preview->scheme3.samples) {
+            } else if (preview->scheme3.samples) {
                 advanced = onGpu([&] {
                     return rt::AdvanceScheme3PreviewCamera(preview->scheme3, camera, sun, opts,
                                                            backend, rgba, engine, reason,
                                                            cancelled) &&
                            publishScheme3();
                 });
-            } else if (rt::CanAdvanceGpuPreviewCamera(*preview)) {
-                rt::RtScene cameraScene;
-                cameraScene.camera = camera;
-                cameraScene.sky.sunDirection = sun;
-                advanced = onGpu([&] {
-                    return rt::AdvanceGpuPreview(*preview, &cameraScene, legacyOptions(), backend,
-                                                 rgba, engine, reason, cancelled, true);
-                });
-                if (!advanced && reason != "reference-camera-scene-missing")
-                    return false;
             }
         }
         if (!advanced) {
@@ -882,7 +836,6 @@ static bool TraceSceneFrameImpl(const SceneRenderList& list, const SceneDisplayO
             return false;
         if (preview) {
             preview->frameOptions = opts; // Cache trace size, not the upscaled viewport size.
-            preview->frameLegacyTemporal = legacyTemporal;
         }
     }
     if (cancelledNow())
@@ -896,8 +849,6 @@ static bool TraceSceneFrameImpl(const SceneRenderList& list, const SceneDisplayO
             reason = "reference-preview-resolution-mismatch";
             return false;
         }
-        if (gpu && preview && preview->sharedFrame)
-            copy.shared = std::move(preview->sharedFrame);
     }
     return PublishReferenceFrame(list, fullWidth, fullHeight, std::move(engine), std::move(copy),
                                  std::move(rgba), result, reason);

@@ -205,7 +205,6 @@ private:
     bool referenceAllowsResident_ = false;
     std::string referenceRayConfig_;
     rhi::RenderFrame referenceFrame_; // Completed film before viewport composition.
-    bool sharedReferenceEnabled_ = true;
     std::future<ReferenceResult> referenceJob_;
     QTimer referencePoll_;
     std::shared_ptr<std::atomic_bool> referenceCancel_;

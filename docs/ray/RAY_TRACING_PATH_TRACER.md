@@ -122,25 +122,21 @@ paths for automated rendering. The original `raytracing` value selects CPU.
 
 The portable Qt editor exposes DX11, DX12 and Vulkan on Windows when built with
 those backends. Its build disables the DX9 adapter, and its device factory has
-no DX9 window presenter. `rt_gpu_reference_test` requests the D3D9 backend for
-one case; D3D9 has no compute contract, so the worker falls back to the D3D11 RHI
-device and checks the pixels read back from it.
+no DX9 window presenter.
 
-GPU path tracing runs through the scheme-3 stack by default:
+GPU path tracing runs exclusively through the scheme-3 RenderGraph stack:
 `ray::RayPTSceneResources` plus `RayTracedPathTracePass` on a `RenderGraph`, with
-an inline ray-query variant when the device supports it and a compute-BVH
-fallback otherwise. Scenes that need features the pass does not implement yet
-(spot lights, dispersion, ...) are rejected with a `scheme3_unsupported_*` reason
-and fall back to the scheme-2 rhi worker (`rt::RenderRtSceneGpu`, the embedded
-`cs_5_0` / `cs_6_5` programs), which `rt_gpu_reference_test` still covers. The
-migration record is in [RHI_COMPUTE_BACKFILL_PLAN.md](../architecture/RHI_COMPUTE_BACKFILL_PLAN.md).
+an inline ray-query variant when the device supports it and a precompiled
+compute-BVH fallback otherwise (D3D12 DXIL, D3D11 DXBC, Vulkan SPIR-V). The
+legacy scheme-2 worker (`rt_gpu.cpp` / `reference_pt.hlsl`) has been retired;
+see [RHI_COMPUTE_BACKFILL_PLAN.md](../architecture/RHI_COMPUTE_BACKFILL_PLAN.md).
 
-The Hi-Z visibility helper (`rt::DispatchHiZ`) shares that worker file but keeps
-its own small offscreen `rhi::Device` for the viewport's ray-traced occlusion
-pass. Like every other consumer it reaches D3D/Vulkan only through the RHI
-boundary and includes no native graphics API. Shader execution and floating-point rounding can produce
-differences from the CPU reference. Native Metal tracing is outside the current
-implementation.
+The Hi-Z visibility helper (`rt::DispatchHiZ`, `code/src/render/rt/ray_hiz.cpp`)
+keeps its own small offscreen `rhi::Device` for the viewport's occlusion pass.
+Like every other consumer it reaches D3D/Vulkan only through the RHI boundary
+and includes no native graphics API. Shader execution and floating-point rounding
+can produce differences from the CPU reference. Native Metal tracing is outside
+the current implementation.
 
 Reference previews accumulate independent samples at native resolution in
 ACEScg before the display conversion, exposure, tonemapping and sRGB encoding.

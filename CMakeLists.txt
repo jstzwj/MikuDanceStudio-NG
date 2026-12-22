@@ -178,7 +178,7 @@ add_library(mikudancestudio_ray_scene_passes STATIC
     code/src/render/scene_passes/ray/ray_passes_stage1.cpp
     code/src/render/scene_passes/ray/ray_passes_stage2.cpp
     code/src/render/scene_passes/ray/ray_passes_stage3.cpp
-    code/src/render/rt/rt_gpu.cpp
+    code/src/render/rt/ray_hiz.cpp
     code/src/render/rt/rt_scheme3.cpp
     code/src/render/scene_passes/ray/ray_pt_pass.cpp
     code/src/render/scene_passes/ray/ray_pt_preview_denoise.cpp
@@ -232,72 +232,15 @@ set_property(CACHE MDS_RT_SPECTRAL_MODE PROPERTY STRINGS RGB SINGLE HERO FULL)
 if(NOT MDS_RT_SPECTRAL_MODE MATCHES "^(RGB|SINGLE|HERO|FULL)$")
     message(FATAL_ERROR "MDS_RT_SPECTRAL_MODE must be RGB, SINGLE, HERO or FULL")
 endif()
-if(MDS_RT_SPECTRAL_MODE STREQUAL "FULL")
-    target_compile_definitions(mikudancestudio_ray_scene_passes PRIVATE MDS_RT_DENSE_QUADRATURE=1)
-endif()
-# All shader compilers, including the runtime D3DCompile fallback, consume
-# this same self-contained source. Changing modes invalidates existing blobs.
-set(reference_sources "${PROJECT_SOURCE_DIR}/code/src/render/shaders")
 if(WIN32)
     set(hiz_header "${CMAKE_CURRENT_BINARY_DIR}/generated/ray_hiz.hpp")
     add_custom_command(OUTPUT "${hiz_header}"
         COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/code/tools/build/embed_hlsl.py"
-            --output "${hiz_header}" "ray_hiz_cs=${reference_sources}/ray_hiz.hlsl"
-        DEPENDS "${PROJECT_SOURCE_DIR}/code/tools/build/embed_hlsl.py" "${reference_sources}/ray_hiz.hlsl"
+            --output "${hiz_header}" "ray_hiz_cs=${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_hiz.hlsl"
+        DEPENDS "${PROJECT_SOURCE_DIR}/code/tools/build/embed_hlsl.py"
+            "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_hiz.hlsl"
         VERBATIM)
     target_sources(mikudancestudio_ray_scene_passes PRIVATE "${hiz_header}")
-endif()
-set(reference_shader "${CMAKE_CURRENT_BINARY_DIR}/generated/reference_pt.hlsl")
-file(READ "${reference_sources}/reference_pt.hlsl" reference_body)
-foreach(part IN ITEMS reference_spectrum.hlsli acescg.hlsli spectral_table.hlsli pt_sampling.hlsli reference_sampler.hlsli reference_bsdf.hlsli reference_transport.hlsli reference_temporal.hlsli)
-    file(READ "${reference_sources}/${part}" reference_include)
-    string(REPLACE "#include \"${part}\"" "${reference_include}" reference_body "${reference_body}")
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${reference_sources}/${part}")
-endforeach()
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${reference_sources}/reference_pt.hlsl")
-file(CONFIGURE OUTPUT "${reference_shader}"
-    CONTENT "#define MDS_RT_SPECTRAL_MODE MDS_RT_@MDS_RT_SPECTRAL_MODE@\n@reference_body@" @ONLY)
-if(WIN32)
-    get_filename_component(windows_kits "[HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows Kits\\Installed Roots;KitsRoot10]" ABSOLUTE)
-    find_program(reference_fxc fxc HINTS "${windows_kits}/bin/${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}/x64")
-    if(reference_fxc)
-        set(reference_dxbc "${CMAKE_CURRENT_BINARY_DIR}/generated/reference_dxbc.hpp")
-        # The expanded shader and the fxc build fully determine the blob, and
-        # fxc needs tens of minutes for this kernel. Key a content-addressed
-        # cache on both so a clean build directory or a CI job restores the
-        # blob instead of compiling it again. Override MDS_SHADER_CACHE_DIR to
-        # share the cache between checkouts or to warm it from CI.
-        set(MDS_SHADER_CACHE_DIR "${PROJECT_SOURCE_DIR}/out/shader-cache" CACHE PATH
-            "Content-addressed cache for compiled shader binaries")
-        file(READ "${reference_shader}" reference_expanded)
-        string(SHA256 reference_dxbc_hash
-            "${reference_expanded}\n${reference_fxc}\n/T cs_5_0 /E ReferenceCS /O3")
-        set(reference_dxbc_cache
-            "${MDS_SHADER_CACHE_DIR}/reference_dxbc-${reference_dxbc_hash}.hpp")
-        message(STATUS "reference_dxbc cache: ${reference_dxbc_cache}")
-        add_custom_command(OUTPUT "${reference_dxbc}"
-            COMMAND "${CMAKE_COMMAND}"
-                "-DFXC=${reference_fxc}"
-                "-DSOURCE=${reference_shader}"
-                "-DOUTPUT=${reference_dxbc}"
-                "-DCACHE=${reference_dxbc_cache}"
-                -P "${PROJECT_SOURCE_DIR}/code/cmake/ReferenceDxbc.cmake"
-            DEPENDS "${reference_shader}" "${PROJECT_SOURCE_DIR}/code/cmake/ReferenceDxbc.cmake"
-            COMMENT "Reference DXBC (content-addressed cache, fxc on miss)"
-            VERBATIM)
-        target_sources(mikudancestudio_ray_scene_passes PRIVATE "${reference_dxbc}")
-        target_compile_definitions(mikudancestudio_ray_scene_passes PRIVATE MDS_REFERENCE_DXBC=1)
-    else()
-        set(reference_hlsl "${CMAKE_CURRENT_BINARY_DIR}/generated/reference_hlsl.hpp")
-        add_custom_command(OUTPUT "${reference_hlsl}"
-            COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/code/tools/build/embed_hlsl.py"
-                --output "${reference_hlsl}"
-                "reference_cs=${reference_shader}"
-            DEPENDS "${PROJECT_SOURCE_DIR}/code/tools/build/embed_hlsl.py"
-                    "${reference_shader}" VERBATIM)
-        target_sources(mikudancestudio_ray_scene_passes PRIVATE "${reference_hlsl}")
-    endif()
-    target_link_libraries(mikudancestudio_ray_scene_passes PRIVATE d3d11 d3dcompiler)
 endif()
 option(MIKUDANCESTUDIO_RHI_D3D11 "Build the isolated minimal DX11 lifecycle adapter" ON)
 option(MIKUDANCESTUDIO_RHI_D3D12 "Build the optional DX12 lifecycle and model adapter" ON)
@@ -330,8 +273,7 @@ if(MIKUDANCESTUDIO_RHI_VULKAN OR MIKUDANCESTUDIO_RHI_METAL)
         MIKUDANCESTUDIO_RAY_SPIRV=1)
 endif()
 if(WIN32 AND MIKUDANCESTUDIO_RHI_D3D12)
-    include(code/cmake/ReferenceDxil.cmake)
-    # DXIL variants of the user-layer ray-query passes (scheme 3 / scheme 4).
+    # DXIL/DXBC variants of the user-layer ray-query and path-trace passes.
     include(code/cmake/RayPassDxil.cmake)
 endif()
 if(MIKUDANCESTUDIO_RHI_VULKAN)

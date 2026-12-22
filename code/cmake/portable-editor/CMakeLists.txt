@@ -105,7 +105,7 @@ if(TARGET mikudancestudio_editor_core AND TARGET mikudancestudio_scene_render)
                          COMMAND rt_scheme_ab_test --resident ${driver})
                 set_tests_properties(rt_preview_resident_vulkan_${driver} PROPERTIES
                     LABELS "graphics;gpu;rt" SKIP_RETURN_CODE 77 TIMEOUT 180
-                    ENVIRONMENT "MDS_RENDER_PATH=raytracing-gpu;MDS_RT_SCHEME3_PREVIEW=1;MDS_RT_PREVIEW_SAMPLES=2;MDS_RAY_CONFIG=;MDS_SCHEME3_SHARC=0")
+                    ENVIRONMENT "MDS_RENDER_PATH=raytracing-gpu;MDS_RT_PREVIEW_SAMPLES=2;MDS_RAY_CONFIG=;MDS_SCHEME3_SHARC=0")
             endforeach()
         endif()
         set(parity_emission_backends "")
@@ -161,22 +161,6 @@ if(TARGET mikudancestudio_editor_core AND TARGET mikudancestudio_scene_render)
     endif()
 endif()
 if(BUILD_TESTING)
-    add_executable(rt_gpu_reference_test "${MDS_SOURCE}/tests/unit/rt/rt_gpu_reference_test.cpp")
-    target_link_libraries(rt_gpu_reference_test PRIVATE mikudancestudio_rt_scene mikudancestudio_ray_scene_passes)
-    target_compile_definitions(rt_gpu_reference_test PRIVATE
-        $<$<STREQUAL:${MDS_RT_SPECTRAL_MODE},RGB>:MDS_EXPECT_RGB>
-        $<$<STREQUAL:${MDS_RT_SPECTRAL_MODE},HERO>:MDS_EXPECT_HERO>)
-    # Run the small HDR contract check in CTest, keeping the full hardware
-    # acceptance suite available through rt_gpu_reference_test <backend>.
-    if(WIN32 OR MIKUDANCESTUDIO_RHI_VULKAN)
-        if(WIN32)
-            add_test(NAME rt_hdr_parity COMMAND rt_gpu_reference_test dx12 --hdr-only)
-        else()
-            add_test(NAME rt_hdr_parity COMMAND rt_gpu_reference_test lavapipe --hdr-only)
-        endif()
-        set_tests_properties(rt_hdr_parity PROPERTIES LABELS "graphics;rt;HDR"
-            SKIP_RETURN_CODE 77 RUN_SERIAL TRUE TIMEOUT 180)
-    endif()
     # Synthetic HDR film and guide UAVs exercise SVGF without requiring ray query.
     if((WIN32 AND MIKUDANCESTUDIO_RHI_D3D12) OR MIKUDANCESTUDIO_RHI_VULKAN)
         set(svgf_fixture "${MDS_SOURCE}/tests/data/shaders/rt_preview_svgf_fixture.hlsl")

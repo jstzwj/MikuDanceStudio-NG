@@ -1,12 +1,10 @@
-// Scheme-3 backend for the legacy RtScene entry points.
+// Scheme-3 GPU path tracer backend for the RtScene entry points.
 //
-// The editor and the example renderer describe work as an rt::RtScene. This
-// bridge converts that description into the RenderGraph path-tracer resources
-// (RayPTSceneResources + RayTracedPathTracePass) so callers can move off the
-// scheme-2 worker without rewriting their scene plumbing. Scenes that use
-// features the scheme-3 pass does not implement yet (textures, environments,
-// spot lights, dispersion, fractional opacity) are rejected with a reason so
-// the caller can keep the legacy worker as a temporary fallback.
+// The editor, exporter and CLI describe work as an rt::RtScene. This bridge
+// converts that description into the RenderGraph path-tracer resources
+// (RayPTSceneResources + RayTracedPathTracePass) and manages interactive
+// progressive preview state (including SVGF, optional SHaRC and Vulkan
+// resident presentation).
 #include "mikudancestudio/rt_scene.hpp"
 #include "mikudancestudio/rhi_backend.hpp"
 
@@ -47,13 +45,9 @@ using graphics::StoreOp;
 using graphics::TextureAccess;
 
 bool Unsupported(const RtScene& scene, std::string& reason) {
-
     for (const auto& material : scene.materials) {
         if (material.texture >= 0 && material.texture >= static_cast<int>(scene.textures.size()))
             return reason = "scheme3_invalid_texture_index", true;
-        // Dispersion (abbeNumber) is ignored: the RGB transport has no spectral
-        // split, so the scene renders as plain glass instead of falling back to
-        // the legacy worker. Documented approximation for the migration.
     }
     return false;
 }

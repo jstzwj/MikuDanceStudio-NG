@@ -1,8 +1,9 @@
 # RHI 计算后端补齐执行计划
 
-> 状态：**S1–S4 已完成，S5（Metal compute）未开始，S6 进行中**（2026-12-18）——
-> 方案 3 已是默认 GPU 光追路径；方案 2 的 worker（`code/src/render/rt/rt_gpu.cpp`）**仍保留**，
-> 既是方案 3 拒绝场景的回退，也是 `rt_gpu_reference_test` 的对照基线，删除待 Hi-Z 抽取后执行
+> 状态：**S1–S4、S6 已完成，S5（Metal compute）未开始**（2026-12-22）——
+> 方案 3 已是唯一 GPU 光追路径；方案 2 的 worker（`rt_gpu.cpp`、`reference_pt.hlsl`、
+> `ReferenceDxbc.cmake`、`ReferenceDxil.cmake`、`rt_gpu_reference_test.cpp`）已彻底清理，
+> `DispatchHiZ` 已抽离至 `code/src/render/rt/ray_hiz.cpp`；CPU 参考 `rt_scene.cpp` 保留作为真值基准。
 > 范围：`rhi::Device` 的 compute 与光追能力，D3D11 / D3D12 / Metal 后端
 > 关联文档：[RHI 设计总览](RHI_DESIGN_OVERVIEW.md)、[RHI 功能支持](../rhi/RHI_FEATURE_SUPPORT.md)、
 > [Phase 4 现代执行设计](PHASE4_MODERN_EXECUTION.md)、[RenderGraph 光线追踪能力盘点](../ray/RENDER_GRAPH_RAYTRACING.md)、

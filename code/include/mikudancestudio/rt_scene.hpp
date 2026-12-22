@@ -18,7 +18,6 @@
 
 namespace mikudancestudio::rhi {
 struct BackendOptions;
-struct SharedRgbaBuffer;
 }
 namespace mikudancestudio::rt {
 
@@ -175,10 +174,6 @@ bool RenderRtScene(const RtScene& scene, const RtRenderOptions& options,
 
 bool DispatchHiZ(const rhi::BackendOptions&, const std::vector<std::array<float, 4>>& rows,
                  unsigned triangles, std::vector<std::uint32_t>& hidden);
-bool RenderRtSceneGpu(const RtScene&, const RtRenderOptions&, const rhi::BackendOptions&,
-                      std::vector<std::uint8_t>& rgba, std::string& engine, std::string& reason,
-                      const std::atomic_bool* cancelled = nullptr,
-                      std::vector<Float3>* linear = nullptr);
 
 // Progressive scheme-3 preview state. Owns its graphics host, uploaded scene
 // and film. Film samples accumulate until the scene or camera changes; an
@@ -210,9 +205,7 @@ bool AdvanceScheme3PreviewCamera(Scheme3Preview&, const RtCamera&, const Float3&
                                  std::vector<std::uint8_t>& rgba, std::string& engine,
                                  std::string& reason, const std::atomic_bool* cancelled = nullptr);
 
-// Scheme-3 backend with the same contract. Scenes that need features the pass
-// does not implement yet are rejected with a scheme3_unsupported_* reason so
-// callers can fall back to the legacy worker during migration.
+// Scheme-3 GPU path tracer with the same scene/film contract as RenderRtScene.
 bool RenderRtSceneScheme3(const RtScene&, const RtRenderOptions&, const rhi::BackendOptions&,
                           std::vector<std::uint8_t>& rgba, std::string& engine, std::string& reason,
                           const std::atomic_bool* cancelled = nullptr,
@@ -221,35 +214,22 @@ bool RenderRtSceneScheme3(const RtScene&, const RtRenderOptions&, const rhi::Bac
 // Owned by a single viewport. Each advance runs after the previous one completes.
 struct ReferencePreview {
     struct CpuState;
-    struct GpuState;
     std::shared_ptr<CpuState> cpu;
-    std::shared_ptr<GpuState> gpu;
-    bool requestSharedFrame = false;
     bool allowTemporalDenoise = true; // Off for synchronous capture or export.
-    std::shared_ptr<const rhi::SharedRgbaBuffer> sharedFrame;
     unsigned samples = 0;
-    // Scheme-3 preview state; populated when the bridge renders this preview.
+    // Scheme-3 preview state; populated when the GPU path renders this preview.
     Scheme3Preview scheme3;
     // TraceSceneFrame keeps the initial film settings across refinements.
     RtRenderOptions frameOptions;
-    bool frameLegacyTemporal = false;
     std::string settingsKey;   // Empty when sidecar dependencies cannot be verified.
     bool rebuiltScene = false; // The last TraceSceneFrame advance used a full scene.
     // FP32 can represent every integer weight through 2^24.
     static constexpr unsigned MaxSamples = 1u << 24;
 };
-using GpuPreview = ReferencePreview;
 // A new posed scene is moved into the CPU preview. Null continues the same film.
 bool AdvanceCpuPreview(ReferencePreview&, RtScene* newScene, const RtRenderOptions&,
                        std::vector<std::uint8_t>&, std::string& reason,
                        const std::atomic_bool* cancelled);
-bool AdvanceGpuPreview(GpuPreview&, const RtScene* newScene, const RtRenderOptions&,
-                       const rhi::BackendOptions&, std::vector<std::uint8_t>&, std::string& engine,
-                       std::string& reason, const std::atomic_bool* cancelled,
-                       bool cameraOnly = false);
-// True when a previous full preview exists and AdvanceGpuPreview can update
-// only the camera rows without repacking the scene or rebuilding its BVH.
-bool CanAdvanceGpuPreviewCamera(const GpuPreview&);
 
 // Minimal PPM (P6, binary) writer for visual inspection without an image library.
 bool WriteRtPpm(const std::string& path, std::uint32_t width, std::uint32_t height,

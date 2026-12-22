@@ -338,24 +338,8 @@ int main(int argc, char** argv) {
         if (options.gpuSoftware)
             backend.driver = rhi::BackendDriver::Software;
         std::string executor;
-        // Scheme 3 is the preferred GPU backend. Scenes that need features the
-        // RenderGraph pass does not implement yet fall back to the scheme-2
-        // worker (the reason names the missing feature).
-        // Scheme 3 is the default GPU path; the worker stays as the fallback for
-        // scenes the bridge rejects. Opt out with MDS_RT_SCHEME3=0.
-        const char* scheme3Env = std::getenv("MDS_RT_SCHEME3");
-        const bool preferScheme3 = !scheme3Env || std::string(scheme3Env) != "0";
-        bool rendered = preferScheme3 &&
-                        rt::RenderRtSceneScheme3(scene, render, backend, rgba, executor, reason,
-                                                 nullptr, linear);
-        if (!rendered) {
-            if (preferScheme3)
-                std::fprintf(stderr, "scheme3 unavailable (%s); using legacy GPU worker\n",
-                             reason.c_str());
-            rendered = rt::RenderRtSceneGpu(scene, render, backend, rgba, executor, reason, nullptr,
-                                            linear);
-        }
-        if (!rendered) {
+        if (!rt::RenderRtSceneScheme3(scene, render, backend, rgba, executor, reason, nullptr,
+                                      linear)) {
             std::fprintf(stderr, "GPU render failed: %s\n", reason.c_str());
             return 1;
         }

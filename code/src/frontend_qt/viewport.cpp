@@ -428,7 +428,6 @@ void Viewport::SetOptions(const rhi::BackendOptions& options) {
     pipeline_->Close();
     producer_.ResetHistory();
     options_ = options;
-    sharedReferenceEnabled_ = true;
     effects_.Reset();
     deviceError_.clear();
     supportedSamples_ = 0;
@@ -745,14 +744,6 @@ bool Viewport::RenderImpl(std::string& reason, bool hiddenAcceptance, bool allow
     if (!pipeline_->Complete(std::move(submitted))) {
         effects_.Abandon();
         frameCached_ = false;
-        if (sharedReferenceEnabled_ && !referenceFrame_.passes.empty() &&
-            referenceFrame_.passes.front().copy && referenceFrame_.passes.front().copy->shared) {
-            // The window adapter may differ from the compute adapter. Retry
-            // through the portable upload path once for this device.
-            sharedReferenceEnabled_ = false;
-            ResetReference();
-            return RenderImpl(reason, hiddenAcceptance, queueReference);
-        }
 #ifdef __ANDROID__
         if (options_.surface->health() == rhi::SurfaceHealth::Removed) {
             reason.clear();
@@ -1437,20 +1428,6 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
     referenceAppearance_ = session_.AppearanceRevision();
     referencePlaying_ = session_.Playing();
     referenceAllowsResident_ = allowResident;
-#ifdef __ANDROID__
-    // The Android preview traces at the document resolution and scales the
-    // film into an immutable image on the presentation device when supported.
-    referencePreview_->requestSharedFrame = false;
-#else
-    // A shared GPU frame is only usable unscaled: its dimensions are the trace
-    // resolution, not the viewport's. Fall back to the portable upload path
-    // whenever the interactive film is resized for presentation.
-    const bool unscaledDocumentPreview = traceExtent.width() > 0 && traceExtent == extent &&
-                                         !qEnvironmentVariableIsSet("MDS_RT_PREVIEW_EDGE");
-    referencePreview_->requestSharedFrame =
-        queueReference && sharedReferenceEnabled_ &&
-        (traceExtent.width() > 0 ? unscaledDocumentPreview : true);
-#endif
     frameCached_ = false;
     auto backend = options_;
     backend.surface.reset();

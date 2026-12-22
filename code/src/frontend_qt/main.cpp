@@ -324,8 +324,6 @@ int main(int argc, char** argv) {
          "Use the compute-BVH path for GPU ray tracing even when ray query is available"});
     parser.addOption(
         {"no-rt-denoise", "Skip the interactive GPU ray tracing preview denoise/history pass"});
-    parser.addOption(
-        {"rt-scheme2", "Use the legacy scheme-2 GPU ray tracing worker for comparison"});
     parser.addOption({"rt-preview-edge",
                       "Longest edge of the interactive ray tracing preview in pixels", "pixels"});
     parser.addOption(
@@ -369,8 +367,6 @@ int main(int argc, char** argv) {
         qputenv("MDS_RT_DISABLE_RAY_QUERY", "1");
     if (parser.isSet("no-rt-denoise"))
         qputenv("MDS_SCHEME3_NO_DENOISE", "1");
-    if (parser.isSet("rt-scheme2"))
-        qputenv("MDS_RT_SCHEME3_PREVIEW", "0");
     if (parser.isSet("rt-preview-edge"))
         qputenv("MDS_RT_PREVIEW_EDGE", parser.value("rt-preview-edge").toLatin1());
     if (parser.isSet("rt-preview-samples"))

@@ -64,11 +64,10 @@ if(ray_dxil_compiler)
 
     # D3D11 still needs cs_5_0 DXBC. Compile it offline as well: the path
     # tracer source is large enough that runtime D3DCompile can take minutes.
-    if(reference_fxc)
-        set(ray_fxc "${reference_fxc}")
-    else()
-        find_program(ray_fxc fxc)
-    endif()
+    get_filename_component(ray_windows_kits
+        "[HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows Kits\\Installed Roots;KitsRoot10]" ABSOLUTE)
+    find_program(ray_fxc fxc
+        HINTS "${ray_windows_kits}/bin/${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}/x64")
     if(ray_fxc)
         set(ray_pt_compute_dxbc "${CMAKE_CURRENT_BINARY_DIR}/generated/ray_pt_compute_dxbc.hpp")
         add_custom_command(OUTPUT "${ray_pt_compute_dxbc}"

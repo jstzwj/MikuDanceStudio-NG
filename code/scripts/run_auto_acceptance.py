@@ -1257,23 +1257,6 @@ def execute_phase(
         if not remote_sync.get("ok"):
             return aggregated_phase_report(phase, source_meta, steps, gates, parse_junit(Path("__missing__"), {}), {"count": 0, "screenshots": [], "baseline": {"created": [], "unchanged": [], "changed": [], "missing": []}}, status, time.time() - phase_started)
 
-    # Seed the private shader cache from the repository's read-only offline
-    # cache.  Compiling the reference ray-tracing shader with FXC from scratch
-    # takes minutes; the files are content-addressed so copying is safe.
-    shared_shader_cache = ROOT / "out" / "shader-cache"
-    private_shader_cache = work_root / "shader-cache"
-    if shared_shader_cache.is_dir():
-        private_shader_cache.mkdir(parents=True, exist_ok=True)
-        for cached in shared_shader_cache.iterdir():
-            if not cached.is_file():
-                continue
-            target = private_shader_cache / cached.name
-            try:
-                if not target.exists() or target.stat().st_size != cached.stat().st_size:
-                    shutil.copy2(cached, target)
-            except OSError:
-                pass
-
     # Configure.
     configure_cmd = [
         str(CMAKE),
@@ -1288,7 +1271,6 @@ def execute_phase(
         f"-DMDS_DXC={(ROOT / 'out' / 'dxc-dist' / 'dxc.exe').as_posix()}",
         f"-DMDS_SPIRV_VAL={(ROOT / 'out' / 'tools' / 'spirv-val.exe').as_posix()}",
         f"-DMDS_VULKAN_INCLUDE={(ROOT / 'out' / 'tools' / 'KhronosGroup-Vulkan-Headers-6802bb4' / 'include').as_posix()}",
-        f"-DMDS_SHADER_CACHE_DIR={(work_root / 'shader-cache').as_posix()}",
         f"-DFETCHCONTENT_SOURCE_DIR_MDS_MEDIA_HEADERS={(ROOT / 'out' / 'tools' / 'ffmpeg-7.1.1').as_posix()}",
         f"-DMDS_EDITOR_FONT_FILE={(ROOT / 'out' / 'editor-fonts' / 'NotoSansCJK-Regular.ttc').as_posix()}",
         f"-DMDS_DIST_DIR={(work_root / 'dist').as_posix()}",

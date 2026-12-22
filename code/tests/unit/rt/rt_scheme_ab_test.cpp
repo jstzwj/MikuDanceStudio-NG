@@ -424,7 +424,6 @@ int RunResident(std::string_view mode) {
 rhi::BackendOptions BridgeBackend() {
     rhi::BackendOptions backend;
     backend.backend = rhi::Backend::D3D12;
-    backend.driver = rhi::BackendDriver::Software;
     return backend;
 }
 
@@ -669,8 +668,13 @@ int Run() {
     const auto backend = BridgeBackend();
 
     // Scheme 3 through the RenderGraph, forced to the compute-BVH traversal.
-    auto host = GraphicsHost::CreateOffscreenSoftware(width, height, GraphicsDeviceType::Direct3D12,
-                                                      reason);
+    auto host =
+        GraphicsHost::CreateOffscreen(width, height, GraphicsDeviceType::Direct3D12, reason);
+    if (!host) {
+        reason.clear();
+        host = GraphicsHost::CreateOffscreenSoftware(width, height, GraphicsDeviceType::Direct3D12,
+                                                     reason);
+    }
     if (!host)
         return Fail("scheme 3 offscreen D3D12 unavailable", reason);
     const auto system = SystemInfo::Current();
@@ -972,26 +976,26 @@ int Run() {
     if (!(roughness4 < roughness1 * 0.9))
         return Fail("progressive preview did not reduce noise");
 
-    // Production bridge: the same RtScene through RenderRtSceneScheme3 must
-    // agree with the pass-level rendering above.
+    // Production bridge: RenderRtSceneScheme3 tessellates area lights into
+    // emissive geometry like the CPU integrator, so at the same exposure it
+    // must agree directly with the CPU reference.
     std::vector<std::uint8_t> bridgeImage;
     std::vector<rt::Float3> bridgeLinear;
     std::string bridgeEngine;
     rt::RtRenderOptions bridgeOptions = options2;
-    bridgeOptions.exposure = exposure3;
     if (!rt::RenderRtSceneScheme3(scene2, bridgeOptions, backend, bridgeImage, bridgeEngine, reason,
                                   nullptr, &bridgeLinear))
         return Fail("scheme 3 RtScene bridge failed", reason);
-    if (bridgeImage.size() != rgba3.size() || bridgeLinear.size() != linear2.size())
+    if (bridgeImage.size() != rgba2.size() || bridgeLinear.size() != linear2.size())
         return Fail("scheme 3 bridge output size mismatch");
     double bridgeMad = 0.0;
     for (std::size_t i = 0; i + 3 < bridgeImage.size(); i += 4)
         for (int c = 0; c < 3; ++c)
-            bridgeMad += std::fabs(double(rgba3[i + c]) - double(bridgeImage[i + c]));
+            bridgeMad += std::fabs(double(rgba2[i + c]) - double(bridgeImage[i + c]));
     bridgeMad /= double(bridgeImage.size() / 4) * 3.0;
-    std::printf("bridge: engine=%s MAD-vs-pass=%.1f/255\n", bridgeEngine.c_str(), bridgeMad);
+    std::printf("bridge: engine=%s MAD-vs-cpu=%.1f/255\n", bridgeEngine.c_str(), bridgeMad);
     if (bridgeMad > 25.0)
-        return Fail("scheme 3 bridge output diverges from the pass");
+        return Fail("scheme 3 bridge output diverges from the CPU reference");
 
     // Baked texture path: textured RtScenes render through the bridge by
     // sampling the albedo texture per triangle (no texture-array binding).
@@ -1388,6 +1392,91 @@ int Run() {
             return Fail("scheme 3 transparent background kept alpha on escaped rays");
         if (opaqueAlpha != 255)
             return Fail("scheme 3 transparent background lost the geometry alpha");
+    }
+
+    // HDR linear film parity: unexposed linear sRGB values > 1.0 must survive
+    // without clamping on both CPU reference and Scheme 3 GPU readback.
+    {
+        rt::RtScene hdrScene;
+        hdrScene.useSky = false;
+        hdrScene.camera.eye = {0.f, 0.f, -3.f};
+        hdrScene.camera.target = {0.f, 0.f, 0.f};
+        hdrScene.camera.orthographicHalfHeight = 0.01f;
+        hdrScene.backgroundColor = {4.f, 0.25f, 1.5f};
+        hdrScene.materials.resize(1);
+        hdrScene.materials[0].albedo = {0.f, 0.f, 0.f};
+        hdrScene.materials[0].emission = {0.125f, 2.f, 0.5f};
+        rt::RtTriangle emitter;
+        emitter.position = {rt::Float3{-6.f, -2.f, 0.f}, rt::Float3{0.f, 2.f, 0.f},
+                            rt::Float3{0.f, -2.f, 0.f}};
+        emitter.normal = {rt::Float3{0.f, 0.f, -1.f}, rt::Float3{0.f, 0.f, -1.f},
+                          rt::Float3{0.f, 0.f, -1.f}};
+        hdrScene.triangles.push_back(emitter);
+
+        rt::RtRenderOptions hdrOptions;
+        hdrOptions.width = 32;
+        hdrOptions.height = 8;
+        hdrOptions.samples = 16;
+        hdrOptions.exposure = 1.f;
+        hdrOptions.maxOpaqueBounces = 1;
+        hdrOptions.maxTransparentBounces = 0;
+
+        std::vector<std::uint8_t> cpuRgba, gpuRgba;
+        std::vector<rt::Float3> cpuFilm, gpuFilm;
+        std::string hdrEngine;
+        if (!rt::RenderRtScene(hdrScene, hdrOptions, cpuRgba, reason, {}, nullptr, &cpuFilm))
+            return Fail("cpu HDR linear parity render failed", reason);
+        if (!rt::RenderRtSceneScheme3(hdrScene, hdrOptions, backend, gpuRgba, hdrEngine, reason,
+                                      nullptr, &gpuFilm))
+            return Fail("scheme 3 HDR linear parity render failed", reason);
+        const std::size_t pixels = std::size_t(hdrOptions.width) * hdrOptions.height;
+        if (cpuFilm.size() != pixels || gpuFilm.size() != pixels || cpuRgba.size() != 4 * pixels ||
+            gpuRgba.size() != cpuRgba.size())
+            return Fail("HDR linear parity film or display size mismatch");
+        const auto displayByte = [](float linear) {
+            const float v = (std::max)(0.0f, linear);
+            const float mapped = std::clamp(
+                (v * (2.51f * v + 0.03f)) / (v * (2.43f * v + 0.59f) + 0.14f), 0.0f, 1.0f);
+            const float s = mapped <= 0.0031308f ? mapped * 12.92f
+                                                 : 1.055f * std::pow(mapped, 1.0f / 2.4f) - 0.055f;
+            return int(std::lround(std::clamp(s, 0.0f, 1.0f) * 255.0f));
+        };
+        double cpuHalf[2][3]{}, gpuHalf[2][3]{};
+        std::size_t halfCount[2]{};
+        for (std::size_t i = 0; i < pixels; ++i) {
+            const int half = (i % hdrOptions.width) < (hdrOptions.width / 2) ? 0 : 1;
+            ++halfCount[half];
+            for (int c = 0; c < 3; ++c) {
+                if (!std::isfinite(cpuFilm[i][c]) || !std::isfinite(gpuFilm[i][c]))
+                    return Fail("HDR linear parity produced non-finite pixel");
+                cpuHalf[half][c] += cpuFilm[i][c];
+                gpuHalf[half][c] += gpuFilm[i][c];
+                if (std::abs(int(gpuRgba[4 * i + c]) - displayByte(gpuFilm[i][c])) > 2) {
+                    std::printf("HDR display pixel %zu ch %d: rgba=%u expected=%d linear=%g\n", i,
+                                c, unsigned(gpuRgba[4 * i + c]), displayByte(gpuFilm[i][c]),
+                                gpuFilm[i][c]);
+                    return Fail("HDR display RGBA8 does not match linear film tonemap");
+                }
+            }
+            if (gpuRgba[4 * i + 3] != 255)
+                return Fail("HDR opaque display alpha mismatch");
+        }
+        const rt::Float3 expectedHalf[2] = {hdrScene.materials[0].emission,
+                                            hdrScene.backgroundColor};
+        for (int half = 0; half < 2; ++half) {
+            for (int c = 0; c < 3; ++c) {
+                const double a = cpuHalf[half][c] / double(halfCount[half]);
+                const double b = gpuHalf[half][c] / double(halfCount[half]);
+                const double exp = expectedHalf[half][c];
+                if (std::fabs(a - exp) > 1e-3 || std::fabs(b - exp) > 0.05 ||
+                    std::fabs(a - b) > 0.05) {
+                    std::printf("HDR half %d channel %d: expected=%g cpu=%g gpu=%g\n", half, c, exp,
+                                a, b);
+                    return Fail("HDR linear sRGB readback mismatch");
+                }
+            }
+        }
+        std::printf("HDR linear parity passed (%s)\n", hdrEngine.c_str());
     }
 
     std::printf("rt_scheme_ab_test passed\n");
