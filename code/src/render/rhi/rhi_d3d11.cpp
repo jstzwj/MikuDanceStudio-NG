@@ -190,7 +190,8 @@ public:
             const auto* t = passes.Description(h);
             return ShaderTextureInfo{r && bool(r->view), r && r->uploaded,
                                      r && (t ? passes.CanSample(h) : r->uploaded), r && r->srgb,
-                                     t ? t->format : TextureFormat::Rgba8};
+                                     t ? t->format
+                                       : (r ? r->textureDescription.format : TextureFormat::Rgba8)};
         });
         genericError = result.reason;
         if (!result)
@@ -519,6 +520,7 @@ public:
             t.BindFlags |= D3D11_BIND_SHADER_RESOURCE;
         Resource r;
         r.alive = r.uploaded = true;
+        r.textureDescription = {d.width, d.height, d.format};
         lastError = native->CreateTexture2D(&t, nullptr, &r.texture);
         if (SUCCEEDED(lastError)) {
             if (depth) {
@@ -785,7 +787,9 @@ public:
             case ShaderBindingKind::Texture: {
                 const auto* value = findTexture(binding.slot);
                 auto* resource = value ? Find(value->texture) : nullptr;
-                if (!resource || !resource->view || !resource->uploaded) {
+                const auto* target = value ? passes.Description(value->texture) : nullptr;
+                if (!resource || !resource->view ||
+                    (target ? !passes.CanSampleOutsidePass(value->texture) : !resource->uploaded)) {
                     genericError = "compute_sampled_texture_required";
                     return false;
                 }
@@ -843,6 +847,7 @@ public:
 
         // Clear the tail a previous program may have left bound; the immediate
         // context is shared with the raster stages of this device.
+        context->OMSetRenderTargets(0, nullptr, nullptr);
         for (unsigned space = 0; space < 4; ++space)
             high[space] = std::max(high[space], computeBound[space]);
         context->CSSetShader(program.shader.Get(), nullptr, 0);
@@ -855,8 +860,12 @@ public:
         if (high[3])
             context->CSSetSamplers(0, high[3], samplerStates);
         context->Dispatch(groupsX, groupsY, groupsZ);
-        // D3D11 refuses to copy a resource while it is bound as an output, and
-        // the next dispatch may bind the same buffer through another view.
+        // D3D11 refuses to copy or render into a resource while it is bound to
+        // a compute stage, and the next pass may rebind it as an RTV or UAV.
+        if (high[1]) {
+            ID3D11ShaderResourceView* emptySrv[detail::D3DComputeSlotLimit('t')]{};
+            context->CSSetShaderResources(0, high[1], emptySrv);
+        }
         if (high[2]) {
             ID3D11UnorderedAccessView* empty[detail::D3DComputeSlotLimit('u')]{};
             context->CSSetUnorderedAccessViews(0, high[2], empty, nullptr);
@@ -1231,6 +1240,7 @@ public:
             t.BindFlags |= D3D11_BIND_UNORDERED_ACCESS;
         Resource r;
         r.alive = true;
+        r.uploaded = d.storage;
         r.textureDescription = d;
         lastError = native->CreateTexture2D(&t, nullptr, &r.texture);
         if (SUCCEEDED(lastError))

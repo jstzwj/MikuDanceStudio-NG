@@ -65,7 +65,14 @@ static std::string ValidateDraw(const ModelReplayDraw& d, const HistoryDesc& t,
         for (const auto& texture : d.shader->textures) {
             const auto& ref = texture.target;
             ShaderTextureInfo info;
-            if (ref.target || ref.width || ref.height) {
+            if (texture.residentTexture) {
+                if (!frameTargets)
+                    return "render_target_requires_frame";
+                if (ref.target || ref.width || ref.height || texture.texture.id ||
+                    texture.texture.version)
+                    return "invalid_target_texture_binding";
+                info = {true, true, true, false, TextureFormat::Rgba8};
+            } else if (ref.target || ref.width || ref.height) {
                 if (!frameTargets)
                     return "render_target_requires_frame";
                 if (!ref.target || !ref.width || !ref.height || texture.texture.id ||

@@ -307,6 +307,11 @@ rhi::Handle GraphicsContext::NativeComputeTexture(ComputeTextureHandle texture) 
     return found == computeTextures_.end() ? rhi::Handle{} : found->second;
 }
 
+rhi::Handle GraphicsContext::NativeRenderTexture(std::uint64_t scene,
+                                                 RenderTextureHandle target) const {
+    return renderer_ ? renderer_->TargetHandle(scene, target.value) : rhi::Handle{};
+}
+
 AccelerationStructureHandle
 GraphicsContext::CreateBottomLevelAS(const AccelerationStructureTriangleGeometry* geometries,
                                      std::size_t count, std::string& reason) {
@@ -405,11 +410,10 @@ GraphicsResult GraphicsContext::DispatchCompute(ComputeProgramHandle program,
     return DispatchCompute(program, values, groupsX, groupsY, groupsZ);
 }
 
-bool GraphicsContext::MapComputeBindings(ComputeProgramHandle program,
-                                         const ComputeBindings& values,
-                                         NativeComputeBindings& native,
-                                         const rhi::ComputeProgramDesc*& description,
-                                         std::string& reason) {
+bool GraphicsContext::MapComputeBindings(
+    ComputeProgramHandle program, const ComputeBindings& values, NativeComputeBindings& native,
+    const rhi::ComputeProgramDesc*& description, std::string& reason,
+    const std::vector<rhi::ComputeTextureBinding>& extraTextures) {
     const auto found = computePrograms_.find(program.value);
     if (found == computePrograms_.end()) {
         reason = "unknown_compute_program";
@@ -438,7 +442,8 @@ bool GraphicsContext::MapComputeBindings(ComputeProgramHandle program,
             break;
         }
     }
-    if (values.buffers.size() != expectedBuffers || values.textures.size() != expectedTextures ||
+    if (values.buffers.size() != expectedBuffers ||
+        values.textures.size() + extraTextures.size() != expectedTextures ||
         values.storageTextures.size() != expectedStorageTextures ||
         values.samplers.size() != expectedSamplers ||
         values.accelerationStructures.size() != expectedAS) {
@@ -493,6 +498,18 @@ bool GraphicsContext::MapComputeBindings(ComputeProgramHandle program,
         }
         native.textures.push_back({value.slot, texture});
     }
+    for (const auto& extra : extraTextures) {
+        const auto* binding = declared(extra.slot);
+        if (!binding || binding->kind != rhi::ShaderBindingKind::Texture) {
+            reason = "compute_texture_binding_kind_mismatch";
+            return false;
+        }
+        if (!extra.texture) {
+            reason = "unknown_compute_sampled_texture";
+            return false;
+        }
+        native.textures.push_back(extra);
+    }
     for (const auto& value : values.storageTextures) {
         const auto* binding = declared(value.slot);
         if (!binding || binding->kind != rhi::ShaderBindingKind::StorageTexture) {
@@ -538,16 +555,17 @@ bool GraphicsContext::MapComputeBindings(ComputeProgramHandle program,
     return true;
 }
 
-GraphicsResult GraphicsContext::DispatchCompute(ComputeProgramHandle program,
-                                                const ComputeBindings& values,
-                                                std::uint32_t groupsX, std::uint32_t groupsY,
-                                                std::uint32_t groupsZ) {
+GraphicsResult
+GraphicsContext::DispatchCompute(ComputeProgramHandle program, const ComputeBindings& values,
+                                 std::uint32_t groupsX, std::uint32_t groupsY,
+                                 std::uint32_t groupsZ,
+                                 const std::vector<rhi::ComputeTextureBinding>& extraTextures) {
     if (!groupsX || !groupsY || !groupsZ)
         return {false, "invalid_compute_dispatch"};
     NativeComputeBindings native;
     const rhi::ComputeProgramDesc* description = nullptr;
     std::string reason;
-    if (!MapComputeBindings(program, values, native, description, reason))
+    if (!MapComputeBindings(program, values, native, description, reason, extraTextures))
         return {false, reason};
     if (!Device().DispatchCompute(
             *description, native.buffers.data(), native.buffers.size(), native.textures.data(),
@@ -560,18 +578,17 @@ GraphicsResult GraphicsContext::DispatchCompute(ComputeProgramHandle program,
     return {true, {}};
 }
 
-rhi::ComputeToken
-GraphicsContext::DispatchComputeAsync(ComputeProgramHandle program, const ComputeBindings& values,
-                                      std::uint32_t groupsX, std::uint32_t groupsY,
-                                      std::uint32_t groupsZ, rhi::CompletionToken waitFor,
-                                      std::string& reason) {
+rhi::ComputeToken GraphicsContext::DispatchComputeAsync(
+    ComputeProgramHandle program, const ComputeBindings& values, std::uint32_t groupsX,
+    std::uint32_t groupsY, std::uint32_t groupsZ, rhi::CompletionToken waitFor, std::string& reason,
+    const std::vector<rhi::ComputeTextureBinding>& extraTextures) {
     if (!groupsX || !groupsY || !groupsZ) {
         reason = "invalid_compute_dispatch";
         return {};
     }
     NativeComputeBindings native;
     const rhi::ComputeProgramDesc* description = nullptr;
-    if (!MapComputeBindings(program, values, native, description, reason))
+    if (!MapComputeBindings(program, values, native, description, reason, extraTextures))
         return {};
     const auto token = Device().DispatchComputeAsync(
         *description, native.buffers.data(), native.buffers.size(), native.textures.data(),
@@ -777,7 +794,8 @@ bool GraphicsContext::Submit(const FrameCommandStream& stream, rhi::CompletionTo
         return false;
     }
     CompiledFrame compiled;
-    if (!CompileFrame(stream, registry_, compiled, reason))
+    const auto resolveCompute = [this](ComputeTextureHandle h) { return NativeComputeTexture(h); };
+    if (!CompileFrame(stream, registry_, compiled, reason, resolveCompute))
         return false;
     return SubmitFrame(compiled.frame, 1, token, reason);
 }
@@ -807,6 +825,8 @@ bool GraphicsContext::SubmitFrame(const rhi::RenderFrame& frame, std::uint64_t s
         reason = submitted.reason.empty() ? "submit_failed" : submitted.reason;
         return false;
     }
+    if (!windowMode_ && Device().BackendType() == rhi::Backend::Null)
+        static_cast<void>(Device().Present());
     pending_.push_back({std::move(prepared), token, scene});
     pendingToken_ = token;
     return true;

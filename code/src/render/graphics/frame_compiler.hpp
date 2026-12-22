@@ -3,7 +3,11 @@
 #include "resource_registry.hpp"
 #include "mikudancestudio/rhi_render_graph.hpp"
 
+#include <functional>
+
 namespace mikudancestudio::graphics::detail {
+
+using NativeComputeTextureResolver = std::function<rhi::Handle(ComputeTextureHandle)>;
 
 struct OfflineGraphOutput {
     rhi::FrameGraphScheduleCache& cache;
@@ -19,6 +23,7 @@ struct CompiledFrame {
 // mip generation. Draws/copies/custom materials report unsupported instead of
 // producing a partial frame.
 bool CompileFrame(const FrameCommandStream& stream, const ResourceRegistry& registry,
-                  CompiledFrame& compiled, std::string& reason);
+                  CompiledFrame& compiled, std::string& reason,
+                  const NativeComputeTextureResolver& resolveComputeTexture = {});
 
 } // namespace mikudancestudio::graphics::detail

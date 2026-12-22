@@ -586,6 +586,18 @@ auto result = renderPassState.CanSample(handle);
 
 </details>
 
+<details><summary><code>bool CanSampleOutsidePass(Handle) const</code></summary>
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `-` | `Handle` | - |
+
+```cpp
+auto result = renderPassState.CanSampleOutsidePass(handle);
+```
+
+</details>
+
 <details><summary><code>bool CanRead(Handle) const</code></summary>
 
 | 参数 | 类型 | 默认值 |

@@ -631,9 +631,10 @@ bool VulkanDevice::BindShaderResources(const ShaderResourceBindings& values) {
     const auto result = ValidateShaderBindings(genericPipeline, values, [&](Handle h) {
         const auto* r = Find(h);
         const auto* t = passes.Description(h);
-        return ShaderTextureInfo{
-            r && bool(r->image), r && r->uploaded, r && (t ? passes.CanSample(h) : r->uploaded),
-            r && r->format == VK_FORMAT_R8G8B8A8_SRGB, t ? t->format : TextureFormat::Rgba8};
+        return ShaderTextureInfo{r && bool(r->image), r && r->uploaded,
+                                 r && (t ? passes.CanSample(h) : r->uploaded),
+                                 r && r->format == VK_FORMAT_R8G8B8A8_SRGB,
+                                 t ? t->format : (r ? r->texture.format : TextureFormat::Rgba8)};
     });
     genericError = result.reason;
     if (!result)

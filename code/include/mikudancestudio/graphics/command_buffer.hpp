@@ -38,6 +38,9 @@ public:
     // Bind a render target as a sampled texture. Requires a later pass to
     // declare the target in its sampled set.
     void SetTexture(std::uint32_t slot, RenderTextureHandle texture);
+    // Bind a same-device compute storage texture (Rgba8, Rgba16Float or R32Float)
+    // as a sampled pixel-shader texture without CPU readback or copy.
+    void SetTexture(std::uint32_t slot, ComputeTextureHandle texture);
     void SetConstantBuffer(std::uint32_t slot, ByteView bytes);
 
     // Draw / copy / post-process.

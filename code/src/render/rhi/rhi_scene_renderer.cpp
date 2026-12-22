@@ -529,10 +529,17 @@ ModelReplayResult SceneRenderer::PrepareImpl(std::uint64_t id, const ModelReplay
                 prepared.shader = draw.shader->pipeline;
                 prepared.bindings.constants = draw.shader->constants;
                 prepared.bindings.samplers = draw.shader->samplers;
-                for (const auto& t : draw.shader->textures)
-                    prepared.bindings.textures.push_back(
-                        {t.slot, t.target.target ? scene.targets.at(t.target.target).handle
-                                                 : scene.resources.at(t.texture).handle});
+                for (const auto& t : draw.shader->textures) {
+                    if (t.residentTexture) {
+                        if (t.residentTexture.device != status.identity)
+                            return {false, 0, 0, "resident_shader_texture_device_mismatch"};
+                        prepared.bindings.textures.push_back({t.slot, t.residentTexture});
+                    } else {
+                        prepared.bindings.textures.push_back(
+                            {t.slot, t.target.target ? scene.targets.at(t.target.target).handle
+                                                     : scene.resources.at(t.texture).handle});
+                    }
+                }
             }
             if (draw.shadowTarget)
                 prepared.shadow = scene.targets.at(draw.shadowTarget).handle;
@@ -886,6 +893,15 @@ bool SceneRenderer::ReadTarget(std::uint64_t scene, std::uint64_t target, Attach
     const auto t = s->second.targets.find(target);
     return t != s->second.targets.end() && t->second.handle &&
            impl->device->ReadRenderTexture(t->second.handle, out);
+}
+Handle SceneRenderer::TargetHandle(std::uint64_t scene, std::uint64_t target) const {
+    if (!impl->device || impl->unknownWork)
+        return {};
+    const auto s = impl->scenes.find(scene);
+    if (s == impl->scenes.end())
+        return {};
+    const auto t = s->second.targets.find(target);
+    return t != s->second.targets.end() ? t->second.handle : Handle{};
 }
 SceneRendererStats SceneRenderer::Stats() const {
     auto out = impl->stats;

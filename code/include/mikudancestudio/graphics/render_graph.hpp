@@ -52,12 +52,22 @@ struct RenderGraphSampledTextureBinding {
     TextureHandle texture{};
 };
 
+struct RenderGraphRenderTextureBinding {
+    std::uint32_t slot = 0;
+    RenderGraphTextureHandle texture{};
+};
+
 struct RenderGraphComputeBindings {
     std::vector<RenderGraphBufferBinding> buffers;
     std::vector<ComputeTextureBinding> textures;
     std::vector<ComputeStorageTextureBinding> storageTextures;
     std::vector<RenderGraphComputeTextureBinding> graphStorageTextures;
     std::vector<RenderGraphSampledTextureBinding> graphTextures;
+    // Graph render targets (e.g. G-Buffer color attachments) read by this
+    // compute pass as Texture2D SRVs without CPU readback.
+    std::vector<RenderGraphRenderTextureBinding> graphRenderTextures;
+    // Same-device compute textures bound as read-only Texture2D SRVs.
+    std::vector<RenderGraphComputeTextureBinding> graphSampledComputeTextures;
     std::vector<ComputeSamplerBinding> samplers;
     std::vector<RenderGraphAccelerationStructureBinding> accelerationStructures;
 };

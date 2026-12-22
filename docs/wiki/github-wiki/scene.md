@@ -22,7 +22,7 @@
 | [`ReplayResourceKey`](#replayresourcekey) | 结构体 | 重放资源版本 key：`id + version`，用于不可变字节快照 |
 | [`ReplayResourceKind`](#replayresourcekind) | 枚举 | 重放资源种类：顶点、索引或纹理 |
 | [`ReplayShader`](#replayshader) | 结构体 | 重放绘制使用的通用着色器：管线、常量、采样器和纹理绑定 |
-| [`ReplayShaderTextureBinding`](#replayshadertexturebinding) | 结构体 | 通用着色器纹理绑定：槽位、不可变纹理 key 或帧内 target 引用 |
+| [`ReplayShaderTextureBinding`](#replayshadertexturebinding) | 结构体 | 通用着色器纹理绑定：槽位、不可变纹理 key、帧内 target 引用或同设备常驻存储纹理句柄 |
 | [`ScenePreviewController`](#scenepreviewcontroller) | 类 | 窗口预览的单线程控制器：设备/交换链/场景生命周期、Resize、后端切换、Draw、Block/Resume 和 Close |
 | [`SceneRenderer`](#scenerenderer) | 类 | 场景层核心：把 `RenderFrame`/`ModelReplayStream` 校验并准备为 `PreparedModelFrame`，再提交、回收、回读和卸载；单所有者、渲染线程使用 |
 | [`SceneRendererStats`](#scenerendererstats) | 结构体 | 场景层统计：上传、目标重建、提交、缓冲池、常驻/退役资源和 CPU 资源计数 |
@@ -60,7 +60,7 @@ enum class FrameOutput
 struct ModelReplayDraw
 ```
 
-来源：[`code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp:48`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp#L48)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp:52`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp#L52)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -94,7 +94,7 @@ struct ModelReplayDraw
 struct ModelReplayEvent
 ```
 
-来源：[`code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp:82`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp#L82)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp:86`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp#L86)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -116,7 +116,7 @@ struct ModelReplayEvent
 enum class ModelReplayOp
 ```
 
-来源：[`code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp:76`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp#L76)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp:80`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp#L80)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -160,7 +160,7 @@ struct ModelReplayResource
 struct ModelReplayResult
 ```
 
-来源：[`code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp:104`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp#L104)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp:108`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp#L108)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -187,7 +187,7 @@ CPU 重放流：目标描述、身份、清屏、已知初始化区域、完整�
 struct ModelReplayStream
 ```
 
-来源：[`code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp:89`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp#L89)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp:93`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp#L93)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -398,7 +398,7 @@ enum class ReplayResourceKind
 struct ReplayShader
 ```
 
-来源：[`code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp:42`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp#L42)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp:46`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp#L46)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -413,7 +413,7 @@ struct ReplayShader
 
 *结构体*
 
-通用着色器纹理绑定：槽位、不可变纹理 key 或帧内 target 引用。
+通用着色器纹理绑定：槽位、不可变纹理 key、帧内 target 引用或同设备常驻存储纹理句柄。
 
 ```cpp
 struct ReplayShaderTextureBinding
@@ -426,6 +426,7 @@ struct ReplayShaderTextureBinding
 | `slot` | `unsigned` | `0` | - |
 | `texture` | `ReplayResourceKey` | - | - |
 | `target` | `RenderTargetReference` | - | - |
+| `residentTexture` | `Handle` | `{}` | Optional same-device storage/compute texture (Rgba8, Rgba16Float or R32Float). Mutually exclusive with `texture` and `target`; valid only when owned by the submitting Device. |
 
 ---
 
@@ -804,6 +805,21 @@ auto result = sceneRenderer.ReadTarget(scene, target, attachmentReadback);
 
 </details>
 
+<details><summary><code>Handle TargetHandle(std::uint64_t scene, std::uint64_t target) const</code></summary>
+
+Native GPU handle of a resident render target in `scene`, or invalid when absent. Allows same-device compute passes in an interleaved RenderGraph to read rendered targets without CPU readback.
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `scene` | `std::uint64_t` | - |
+| `target` | `std::uint64_t` | - |
+
+```cpp
+auto result = sceneRenderer.TargetHandle(scene, target);
+```
+
+</details>
+
 <details><summary><code>ModelReplayResult Submit(const PreparedModelFrame&, CompletionToken&)</code></summary>
 
 No target reconstruction, uploads, validation scans, or readback here. A new Prepare for the same scene invalidates the prior prepared frame.
@@ -1081,7 +1097,7 @@ ModelReplayResult ComposeModelReplay(const ModelReplayStream& prefix, const Mode
 auto result = ComposeModelReplay(prefix, suffix, output);
 ```
 
-来源：[`code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp:126`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp#L126)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp:130`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp#L130)
 
 ---
 
@@ -1149,6 +1165,6 @@ ModelReplayResult ValidateModelReplay(const ModelReplayStream&)
 auto result = ValidateModelReplay(modelReplayStream);
 ```
 
-来源：[`code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp:113`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp#L113)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp:117`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi_model_replay.hpp#L117)
 
 ---

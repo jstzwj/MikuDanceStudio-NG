@@ -500,7 +500,9 @@ bool VulkanDevice::DispatchCompute(
         } else if (binding.kind == ShaderBindingKind::Texture) {
             const auto* value = findTexture(binding.slot);
             auto* resource = value ? Find(value->texture) : nullptr;
-            if (!resource || !resource->image || !resource->uploaded) {
+            const auto* target = value ? passes.Description(value->texture) : nullptr;
+            if (!resource || !resource->image ||
+                (target ? !passes.CanSampleOutsidePass(value->texture) : !resource->uploaded)) {
                 genericError = "compute_sampled_texture_required";
                 return false;
             }
@@ -784,7 +786,9 @@ ComputeToken VulkanDevice::DispatchComputeAsync(
         } else if (binding.kind == ShaderBindingKind::Texture) {
             const auto* value = findTexture(binding.slot);
             auto* resource = value ? Find(value->texture) : nullptr;
-            if (!resource || !resource->image || !resource->uploaded) {
+            const auto* target = value ? passes.Description(value->texture) : nullptr;
+            if (!resource || !resource->image ||
+                (target ? !passes.CanSampleOutsidePass(value->texture) : !resource->uploaded)) {
                 genericError = "compute_sampled_texture_required";
                 return {};
             }

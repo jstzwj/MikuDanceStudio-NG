@@ -51,6 +51,7 @@ public:
     ComputeTextureHandle CreateComputeTexture(const ComputeTextureDesc& description,
                                               std::string& reason);
     rhi::Handle NativeComputeTexture(ComputeTextureHandle) const;
+    rhi::Handle NativeRenderTexture(std::uint64_t scene, RenderTextureHandle target) const;
     AccelerationStructureHandle
     CreateBottomLevelAS(const AccelerationStructureTriangleGeometry* geometries, std::size_t count,
                         std::string& reason);
@@ -65,13 +66,15 @@ public:
                                    const ComputeBufferBinding* bindings, std::uint32_t bindingCount,
                                    std::uint32_t groupsX, std::uint32_t groupsY,
                                    std::uint32_t groupsZ);
-    GraphicsResult DispatchCompute(ComputeProgramHandle program, const ComputeBindings& bindings,
-                                   std::uint32_t groupsX, std::uint32_t groupsY,
-                                   std::uint32_t groupsZ);
-    rhi::ComputeToken DispatchComputeAsync(ComputeProgramHandle program,
-                                           const ComputeBindings& bindings, std::uint32_t groupsX,
-                                           std::uint32_t groupsY, std::uint32_t groupsZ,
-                                           rhi::CompletionToken waitFor, std::string& reason);
+    GraphicsResult
+    DispatchCompute(ComputeProgramHandle program, const ComputeBindings& bindings,
+                    std::uint32_t groupsX, std::uint32_t groupsY, std::uint32_t groupsZ,
+                    const std::vector<rhi::ComputeTextureBinding>& extraTextures = {});
+    rhi::ComputeToken
+    DispatchComputeAsync(ComputeProgramHandle program, const ComputeBindings& bindings,
+                         std::uint32_t groupsX, std::uint32_t groupsY, std::uint32_t groupsZ,
+                         rhi::CompletionToken waitFor, std::string& reason,
+                         const std::vector<rhi::ComputeTextureBinding>& extraTextures = {});
     rhi::CompletionState PollCompute(rhi::ComputeToken token);
     bool WaitCompute(rhi::ComputeToken token, std::uint32_t timeoutMs);
     void SetComputeWait(rhi::ComputeToken token);
@@ -132,7 +135,8 @@ private:
     };
     bool MapComputeBindings(ComputeProgramHandle program, const ComputeBindings& values,
                             NativeComputeBindings& native,
-                            const rhi::ComputeProgramDesc*& description, std::string& reason);
+                            const rhi::ComputeProgramDesc*& description, std::string& reason,
+                            const std::vector<rhi::ComputeTextureBinding>& extraTextures = {});
     rhi::Handle EnsureTexture(TextureHandle handle, std::string& reason);
     SystemInfoSnapshot info_;
     std::uint64_t nextHandle_ = 1;

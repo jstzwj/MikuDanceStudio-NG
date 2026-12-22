@@ -38,6 +38,10 @@ struct ReplayShaderTextureBinding {
     unsigned slot = 0;
     ReplayResourceKey texture;
     RenderTargetReference target;
+    // Optional same-device storage/compute texture (Rgba8, Rgba16Float or
+    // R32Float). Mutually exclusive with `texture` and `target`; valid only
+    // when owned by the submitting Device.
+    Handle residentTexture{};
 };
 struct ReplayShader {
     ShaderPipeline pipeline;

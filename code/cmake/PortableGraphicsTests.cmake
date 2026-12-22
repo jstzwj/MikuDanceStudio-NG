@@ -96,6 +96,14 @@ endif()
 add_test(NAME graphics_compute COMMAND graphics_compute_test)
 set_tests_properties(graphics_compute PROPERTIES LABELS "graphics;phase4;gpu"
     SKIP_RETURN_CODE 77)
+add_executable(graphics_hybrid_interop_test
+    code/tests/unit/graphics/graphics_hybrid_interop_test.cpp)
+target_link_libraries(graphics_hybrid_interop_test PRIVATE mikudancestudio_graphics)
+target_compile_definitions(graphics_hybrid_interop_test PRIVATE
+    MDS_HYBRID_INTEROP_HLSL="${CMAKE_CURRENT_SOURCE_DIR}/code/tests/data/shaders/hybrid_interop.hlsl")
+add_test(NAME graphics_hybrid_interop COMMAND graphics_hybrid_interop_test)
+set_tests_properties(graphics_hybrid_interop PROPERTIES LABELS "graphics;gpu;ray"
+    SKIP_RETURN_CODE 77)
 add_executable(graphics_phase4_capability_test code/tests/unit/graphics/graphics_phase4_capability_test.cpp)
 target_link_libraries(graphics_phase4_capability_test PRIVATE mikudancestudio_graphics)
 add_test(NAME graphics_phase4_capability COMMAND graphics_phase4_capability_test)
@@ -200,6 +208,60 @@ if(MIKUDANCESTUDIO_RHI_VULKAN)
         MDS_COMPUTE_COMBINE_SPV="${MDS_GRAPH_COMBINE_SPV}"
         MDS_COMPUTE_SAMPLE_SPV="${MDS_GRAPH_SAMPLE_SPV}"
         MDS_COMPUTE_STORAGE_SPV="${MDS_GRAPH_STORAGE_SPV}")
+
+    set(MDS_HYBRID_INTEROP_VS "${MDS_GRAPH_EFFECT_SPV_DIR}/hybrid_interop_vs.spv")
+    set(MDS_HYBRID_INTEROP_GBUFFER_PS "${MDS_GRAPH_EFFECT_SPV_DIR}/hybrid_interop_gbuffer_ps.spv")
+    set(MDS_HYBRID_INTEROP_COMPOSE_PS "${MDS_GRAPH_EFFECT_SPV_DIR}/hybrid_interop_compose_ps.spv")
+    set(MDS_HYBRID_INTEROP_STAGE_A "${MDS_GRAPH_EFFECT_SPV_DIR}/hybrid_interop_stage_a.spv")
+    set(MDS_HYBRID_INTEROP_STAGE_B "${MDS_GRAPH_EFFECT_SPV_DIR}/hybrid_interop_stage_b.spv")
+    add_custom_command(
+        OUTPUT "${MDS_HYBRID_INTEROP_VS}" "${MDS_HYBRID_INTEROP_GBUFFER_PS}"
+            "${MDS_HYBRID_INTEROP_COMPOSE_PS}" "${MDS_HYBRID_INTEROP_STAGE_A}"
+            "${MDS_HYBRID_INTEROP_STAGE_B}"
+        COMMAND "${MDS_DXC}" -spirv -fspv-target-env=vulkan1.3 -fvk-use-dx-layout
+            -fvk-stage-io-order=decl -fvk-b-shift 0 0 -fvk-t-shift 4 0
+            -fvk-s-shift 20 0 -T vs_6_0 -E vs_main -Ges -Gis
+            -Fo "${MDS_HYBRID_INTEROP_VS}"
+            "${PROJECT_SOURCE_DIR}/code/tests/data/shaders/hybrid_interop.hlsl"
+        COMMAND "${MDS_DXC}" -spirv -fspv-target-env=vulkan1.3 -fvk-use-dx-layout
+            -fvk-stage-io-order=decl -fvk-b-shift 0 0 -fvk-t-shift 4 0
+            -fvk-s-shift 20 0 -T ps_6_0 -E ps_gbuffer -Ges -Gis
+            -Fo "${MDS_HYBRID_INTEROP_GBUFFER_PS}"
+            "${PROJECT_SOURCE_DIR}/code/tests/data/shaders/hybrid_interop.hlsl"
+        COMMAND "${MDS_DXC}" -spirv -fspv-target-env=vulkan1.3 -fvk-use-dx-layout
+            -fvk-stage-io-order=decl -fvk-b-shift 0 0 -fvk-t-shift 4 0
+            -fvk-s-shift 20 0 -T ps_6_0 -E ps_compose -Ges -Gis
+            -Fo "${MDS_HYBRID_INTEROP_COMPOSE_PS}"
+            "${PROJECT_SOURCE_DIR}/code/tests/data/shaders/hybrid_interop.hlsl"
+        COMMAND "${MDS_DXC}" -spirv -fspv-target-env=vulkan1.3 -fvk-use-dx-layout
+            -T cs_6_0 -E cs_stage_a -Ges -Gis -Fo "${MDS_HYBRID_INTEROP_STAGE_A}"
+            "${PROJECT_SOURCE_DIR}/code/tests/data/shaders/hybrid_interop.hlsl"
+        COMMAND "${MDS_DXC}" -spirv -fspv-target-env=vulkan1.3 -fvk-use-dx-layout
+            -T cs_6_0 -E cs_stage_b -Ges -Gis -Fo "${MDS_HYBRID_INTEROP_STAGE_B}"
+            "${PROJECT_SOURCE_DIR}/code/tests/data/shaders/hybrid_interop.hlsl"
+        COMMAND "${MDS_SPIRV_VAL}" --target-env vulkan1.3 --relax-block-layout
+            "${MDS_HYBRID_INTEROP_VS}"
+        COMMAND "${MDS_SPIRV_VAL}" --target-env vulkan1.3 --relax-block-layout
+            "${MDS_HYBRID_INTEROP_GBUFFER_PS}"
+        COMMAND "${MDS_SPIRV_VAL}" --target-env vulkan1.3 --relax-block-layout
+            "${MDS_HYBRID_INTEROP_COMPOSE_PS}"
+        COMMAND "${MDS_SPIRV_VAL}" --target-env vulkan1.3 --relax-block-layout
+            "${MDS_HYBRID_INTEROP_STAGE_A}"
+        COMMAND "${MDS_SPIRV_VAL}" --target-env vulkan1.3 --relax-block-layout
+            "${MDS_HYBRID_INTEROP_STAGE_B}"
+        DEPENDS "${PROJECT_SOURCE_DIR}/code/tests/data/shaders/hybrid_interop.hlsl"
+        VERBATIM)
+    add_custom_target(hybrid_interop_spirv
+        DEPENDS "${MDS_HYBRID_INTEROP_VS}" "${MDS_HYBRID_INTEROP_GBUFFER_PS}"
+            "${MDS_HYBRID_INTEROP_COMPOSE_PS}" "${MDS_HYBRID_INTEROP_STAGE_A}"
+            "${MDS_HYBRID_INTEROP_STAGE_B}")
+    add_dependencies(graphics_hybrid_interop_test hybrid_interop_spirv)
+    target_compile_definitions(graphics_hybrid_interop_test PRIVATE
+        MDS_HYBRID_INTEROP_VS_SPV="${MDS_HYBRID_INTEROP_VS}"
+        MDS_HYBRID_INTEROP_GBUFFER_PS_SPV="${MDS_HYBRID_INTEROP_GBUFFER_PS}"
+        MDS_HYBRID_INTEROP_COMPOSE_PS_SPV="${MDS_HYBRID_INTEROP_COMPOSE_PS}"
+        MDS_HYBRID_INTEROP_STAGE_A_SPV="${MDS_HYBRID_INTEROP_STAGE_A}"
+        MDS_HYBRID_INTEROP_STAGE_B_SPV="${MDS_HYBRID_INTEROP_STAGE_B}")
 endif()
 add_executable(graphics_api_internal_test code/tests/unit/graphics/graphics_api_internal_test.cpp)
 target_link_libraries(graphics_api_internal_test PRIVATE mikudancestudio_graphics

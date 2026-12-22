@@ -104,19 +104,41 @@ GraphicsResult Graphics::Submit(GraphicsFence* fence) {
                     ++runtime->stats.validationFailures;
                     return {false, "ray_query_not_supported"};
                 }
-                if (compute.asyncCompute) {
-                    GraphicsFence waitGraphics{};
-                    if (hasGraphicsToken) {
-                        waitGraphics = {token.value, runtime->id};
-                    }
-                    ComputeFence cf;
-                    const auto result = Graphics::DispatchComputeAsync(
-                        compute.program, compute.bindings, compute.groups[0], compute.groups[1],
-                        compute.groups[2], hasGraphicsToken ? &waitGraphics : nullptr, cf);
-                    if (!result) {
+                std::vector<rhi::ComputeTextureBinding> extraTextures;
+                extraTextures.reserve(compute.renderTextures.size() +
+                                      compute.sampledComputeTextures.size());
+                for (const auto& rt : compute.renderTextures) {
+                    const auto native =
+                        runtime->context->NativeRenderTexture(rt.renderScene, rt.texture);
+                    if (!native) {
                         ++runtime->stats.validationFailures;
-                        return result;
+                        return {false, "unresolved_compute_render_texture"};
                     }
+                    extraTextures.push_back({rt.slot, native});
+                }
+                for (const auto& ct : compute.sampledComputeTextures) {
+                    const auto native = runtime->context->NativeComputeTexture(ct.texture);
+                    if (!native) {
+                        ++runtime->stats.validationFailures;
+                        return {false, "unknown_compute_texture"};
+                    }
+                    extraTextures.push_back({ct.slot, native});
+                }
+                if (compute.asyncCompute) {
+                    rhi::CompletionToken waitToken{};
+                    if (hasGraphicsToken)
+                        waitToken = token;
+                    std::string asyncReason;
+                    const auto asyncToken = runtime->context->DispatchComputeAsync(
+                        compute.program, compute.bindings, compute.groups[0], compute.groups[1],
+                        compute.groups[2], waitToken, asyncReason, extraTextures);
+                    if (!asyncToken) {
+                        ++runtime->stats.validationFailures;
+                        return {false,
+                                asyncReason.empty() ? "async_compute_not_supported" : asyncReason};
+                    }
+                    ComputeFence cf{runtime->nextComputeFence++, runtime->id};
+                    runtime->computeFences.emplace(cf.value, asyncToken);
                     pendingCompute.push_back(cf);
                 } else {
                     if (hasGraphicsToken) {
@@ -140,7 +162,7 @@ GraphicsResult Graphics::Submit(GraphicsFence* fence) {
                     pendingCompute.clear();
                     const auto result = runtime->context->DispatchCompute(
                         compute.program, compute.bindings, compute.groups[0], compute.groups[1],
-                        compute.groups[2]);
+                        compute.groups[2], extraTextures);
                     if (!result) {
                         ++runtime->stats.validationFailures;
                         return result;

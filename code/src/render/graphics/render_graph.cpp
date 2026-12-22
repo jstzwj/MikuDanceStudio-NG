@@ -91,6 +91,8 @@ struct TextureState {
 struct ComputePass {
     ComputeProgramHandle program;
     ComputeBindings bindings;
+    std::vector<RenderGraphRenderTextureBinding> renderTextures;
+    std::vector<ComputeStorageTextureBinding> sampledComputeTextures;
     std::uint32_t groups[3]{};
 };
 
@@ -722,6 +724,12 @@ void RenderGraphPassBuilder::DispatchCompute(ComputeProgramHandle program,
     if (!graph_ || !graph_->impl_ || pass_ == UINT32_MAX) {
         return;
     }
+    auto* pass = graph_->impl_->Pass(pass_);
+    if (!pass || !program || !groupsX || !groupsY || !groupsZ) {
+        if (graph_->impl_)
+            graph_->impl_->Fail("invalid_render_graph_compute_pass");
+        return;
+    }
     ComputeBindings resolved;
     for (const auto& binding : bindings.buffers) {
         const auto found = graph_->impl_->graphBuffers.find(binding.buffer.value);
@@ -749,6 +757,23 @@ void RenderGraphPassBuilder::DispatchCompute(ComputeProgramHandle program,
         }
         resolved.textures.push_back({binding.slot, found->second});
     }
+    std::vector<RenderGraphRenderTextureBinding> resolvedRenderTextures;
+    for (const auto& binding : bindings.graphRenderTextures) {
+        if (!graph_->impl_->FindTexture(binding.texture)) {
+            graph_->impl_->Fail("unknown_render_graph_texture");
+            return;
+        }
+        resolvedRenderTextures.push_back(binding);
+    }
+    std::vector<ComputeStorageTextureBinding> resolvedSampledCompute;
+    for (const auto& binding : bindings.graphSampledComputeTextures) {
+        const auto found = graph_->impl_->graphComputeTextures.find(binding.texture.value);
+        if (found == graph_->impl_->graphComputeTextures.end()) {
+            graph_->impl_->Fail("unknown_render_graph_compute_texture");
+            return;
+        }
+        resolvedSampledCompute.push_back({binding.slot, found->second});
+    }
     resolved.samplers = bindings.samplers;
     for (const auto& binding : bindings.accelerationStructures) {
         const auto found =
@@ -759,7 +784,25 @@ void RenderGraphPassBuilder::DispatchCompute(ComputeProgramHandle program,
         }
         resolved.accelerationStructures.push_back({binding.slot, found->second});
     }
-    DispatchCompute(program, resolved, groupsX, groupsY, groupsZ);
+    if (resolved.buffers.empty() && resolved.textures.empty() && resolved.storageTextures.empty() &&
+        resolved.samplers.empty() && resolved.accelerationStructures.empty() &&
+        resolvedRenderTextures.empty() && resolvedSampledCompute.empty()) {
+        graph_->impl_->Fail("invalid_render_graph_compute_pass");
+        return;
+    }
+    pass->hasCompute = true;
+    if (!resolved.accelerationStructures.empty())
+        pass->rayTracing = true;
+    pass->allowMerge = false;
+    pass->compute.program = program;
+    pass->compute.bindings = std::move(resolved);
+    pass->compute.renderTextures = std::move(resolvedRenderTextures);
+    pass->compute.sampledComputeTextures = std::move(resolvedSampledCompute);
+    pass->compute.groups[0] = groupsX;
+    pass->compute.groups[1] = groupsY;
+    pass->compute.groups[2] = groupsZ;
+    for (const auto& binding : pass->compute.renderTextures)
+        pass->reads.push_back(binding.texture);
 }
 
 void RenderGraphPassBuilder::DispatchCompute(ComputeProgramHandle program,
@@ -817,44 +860,9 @@ void RenderGraphPassBuilder::DispatchComputeAsync(ComputeProgramHandle program,
     if (!graph_ || !graph_->impl_ || pass_ == UINT32_MAX) {
         return;
     }
-    ComputeBindings resolved;
-    for (const auto& binding : bindings.buffers) {
-        const auto found = graph_->impl_->graphBuffers.find(binding.buffer.value);
-        if (found == graph_->impl_->graphBuffers.end()) {
-            graph_->impl_->Fail("unknown_render_graph_buffer");
-            return;
-        }
-        resolved.buffers.push_back({binding.slot, found->second});
-    }
-    resolved.textures = bindings.textures;
-    resolved.storageTextures = bindings.storageTextures;
-    for (const auto& binding : bindings.graphStorageTextures) {
-        const auto found = graph_->impl_->graphComputeTextures.find(binding.texture.value);
-        if (found == graph_->impl_->graphComputeTextures.end()) {
-            graph_->impl_->Fail("unknown_render_graph_compute_texture");
-            return;
-        }
-        resolved.storageTextures.push_back({binding.slot, found->second});
-    }
-    for (const auto& binding : bindings.graphTextures) {
-        const auto found = graph_->impl_->graphSampledTextures.find(binding.texture.value);
-        if (found == graph_->impl_->graphSampledTextures.end()) {
-            graph_->impl_->Fail("unknown_render_graph_sampled_texture");
-            return;
-        }
-        resolved.textures.push_back({binding.slot, found->second});
-    }
-    resolved.samplers = bindings.samplers;
-    for (const auto& binding : bindings.accelerationStructures) {
-        const auto found =
-            graph_->impl_->graphAccelerationStructures.find(binding.accelerationStructure.value);
-        if (found == graph_->impl_->graphAccelerationStructures.end()) {
-            graph_->impl_->Fail("unknown_render_graph_acceleration_structure");
-            return;
-        }
-        resolved.accelerationStructures.push_back({binding.slot, found->second});
-    }
-    DispatchComputeAsync(program, resolved, groupsX, groupsY, groupsZ);
+    DispatchCompute(program, bindings, groupsX, groupsY, groupsZ);
+    if (auto* pass = graph_->impl_->Pass(pass_); pass && pass->hasCompute)
+        pass->asyncCompute = true;
 }
 
 void RenderGraphPassBuilder::DispatchRayQuery(ComputeProgramHandle program,
@@ -1118,11 +1126,16 @@ bool RenderGraph::CompileImpl(CommandBuffer& commands, RenderTextureHandle& fina
                 reason = "ray_query_not_supported";
                 return false;
             }
+            if (!pass.compute.renderTextures.empty()) {
+                reason = "compute_render_texture_requires_graphics_pass";
+                return false;
+            }
             detail::CompiledGraphStep step;
             step.kind = detail::CompiledGraphStep::Kind::Compute;
             step.compute.name = pass.name;
             step.compute.program = pass.compute.program;
             step.compute.bindings = pass.compute.bindings;
+            step.compute.sampledComputeTextures = pass.compute.sampledComputeTextures;
             step.compute.groups[0] = pass.compute.groups[0];
             step.compute.groups[1] = pass.compute.groups[1];
             step.compute.groups[2] = pass.compute.groups[2];
@@ -1312,7 +1325,32 @@ bool RenderGraph::CompileImpl(CommandBuffer& commands, RenderTextureHandle& fina
             }
         }
 
-        // Promote transient textures spanning multiple graphics segments.
+        // Promote transient textures spanning multiple graphics segments or
+        // consumed by a compute pass as Texture2D SRVs.
+        std::set<std::uint64_t> readByCompute;
+        std::unordered_map<std::uint64_t, int> lastRunUsingTexture;
+        for (std::size_t runIdx = 0; runIdx < runs.size(); ++runIdx) {
+            for (const auto idx : runs[runIdx].passIndices) {
+                const auto& pass = passes[idx];
+                const auto touchRun = [&](RenderGraphTextureHandle h) {
+                    if (h)
+                        lastRunUsingTexture[h.value] = static_cast<int>(runIdx);
+                };
+                for (const auto& color : pass.colors)
+                    touchRun(color.texture);
+                if (pass.depth)
+                    touchRun(pass.depth->texture);
+                for (const auto r : pass.reads)
+                    touchRun(r);
+                for (const auto w : pass.writes)
+                    touchRun(w);
+                touchRun(pass.mips);
+                for (const auto& rt : pass.compute.renderTextures) {
+                    readByCompute.insert(rt.texture.value);
+                    touchRun(rt.texture);
+                }
+            }
+        }
         std::set<std::uint64_t> initializedTargets;
         for (auto& texture : impl_->textures) {
             if (texture.isImported) {
@@ -1348,7 +1386,7 @@ bool RenderGraph::CompileImpl(CommandBuffer& commands, RenderTextureHandle& fina
                 if (passes[i].mips.value == texture.handle.value)
                     touch(passSegment[i]);
             }
-            if (minSeg >= 0 && minSeg != maxSeg) {
+            if ((minSeg >= 0 && minSeg != maxSeg) || readByCompute.count(texture.handle.value)) {
                 std::string allocReason;
                 const auto persistent =
                     Graphics::CreateRenderTexture(texture.description, allocReason);
@@ -1380,7 +1418,11 @@ bool RenderGraph::CompileImpl(CommandBuffer& commands, RenderTextureHandle& fina
         std::vector<detail::CompiledGraphStep> steps;
         RenderTextureHandle resolvedFinal{};
 
-        for (const auto& run : runs) {
+        const auto resolveComputeTexture = [&](ComputeTextureHandle h) {
+            return runtime->context->NativeComputeTexture(h);
+        };
+        for (std::size_t runIdx = 0; runIdx < runs.size(); ++runIdx) {
+            const auto& run = runs[runIdx];
             if (run.isCompute) {
                 const auto& pass = passes[run.passIndices.front()];
                 if (pass.rayTracing && !runtime->context->Info().features.rayQuery) {
@@ -1392,6 +1434,15 @@ bool RenderGraph::CompileImpl(CommandBuffer& commands, RenderTextureHandle& fina
                 step.compute.name = pass.name;
                 step.compute.program = pass.compute.program;
                 step.compute.bindings = pass.compute.bindings;
+                step.compute.sampledComputeTextures = pass.compute.sampledComputeTextures;
+                for (const auto& rt : pass.compute.renderTextures) {
+                    const auto* tex = impl_->FindTexture(rt.texture);
+                    if (!tex || !tex->isImported || !tex->imported) {
+                        reason = "unresolved_compute_render_texture";
+                        return false;
+                    }
+                    step.compute.renderTextures.push_back({rt.slot, renderScene, tex->imported});
+                }
                 step.compute.groups[0] = pass.compute.groups[0];
                 step.compute.groups[1] = pass.compute.groups[1];
                 step.compute.groups[2] = pass.compute.groups[2];
@@ -1563,8 +1614,32 @@ bool RenderGraph::CompileImpl(CommandBuffer& commands, RenderTextureHandle& fina
             }
 
             detail::CompiledFrame segCompiled;
-            if (!detail::CompileFrame(segStream, segRegistry, segCompiled, reason))
+            if (!detail::CompileFrame(segStream, segRegistry, segCompiled, reason,
+                                      resolveComputeTexture))
                 return false;
+
+            // Keep previously initialized persistent targets that later
+            // graphics or compute runs still read alive in this scene.
+            for (const auto& texture : impl_->textures) {
+                if (!texture.isImported || !initializedTargets.count(texture.imported.value))
+                    continue;
+                const auto lastIt = lastRunUsingTexture.find(texture.handle.value);
+                if (lastIt == lastRunUsingTexture.end() ||
+                    lastIt->second <= static_cast<int>(runIdx))
+                    continue;
+                const bool present = std::any_of(
+                    segCompiled.frame.targets.begin(), segCompiled.frame.targets.end(),
+                    [&](const rhi::FrameTarget& t) { return t.id == texture.imported.value; });
+                if (present)
+                    continue;
+                if (const auto* record = contextRegistry.FindRenderTexture(texture.imported)) {
+                    rhi::FrameTarget keep;
+                    keep.id = texture.imported.value;
+                    keep.description = record->description;
+                    keep.initialized = true;
+                    segCompiled.frame.targets.push_back(std::move(keep));
+                }
+            }
 
             RenderTextureHandle segFinalTarget{};
             const auto segFinalIt = segResolved.targets.find(impl_->finalOutput.value);
@@ -1577,6 +1652,8 @@ bool RenderGraph::CompileImpl(CommandBuffer& commands, RenderTextureHandle& fina
                         break;
                     }
                 }
+            } else {
+                segCompiled.frame.finalColor = 0;
             }
             for (auto& target : segCompiled.frame.targets)
                 if (initializedTargets.count(target.id))
@@ -1843,7 +1920,10 @@ bool RenderGraph::CompileImpl(CommandBuffer& commands, RenderTextureHandle& fina
     }
 
     detail::CompiledFrame compiled;
-    if (!detail::CompileFrame(stream, compileRegistry, compiled, reason))
+    const auto resolveComputeTexture = [&](ComputeTextureHandle h) {
+        return runtime->context->NativeComputeTexture(h);
+    };
+    if (!detail::CompileFrame(stream, compileRegistry, compiled, reason, resolveComputeTexture))
         return false;
 
     const auto finalResolved = resolved.targets.find(impl_->finalOutput.value);
@@ -1930,11 +2010,16 @@ bool RenderGraph::CompileImpl(CommandBuffer& commands, RenderTextureHandle& fina
                 reason = "ray_query_not_supported";
                 return false;
             }
+            if (!passes[i].compute.renderTextures.empty()) {
+                reason = "compute_render_texture_requires_prior_graphics_pass";
+                return false;
+            }
             detail::CompiledGraphStep step;
             step.kind = detail::CompiledGraphStep::Kind::Compute;
             step.compute.name = passes[i].name;
             step.compute.program = passes[i].compute.program;
             step.compute.bindings = passes[i].compute.bindings;
+            step.compute.sampledComputeTextures = passes[i].compute.sampledComputeTextures;
             step.compute.groups[0] = passes[i].compute.groups[0];
             step.compute.groups[1] = passes[i].compute.groups[1];
             step.compute.groups[2] = passes[i].compute.groups[2];

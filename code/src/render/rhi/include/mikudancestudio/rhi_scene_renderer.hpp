@@ -49,6 +49,10 @@ public:
     ModelReplayResult Prepare(std::uint64_t scene, const RenderFrame&, PreparedModelFrame&,
                               FrameOutput = FrameOutput::Offscreen);
     bool ReadTarget(std::uint64_t scene, std::uint64_t target, AttachmentReadback&);
+    // Native GPU handle of a resident render target in `scene`, or invalid when
+    // absent. Allows same-device compute passes in an interleaved RenderGraph
+    // to read rendered targets without CPU readback.
+    Handle TargetHandle(std::uint64_t scene, std::uint64_t target) const;
     // No target reconstruction, uploads, validation scans, or readback here.
     // A new Prepare for the same scene invalidates the prior prepared frame.
     ModelReplayResult Submit(const PreparedModelFrame&, CompletionToken&);

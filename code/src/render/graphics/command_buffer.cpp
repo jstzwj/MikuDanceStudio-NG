@@ -64,7 +64,9 @@ struct CommandBuffer::Impl {
         std::uint32_t slot = 0;
         TextureHandle texture{};
         RenderTextureHandle textureTarget{};
+        ComputeTextureHandle textureCompute{};
         bool textureIsTarget = false;
+        bool textureIsCompute = false;
         ByteView constants{};
         std::vector<std::uint8_t> constantsStorage;
         MeshHandle mesh{};
@@ -207,6 +209,7 @@ void CommandBuffer::SetTexture(std::uint32_t slot, TextureHandle texture) {
     command.slot = slot;
     command.texture = texture;
     command.textureIsTarget = false;
+    command.textureIsCompute = false;
 }
 
 void CommandBuffer::SetTexture(std::uint32_t slot, RenderTextureHandle texture) {
@@ -214,10 +217,19 @@ void CommandBuffer::SetTexture(std::uint32_t slot, RenderTextureHandle texture) 
     command.slot = slot;
     command.textureTarget = texture;
     command.textureIsTarget = true;
+    command.textureIsCompute = false;
+}
+
+void CommandBuffer::SetTexture(std::uint32_t slot, ComputeTextureHandle texture) {
+    auto& command = impl_->Push(Impl::Type::Texture);
+    command.slot = slot;
+    command.textureCompute = texture;
+    command.textureIsTarget = false;
+    command.textureIsCompute = true;
 }
 
 void detail::CommandBufferAccess::DeclareSampledTarget(CommandBuffer& buffer,
-                                                      RenderTextureHandle target) {
+                                                       RenderTextureHandle target) {
     auto& command = buffer.impl_->Push(CommandBuffer::Impl::Type::SampleTarget);
     command.textureTarget = target;
 }
@@ -454,6 +466,9 @@ bool CommandBuffer::Validate(std::string& reason) const {
         case Impl::Type::Texture:
             if (command.textureIsTarget) {
                 if (command.textureTarget.value == 0)
+                    return fail("invalid_texture");
+            } else if (command.textureIsCompute) {
+                if (command.textureCompute.value == 0)
                     return fail("invalid_texture");
             } else if (command.texture.value == 0) {
                 return fail("invalid_texture");
@@ -692,7 +707,9 @@ CommandBufferSnapshot CommandBufferAccess::Capture(const CommandBuffer& buffer) 
         recorded.slot = command.slot;
         recorded.texture = command.texture;
         recorded.textureTarget = command.textureTarget;
+        recorded.textureCompute = command.textureCompute;
         recorded.textureIsTarget = command.textureIsTarget;
+        recorded.textureIsCompute = command.textureIsCompute;
         recorded.mesh = command.mesh;
         recorded.world = command.world;
         recorded.submesh = command.submesh;

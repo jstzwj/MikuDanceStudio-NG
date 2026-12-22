@@ -60,15 +60,14 @@ public:
         }
         return true;
     }
-    bool DispatchCompute(const ComputeProgramDesc& p, const ComputeBinding* bindings,
-                         std::size_t count, const ComputeTextureBinding* textures,
-                         std::size_t textureCount,
-                         const ComputeStorageTextureBinding* storageTextures,
-                         std::size_t storageTextureCount, const ComputeSamplerBinding* samplers,
-                         std::size_t samplerCount, std::uint32_t x, std::uint32_t y,
-                         std::uint32_t z,
-                         const ComputeAccelerationStructureBinding* accelerationStructures = nullptr,
-                         std::size_t accelerationStructureCount = 0) override {
+    bool
+    DispatchCompute(const ComputeProgramDesc& p, const ComputeBinding* bindings, std::size_t count,
+                    const ComputeTextureBinding* textures, std::size_t textureCount,
+                    const ComputeStorageTextureBinding* storageTextures,
+                    std::size_t storageTextureCount, const ComputeSamplerBinding* samplers,
+                    std::size_t samplerCount, std::uint32_t x, std::uint32_t y, std::uint32_t z,
+                    const ComputeAccelerationStructureBinding* accelerationStructures = nullptr,
+                    std::size_t accelerationStructureCount = 0) override {
         (void)accelerationStructures;
         if (accelerationStructureCount != 0)
             return false;
@@ -91,24 +90,43 @@ public:
             textureCount != expectedTextures || storageTextureCount != expectedStorageTextures ||
             samplerCount != expectedSamplers || (expectedBuffers && !bindings) ||
             (expectedTextures && !textures) || (expectedStorageTextures && !storageTextures) ||
-            (expectedSamplers && !samplers))
+            (expectedSamplers && !samplers)) {
+            shaderError_ = "compute_binding_count_mismatch";
             return false;
+        }
+        for (std::size_t i = 0; i < textureCount; ++i) {
+            auto* resource = Find(textures[i].texture);
+            const auto* target = passes_.Description(textures[i].texture);
+            if (!resource || !resource->texture ||
+                (target ? !passes_.CanSampleOutsidePass(textures[i].texture)
+                        : !resource->uploaded)) {
+                shaderError_ = "compute_sampled_texture_required";
+                return false;
+            }
+        }
         for (std::size_t i = 0; i < storageTextureCount; ++i) {
             auto* resource = Find(storageTextures[i].texture);
-            if (!resource || !resource->texture || !resource->textureDescription.storage)
+            if (!resource || !resource->texture || !resource->textureDescription.storage) {
+                shaderError_ = "compute_storage_texture_required";
                 return false;
+            }
         }
         for (std::size_t i = 0; i < count; ++i) {
             auto* resource = Find(bindings[i].buffer);
-            if (!resource || resource->texture || resource->buffer.usage != BufferUsage::Storage)
+            if (!resource || resource->texture || resource->buffer.usage != BufferUsage::Storage) {
+                shaderError_ = "compute_storage_buffer_required";
                 return false;
+            }
             bool declared = false;
             for (const auto& binding : p.bindings)
                 if (binding.slot == bindings[i].slot)
                     declared = true;
-            if (!declared)
+            if (!declared) {
+                shaderError_ = "compute_binding_slot_undeclared";
                 return false;
+            }
         }
+        shaderError_.clear();
         return true;
     }
     ComputeToken DispatchComputeAsync(
@@ -147,11 +165,13 @@ public:
     bool ReadTexture(Handle handle, void* output, std::size_t rowPitch,
                      std::size_t bytes) override {
         auto* resource = Find(handle);
+        const auto pixelBytes =
+            resource ? std::size_t(TexturePixelBytes(resource->textureDescription.format)) : 0;
         if (!resource || !resource->texture || !resource->textureDescription.storage || !output ||
-            !resource->textureDescription.width ||
-            rowPitch < std::size_t(resource->textureDescription.width) * 4 ||
+            !resource->textureDescription.width || !pixelBytes ||
+            rowPitch < std::size_t(resource->textureDescription.width) * pixelBytes ||
             bytes < rowPitch * (resource->textureDescription.height - 1) +
-                        std::size_t(resource->textureDescription.width) * 4)
+                        std::size_t(resource->textureDescription.width) * pixelBytes)
             return false;
         std::memset(output, 0, bytes);
         return true;
@@ -196,10 +216,11 @@ public:
         const auto result = ValidateShaderBindings(shader_, bindings, [&](Handle h) {
             const auto* r = Find(h);
             const auto* target = passes_.Description(h);
-            return ShaderTextureInfo{r && r->texture,
-                                     r && (r->uploaded || (target && passes_.CanSample(h))),
-                                     r && (target ? passes_.CanSample(h) : r->uploaded), false,
-                                     target ? target->format : TextureFormat::Rgba8};
+            return ShaderTextureInfo{
+                r && r->texture, r && (r->uploaded || (target && passes_.CanSample(h))),
+                r && (target ? passes_.CanSample(h) : r->uploaded), false,
+                target ? target->format
+                       : (r ? r->textureDescription.format : TextureFormat::Rgba8)};
         });
         shaderError_ = result.reason;
         if (!result)
@@ -333,20 +354,26 @@ public:
         return Insert(std::move(resource));
     }
     Handle CreateTexture(TextureDesc description) override {
-        if (resetPending_ || !description.width || !description.height ||
-            description.width > std::numeric_limits<std::size_t>::max() / 4u ||
+        const bool storageFormat =
+            description.storage && (description.format == TextureFormat::Rgba8 ||
+                                    description.format == TextureFormat::Rgba16Float ||
+                                    description.format == TextureFormat::R32Float);
+        const auto pixelBytes = std::size_t(TexturePixelBytes(description.format));
+        if (resetPending_ || !description.width || !description.height || !pixelBytes ||
+            description.width > std::numeric_limits<std::size_t>::max() / pixelBytes ||
             description.height > std::numeric_limits<std::size_t>::max() /
-                                     (static_cast<std::size_t>(description.width) * 4u) ||
-            description.format != TextureFormat::Rgba8 ||
+                                     (static_cast<std::size_t>(description.width) * pixelBytes) ||
+            (!storageFormat && description.format != TextureFormat::Rgba8) ||
             (description.mips != TextureDesc::Mips::SingleLevel &&
              description.mips != TextureDesc::Mips::GenerateLinear))
             return {};
         Resource resource;
         resource.alive = true;
         resource.texture = true;
+        resource.uploaded = description.storage;
         resource.textureDescription = description;
         resource.bytes.resize(static_cast<std::size_t>(description.width) * description.height *
-                              4u);
+                              pixelBytes);
         return Insert(std::move(resource));
     }
     bool UploadTexture(Handle handle, TexturePixels pixels) override {

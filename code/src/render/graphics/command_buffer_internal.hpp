@@ -42,7 +42,9 @@ struct RecordedCommand {
     std::uint32_t slot = 0;
     TextureHandle texture{};
     RenderTextureHandle textureTarget{};
+    ComputeTextureHandle textureCompute{};
     bool textureIsTarget = false;
+    bool textureIsCompute = false;
     ByteView constants{};
     std::vector<std::uint8_t> constantsStorage;
     MeshHandle mesh{};
@@ -72,17 +74,28 @@ struct CompiledSceneCommand {
     RenderTextureHandle target{};
 };
 
+struct CompiledComputeRenderTextureBinding {
+    std::uint32_t slot = 0;
+    std::uint64_t renderScene = 0;
+    RenderTextureHandle texture{};
+};
+
 struct CompiledComputeStep {
     std::string name;
     ComputeProgramHandle program;
     ComputeBindings bindings;
+    std::vector<CompiledComputeRenderTextureBinding> renderTextures;
+    std::vector<ComputeStorageTextureBinding> sampledComputeTextures;
     std::uint32_t groups[3]{};
     bool asyncCompute = false;
     bool rayTracing = false;
 };
 
 struct CompiledGraphStep {
-    enum class Kind { Graphics, Compute };
+    enum class Kind {
+        Graphics,
+        Compute
+    };
     Kind kind = Kind::Graphics;
     CompiledSceneCommand graphics;
     CompiledComputeStep compute;

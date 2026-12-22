@@ -550,7 +550,7 @@
       "summary": "重放绘制使用的通用着色器：管线、常量、采样器和纹理绑定。"
     },
     "rhi::ReplayShaderTextureBinding": {
-      "summary": "通用着色器纹理绑定：槽位、不可变纹理 key 或帧内 target 引用。"
+      "summary": "通用着色器纹理绑定：槽位、不可变纹理 key、帧内 target 引用或同设备常驻存储纹理句柄。"
     },
     "rhi::ScenePreviewController": {
       "summary": "窗口预览的单线程控制器：设备/交换链/场景生命周期、Resize、后端切换、Draw、Block/Resume 和 Close。平台宿主只提供窗口和 extent。",
@@ -1156,7 +1156,10 @@
       "summary": "RenderGraph compute buffer 绑定：槽位与图 buffer 句柄。"
     },
     "graphics::RenderGraphComputeBindings": {
-      "summary": "RenderGraph compute 绑定集合：图 buffer、采样纹理、storage texture 和 sampler。"
+      "summary": "RenderGraph compute 绑定集合：图 buffer、采样纹理、图内 RenderTarget SRV、只读/可写 storage texture、sampler 与加速结构。"
+    },
+    "graphics::RenderGraphRenderTextureBinding": {
+      "summary": "RenderGraph compute 读取光栅 RenderTarget 的绑定：槽位与图内 RenderGraphTextureHandle（零读回作为 Texture2D SRV）。"
     },
     "graphics::RenderGraphComputeTextureBinding": {
       "summary": "RenderGraph compute storage texture 绑定：槽位与通过 `ImportComputeTexture` 导入的 texture 句柄。"

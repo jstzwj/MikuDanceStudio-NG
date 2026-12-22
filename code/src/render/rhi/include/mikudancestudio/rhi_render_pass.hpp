@@ -109,6 +109,7 @@ public:
     bool GenerateMips(Handle);
     bool Active() const { return active_; }
     bool CanSample(Handle) const;
+    bool CanSampleOutsidePass(Handle) const;
     bool CanRead(Handle) const;
     const RenderTextureDesc* Description(Handle) const;
     std::vector<TextureFormat> ColorFormats() const;

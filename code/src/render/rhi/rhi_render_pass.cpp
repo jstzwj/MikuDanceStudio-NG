@@ -211,6 +211,13 @@ bool RenderPassState::CanSample(Handle h) const {
             return true;
     return false;
 }
+bool RenderPassState::CanSampleOutsidePass(Handle h) const {
+    const auto i = entries_.find(key(h));
+    return !active_ && i != entries_.end() && i->second.initialized &&
+           i->second.desc.samples == 1 && !IsDepthStencil(i->second.desc.format) &&
+           Has(i->second.desc, TextureAccess::Sampled) &&
+           (i->second.desc.mips == 1 || i->second.mipsReady);
+}
 bool RenderPassState::CanRead(Handle h) const {
     const auto i = entries_.find(key(h));
     return !active_ && i != entries_.end() && i->second.initialized &&

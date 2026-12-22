@@ -295,7 +295,7 @@ public:
             const auto* t = passes.Description(h);
             return ShaderTextureInfo{r && r->texture, r && r->uploaded,
                                      r && (t ? passes.CanSample(h) : r->uploaded), r && r->srgb,
-                                     t ? t->format : TextureFormat::Rgba8};
+                                     t ? t->format : (r ? r->image.format : TextureFormat::Rgba8)};
         });
         genericError = result.reason;
         if (!result)
@@ -967,10 +967,12 @@ public:
         r.texture = true;
         r.image = d;
         auto description = Texture(d.width, d.height, detail::DxgiFormat(d.format));
-        if (d.storage)
+        if (d.storage) {
             description.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
-        if (!Allocate(description, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COPY_DEST,
-                      r.native))
+            r.uploaded = true;
+            r.state = D3D12_RESOURCE_STATE_COMMON;
+        }
+        if (!Allocate(description, D3D12_HEAP_TYPE_DEFAULT, r.state, r.native))
             return {};
         const auto h = Insert(std::move(r));
         if (h)
@@ -2438,7 +2440,10 @@ public:
             case ShaderBindingKind::Texture: {
                 const auto* value = findTexture(binding.slot);
                 auto* resource = value ? Find(value->texture) : nullptr;
-                if (!resource || !resource->native || !resource->texture || !resource->uploaded) {
+                const auto* target = value ? passes.Description(value->texture) : nullptr;
+                if (!resource || !resource->native || !resource->texture ||
+                    (target ? !passes.CanSampleOutsidePass(value->texture)
+                            : (!resource->uploaded || IsDepthStencil(resource->image.format)))) {
                     genericError = "compute_sampled_texture_required";
                     return false;
                 }
@@ -2606,6 +2611,16 @@ public:
         uav.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
         uav.UAV.pResource = nullptr;
         list->ResourceBarrier(1, &uav);
+        // Transition written storage textures back to COMMON so both direct-queue
+        // pixel shader reads (implicit promotion + decay) and async compute-queue
+        // reuses stay valid without queue-incompatible state transitions.
+        for (const auto& use : uses) {
+            if (use.space == 'u' && use.texture && use.resource) {
+                Barrier(list, use.resource->native.Get(), use.resource->state,
+                        D3D12_RESOURCE_STATE_COMMON);
+                use.resource->state = D3D12_RESOURCE_STATE_COMMON;
+            }
+        }
         if (FAILED(lastError = list->Close())) {
             genericError = "compute_record_failed";
             return false;

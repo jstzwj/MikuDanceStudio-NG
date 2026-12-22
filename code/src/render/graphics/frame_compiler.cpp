@@ -114,11 +114,14 @@ bool EnsureTarget(rhi::RenderFrame& frame, std::uint64_t id,
 struct BoundTexture {
     TextureHandle texture;
     RenderTextureHandle target;
+    ComputeTextureHandle computeTexture;
     bool isTarget = false;
+    bool isCompute = false;
 };
 
 struct CompileState {
     rhi::RenderFrame frame;
+    const NativeComputeTextureResolver* resolveComputeTexture = nullptr;
     const std::vector<rhi::ModelReplayResource>* lastProgramResources = nullptr;
     std::string reason;
     std::optional<std::size_t> pass;
@@ -160,6 +163,13 @@ struct CompileState {
         return true;
     }
 };
+
+const rhi::FrameTarget* FindTarget(const rhi::RenderFrame& frame, std::uint64_t id) {
+    const auto found =
+        std::find_if(frame.targets.begin(), frame.targets.end(),
+                     [&](const rhi::FrameTarget& target) { return target.id == id; });
+    return found == frame.targets.end() ? nullptr : &*found;
+}
 
 bool ApplySetTargets(CompileState& state, const RecordedCommand& command,
                      const ResourceRegistry& registry) {
@@ -219,8 +229,13 @@ bool ApplySetTargets(CompileState& state, const RecordedCommand& command,
             continue; // sparse slot
         // A resolved multisample attachment produces the single-sample final
         // product; the multisample target itself is not CopySource.
-        if (!state.frame.shadowOnly)
-            state.frame.finalColor = attachment->resolve ? attachment->resolve : attachment->target;
+        const std::uint64_t candidate =
+            attachment->resolve ? attachment->resolve : attachment->target;
+        const auto* candidateTarget = FindTarget(state.frame, candidate);
+        if (!state.frame.shadowOnly && candidateTarget &&
+            candidateTarget->description.format == rhi::TextureFormat::Rgba8 &&
+            candidateTarget->description.mips == 1)
+            state.frame.finalColor = candidate;
         break;
     }
     return state.StartPass(pass);
@@ -328,13 +343,6 @@ bool AddResource(rhi::RenderFrame& frame, rhi::ModelReplayResource resource, std
     }
     frame.resources.push_back(std::move(resource));
     return true;
-}
-
-const rhi::FrameTarget* FindTarget(const rhi::RenderFrame& frame, std::uint64_t id) {
-    const auto found =
-        std::find_if(frame.targets.begin(), frame.targets.end(),
-                     [&](const rhi::FrameTarget& target) { return target.id == id; });
-    return found == frame.targets.end() ? nullptr : &*found;
 }
 
 bool ApplyShaderDraw(CompileState& state, const RecordedCommand& command,
@@ -471,6 +479,19 @@ bool ApplyShaderDraw(CompileState& state, const RecordedCommand& command,
                 if (std::find(pass.sampled.begin(), pass.sampled.end(), target->id) ==
                     pass.sampled.end())
                     pass.sampled.push_back(target->id);
+            } else if (found->second.isCompute) {
+                const rhi::Handle native =
+                    (state.resolveComputeTexture && *state.resolveComputeTexture)
+                        ? (*state.resolveComputeTexture)(found->second.computeTexture)
+                        : rhi::Handle{};
+                if (!native) {
+                    state.reason = "unknown_compute_texture";
+                    return false;
+                }
+                rhi::ReplayShaderTextureBinding texture;
+                texture.slot = binding.slot;
+                texture.residentTexture = native;
+                shader.textures.push_back(std::move(texture));
             } else {
                 const auto* texture = registry.FindTexture(found->second.texture);
                 if (!texture) {
@@ -581,8 +602,12 @@ bool ApplyShaderDraw(CompileState& state, const RecordedCommand& command,
     }
     auto& pass = state.frame.passes[*state.pass];
     pass.draws.push_back(std::move(draw));
-    if (!state.frame.shadowOnly)
-        state.frame.finalColor = state.colors[0];
+    if (!state.frame.shadowOnly && state.colors[0]) {
+        const auto* primary = FindTarget(state.frame, state.colors[0]);
+        if (primary && primary->description.format == rhi::TextureFormat::Rgba8 &&
+            primary->description.mips == 1)
+            state.frame.finalColor = state.colors[0];
+    }
     return true;
 }
 
@@ -872,11 +897,13 @@ bool ApplyGenerateMips(CompileState& state, const RecordedCommand& command,
 } // namespace
 
 bool CompileFrame(const FrameCommandStream& stream, const ResourceRegistry& registry,
-                  CompiledFrame& compiled, std::string& reason) {
+                  CompiledFrame& compiled, std::string& reason,
+                  const NativeComputeTextureResolver& resolveComputeTexture) {
     // Shadow-only streams intentionally have no RGBA8 final color.
     compiled = {};
     reason.clear();
     CompileState state;
+    state.resolveComputeTexture = &resolveComputeTexture;
     state.frame.shadowOnly = stream.shadowOnly;
 
     // Temporary targets are declared before use; keep their descriptions even
@@ -946,10 +973,12 @@ bool CompileFrame(const FrameCommandStream& stream, const ResourceRegistry& regi
             case RecordedOp::Texture: {
                 BoundTexture binding;
                 binding.isTarget = command.textureIsTarget;
+                binding.isCompute = command.textureIsCompute;
                 binding.texture = command.texture;
                 binding.target = command.textureTarget;
+                binding.computeTexture = command.textureCompute;
                 state.textures[command.slot] = binding;
-                if (command.slot == 0 && !command.textureIsTarget)
+                if (command.slot == 0 && !command.textureIsTarget && !command.textureIsCompute)
                     state.texture0 = command.texture;
                 if (command.textureIsTarget && state.pass) {
                     auto& pass = state.frame.passes[*state.pass];
