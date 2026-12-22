@@ -70,6 +70,10 @@ struct ShaderBinding {
     // DXIL namespace hint: read-only StorageBuffer binds as an SRV (t#),
     // writable as a UAV (u#). Reflection-based DXBC/HLSL paths ignore it.
     bool readOnly = false;
+    // Optional declaration name for reflection-based D3D11 binding resolution.
+    // It must match the HLSL variable/cbuffer name when set; the portable slot
+    // remains the key used by dispatch bindings and the other backends.
+    std::string name;
 };
 
 struct ShaderVertexInput {

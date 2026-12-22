@@ -544,6 +544,28 @@ void BuildMetalEmission(rt::RtScene& scene, bool addAreaLight) {
     scene.backgroundColor = {0.01f, 0.01f, 0.01f};
 }
 
+// A perfect mirror reflecting a small finite sun. The specular highlight is
+// only a few subpixels wide; this is the fixture for the subpixel glint
+// estimator (ProbeGlint/LocateGlint) rather than for broad MIS.
+void BuildGlint(rt::RtScene& scene) {
+    Kit kit(scene);
+    rt::RtMaterial mirror;
+    mirror.albedo = {1.0f, 1.0f, 1.0f};
+    mirror.metallic = 1.0f;
+    mirror.smoothness = 1.0f;
+    mirror.roughness = 0.0f;
+    kit.Quad({-200, -200, 0}, {200, -200, 0}, {200, 200, 0}, {-200, 200, 0}, {0, 0, -1},
+             kit.Material(mirror));
+    Camera(scene, V(0, 0, -120), V(0, 0, 0), 45.0f);
+    scene.useSky = false;
+    scene.sky.intensity = 0.0f;
+    scene.sky.sunDirection = {0.0f, 0.0f, -1.0f};
+    scene.sky.sunColor = {1.0f, 1.0f, 1.0f};
+    scene.sky.sunIntensity = 1.0f;
+    scene.sky.sunAngularRadius = 0.02f;
+    scene.backgroundColor = {0.0f, 0.0f, 0.0f};
+}
+
 // Shared glass fixture: a sunlit white room with one (or two nested) glass boxes
 // between the sun and the back wall, so absorption and refraction affect the
 // shadow the glass casts.
@@ -644,6 +666,19 @@ void BuildGlassFullFrame(rt::RtScene& scene) {
     scene.sky.sunIntensity = 1.2f;
 }
 
+// Camera starts inside a glass slab in front of a uniform background. This
+// exercises the reference medium stack's sensor initialization and the
+// per-segment absorption before the first interface without sun variance.
+void BuildGlassInside(rt::RtScene& scene) {
+    Kit kit(scene);
+    kit.Box(V(0, 120, 120), V(400, 400, 20), kit.Material(ClearGlass()));
+    Camera(scene, V(0, 120, 120), V(0, 120, 300), 45.0f);
+    scene.useSky = false;
+    scene.sky.intensity = 0.0f;
+    scene.sky.sunIntensity = 0.0f;
+    scene.backgroundColor = {0.5f, 0.5f, 0.5f};
+}
+
 // Pure transmission measurement: a glass slab in front of a uniform background.
 // The CPU/GPU ratio is the transmittance ratio (Fresnel + Beer-Lambert) with no
 // other transport in the way.
@@ -686,6 +721,16 @@ void BuildGlassColored(rt::RtScene& scene) {
     BuildGlassScene(scene, glass, 40.0f, false);
 }
 
+// High-Abbe glass with HERO packets: exercises wavelength-dependent IOR and
+// the first-dispersive-interface split in the scheme-3 path.
+void BuildDispersion(rt::RtScene& scene) {
+    rt::RtMaterial glass = ClearGlass();
+    glass.ior = 1.6f;
+    glass.abbeNumber = 20.0f;
+    glass.extinction = {0.05f, 0.05f, 0.05f};
+    BuildGlassScene(scene, glass, 40.0f, false);
+}
+
 // Two concentric dielectric shells: the CPU keeps a medium stack, scheme 3 a
 // single inside/outside flag, so nested glass is the sharpest media check.
 void BuildGlassNested(rt::RtScene& scene) {
@@ -708,6 +753,21 @@ void BuildCaustic(rt::RtScene& scene) {
     scene.sky.sunDirection = SunDirection();
     scene.sky.sunColor = {1.0f, 1.0f, 1.0f};
     scene.sky.sunIntensity = 3.0f;
+    scene.backgroundColor = {0.0f, 0.0f, 0.0f};
+}
+
+// Small finite sun seen through a glass sphere: exercises the subpixel solar
+// glint path without the large diffuse floor that dominates the caustic probe.
+void BuildGlintGlass(rt::RtScene& scene) {
+    Kit kit(scene);
+    kit.Sphere(V(0, 150, 200), 90.0f, kit.Material(ClearGlass()));
+    Camera(scene, V(0, 200, -260), V(0, 150, 200), 35.0f);
+    scene.useSky = false;
+    scene.sky.intensity = 0.0f;
+    scene.sky.sunDirection = SunDirection();
+    scene.sky.sunColor = {1.0f, 1.0f, 1.0f};
+    scene.sky.sunIntensity = 3.0f;
+    scene.sky.sunAngularRadius = 0.02f;
     scene.backgroundColor = {0.0f, 0.0f, 0.0f};
 }
 
@@ -954,17 +1014,20 @@ const Probe kProbes[] = {
     {"metal_emission_mixed", "same mirror and mesh emitter with an unrelated area light",
      [](rt::RtScene& scene) { BuildMetalEmission(scene, true); }, 0.95, 1.05, 5.0, false, false,
      false, 0.0, true, false, 5.0},
+    {"mirror_sun", "perfect mirror reflecting a small finite sun (sanity check)",
+     BuildGlint, 0.95, 1.05, 30.0, false, false, false, 0.0},
     {"glass", "thin glass box in front of a sunlit wall", BuildGlass, 0.95, 1.05, 30.0, false,
      false, false, 0.0},
-    // Known gap: the CPU reference transmits ~15% more light through glass to a
-    // lit *surface* than scheme 3 (an escaped background through the same glass
-    // matches). Tracked, not silently passing; see docs section 7.10.
+    // The glass endpoint estimator now mirrors the reference SpecularStep, so
+    // this is a hard gate again (was the P2 glass_full gap).
     {"glass_full", "whole frame is glass over a sunlit wall", BuildGlassFullFrame, 0.95, 1.05,
-     30.0, false, true, false, 0.0},
+     30.0, false, false, false, 0.0},
+    {"glass_inside", "camera starting inside a glass slab over a uniform background",
+     BuildGlassInside, 0.95, 1.05, 30.0, false, false, false, 0.0},
     {"glass_full_open", "glass_full without the slab (transmittance reference)",
      BuildGlassFullFrameOpen, 0.97, 1.03, 30.0, false, false, false, 0.0},
     {"glass_full2", "glass_full with two slabs in series", BuildGlassFullFrame2, 0.95, 1.05,
-     30.0, false, true, false, 0.0},
+     30.0, false, false, false, 0.0},
     {"glass_transmit", "glass slab face-on over a uniform background",
      [](rt::RtScene& scene) { BuildGlassTransmitScene(scene, false); }, 0.95, 1.05, 30.0, false,
      false, false, 0.0},
@@ -975,6 +1038,8 @@ const Probe kProbes[] = {
      false, false, false, 0.0},
     {"glass_colored", "thick red-absorbing glass box", BuildGlassColored, 0.95, 1.05, 30.0,
      false, false, false, 0.0},
+    {"dispersion", "thick high-Abbe glass box under HERO wavelength packets",
+     BuildDispersion, 0.95, 1.05, 30.0, false, false, false, 0.0},
     {"glass_nested", "two concentric glass shells", BuildGlassNested, 0.95, 1.05, 30.0, false,
      false, false, 0.0},
     {"glass_rough", "rough dielectric box (GGX vs perturbed normal)", BuildGlassRough, 0.95, 1.05,
@@ -982,6 +1047,8 @@ const Probe kProbes[] = {
     // Known gap (P5): scheme 3's photon splat under-represents the focal region.
     {"caustic", "focussed sunlight through a glass sphere", BuildCaustic, 0.95, 1.05, 30.0,
      false, true, false, 0.0},
+    {"glint_glass", "small finite sun glint through a glass sphere",
+     BuildGlintGlass, 0.95, 1.05, 30.0, false, true, false, 0.0},
     {"texture", "red/white checker wall under the sun", BuildTexture, 0.97, 1.03, 20.0, false,
      false, false, 0.0, false, true},
     {"texture_grey", "neutral checker wall (colour-space control)", BuildTextureGrey, 0.97, 1.03,
@@ -998,7 +1065,7 @@ const Probe kProbes[] = {
     // solar guiding. Measured ratio over 8/16/32/64 spp: 1.086/1.088/1.099/0.942
     // with a stable CPU mean (0.0309), so the window is widened instead of
     // tracking a known gap - it still alarms if the probe drifts past +-10%.
-    {"glossy_area", "glossy + metal spheres under one area light", BuildGlossyArea, 0.90, 1.10,
+    {"glossy_area", "glossy + metal spheres under one area light", BuildGlossyArea, 0.95, 1.05,
      40.0, false, false, false, 0.0},
     {"spot", "spot cone with an occluder", BuildSpot, 0.95, 1.05, 40.0, false, false, false,
      0.0},

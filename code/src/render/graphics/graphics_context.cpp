@@ -226,6 +226,7 @@ ComputeProgramHandle GraphicsContext::CreateComputeProgram(const ComputeProgramD
             return {};
         }
         mapped.slot = binding.slot;
+        mapped.name = binding.name;
         mapped.stages = 4;
         mapped.bytes = binding.bytes;
         mapped.readOnly = binding.readOnly;

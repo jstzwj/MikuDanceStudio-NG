@@ -99,6 +99,9 @@ public:
             mix(&slot, sizeof slot);
             const auto kind = static_cast<unsigned>(binding.kind);
             mix(&kind, sizeof kind);
+            const bool readOnly = binding.readOnly;
+            mix(&readOnly, sizeof readOnly);
+            mix(binding.name.data(), binding.name.size());
         }
         mix(description.module.hlsl.data(), description.module.hlsl.size());
         mix(description.module.spirv.data(), description.module.spirv.size());

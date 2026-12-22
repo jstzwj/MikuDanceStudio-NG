@@ -169,6 +169,8 @@ BIND(7) StructuredBuffer<uint> gTriMaterial : register(t7);
 BIND(8) StructuredBuffer<float4> gMaterials : register(t8);
 
 #include "pt_sampling.hlsli"
+#include "reference_spectrum.hlsli"
+#include "reference_sampler.hlsli"
 
 // Exact unpolarized dielectric Fresnel, matching the CPU reference's
 // InterfaceFresnel. Schlick underestimates the reflected share over most of the
@@ -360,18 +362,6 @@ float FresnelDielectricExact(float n1, float n2, float3 incident, float3 normal)
     const float rs = (c - eta * t) / (c + eta * t);
     const float rp = (eta * c - t) / (eta * c + t);
     return 0.5 * (rs * rs + rp * rp);
-}
-
-float3 SrgbLinearToAcescg(float3 c) {
-    return float3(c.x * 0.613161185 + c.y * 0.339469531 + c.z * 0.047369173,
-                  c.x * 0.070204929 + c.y * 0.916347781 + c.z * 0.013447497,
-                  c.x * 0.020622986 + c.y * 0.109584476 + c.z * 0.869792355);
-}
-
-float3 AcescgToSrgbLinear(float3 c) {
-    return float3(c.x * 1.704866636 - c.y * 0.621629500 - c.z * 0.083236835,
-                  -c.x * 0.130264030 + c.y * 1.140807098 - c.z * 0.010543321,
-                  -c.x * 0.024010933 - c.y * 0.128990431 + c.z * 1.153001600);
 }
 
 float3 SkyRadiance(float3 direction) {
@@ -622,9 +612,7 @@ RaySpec ShadowSegment(float3 position, float3 normal, float3 target) {
 struct Surface {
     float3 position;
     float3 normal; // interpolated, unflipped
-#ifdef MDS_SHARC_ACTIVE
     float3 geometricNormal;
-#endif
     uint material;
     float t;
     float2 uv;
@@ -649,15 +637,28 @@ Surface MakeSurface(RaySpec ray, Hit hit) {
     if (dot(n, n) < 1e-12)
         n = cross(p1 - p0, p2 - p0);
     surface.normal = normalize(n);
-#ifdef MDS_SHARC_ACTIVE
     const float3 geom = cross(p1 - p0, p2 - p0);
     const float geomLength2 = dot(geom, geom);
-    surface.geometricNormal = geomLength2 > 1e-30 ? geom * rsqrt(geomLength2) : surface.normal;
-#endif
+    float3 boundary = geomLength2 > 1e-30 ? geom * rsqrt(geomLength2) : surface.normal;
+    // Imported vertex normals may be opposite to triangle winding. The
+    // reference's BoundaryNormal aligns the geometric plane with the shading
+    // normal, which is required for inside/outside decisions on nested glass.
+    if (dot(boundary, surface.normal) < 0.0)
+        boundary = -boundary;
+    surface.geometricNormal = boundary;
     surface.material = gTriMaterial[hit.primitive];
     surface.t = hit.t;
     surface.uv = uv0 * w + uv1 * hit.bary.x + uv2 * hit.bary.y;
     return surface;
+}
+
+float3 SpecularNormal(Surface surface, float3 dir, bool entering, float eta, bool glass) {
+    const float3 geometric = entering ? surface.geometricNormal : -surface.geometricNormal;
+    const float3 shading = entering ? surface.normal : -surface.normal;
+    if (dot(dir, shading) < 0.0 && dot(reflect(dir, shading), geometric) > 0.0 &&
+        (!glass || dot(refract(dir, shading, 1.0 / max(eta, 1e-6)), geometric) <= 0.0))
+        return shading;
+    return geometric;
 }
 
 float3 LoadAtlas(int2 coord) {
@@ -706,10 +707,176 @@ float3 MaterialAlbedo(uint material, float2 uv, uint primitive) {
     return albedo;
 }
 
+// ---------------------------------------------------------------------------
+// Reference medium stack, ported from reference_transport.hlsli's
+// PtMedium/PtMedia. The previous boolean state could not represent nested
+// volumes, a camera inside glass, or an exit that does not match the active
+// material. This state is kept in the camera path only; the photon pass uses
+// its own compact transport.
+// ---------------------------------------------------------------------------
+struct RayPTMedium {
+    float3 sigma;
+    float nd;
+    float abbe;
+    uint materialId;
+};
+struct RayPTMedia {
+    RayPTMedium current;
+    RayPTMedium parent;
+    uint depth;
+};
+RayPTMedium AirMedium() {
+    RayPTMedium m;
+    m.sigma = 0.0;
+    m.nd = 0.0;
+    m.abbe = 0.0;
+    m.materialId = 0xffffffffu;
+    return m;
+}
+RayPTMedia ExteriorMedia() {
+    RayPTMedia m;
+    m.current = AirMedium();
+    m.parent = m.current;
+    m.depth = 0u;
+    return m;
+}
+bool IsGlassMaterial(uint material) {
+    return gMaterials[material * kMaterialStride + 2].z > 0.5;
+}
+RayPTMedium InteriorMedium(Surface surface, float3 albedo, uint first) {
+    RayPTMedium m;
+    const uint base = surface.material * kMaterialStride;
+    const float4 m2 = gMaterials[base + 2];
+    const float4 m3 = gMaterials[base + 3];
+    m.sigma = (1.0 - saturate(ToSpectrum(SrgbLinearToAcescg(albedo), first))) *
+              ToSpectrum(SrgbLinearToAcescg(max(m3.rgb, 0.0)), first);
+    m.nd = m2.y;
+    m.abbe = max(0.0, gMaterials[base + 4].w);
+    m.materialId = surface.material;
+    return m;
+}
+float MediumIor(RayPTMedium medium, uint slot) {
+    if (!(medium.nd > 0.0))
+        return 1.0;
+#if MDS_RT_SPECTRAL_MODE == MDS_RT_RGB
+    return medium.nd;
+#else
+    return GlassIor(medium.nd, medium.abbe, slot);
+#endif
+}
+float3 MediumAttenuation(float3 sigma, float distance) {
+    return exp(-sigma * distance);
+}
+bool InsideGlassBounds(float3 position) {
+    if (!(gPhotonFocus.w > 0.0))
+        return false;
+    const float3 d = position - gPhotonFocus.xyz;
+    return dot(d, d) <= gPhotonFocus.w * gPhotonFocus.w;
+}
+// Skip balanced entry/exit pairs and return the first exit of the volume
+// containing the origin. Only called when the origin is inside the glass
+// bounding sphere, so the common outside-camera path pays nothing.
+RayPTMedium ContainingMedium(float3 origin, float3 direction, uint first) {
+    uint entered = 0u;
+    [loop]
+    for (uint step = 0u; step < 64u; ++step) {
+        RaySpec probe;
+        probe.Origin = origin;
+        probe.Direction = direction;
+        probe.TMin = 0.001;
+        probe.TMax = 10000.0;
+        const Hit hit = TraceClosest(probe);
+        if (!hit.hit)
+            return AirMedium();
+        const Surface surface = MakeSurface(probe, hit);
+        if (IsGlassMaterial(surface.material)) {
+            if (dot(direction, surface.geometricNormal) < 0.0) {
+                ++entered;
+            } else if (entered == 0u) {
+                return InteriorMedium(
+                    surface, MaterialAlbedo(surface.material, surface.uv, hit.primitive), first);
+            } else {
+                --entered;
+            }
+        }
+        origin = surface.position +
+                 surface.geometricNormal *
+                     (dot(direction, surface.geometricNormal) < 0.0 ? -0.0001 : 0.0001);
+    }
+    return AirMedium();
+}
+RayPTMedia SensorMedia(float3 origin, float3 direction, uint first) {
+    RayPTMedia media = ExteriorMedia();
+    if (InsideGlassBounds(origin)) {
+        media.current = ContainingMedium(origin, direction, first);
+        if (media.current.nd > 0.0) {
+            media.depth = 0xffffffffu;
+            media.parent.nd = -1.0;
+        }
+    }
+    return media;
+}
+RayPTMedium AcrossBoundary(RayPTMedia media, Surface surface, bool entering, float3 direction,
+                           uint primitive, uint first) {
+    if (!IsGlassMaterial(surface.material))
+        return media.current;
+    if (entering)
+        return InteriorMedium(
+            surface, MaterialAlbedo(surface.material, surface.uv, primitive), first);
+    // Only a matching exit changes the active medium. Crossing a buried
+    // boundary in overlapping volumes leaves the more recent medium active.
+    if (media.current.materialId != surface.material)
+        return media.current;
+    if (media.depth <= 1u)
+        return AirMedium();
+    if (media.parent.nd >= 0.0)
+        return media.parent;
+    const float3 origin =
+        surface.position + surface.geometricNormal *
+                               (dot(direction, surface.geometricNormal) < 0.0 ? -0.0001 : 0.0001);
+    return ContainingMedium(origin, direction, first);
+}
+float InterfaceEta(RayPTMedia media, RayPTMedium target, Surface surface, uint slot) {
+    if (!IsGlassMaterial(surface.material))
+        return 1.0;
+    // The ratios telescope even for open or self-intersecting meshes.
+    return MediumIor(target, slot) / MediumIor(media.current, slot);
+}
+RayPTMedia CrossBoundary(RayPTMedia media, RayPTMedium target, Surface surface, bool entering) {
+    if (!entering && media.current.materialId != surface.material) {
+        if (media.parent.nd > 0.0 && media.parent.materialId == surface.material) {
+            if (media.depth != 0xffffffffu)
+                --media.depth;
+            media.parent.nd = -1.0;
+        }
+        return media;
+    }
+    if (target.nd == 0.0)
+        return ExteriorMedia();
+    if (entering) {
+        media.parent = media.current;
+        if (media.depth != 0xffffffffu)
+            ++media.depth;
+    } else {
+        media.parent.nd = -1.0;
+        if (media.depth != 0xffffffffu)
+            --media.depth;
+    }
+    media.current = target;
+    return media;
+}
 
-float3 TracePath(RaySpec primaryRay, inout uint rng) {
+
+float3 TracePath(RaySpec primaryRay, inout uint rng, uint first, uint lane,
+                 ReferencePath samples, out float3 solarCaustic) {
     float3 radiance = 0.0;
+    solarCaustic = float3(0, 0, 0);
+#if MDS_RT_SPECTRAL_MODE == MDS_RT_RGB
     float3 throughput = 1.0;
+#else
+    float3 throughput = float3(lane == 0 ? 1.0 : 0.0, lane == 1 ? 1.0 : 0.0,
+                               lane == 2 ? 1.0 : 0.0);
+#endif
     // Solid-angle pdf of the BSDF sample that produced the current hit (0 after a
     // delta event). Feeds the MIS weight of catalogue emitters.
     float lastBsdfPdf = 0.0;
@@ -720,11 +887,15 @@ float3 TracePath(RaySpec primaryRay, inout uint rng) {
     RaySpec ray = primaryRay;
     uint opaqueBounces = 0;
     uint transparentBounces = 0;
-    bool insideGlass = false;
-    // Absorption coefficient of the medium the ray is travelling through, in the
-    // ACEScg working space (zero in air). Mirrors the legacy PtMedia state.
-    float3 mediumSigma = 0.0;
+    // Reference medium state (current/parent/depth). The sigma is in the ACEScg
+    // working space; the per-segment transmittance is converted back to linear
+    // sRGB below before it is applied to the throughput.
+    RayPTMedia media = SensorMedia(ray.Origin, ray.Direction, first);
     bool primary = true;
+    // Set after the glass endpoint estimator has already added the chosen
+    // endpoint's emission; the next loop iteration must not add it again.
+    bool emissionAccounted = false;
+    uint specDepth = 0u;
     const uint maxOpaque = gCounts.y;
     const uint maxTransparent = gCounts.z;
 #if defined(MDS_SHARC_UPDATE) || defined(MDS_SHARC_QUERY)
@@ -745,16 +916,22 @@ float3 TracePath(RaySpec primaryRay, inout uint rng) {
         // treating the ACEScg coefficient as an sRGB one left strongly coloured
         // glass visibly less saturated (red ~8% bright on the red-absorbing
         // probe) because the channel mixing was dropped.
-        throughput *= max(AcescgToSrgbLinear(exp(-mediumSigma * max(hit.t, 0.0))), 0.0);
+        throughput *= MediumAttenuation(media.current.sigma, max(hit.t, 0.0));
         if (!hit.hit) {
-            radiance += throughput * SkyRadiance(ray.Direction);
+            radiance +=
+                throughput * ToSpectrum(SrgbLinearToAcescg(SkyRadiance(ray.Direction)), first);
             // Balance a BSDF hit on the disc against explicit sun sampling.
             // Primary and delta rays have no competing sample and see the full disc.
             if (sunWidth > 1e-9 && gSunDir.w > 0.0 &&
                 dot(ray.Direction, normalize(gSunDir.xyz)) >= 1.0 - sunWidth) {
                 const float sunPdf = 1.0 / sunSolidAngle;
                 const float mis = lastBsdfPdf > 0.0 ? lastBsdfPdf / (lastBsdfPdf + sunPdf) : 1.0;
-                radiance += throughput * gSunColor.rgb * (gSunDir.w * sunPdf * mis);
+                const float3 solar =
+                    throughput * ToSpectrum(SrgbLinearToAcescg(gSunColor.rgb), first) *
+                    (gSunDir.w * sunPdf * mis);
+                radiance += solar;
+                if (transparentBounces > 0u && lastBsdfPdf == 0.0)
+                    solarCaustic += solar;
             }
             break;
         }
@@ -765,11 +942,12 @@ float3 TracePath(RaySpec primaryRay, inout uint rng) {
         float4 m3 = gMaterials[surface.material * kMaterialStride + 3];
         const float materialOpacity = gMaterials[surface.material * kMaterialStride + 4].x;
         float3 albedo = MaterialAlbedo(surface.material, surface.uv, hit.primitive);
+        albedo = ToSpectrum(SrgbLinearToAcescg(albedo), first);
 #ifdef MDS_RT_DEBUG_ALBEDO
         if (primary)
             return albedo;
 #endif
-        float3 emission = m1.rgb * m1.w;
+        float3 emission = ToSpectrum(SrgbLinearToAcescg(m1.rgb * m1.w), first);
         // Stochastic coverage: alpha below one lets the ray pass through
         // without shading, matching the coverage model of the legacy worker.
         if (materialOpacity < 1.0 && Random01(rng) >= saturate(materialOpacity)) {
@@ -785,22 +963,28 @@ float3 TracePath(RaySpec primaryRay, inout uint rng) {
         // proxy an emissive mesh, so adding both terms would double-count it.
         // Light sampling cannot generate a delta event such as a mirror bounce.
         const bool visibleEmission = primary || !hasAnalyticLights || lastBsdfPdf == 0.0;
-        if (visibleEmission && (!oneSided || frontSide) && any(emission > 0.0)) {
-            float misWeight = 1.0;
-            // Only a continuous BSDF sample competes with the mesh light sampler.
-            if (!primary && catalogueMode && lastBsdfPdf > 0.0) {
-                const float lightCos = saturate(abs(dot(normalize(surface.normal), ray.Direction)));
-                if (lightCos > 1e-6) {
-                    const float lightPdf = hit.t * hit.t / (gLightTri.y * lightCos);
-                    misWeight = lastBsdfPdf / (lightPdf + lastBsdfPdf);
+        if (!emissionAccounted) {
+            if (visibleEmission && (!oneSided || frontSide) && any(emission > 0.0)) {
+                float misWeight = 1.0;
+                // Only a continuous BSDF sample competes with the mesh light sampler.
+                if (!primary && catalogueMode && lastBsdfPdf > 0.0) {
+                    const float lightCos =
+                        saturate(abs(dot(normalize(surface.normal), ray.Direction)));
+                    if (lightCos > 1e-6) {
+                        const float lightPdf = hit.t * hit.t / (gLightTri.y * lightCos);
+                        misWeight = lastBsdfPdf / (lightPdf + lastBsdfPdf);
+                    }
                 }
+                radiance += throughput * emission * misWeight;
             }
-            radiance += throughput * emission * misWeight;
         }
+        emissionAccounted = false;
 
-        float3 outward = surface.normal;
-        bool entering = dot(outward, ray.Direction) < 0.0;
-        float3 facing = entering ? outward : -outward;
+        // Boundary membership uses the geometric plane; shading (including a
+        // perturbed dielectric normal) uses the interpolated shading normal.
+        const bool entering = dot(surface.geometricNormal, ray.Direction) < 0.0;
+        const float3 facing =
+            dot(surface.normal, ray.Direction) < 0.0 ? surface.normal : -surface.normal;
         // Reference BSDF fractions: a conductor fraction `metallic`, a dielectric
         // specular lobe of `(1-metallic)*smoothness` and a Lambertian remainder
         // `(1-metallic)*(1-smoothness)`. The diffuse albedo previously kept
@@ -814,23 +998,113 @@ float3 TracePath(RaySpec primaryRay, inout uint rng) {
         if (m2.z > 0.5) {
             if (transparentBounces >= maxTransparent)
                 break;
-            // The medium state is tracked explicitly: relying on the winding of
-            // `surface.normal` made inside/outside flip for meshes with mixed
-            // winding, and every wrong flip re-amplified the transmitted light.
-            const bool enteringGlass = !insideGlass;
-            float3 n = facing;
+            const RayPTMedium target =
+                AcrossBoundary(media, surface, entering, ray.Direction, hit.primitive, first);
+            const float eta = InterfaceEta(media, target, surface, first + lane);
+            float3 n = m2.w < 0.01 ? SpecularNormal(surface, ray.Direction, entering, eta, true)
+                                   : facing;
             if (m2.w > 0.0) {
                 float3 perturb = RandomUnitVector(rng) * m2.w;
                 n = normalize(n + perturb);
             }
             float3 reflection = reflect(ray.Direction, n);
-            float n1 = enteringGlass ? 1.0 : m2.y;
-            float n2 = enteringGlass ? m2.y : 1.0;
-            float3 refraction = refract(ray.Direction, n, n1 / n2);
+            float3 refraction = refract(ray.Direction, n, 1.0 / max(eta, 1e-6));
             bool tir = dot(refraction, refraction) < 1e-8;
             if (tir)
                 refraction = reflection;
-            float fresnel = FresnelDielectricExact(n1, n2, ray.Direction, n);
+            float fresnel = FresnelDielectricExact(1.0, eta, ray.Direction, n);
+            // Smooth glass has alpha == 0 in the reference BSDF. The reference
+            // evaluates both Fresnel endpoints (SpecularStep) and continues from
+            // the live branch with the summed live mass; sampling only one branch
+            // left glass_full ~5.5% dark. Keep the rough-glass branch below on
+            // ordinary BSDF sampling.
+            if (m2.w < 0.01) {
+                const float massR = fresnel;
+                const float massT = tir ? 0.0 : saturate(1.0 - fresnel);
+#ifdef MDS_ENABLE_GLINT
+                const float choice = ReferencePathSample(samples, specDepth, 7u);
+#else
+                const float choice = Random01(rng);
+#endif
+                float liveMass = 0.0;
+                bool continues = false;
+                bool chosenTransmit = false;
+                float3 chosenWeight = 0.0;
+                RaySpec chosenRay = (RaySpec)0;
+                [unroll]
+                for (uint event = 0; event < 2; ++event) {
+                    const bool transmit = event != 0;
+                    const float mass = transmit ? massT : massR;
+                    if (mass <= 0.0)
+                        continue;
+                    const float3 wi = transmit ? refraction : reflection;
+                    if (dot(wi, wi) < 1e-8)
+                        continue;
+                    const float invEta2 = 1.0 / (eta * eta);
+                    const float3 factor = transmit ? float3(invEta2, invEta2, invEta2)
+                                                   : float3(1.0, 1.0, 1.0);
+                    RaySpec endpointRay;
+                    endpointRay.Origin =
+                        surface.position +
+                        surface.geometricNormal *
+                            (dot(surface.geometricNormal, wi) < 0.0 ? -0.0015 : 0.0015);
+                    endpointRay.Direction = normalize(wi);
+                    endpointRay.TMin = 0.0;
+                    endpointRay.TMax = 10000.0;
+                    const Hit endpointHit = TraceClosest(endpointRay);
+                    RayPTMedium medium = media.current;
+                    if (transmit)
+                        medium = target;
+                    const float distance = endpointHit.hit ? endpointHit.t : 1e30;
+                    const float3 attenuation = MediumAttenuation(medium.sigma, distance);
+                    const float3 beta = factor * mass * attenuation;
+                    if (endpointHit.hit) {
+                        const Surface endpoint = MakeSurface(endpointRay, endpointHit);
+                        const float4 em1 =
+                            gMaterials[endpoint.material * kMaterialStride + 1];
+                        const float3 endpointEmission =
+                            ToSpectrum(SrgbLinearToAcescg(em1.rgb * em1.w), first);
+                        const bool endpointOneSided =
+                            gMaterials[endpoint.material * kMaterialStride + 4].z > 0.5;
+                        const bool endpointFront =
+                            dot(endpointRay.Direction, endpoint.normal) <= 0.0;
+                        if (!endpointOneSided || endpointFront)
+                            radiance += throughput * beta * endpointEmission;
+                        liveMass += mass;
+                        if (!continues || choice >= fresnel) {
+                            continues = true;
+                            chosenTransmit = transmit;
+                            chosenWeight = factor;
+                            chosenRay = endpointRay;
+                        }
+                    } else {
+                        radiance += throughput * beta *
+                                    ToSpectrum(SrgbLinearToAcescg(SkyRadiance(wi)), first);
+                        if (sunWidth > 1e-9 && gSunDir.w > 0.0 &&
+                            dot(wi, normalize(gSunDir.xyz)) >= 1.0 - sunWidth) {
+                            const float sunPdf = 1.0 / sunSolidAngle;
+                            const float3 solar =
+                                throughput * beta *
+                                ToSpectrum(SrgbLinearToAcescg(gSunColor.rgb), first) *
+                                (gSunDir.w * sunPdf);
+                            radiance += solar;
+                            solarCaustic += solar;
+                        }
+                    }
+                }
+                if (!continues)
+                    break;
+                throughput *= chosenWeight * liveMass;
+                if (chosenTransmit)
+                    media = CrossBoundary(media, target, surface, entering);
+                ray = chosenRay;
+                lastBsdfPdf = 0.0;
+                ++transparentBounces;
+                ++specDepth;
+                primary = false;
+                emissionAccounted = true;
+                continue;
+            }
             // Unbiased Fresnel split: pick refraction with probability (1 - F) and
             // reflection with probability F, so both branches carry weight 1
             // exactly. Clamping the pick probability to [0.15, 0.85] used to make
@@ -846,20 +1120,12 @@ float3 TracePath(RaySpec primaryRay, inout uint rng) {
                 // reference's SpecularStep multiplies transmission by 1/eta^2
                 // (eta = n2/n1). It cancels over a closed slab but matters for
                 // nested shells and for paths that end inside the medium.
-                const float eta = n2 / n1;
                 throughput *= 1.0 / (eta * eta);
             }
             ray.Origin = surface.position + n * (doRefraction ? -0.0015 : 0.0015);
             ray.Direction = normalize(doRefraction ? refraction : reflection);
             if (doRefraction) {
-                insideGlass = enteringGlass;
-                // (1 - albedo) is not colour-space invariant; the legacy transport
-                // solves the medium in ACEScg, so the authored colours are
-                // converted before forming the absorption coefficient.
-                const float3 workingAlbedo = SrgbLinearToAcescg(saturate(albedo));
-                const float3 density = (1.0 - workingAlbedo) *
-                                       max(SrgbLinearToAcescg(max(m3.rgb, 0.0)), 0.0);
-                mediumSigma = enteringGlass ? density : 0.0;
+                media = CrossBoundary(media, target, surface, entering);
             }
             ++transparentBounces;
             primary = false;
@@ -910,6 +1176,17 @@ float3 TracePath(RaySpec primaryRay, inout uint rng) {
             PtBsdf bsdf = MakeBsdf(albedo, m0.w, m2.x, m2.w, m2.y, false);
             const PtFrame frame = MakeFrame(facing);
             const float3 wo = ToLocal(frame, -ray.Direction);
+            // Guide diffuse BSDF sampling toward the sun. The Poisson warp
+            // is already used by SampleBsdf/EvaluateBsdf; supplying a tangent
+            // here lowers variance for sun-lit diffuse surfaces without
+            // changing the estimator's mean.
+            if (!primary && gCameraMisc.w < 0.5 && gSunDir.w > 0.0 && sunWidth > 1e-9 &&
+                bsdf.glossy < 1.0) {
+                const float3 sunLocal = ToLocal(frame, normalize(gSunDir.xyz));
+                const float tangentLength = length(sunLocal.xy);
+                bsdf.guide = float3(sunLocal.x, sunLocal.y, 0.0) *
+                             saturate((tangentLength - 0.15) * 8.0);
+            }
             // Sun. With a zero angular radius it is a delta light, so NEE with the
             // full BSDF is exact and needs no MIS; with a finite radius the
             // direction is sampled inside the disc (soft shadows) and the sampled
@@ -938,8 +1215,9 @@ float3 TracePath(RaySpec primaryRay, inout uint rng) {
                         const BsdfValue sunValue = EvaluateBsdf(bsdf, wo, ToLocal(frame, L));
                         const float mis = sunWidth > 1e-9 ? 1.0 / (1.0 + sunValue.pdf * sunSolidAngle)
                                                           : 1.0;
-                        radiance += throughput * sunValue.energy * gSunColor.rgb * gSunDir.w *
-                                    sunVisibility * mis;
+                        radiance += throughput * sunValue.energy *
+                                    ToSpectrum(SrgbLinearToAcescg(gSunColor.rgb), first) *
+                                    gSunDir.w * sunVisibility * mis;
                     }
                 }
             }
@@ -975,7 +1253,9 @@ float3 TracePath(RaySpec primaryRay, inout uint rng) {
                 float area = length(cross(gLightU[li].xyz, gLightV[li].xyz));
                 float contribution = area * lightCos / dist2;
                 const BsdfValue lightValue = EvaluateBsdf(bsdf, wo, ToLocal(frame, toLight));
-                radiance += throughput * lightValue.energy * gLightEmission[li].rgb * contribution *
+                radiance += throughput * lightValue.energy *
+                            ToSpectrum(SrgbLinearToAcescg(gLightEmission[li].rgb), first) *
+                            contribution *
                             lightVisibility;
             }
 
@@ -1009,8 +1289,10 @@ float3 TracePath(RaySpec primaryRay, inout uint rng) {
                 // Delta light as well: evaluate the full BSDF so the spot
                 // produces highlights instead of a purely Lambertian response.
                 const BsdfValue spotValue = EvaluateBsdf(bsdf, wo, ToLocal(frame, L));
-                radiance += throughput * spotValue.energy * gSpotColor[si].rgb * falloff *
-                            falloff * distanceAtten * spotVisibility;
+                radiance += throughput * spotValue.energy *
+                            ToSpectrum(SrgbLinearToAcescg(gSpotColor[si].rgb), first) *
+                            falloff * falloff *
+                            distanceAtten * spotVisibility;
             }
 
             // Emissive-triangle catalogue (area sampling, no MIS). Mirrors the
@@ -1070,8 +1352,9 @@ float3 TracePath(RaySpec primaryRay, inout uint rng) {
                                 lightPdf > 0.0 && lightPdf + bsdfPdf > 0.0
                                     ? lightPdf / (lightPdf + bsdfPdf)
                                     : 1.0;
-                            radiance += throughput * lightValue.energy * lemit.rgb * projected *
-                                        (1.0 / dist2) * visibility * misWeight;
+                            radiance += throughput * lightValue.energy *
+                                        ToSpectrum(SrgbLinearToAcescg(lemit.rgb), first) *
+                                        projected * (1.0 / dist2) * visibility * misWeight;
                         }
                     }
                 }
@@ -1097,7 +1380,14 @@ float3 TracePath(RaySpec primaryRay, inout uint rng) {
 
         float keep = max(throughput.r, max(throughput.g, throughput.b));
         if (keep < 1.0) {
-            if (Random01(rng) > keep)
+#ifdef MDS_ENABLE_GLINT
+            const float survivalSample =
+                gCameraMisc.w > 0.5 ? ReferencePathSample(samples, specDepth, 8u)
+                                    : Random01(rng);
+#else
+            const float survivalSample = Random01(rng);
+#endif
+            if (survivalSample > keep)
                 break;
             throughput /= keep;
         }
@@ -1127,6 +1417,129 @@ float3 ACESFilmic(float3 x) {
     const float a = 2.51, b = 0.03, c = 2.43, d = 0.59, e = 0.14;
     return saturate((x * (a * x + b)) / (x * (c * x + d) + e));
 }
+
+#ifdef MDS_ENABLE_GLINT
+float3 GlintProbeRay(float3 offset, out float3 origin) {
+    origin = gCamEyeTan.xyz;
+    const float3 forward = normalize(gCamForwardHeight.xyz);
+    const float ortho = max(0.0, gCameraMisc.x);
+    if (ortho > 0.0) {
+        origin += offset * ortho;
+        return forward;
+    }
+    return normalize(forward + offset * gCamEyeTan.w);
+}
+
+float3 ProbeGlint(float3 offset, ReferencePath samples, uint first) {
+    float3 origin;
+    float3 dir = GlintProbeRay(offset, origin);
+    RayPTMedia media = SensorMedia(origin, dir, first);
+    [loop] for (uint depth = 0u; depth < 16u; ++depth) {
+        RaySpec probe;
+        probe.Origin = origin;
+        probe.Direction = dir;
+        probe.TMin = 0.001;
+        probe.TMax = 10000.0;
+        const Hit hit = TraceClosest(probe);
+        if (!hit.hit)
+            return depth > 0u ? dir : float3(0, 0, 0);
+        const Surface surface = MakeSurface(probe, hit);
+        const bool entering = dot(surface.geometricNormal, dir) < 0.0;
+        const RayPTMedium target =
+            AcrossBoundary(media, surface, entering, dir, hit.primitive, first);
+        const float eta = InterfaceEta(media, target, surface, first);
+        const float4 m0 = gMaterials[surface.material * kMaterialStride + 0];
+        const float4 m2 = gMaterials[surface.material * kMaterialStride + 2];
+        const PtBsdf b = MakeBsdf(float3(1, 1, 1), m0.w, m2.x, m2.w, eta, m2.z > 0.5);
+        if (!(b.alpha == 0.0 && (b.glass || b.glossy == 1.0)))
+            return float3(0, 0, 0);
+        const float3 n = SpecularNormal(surface, dir, entering, eta, b.glass);
+        const float f = b.glass ? FresnelDielectricExact(1.0, eta, dir, n) : 1.0;
+        if (ReferencePathSample(samples, depth, 7u) >= f) {
+            dir = refract(dir, n, 1.0 / max(eta, 1e-6));
+            if (dot(dir, dir) < 1e-8)
+                return float3(0, 0, 0);
+            media = CrossBoundary(media, target, surface, entering);
+        } else {
+            dir = reflect(dir, n);
+        }
+        dir = normalize(dir);
+        origin = surface.position +
+                 surface.geometricNormal *
+                     (dot(surface.geometricNormal, dir) < 0.0 ? -0.0015 : 0.0015);
+    }
+    return dir;
+}
+
+struct GlintSlice {
+    float low, width;
+};
+
+GlintSlice LocateGlint(float3 base, float3 axis, ReferencePath samples, uint first) {
+    GlintSlice slice;
+    slice.low = 0.0;
+    slice.width = 0.0;
+    const float sunHalfSine = sin(0.5 * clamp(gCameraMisc.y, 0.0, PT_PI));
+    const float sunWidth = 2.0 * sunHalfSine * sunHalfSine;
+    const float radius = sqrt(sunWidth * (2.0 - sunWidth));
+    const float3 sunDirection = normalize(gSunDir.xyz);
+    float t = 0.5, previous = 0.0;
+    float3 last = float3(0, 0, 0);
+    [loop] for (uint iteration = 0u; iteration < 4u; ++iteration) {
+        const float3 outDir = ProbeGlint(base + axis * t, samples, first);
+        if (!(dot(outDir, sunDirection) > 0.98))
+            break;
+        float next = 0.53125;
+        if (iteration > 0u) {
+            const float3 slope = (outDir - last) / (t - previous);
+            const float speed2 = dot(slope, slope);
+            if (!(speed2 > 16.0 * radius * radius))
+                break;
+            const float3 residual = sunDirection - outDir;
+            next = t + dot(residual, slope) / speed2;
+            const float halfWidth = max(0.0001, 1.5 * radius / sqrt(speed2));
+            if (!(next > -halfWidth && next < 1.0 + halfWidth))
+                break;
+            const float3 miss = residual - slope * (next - t);
+            if (dot(miss, miss) < 4.0 * radius * radius) {
+                slice.low = max(0.0, next - halfWidth);
+                slice.width = min(1.0, next + halfWidth) - slice.low;
+            }
+            next = saturate(next);
+            if (abs(next - t) < 0.0001)
+                break;
+        }
+        previous = t;
+        last = outDir;
+        t = next;
+    }
+    return slice;
+}
+
+struct TraceSampleResult {
+    float3 rgb;
+    float3 solar;
+};
+
+TraceSampleResult TraceSample(RaySpec ray, uint rng, uint first, ReferencePath samples) {
+    float3 spectral = 0.0;
+    float3 solarSpectral = 0.0;
+#if MDS_RT_SPECTRAL_MODE == MDS_RT_RGB
+    spectral = TracePath(ray, rng, first, 0u, samples, solarSpectral);
+#else
+    for (uint lane = 0; lane < 3; ++lane) {
+        uint laneRng = rng;
+        float3 laneSolar;
+        spectral += TracePath(ray, laneRng, first, lane, samples, laneSolar);
+        solarSpectral += laneSolar;
+    }
+#endif
+    TraceSampleResult result;
+    result.rgb = ToFilm(spectral, first);
+    result.solar = ToFilm(solarSpectral, first);
+    return result;
+}
+#endif
 
 #ifdef MDS_PHOTON_PASS
 // ---------------------------------------------------------------------------
@@ -1371,6 +1784,11 @@ void RayTracedPathTraceCS(uint3 tid : SV_DispatchThreadID) {
     uint samples = max(1u, gCounts.x);
 #endif
     float3 sum = 0.0;
+    // Match the CPU's FirstBand inputs: the pixel key uses the base seed, while
+    // the progressive sample index includes the accumulated film count.
+    const uint baseSeed = gCounts.w - gBvhInfo.w;
+    const uint pixelSeed =
+        (tid.x * 1973u + tid.y * 9277u + baseSeed * 26699u) | 1u;
 
     for (uint s = 0; s < samples; ++s) {
 #ifdef MDS_SHARC_UPDATE
@@ -1383,6 +1801,16 @@ void RayTracedPathTraceCS(uint3 tid : SV_DispatchThreadID) {
         // the path dimensions stay white noise couples the two and biases
         // highlight-dominated probes by 5-9%.
         float2 jitter = float2(Random01(rng), Random01(rng)) - 0.5;
+#ifdef MDS_ENABLE_GLINT
+        // Match the reference camera sequence for the glint pilot. The two
+        // Wang draws above are still consumed so the path RNG stream is
+        // unchanged; only the pixel coverage changes.
+        if (gCameraMisc.w > 0.5) {
+            const ReferenceSample2D glintJitter =
+                ReferenceCameraJitter(tid.x, tid.y, gBvhInfo.w + s, baseSeed);
+            jitter = float2(glintJitter.x, glintJitter.y) - 0.5;
+        }
+#endif
         float2 uv = (float2(tid.xy) + 0.5 + jitter) / float2(width, height);
         float2 ndc = float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
         const float3 offset = right * (ndc.x * aspect) + up * ndc.y;
@@ -1396,7 +1824,86 @@ void RayTracedPathTraceCS(uint3 tid : SV_DispatchThreadID) {
         }
         ray.TMin = 0.001;
         ray.TMax = 10000.0;
-        sum += TracePath(ray, rng);
+#ifdef MDS_ENABLE_GLINT
+        const uint sampleIndex = gBvhInfo.w + s;
+        const float2 jitter01 = jitter + 0.5;
+#if MDS_RT_SPECTRAL_MODE == MDS_RT_RGB
+        const uint first = 0u;
+#else
+        const uint first = FirstBand(pixelSeed, sampleIndex);
+#endif
+        const float sunHalfSine = sin(0.5 * clamp(gCameraMisc.y, 0.0, PT_PI));
+        const float sunWidth = 2.0 * sunHalfSine * sunHalfSine;
+        ReferencePath glintSamples;
+        glintSamples.key = ReferenceMix32(pixelSeed);
+        glintSamples.index = sampleIndex;
+        GlintSlice slice;
+        slice.low = 0.0;
+        slice.width = 0.0;
+        const uint schedule =
+            ReferenceMix32(glintSamples.key ^ (sampleIndex * 0x9e3779b9u) ^ 0xd5b970afu);
+        const bool horizontal = (schedule & 4u) == 0u;
+        const float freeCoord = horizontal ? jitter01.x : jitter01.y;
+        const float3 axis =
+            horizontal ? right * (2.0 * aspect / float(width)) : up * (-2.0 / float(height));
+        float3 baseOffset = float3(0, 0, 0);
+        if ((schedule & 3u) == 0u && gCameraMisc.w > 0.5 && sunWidth > 1e-9 &&
+            gSunDir.w > 0.0) {
+            const ReferenceSample2D gj =
+                ReferenceCameraJitter(tid.x, tid.y, sampleIndex, baseSeed);
+            const float nx0 =
+                (float(tid.x) + (horizontal ? 0.0 : gj.x)) / float(width) * 2.0 - 1.0;
+            const float ny0 =
+                1.0 - (float(tid.y) + (horizontal ? gj.y : 0.0)) / float(height) * 2.0;
+            baseOffset = right * (nx0 * aspect) + up * ny0;
+            slice = LocateGlint(baseOffset, axis, glintSamples, first);
+        }
+        const TraceSampleResult baseSample = TraceSample(ray, rng, first, glintSamples);
+        if (slice.width > 0.0) {
+            const float mis0 = freeCoord >= slice.low && freeCoord < slice.low + slice.width
+                                   ? slice.width / (1.0 + slice.width)
+                                   : 1.0;
+            float3 pathRgb = baseSample.rgb - baseSample.solar * (1.0 - mis0);
+            const uint extraSeed =
+                ReferenceMix32(glintSamples.key ^ 0x673a5471u ^ sampleIndex);
+            const float coord = slice.low + slice.width * float(extraSeed >> 8u) *
+                                                  (1.0 / 16777216.0);
+            const float3 sensorOffset = baseOffset + axis * coord;
+            RaySpec conditionalRay;
+            conditionalRay.Origin = gCamEyeTan.xyz;
+            if (orthoHalfHeight > 0.0) {
+                conditionalRay.Origin += sensorOffset * orthoHalfHeight;
+                conditionalRay.Direction = forward;
+            } else {
+                conditionalRay.Direction = normalize(forward + sensorOffset * tanHalf);
+            }
+            conditionalRay.TMin = 0.001;
+            conditionalRay.TMax = 10000.0;
+            const TraceSampleResult conditional =
+                TraceSample(conditionalRay, rng, first, glintSamples);
+            const float mis1 = slice.width / (1.0 + slice.width);
+            pathRgb += conditional.solar * mis1;
+            sum += AcescgToSrgbLinear(pathRgb);
+        } else {
+            sum += AcescgToSrgbLinear(baseSample.rgb);
+        }
+#else
+        ReferencePath dummySamples = (ReferencePath)0;
+        float3 unusedSolar;
+#if MDS_RT_SPECTRAL_MODE == MDS_RT_RGB
+        const uint first = 0u;
+        const float3 spectral = TracePath(ray, rng, first, 0u, dummySamples, unusedSolar);
+#else
+        const uint first = FirstBand(pixelSeed, gBvhInfo.w + s);
+        float3 spectral = 0.0;
+        for (uint lane = 0; lane < 3; ++lane) {
+            uint laneRng = rng;
+            float3 laneSolar;
+            spectral += TracePath(ray, laneRng, first, lane, dummySamples, laneSolar);
+        }
+#endif
+        sum += AcescgToSrgbLinear(ToFilm(spectral, first));
+#endif
     }
 
 #ifndef MDS_SHARC_UPDATE

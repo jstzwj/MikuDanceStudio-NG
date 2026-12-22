@@ -451,7 +451,7 @@
       "summary": "通用着色器 alpha 混合：源/目标因子和混合运算。"
     },
     "rhi::ShaderBinding": {
-      "summary": "着色器资源绑定声明：种类、槽位、阶段掩码、字节数、常量成员、sRGB，以及供预编译 DXIL 使用的只读 storage buffer 提示。"
+      "summary": "着色器资源绑定声明：种类、槽位、阶段掩码、字节数、可按反射变量名对齐 D3D11 原生寄存器的可选名称、常量成员、sRGB，以及供预编译 DXIL 使用的只读 storage buffer 提示。"
     },
     "rhi::ShaderBindingKind": {
       "summary": "着色器资源绑定种类：常量、纹理、采样器、storage buffer 或 storage texture。"
@@ -1065,7 +1065,7 @@
       "summary": "公共常量成员反射：名称、类型、偏移、数组数量和步长。"
     },
     "graphics::ShaderBinding": {
-      "summary": "公共着色器绑定声明：种类、槽位、阶段掩码、字节数、成员、sRGB、采样器过滤/寻址状态与只读 storage buffer 提示。"
+      "summary": "公共着色器绑定声明：种类、槽位、阶段掩码、字节数、可选的反射变量名（D3D11 按名对齐原生寄存器）、成员、sRGB、采样器过滤/寻址状态与只读 storage buffer 提示。"
     },
     "graphics::ShaderVertexInput": {
       "summary": "公共顶点输入声明：语义、格式、槽位和偏移。"

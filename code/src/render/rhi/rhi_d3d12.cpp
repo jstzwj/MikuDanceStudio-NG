@@ -1836,6 +1836,9 @@ public:
             mix(&slot, sizeof slot);
             const auto kind = static_cast<unsigned>(binding.kind);
             mix(&kind, sizeof kind);
+            const bool readOnly = binding.readOnly;
+            mix(&readOnly, sizeof readOnly);
+            mix(binding.name.data(), binding.name.size());
         }
         mix(description.module.hlsl.data(), description.module.hlsl.size());
         mix(description.module.spirv.data(), description.module.spirv.size());
@@ -3515,6 +3518,31 @@ static D3D12Bundle CreateD3D12DeviceInternal(const SwapchainDesc& desc, D3D12Dri
         if (FAILED(device->lastError))
             return fail("warp_unavailable");
     } else {
+        // Prefer a discrete/high-performance adapter. The first DXGI adapter
+        // is commonly the integrated GPU on laptops; ray tracing should not
+        // silently land there when a faster D3D12 adapter is available.
+        ComPtr<IDXGIAdapter1> preferred;
+        for (unsigned n = 0;; ++n) {
+            ComPtr<IDXGIAdapter1> candidate;
+            const auto hr = factory->EnumAdapters1(n, &candidate);
+            if (hr == DXGI_ERROR_NOT_FOUND)
+                break;
+            if (FAILED(hr))
+                break;
+            DXGI_ADAPTER_DESC1 a{};
+            candidate->GetDesc1(&a);
+            if (a.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)
+                continue;
+            if (a.VendorId != 0x8086) {
+                preferred = candidate;
+                break;
+            }
+        }
+        if (preferred && SUCCEEDED(D3D12CreateDevice(preferred.Get(), D3D_FEATURE_LEVEL_11_0,
+                                                     __uuidof(ID3D12Device), nullptr)))
+            adapter = preferred;
+    }
+    if (!adapter && driver != D3D12Driver::Warp) {
         for (unsigned n = 0;; ++n) {
             ComPtr<IDXGIAdapter1> candidate;
             const auto hr = factory->EnumAdapters1(n, &candidate);
@@ -3534,10 +3562,10 @@ static D3D12Bundle CreateD3D12DeviceInternal(const SwapchainDesc& desc, D3D12Dri
                 break;
             }
         }
-        if (!adapter) {
-            device->lastError = DXGI_ERROR_UNSUPPORTED;
-            return fail("hardware_unavailable");
-        }
+    }
+    if (!adapter) {
+        device->lastError = DXGI_ERROR_UNSUPPORTED;
+        return fail("hardware_unavailable");
     }
     DXGI_ADAPTER_DESC1 a{};
     adapter->GetDesc1(&a);

@@ -18,6 +18,8 @@ struct RayPTMaterial {
     float ior = 1.5f;
     float transmission = 0.0f;
     float roughness = 0.0f;
+    // Positive Abbe number enables dispersion around the authored d-line IOR.
+    float abbeNumber = 0.0f;
     std::array<float, 3> extinction{0.0f, 0.0f, 0.0f};
     float emissionScale = 1.0f;
     // Checkerboard modulation in UV space (one square per UV unit).
@@ -212,8 +214,9 @@ public:
     graphics::GraphicsBufferHandle ParamsBuffer() const { return paramsBuffer_; }
     graphics::GraphicsBufferHandle PhotonBuffer() const { return photonBuffer_; }
     graphics::ComputeProgramHandle PhotonProgram() const { return photonProgram_; }
-    // Descriptor slot of the photon splat buffer: D3D keeps u7/t7 because the
-    // SM5 backend exposes only eight UAV registers; Vulkan uses binding 13.
+    // Portable descriptor slot of the photon splat buffer. D3D11 resolves the
+    // writable gPhotonOut binding to native u7 by reflection name (SM5 exposes
+    // only eight UAVs); Vulkan uses binding 13 directly.
     unsigned PhotonSlot() const { return 13u; }
     // Caustic photon dispatch parameters, consumed by the next UpdateParams call.
     void SetPhotonBatch(std::uint32_t samplesPerPixel, std::uint32_t seed, bool clear) {
@@ -267,6 +270,7 @@ private:
     std::uint32_t photonSamples_ = 0;
     std::uint32_t photonSeed_ = 0;
     bool photonClear_ = false;
+    bool hasGlass_ = false;
     float maxRadiance_ = 0.0f;
     bool transparentBackground_ = false;
     graphics::GraphicsBufferHandle lightTriangleBuffer_{};

@@ -110,6 +110,12 @@ inline bool ResolveDxilComputeBindings(const ComputeProgramDesc& description,
     layout.bindings.clear();
     layout.registers.clear();
     for (const auto& binding : description.bindings) {
+        if (!binding.name.empty()) {
+            // DXIL has no D3DReflect pass. Do not ignore a requested reflection
+            // name and silently map the logical slot to a different register.
+            error = "compute_binding_name_not_supported";
+            return false;
+        }
         char space = 0;
         switch (binding.kind) {
         case ShaderBindingKind::Constants:
@@ -183,38 +189,45 @@ inline bool ResolveD3DComputeBindings(const ComputeProgramDesc& description, ID3
             error = "ray_query_not_supported";
             return false;
         }
+        const auto compatible = [&](const D3D11_SHADER_INPUT_BIND_DESC& resource, char space) {
+            switch (binding.kind) {
+            case ShaderBindingKind::Constants:
+                return space == 'b';
+            case ShaderBindingKind::Sampler:
+                return space == 's';
+            case ShaderBindingKind::Texture:
+                return space == 't' && resource.Dimension != D3D_SRV_DIMENSION_BUFFER;
+            case ShaderBindingKind::StorageBuffer:
+                return space == 'u' ||
+                       (space == 't' && resource.Dimension == D3D_SRV_DIMENSION_BUFFER);
+            case ShaderBindingKind::StorageTexture:
+                return space == 'u' && resource.Dimension == D3D_SRV_DIMENSION_TEXTURE2D;
+            default:
+                return false;
+            }
+        };
         unsigned matches = 0;
         D3DComputeRegister resolved;
         for (const auto& resource : resources) {
-            const unsigned count = resource.BindCount ? resource.BindCount : 1;
-            if (binding.slot < resource.BindPoint || binding.slot >= resource.BindPoint + count)
+            if (binding.name.empty()) {
+                const unsigned count = resource.BindCount ? resource.BindCount : 1;
+                if (binding.slot < resource.BindPoint || binding.slot >= resource.BindPoint + count)
+                    continue;
+            } else if (std::strcmp(resource.Name, binding.name.c_str()) != 0) {
                 continue;
-            const char space = D3DComputeRegisterSpace(resource.Type);
-            bool candidate = false;
-            switch (binding.kind) {
-            case ShaderBindingKind::Constants:
-                candidate = space == 'b';
-                break;
-            case ShaderBindingKind::Sampler:
-                candidate = space == 's';
-                break;
-            case ShaderBindingKind::Texture:
-                candidate = space == 't' && resource.Dimension != D3D_SRV_DIMENSION_BUFFER;
-                break;
-            case ShaderBindingKind::StorageBuffer:
-                candidate = space == 'u' ||
-                            (space == 't' && resource.Dimension == D3D_SRV_DIMENSION_BUFFER);
-                break;
-            case ShaderBindingKind::StorageTexture:
-                candidate = space == 'u' && resource.Dimension == D3D_SRV_DIMENSION_TEXTURE2D;
-                break;
-            default:
-                break;
             }
-            if (!candidate)
+            const char space = D3DComputeRegisterSpace(resource.Type);
+            if (!compatible(resource, space))
                 continue;
+            // A reflected name identifies one object, not an array element.
+            // Keep the slot path's existing array handling; named arrays are
+            // ambiguous because the portable slot no longer selects the index.
+            if (!binding.name.empty() && resource.BindCount > 1) {
+                error = "compute_binding_ambiguous";
+                return false;
+            }
             ++matches;
-            resolved = {space, binding.slot};
+            resolved = {space, binding.name.empty() ? binding.slot : resource.BindPoint};
         }
         if (!matches) {
             error = "compute_binding_mismatch";

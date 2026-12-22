@@ -104,7 +104,7 @@ CommandBuffer / Graphics / SystemInfo / CommandBufferPool：应用层录制、�
 | [`SceneFramePass`](#type-graphics-sceneframepass) | 类 | 完整 SceneFrame 的类式 Graph Pass bridge：Setup 声明最终目标，Compile 时合并已编译的 SceneFrame command stream |
 | [`SceneRenderGraph`](#type-graphics-scenerendergraph) | 类 | Scene 级类式 RenderGraph：BeginScene 创建 color/depth 并收集 Configure/Opaque/Transparent，或 BeginSceneFrame 将完整 SceneFrame 作为类 Pass 重放 |
 | [`SceneRenderTargets`](#type-graphics-scenerendertargets) | 结构体 | SceneRenderGraph 的 color/depth 图内目标句柄 |
-| [`ShaderBinding`](#type-graphics-shaderbinding) | 结构体 | 公共着色器绑定声明：种类、槽位、阶段掩码、字节数、成员、sRGB、采样器过滤/寻址状态与只读 storage buffer 提示 |
+| [`ShaderBinding`](#type-graphics-shaderbinding) | 结构体 | 公共着色器绑定声明：种类、槽位、阶段掩码、字节数、可选的反射变量名（D3D11 按名对齐原生寄存器）、成员、sRGB、采样器过滤/寻址状态与只读 storage buffer 提示 |
 | [`ShaderBindingKind`](#type-graphics-shaderbindingkind) | 枚举 | 公共着色器绑定种类：Constants、Texture、Sampler、StorageBuffer、StorageTexture |
 | [`ShaderConstantMember`](#type-graphics-shaderconstantmember) | 结构体 | 公共常量成员反射：名称、类型、偏移、数组数量和步长 |
 | [`ShaderModule`](#type-graphics-shadermodule) | 结构体 | 公共着色器模块：阶段、入口、HLSL 源码、SPIR-V 字节和旧版 HLSL 标记 |
@@ -825,7 +825,7 @@ enum class CompareOp
 struct ComputeAccelerationStructureBinding
 ```
 
-来源：[`code/include/mikudancestudio/graphics/program.hpp:132`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/include/mikudancestudio/graphics/program.hpp#L132)
+来源：[`code/include/mikudancestudio/graphics/program.hpp:136`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/include/mikudancestudio/graphics/program.hpp#L136)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -844,7 +844,7 @@ struct ComputeAccelerationStructureBinding
 struct ComputeBindings
 ```
 
-来源：[`code/include/mikudancestudio/graphics/program.hpp:136`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/include/mikudancestudio/graphics/program.hpp#L136)
+来源：[`code/include/mikudancestudio/graphics/program.hpp:140`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/include/mikudancestudio/graphics/program.hpp#L140)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -866,7 +866,7 @@ struct ComputeBindings
 struct ComputeBufferBinding
 ```
 
-来源：[`code/include/mikudancestudio/graphics/program.hpp:115`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/include/mikudancestudio/graphics/program.hpp#L115)
+来源：[`code/include/mikudancestudio/graphics/program.hpp:119`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/include/mikudancestudio/graphics/program.hpp#L119)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -934,7 +934,7 @@ auto result = computeFence.Wait(timeoutMs);
 struct ComputeProgramDesc
 ```
 
-来源：[`code/include/mikudancestudio/graphics/program.hpp:100`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/include/mikudancestudio/graphics/program.hpp#L100)
+来源：[`code/include/mikudancestudio/graphics/program.hpp:104`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/include/mikudancestudio/graphics/program.hpp#L104)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -1002,7 +1002,7 @@ enum class ComputeQueueType
 struct ComputeSamplerBinding
 ```
 
-来源：[`code/include/mikudancestudio/graphics/program.hpp:127`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/include/mikudancestudio/graphics/program.hpp#L127)
+来源：[`code/include/mikudancestudio/graphics/program.hpp:131`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/include/mikudancestudio/graphics/program.hpp#L131)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -1022,7 +1022,7 @@ struct ComputeSamplerBinding
 struct ComputeStorageTextureBinding
 ```
 
-来源：[`code/include/mikudancestudio/graphics/program.hpp:123`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/include/mikudancestudio/graphics/program.hpp#L123)
+来源：[`code/include/mikudancestudio/graphics/program.hpp:127`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/include/mikudancestudio/graphics/program.hpp#L127)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -1041,7 +1041,7 @@ struct ComputeStorageTextureBinding
 struct ComputeTextureBinding
 ```
 
-来源：[`code/include/mikudancestudio/graphics/program.hpp:119`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/include/mikudancestudio/graphics/program.hpp#L119)
+来源：[`code/include/mikudancestudio/graphics/program.hpp:123`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/include/mikudancestudio/graphics/program.hpp#L123)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -3355,7 +3355,7 @@ struct PoolStats
 struct ProgramDesc
 ```
 
-来源：[`code/include/mikudancestudio/graphics/program.hpp:90`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/include/mikudancestudio/graphics/program.hpp#L90)
+来源：[`code/include/mikudancestudio/graphics/program.hpp:94`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/include/mikudancestudio/graphics/program.hpp#L94)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -5879,7 +5879,7 @@ struct SceneRenderTargets
 
 ### ShaderBinding <sub>结构体</sub>
 
-公共着色器绑定声明：种类、槽位、阶段掩码、字节数、成员、sRGB、采样器过滤/寻址状态与只读 storage buffer 提示。
+公共着色器绑定声明：种类、槽位、阶段掩码、字节数、可选的反射变量名（D3D11 按名对齐原生寄存器）、成员、sRGB、采样器过滤/寻址状态与只读 storage buffer 提示。
 
 ```cpp
 struct ShaderBinding
@@ -5899,6 +5899,7 @@ struct ShaderBinding
 | `address` | `SamplerAddressMode` | `SamplerAddressMode::Clamp` | - |
 | `maxAnisotropy` | `std::uint32_t` | `1` | - |
 | `readOnly` | `bool` | `false` | DXIL namespace hint: read-only StorageBuffer binds as an SRV (t#), writable as a UAV (u#). Reflection-based DXBC/HLSL paths ignore it. |
+| `name` | `std::string` | - | Optional declaration name for reflection-based D3D11 binding resolution. It must match the HLSL variable/cbuffer name when set; the portable slot remains the key used by dispatch bindings and the other backends. |
 
 ---
 
@@ -5956,7 +5957,7 @@ struct ShaderConstantMember
 struct ShaderModule
 ```
 
-来源：[`code/include/mikudancestudio/graphics/program.hpp:81`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/include/mikudancestudio/graphics/program.hpp#L81)
+来源：[`code/include/mikudancestudio/graphics/program.hpp:85`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/include/mikudancestudio/graphics/program.hpp#L85)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -6044,7 +6045,7 @@ enum class ShaderVertexFormat
 struct ShaderVertexInput
 ```
 
-来源：[`code/include/mikudancestudio/graphics/program.hpp:75`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/include/mikudancestudio/graphics/program.hpp#L75)
+来源：[`code/include/mikudancestudio/graphics/program.hpp:79`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/include/mikudancestudio/graphics/program.hpp#L79)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |

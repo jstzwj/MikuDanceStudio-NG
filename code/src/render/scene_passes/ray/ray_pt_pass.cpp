@@ -9,14 +9,21 @@ typedef unsigned char BYTE;
 #include "ray_photon_query_cs.hpp"
 #include "ray_pt_guide_query_cs.hpp"
 #include "ray_pt_path_cs.hpp"
+#include "ray_pt_compute_dxil.hpp"
 // The compute-BVH variant is shipped as HLSL text; the RHI compiles it to
 // cs_5_0 for the D3D backends, which do not need a ray-query shader model.
 #include "ray_pt_compute_hlsl.hpp"
+#endif
+#if defined(MIKUDANCESTUDIO_RAY_DXBC)
+typedef unsigned char BYTE;
+#include "ray_pt_compute_dxbc.hpp"
+#include "ray_photon_compute_dxbc.hpp"
 #endif
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
@@ -130,6 +137,8 @@ std::array<float, 3> Normalize3(const std::array<float, 3>& v,
 
 enum class RayPTModuleKind {
     DxilQuery,
+    DxilBvh,
+    DxbcBvh,
     SpirvQuery,
     SpirvBvh,
     HlslBvh
@@ -185,6 +194,12 @@ CreateRayPTComputeProgram(const unsigned char* moduleData, std::size_t moduleByt
     case RayPTModuleKind::DxilQuery:
         desc.dxil.assign(moduleData, moduleData + moduleBytes);
         break;
+    case RayPTModuleKind::DxilBvh:
+        desc.dxil.assign(moduleData, moduleData + moduleBytes);
+        break;
+    case RayPTModuleKind::DxbcBvh:
+        desc.dxbc.assign(moduleData, moduleData + moduleBytes);
+        break;
     case RayPTModuleKind::SpirvQuery:
     case RayPTModuleKind::SpirvBvh:
         desc.spirv.assign(moduleData, moduleData + moduleBytes);
@@ -196,13 +211,16 @@ CreateRayPTComputeProgram(const unsigned char* moduleData, std::size_t moduleByt
     const bool usesRayQuery =
         kind == RayPTModuleKind::DxilQuery || kind == RayPTModuleKind::SpirvQuery;
     const auto addBinding = [&](graphics::ShaderBindingKind bindingKind, unsigned slot,
-                                std::size_t bytes = 0, bool readOnly = false) {
+                                std::size_t bytes = 0, bool readOnly = false,
+                                const char* name = nullptr) {
         graphics::ShaderBinding binding;
         binding.kind = bindingKind;
         binding.slot = slot;
         binding.stages = 4;
         binding.bytes = bytes;
         binding.readOnly = readOnly;
+        if (name)
+            binding.name = name;
         desc.bindings.push_back(binding);
     };
     if (usesRayQuery)
@@ -230,13 +248,13 @@ CreateRayPTComputeProgram(const unsigned char* moduleData, std::size_t moduleByt
         addBinding(graphics::ShaderBindingKind::StorageBuffer, 4, 0, true);
         addBinding(graphics::ShaderBindingKind::StorageBuffer, 5, 0, true);
         addBinding(graphics::ShaderBindingKind::StorageBuffer, 6, 0, true);
-        addBinding(graphics::ShaderBindingKind::StorageBuffer, 7, 0, true);
+        addBinding(graphics::ShaderBindingKind::StorageBuffer, 7, 0, true, "gTriMaterial");
         addBinding(graphics::ShaderBindingKind::StorageBuffer, 8, 0, true);
         if (!usesRayQuery)
             addBinding(graphics::ShaderBindingKind::StorageBuffer, 9, 0, true);
         addBinding(graphics::ShaderBindingKind::StorageBuffer, 10, 0, true);
         addBinding(graphics::ShaderBindingKind::StorageBuffer, 14, 0, true);
-        addBinding(graphics::ShaderBindingKind::StorageBuffer, photonSlot);
+        addBinding(graphics::ShaderBindingKind::StorageBuffer, photonSlot, 0, false, "gPhotonOut");
         addBinding(graphics::ShaderBindingKind::Texture, 15);
         return graphics::Graphics::CreateComputeProgram(desc, reason);
     }
@@ -327,6 +345,7 @@ void RayPTSceneResources::Release() {
     width_ = height_ = triangleCount_ = materialCount_ = 0;
     bvhNodeCount_ = bvhTriangleOffset_ = 0;
     triangleAlbedoEnabled_ = false;
+    hasGlass_ = false;
     usesRayQuery_ = false;
     previewSamples_ = 0;
 }
@@ -456,7 +475,7 @@ bool RayPTSceneResources::Build(const RayPTMesh& mesh, const std::vector<RayPTMa
         row[16] = std::clamp(m.opacity, 0.0f, 1.0f);
         row[17] = m.atlas ? 1.0f : 0.0f;
         row[18] = m.oneSidedEmission ? 1.0f : 0.0f;
-        row[19] = 0.0f;
+        row[19] = (std::max)(0.0f, m.abbeNumber);
         row[20] = m.checkerColor[0];
         row[21] = m.checkerColor[1];
         row[22] = m.checkerColor[2];
@@ -675,7 +694,17 @@ bool RayPTSceneResources::Build(const RayPTMesh& mesh, const std::vector<RayPTMa
 #endif
     } else {
 #if defined(MIKUDANCESTUDIO_RAY_DXIL)
-        if (d3d)
+        if (deviceType == graphics::GraphicsDeviceType::Direct3D12)
+            program_ = CreateRayPTComputeProgram(ray_pt_compute_dxil, sizeof(ray_pt_compute_dxil),
+                                                 RayPTModuleKind::DxilBvh, reason);
+#endif
+#if defined(MIKUDANCESTUDIO_RAY_DXBC)
+        if (deviceType == graphics::GraphicsDeviceType::Direct3D11)
+            program_ = CreateRayPTComputeProgram(ray_pt_compute_dxbc, sizeof(ray_pt_compute_dxbc),
+                                                 RayPTModuleKind::DxbcBvh, reason);
+#endif
+#if defined(MIKUDANCESTUDIO_RAY_DXIL)
+        if (!program_ && d3d)
             program_ = CreateRayPTComputeProgram(rhi::hlsl::ray_pt_compute_cs,
                                                  rhi::hlsl::ray_pt_compute_cs_size,
                                                  RayPTModuleKind::HlslBvh, reason);
@@ -696,10 +725,18 @@ bool RayPTSceneResources::Build(const RayPTMesh& mesh, const std::vector<RayPTMa
         Release();
         return false;
     }
-    // Caustic photon kernel: same traversal family, RayPhotonCS entry. The SM5
-    // binding layout has no free writable buffer slot next to the geometry
-    // buffers, so the pass is Vulkan-only for now; D3D keeps the previous look.
-    if (d3d) {
+    // Caustic photon kernel: same traversal family, RayPhotonCS entry. D3D11
+    // consumes the build-time FXC DXBC variant; its reflection names keep the
+    // portable photon slot 13 while the native splat UAV is u7 (and the
+    // read-only gTriMaterial buffer stays on t7). D3D12 remains disabled
+    // until its DXIL path can resolve those names without DXBC reflection.
+    if (deviceType == graphics::GraphicsDeviceType::Direct3D11) {
+#if defined(MIKUDANCESTUDIO_RAY_DXBC)
+        photonProgram_ =
+            CreateRayPTComputeProgram(ray_photon_compute_dxbc, sizeof(ray_photon_compute_dxbc),
+                                      RayPTModuleKind::DxbcBvh, reason, RayPTProgramKind::Photon);
+#endif
+    } else if (deviceType == graphics::GraphicsDeviceType::Direct3D12) {
         photonProgram_ = {};
     } else if (usesRayQuery_) {
 #if defined(MIKUDANCESTUDIO_RAY_DXIL)
@@ -732,6 +769,13 @@ bool RayPTSceneResources::Build(const RayPTMesh& mesh, const std::vector<RayPTMa
     }
     // A missing photon program only disables caustics; the path tracer is still
     // complete without it.
+    if (std::getenv("MDS_RAY_PT_DEBUG")) {
+        if (photonProgram_)
+            std::fprintf(stderr, "ray_pt: photon program enabled\n");
+        else
+            std::fprintf(stderr, "ray_pt: photon program unavailable: %s\n",
+                         reason.empty() ? "unspecified" : reason.c_str());
+    }
     if (!photonProgram_)
         reason.clear();
 
@@ -772,6 +816,13 @@ bool RayPTSceneResources::Build(const RayPTMesh& mesh, const std::vector<RayPTMa
     height_ = height;
     triangleCount_ = std::uint32_t(triangleCount);
     materialCount_ = std::uint32_t(materials.size());
+    hasGlass_ = false;
+    for (const auto& material : materials) {
+        if (material.transmission > 0.5f) {
+            hasGlass_ = true;
+            break;
+        }
+    }
     reason.clear();
     return true;
 }
@@ -904,9 +955,16 @@ bool RayPTSceneResources::UpdateParamsInternal(const RayPTCamera& camera, const 
     params.photonFocus[1] = photonFocus_[1];
     params.photonFocus[2] = photonFocus_[2];
     params.photonFocus[3] = photonFocus_[3];
+    if (std::getenv("MDS_RAY_PT_DEBUG"))
+        std::fprintf(stderr,
+                     "ray_pt: params photonSamples=%u clear=%u seed=%u focus=%g lightTris=%u\n",
+                     photonSamples_, photonClear_ ? 1u : 0u, photonSeed_, photonFocus_[3],
+                     lightTriangleCount_);
     params.cameraMisc[0] = (std::max)(0.0f, camera.orthographicHalfHeight);
     // y: solar angular radius in radians (0 = delta sun).
     params.cameraMisc[1] = (std::max)(0.0f, sky.sunAngularRadius);
+    // w: glass scenes use the reference camera sequence and glint pilot.
+    params.cameraMisc[3] = hasGlass_ ? 1.0f : 0.0f;
 #if defined(MDS_SHARC_SDK)
     if (HasPreviewSharc()) {
         if (!sharcFrames_)
@@ -1208,6 +1266,9 @@ void RayTracedPhotonPass::Setup(graphics::RenderGraphPassBuilder& builder) {
         bindings.buffers.push_back({9, handles_.bvhBuffer});
     const std::uint32_t groupsX = (resources_.Width() + 7u) / 8u;
     const std::uint32_t groupsY = (resources_.Height() + 7u) / 8u;
+    if (std::getenv("MDS_RAY_PT_DEBUG"))
+        std::fprintf(stderr, "ray_pt: photon dispatch program=%d groups=%ux%u\n",
+                     resources_.PhotonProgram() ? 1 : 0, groupsX, groupsY);
     if (resources_.UsesRayQuery())
         builder.DispatchRayQuery(resources_.PhotonProgram(), bindings, groupsX, groupsY, 1u);
     else

@@ -17,6 +17,7 @@
 #include "mikudancestudio/ray_pt_preview_denoise.hpp"
 #include "mikudancestudio/ray_pt_preview_svgf.hpp"
 #include "../graphics/borrowed_compute_host.hpp"
+#include "area_light_geometry.inl"
 #include "rt_resident_preview.hpp"
 
 #include <algorithm>
@@ -330,6 +331,7 @@ void Flatten(const RtScene& scene, ray::RayPTMesh& mesh,
         out.smoothness = material.smoothness;
         out.metallic = material.metallic;
         out.ior = material.ior;
+        out.abbeNumber = material.abbeNumber;
         out.transmission = material.transmission;
         out.roughness = material.roughness;
         out.extinction = material.extinction;
@@ -347,20 +349,31 @@ void Flatten(const RtScene& scene, ray::RayPTMesh& mesh,
 bool PrepareResources(const RtScene& scene, ray::RayPTSceneResources& resources,
                       std::uint32_t width, std::uint32_t height, std::string& reason,
                       ray::RayPTTraversal traversal = ray::RayPTTraversal::Auto) {
+    // Match the CPU reference and scheme-2 worker: rectangle lights participate
+    // in the same geometry, visibility and emitter-MIS path as authored
+    // emissive triangles. Keeping them analytic here only allowed NEE, which
+    // made glossy_area variance-limited.
+    RtScene tessellated;
+    const RtScene* source = &scene;
+    if (!scene.areaLights.empty()) {
+        tessellated = scene;
+        TessellateAreaLights(tessellated);
+        source = &tessellated;
+    }
     ray::RayPTMesh mesh;
     std::vector<ray::RayPTMaterial> materials;
-    Flatten(scene, mesh, materials);
+    Flatten(*source, mesh, materials);
 
     std::vector<std::uint8_t> atlas;
     std::uint32_t atlasWidth = 0, atlasHeight = 0;
-    if (PrepareAtlas(scene, materials, atlas, atlasWidth, atlasHeight)) {
+    if (PrepareAtlas(*source, materials, atlas, atlasWidth, atlasHeight)) {
         resources.SetAlbedoAtlas(std::move(atlas), atlasWidth, atlasHeight);
         mesh.triangleAlbedos.clear();
     }
 
     std::vector<ray::RayPTSpotLight> spots;
-    spots.reserve(scene.spotLights.size());
-    for (const auto& light : scene.spotLights) {
+    spots.reserve(source->spotLights.size());
+    for (const auto& light : source->spotLights) {
         ray::RayPTSpotLight out;
         out.position = light.position;
         out.direction = light.direction;
@@ -375,12 +388,12 @@ bool PrepareResources(const RtScene& scene, ray::RayPTSceneResources& resources,
     resources.SetSpotLights(spots);
 
     std::vector<ray::RayPTLightTriangle> lights;
-    BuildLightCatalogue(scene, lights);
+    BuildLightCatalogue(*source, lights);
     resources.SetLightTriangles(lights);
 
-    const int environmentIndex = scene.sky.environmentTexture;
-    if (environmentIndex >= 0 && environmentIndex < static_cast<int>(scene.environments.size())) {
-        const auto& environment = scene.environments[std::size_t(environmentIndex)];
+    const int environmentIndex = source->sky.environmentTexture;
+    if (environmentIndex >= 0 && environmentIndex < static_cast<int>(source->environments.size())) {
+        const auto& environment = source->environments[std::size_t(environmentIndex)];
         if (environment.width && environment.height &&
             environment.rgb.size() == std::size_t(environment.width) * environment.height * 3) {
             resources.SetEnvironment(environment.rgb, environment.width, environment.height);
@@ -431,17 +444,8 @@ int RenderScene(const RtScene& scene, const RtRenderOptions& options,
     // Zeroing it here made every sun-only scene render black.
     sky.sunIntensity = scene.sky.sunIntensity;
     std::vector<ray::RayPTAreaLight> lights;
-    lights.reserve(scene.areaLights.size());
-    for (const auto& light : scene.areaLights) {
-        ray::RayPTAreaLight out;
-        out.corner = light.corner;
-        out.edgeU = light.edgeU;
-        out.edgeV = light.edgeV;
-        out.emission = light.emission;
-        out.normal = light.normal;
-        out.doubleSided = light.doubleSided;
-        lights.push_back(out);
-    }
+    // Area lights are tessellated into emissive geometry by PrepareResources so
+    // they take part in BSDF-hit MIS; no analytic area lights are passed here.
     ray::RayPTOptions ptOptions;
     ptOptions.samplesPerPixel = (std::max)(1u, options.samples);
     ptOptions.maxOpaqueBounces =
@@ -542,7 +546,7 @@ int RenderScene(const RtScene& scene, const RtRenderOptions& options,
             // One particle per camera sample, as the legacy worker does.
             const std::uint32_t photonSamples =
                 (batch.photonSamplesPerPixel > 0u && resources.PhotonProgram() &&
-                 !std::getenv("MDS_SCHEME3_NO_PHOTONS"))
+                 glassMaterials > 0u && !std::getenv("MDS_SCHEME3_NO_PHOTONS"))
                     ? batch.samplesPerPixel
                     : 0u;
             if (photonSamples > 0u) {
@@ -689,6 +693,14 @@ std::uint64_t SceneFingerprint(const RtScene& scene) {
     mix(&triangles, sizeof(triangles));
     mix(&materials, sizeof(materials));
     mix(&lights, sizeof(lights));
+    for (const auto& light : scene.areaLights) {
+        mix(light.corner.data(), sizeof(float) * 3);
+        mix(light.edgeU.data(), sizeof(float) * 3);
+        mix(light.edgeV.data(), sizeof(float) * 3);
+        mix(light.emission.data(), sizeof(float) * 3);
+        mix(light.normal.data(), sizeof(float) * 3);
+        mix(&light.doubleSided, sizeof(light.doubleSided));
+    }
     mix(scene.camera.eye.data(), sizeof(float) * 3);
     mix(scene.camera.target.data(), sizeof(float) * 3);
     mix(&scene.camera.fovYRadians, sizeof(float));
@@ -1061,16 +1073,7 @@ bool AdvanceScheme3PreviewImpl(Scheme3Preview& preview, const RtScene* newScene,
         // Same as RenderScene: the sun is independent of the sky switch.
         state.sky.sunIntensity = newScene->sky.sunIntensity;
         state.lights.clear();
-        state.lights.reserve(newScene->areaLights.size());
-        for (const auto& light : newScene->areaLights) {
-            ray::RayPTAreaLight out;
-            out.corner = light.corner;
-            out.edgeU = light.edgeU;
-            out.edgeV = light.edgeV;
-            out.emission = light.emission;
-            out.normal = light.normal;
-            state.lights.push_back(out);
-        }
+        // PrepareResources tessellates areaLights into emissive geometry.
         state.sceneOptions = options;
         state.filmSeed = options.seed;
         state.hasScene = true;

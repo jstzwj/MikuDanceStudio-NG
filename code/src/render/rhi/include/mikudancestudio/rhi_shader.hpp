@@ -50,6 +50,12 @@ struct ShaderBinding {
     // namespace hint: a read-only StorageBuffer binds as an SRV (t#), a
     // writable one as a UAV (u#). Reflection-based DXBC/HLSL paths ignore it.
     bool readOnly = false;
+    // Optional declaration name for reflection-based D3D resolution. D3D11
+    // resolves a named binding by its reflected variable/cbuffer name, so the
+    // portable slot may differ from the native t/u/b/s register (for example
+    // the photon splat at slot 13 -> u7). Vulkan ignores this field; the
+    // precompiled DXIL path has no reflection and must not use names.
+    std::string name;
 };
 struct ShaderVertexInput {
     std::string semantic;

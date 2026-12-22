@@ -109,13 +109,17 @@ function(mds_ray_pt_spirv name entry source)
             "${source}"
         COMMAND "${MDS_SPIRV_VAL}" --target-env vulkan1.3 --relax-block-layout "${output}"
         DEPENDS "${source}" ${sharc_headers}
-                "${PROJECT_SOURCE_DIR}/code/src/render/shaders/pt_sampling.hlsli" VERBATIM)
+                "${PROJECT_SOURCE_DIR}/code/src/render/shaders/pt_sampling.hlsli"
+                "${PROJECT_SOURCE_DIR}/code/src/render/shaders/reference_spectrum.hlsli"
+                "${PROJECT_SOURCE_DIR}/code/src/render/shaders/reference_sampler.hlsli"
+                "${PROJECT_SOURCE_DIR}/code/src/render/shaders/spectral_table.hlsli"
+                "${PROJECT_SOURCE_DIR}/code/src/render/shaders/acescg.hlsli" VERBATIM)
     set(MDS_RAY_SPIRV_MODULES ${MDS_RAY_SPIRV_MODULES} "${name}=${output}" PARENT_SCOPE)
     set(MDS_RAY_SPIRV_FILES ${MDS_RAY_SPIRV_FILES} "${output}" PARENT_SCOPE)
 endfunction()
 
-mds_ray_pt_spirv(ray_pt_path_cs RayTracedPathTraceCS "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_pt_passes.hlsl" -DMDS_RAY_QUERY=1)
-mds_ray_pt_spirv(ray_pt_path_cs_compute RayTracedPathTraceCS "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_pt_passes.hlsl")
+mds_ray_pt_spirv(ray_pt_path_cs RayTracedPathTraceCS "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_pt_passes.hlsl" -DMDS_RAY_QUERY=1 -DMDS_ENABLE_GLINT=1)
+mds_ray_pt_spirv(ray_pt_path_cs_compute RayTracedPathTraceCS "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_pt_passes.hlsl" -DMDS_ENABLE_GLINT=1)
 mds_ray_pt_spirv(ray_pt_guide_cs RayPTGuideCS "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_pt_passes.hlsl" -DMDS_RAY_QUERY=1)
 mds_ray_pt_spirv(ray_pt_guide_cs_compute RayPTGuideCS "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_pt_passes.hlsl")
 mds_ray_pt_spirv(ray_photon_cs RayPhotonCS "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_pt_passes.hlsl" -DMDS_RAY_QUERY=1 -DMDS_PHOTON_PASS=1)

@@ -81,13 +81,12 @@ struct Contract {
     bool precompiled = false;
 };
 
-std::vector<std::uint8_t> CompileTransformDxbc() {
+std::vector<std::uint8_t> CompileComputeDxbc(const char* source, const char* entry) {
     std::vector<std::uint8_t> bytes;
 #if defined(_WIN32)
     Microsoft::WRL::ComPtr<ID3DBlob> code, errors;
-    const HRESULT hr =
-        D3DCompile(TransformSource, std::strlen(TransformSource), "rhi_compute_contract.hlsl",
-                   nullptr, nullptr, "main", "cs_5_0", 0, 0, &code, &errors);
+    const HRESULT hr = D3DCompile(source, std::strlen(source), "rhi_compute_contract.hlsl", nullptr,
+                                  nullptr, entry, "cs_5_0", 0, 0, &code, &errors);
     if (FAILED(hr) || !code)
         return bytes;
     bytes.resize(code->GetBufferSize());
@@ -95,6 +94,22 @@ std::vector<std::uint8_t> CompileTransformDxbc() {
 #endif
     return bytes;
 }
+
+std::vector<std::uint8_t> CompileTransformDxbc() {
+    return CompileComputeDxbc(TransformSource, "main");
+}
+
+// The port of the caustic photon kernel declares its writable output at u7 but
+// the portable RHI slot is 13. Its geometry buffers include another buffer at
+// t7, so only the reflected names distinguish the two namespaces.
+constexpr const char* ReflectionNameSource = R"(
+StructuredBuffer<uint> gTriMaterial : register(t7);
+RWStructuredBuffer<uint> gPhotonOut : register(u7);
+[numthreads(1, 1, 1)]
+void main(uint3 id : SV_DispatchThreadID) {
+    gPhotonOut[id.x] = gTriMaterial[id.x] + 100u;
+}
+)";
 
 ShaderBinding ComputeBindingFor(ShaderBindingKind kind, unsigned slot) {
     ShaderBinding binding;
@@ -276,6 +291,63 @@ int RunContract(Device& device, const char* label, const Contract& contract) {
         }
         CHECK(device.Destroy(constants));
     }
+
+    // 5b. Reflection-name alignment: the photon kernel's portable output slot
+    // 13 is u7 in DXBC, while the read-only geometry buffer at slot 7 is t7
+    // in the same shader. D3D11 must use the declared names, not pick between
+    // the two slot-7 namespaces by guessing. Only the DXBC reflection path has
+    // the shader names today; DXIL/D3D12 stays unaffected and rejects names.
+#if defined(_WIN32)
+    if (device.BackendType() == Backend::D3D11) {
+        const auto reflectionDxbc = CompileComputeDxbc(ReflectionNameSource, "main");
+        CHECK(!reflectionDxbc.empty());
+        ComputeProgramDesc named;
+        named.name = "contract_reflection_names";
+        named.module.stage = ShaderStage::Compute;
+        named.module.entry = "main";
+        named.module.dxbc = SnapshotBytes::CopySealed(reflectionDxbc.data(), reflectionDxbc.size());
+        auto material = ComputeBindingFor(ShaderBindingKind::StorageBuffer, 7);
+        material.readOnly = true;
+        material.name = "gTriMaterial";
+        auto splat = ComputeBindingFor(ShaderBindingKind::StorageBuffer, 13);
+        splat.name = "gPhotonOut";
+        named.bindings.push_back(material);
+        named.bindings.push_back(splat);
+        CHECK(device.PrepareComputeProgram(named));
+
+        std::vector<std::uint32_t> inputValues(Count);
+        for (std::uint32_t i = 0; i < Count; ++i)
+            inputValues[i] = i + 3;
+        const auto input = device.CreateBuffer(storageDesc, inputValues.data());
+        CHECK(input);
+        const auto namedOutputBuffer = device.CreateBuffer(storageDesc);
+        CHECK(namedOutputBuffer);
+        const ComputeBinding namedBindings[2] = {{7, input}, {13, namedOutputBuffer}};
+        CHECK(device.DispatchCompute(named, namedBindings, 2, nullptr, 0, nullptr, 0, nullptr, 0,
+                                     Count, 1, 1));
+        std::vector<std::uint32_t> namedOutput(Count, 0);
+        CHECK(device.ReadBuffer(namedOutputBuffer, namedOutput.data(),
+                                namedOutput.size() * sizeof(std::uint32_t)));
+        for (std::uint32_t i = 0; i < Count; ++i) {
+            if (namedOutput[i] != inputValues[i] + 100u) {
+                std::printf("%s: reflection-name mismatch at %u: %u (expected %u)\n", label, i,
+                            namedOutput[i], inputValues[i] + 100u);
+                return 1;
+            }
+        }
+
+        ComputeProgramDesc unknownName = named;
+        unknownName.name = "contract_reflection_names_missing";
+        unknownName.bindings[1].name = "gPhotonMissing";
+        CHECK(!device.PrepareComputeProgram(unknownName));
+        const char* unknownDiagnostic = device.ShaderDiagnostic();
+        CHECK(unknownDiagnostic && std::string(unknownDiagnostic) == "compute_binding_mismatch");
+
+        CHECK(device.Destroy(input));
+        CHECK(device.Destroy(namedOutputBuffer));
+        std::printf("%s: reflection-name binding ok\n", label);
+    }
+#endif
 
     // 6. Asynchrony is a capability, never an assumption.
     const auto token = device.DispatchComputeAsync(program, &storage, 1, nullptr, 0, nullptr, 0,
