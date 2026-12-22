@@ -942,12 +942,12 @@ bool RayPTSceneResources::UpdateParamsInternal(const RayPTCamera& camera, const 
     // The particle transport deposits with its own jacobian in the legacy worker,
     // so the kernel-density normalisation here needs one empirical gain.
     static const float photonSplatScale = [] {
-        const char* value = std::getenv("MDS_SCHEME3_PHOTON_SPLAT");
+        const char* value = std::getenv("MDS_RAYPT_PHOTON_SPLAT");
         return value ? float(std::atof(value)) : 10.0f;
     }();
     params.photonScale[1] = photonSamples_ ? photonSplatScale : 0.0f;
     static const float photonRadius = [] {
-        const char* value = std::getenv("MDS_SCHEME3_PHOTON_RADIUS");
+        const char* value = std::getenv("MDS_RAYPT_PHOTON_RADIUS");
         return value ? float(std::atof(value)) : 1.0f;
     }();
     params.photonScale[2] = photonRadius;

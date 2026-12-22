@@ -1329,10 +1329,10 @@
     "ray::RayPTPreviewScalePass": {
       "summary": "用户层最近邻缩放节点，将 RGBA8 纹理的四个通道复制至调用方持有的独立 RGBA8 纹理；等尺寸时为逐像素复制。"
     },
-    "rt::ResidentScheme3Preview": {
-      "summary": "在 Vulkan 呈现设备上保存 Scheme 3 累积、降噪资源和不可变 RGBA8 快照池。仅由设备所有者线程使用，在设备退出前释放。"
+    "rt::ResidentRayPTPreview": {
+      "summary": "在 Vulkan 呈现设备上保存 RayPT 累积、降噪资源和不可变 RGBA8 快照池。仅由设备所有者线程使用，在设备退出前释放。"
     },
-    "rt::ResidentScheme3Preview::Result": {
+    "rt::ResidentRayPTPreview::Result": {
       "summary": "一次 GPU 预览推进的结果，包括持有不可变快照的共享租约以及当前累积样本数。"
     },
     "rt::ResidentPreviewDispatch": {

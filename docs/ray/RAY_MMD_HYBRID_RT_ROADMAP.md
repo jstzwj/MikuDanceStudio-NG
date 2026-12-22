@@ -28,7 +28,7 @@
 - **GI/SSDO**：`RaySSDOPass`（`ray_passes_stage2.cpp:119-184`，Horizon Occlusion + bilateral blur）；`ray_passes_stage3.cpp:563-628`。
 - **SSR 已存在**：`RaySSRPass`（`ray_passes_stage2.cpp:453-549`，ConeTrace + BlurX/Y + Combine）；配置 `enableSSR`（`ray_config.cpp:230`）。因此“添加 SSR”技术要求应按 **保留现有 SSR，增加 RT 补全其未命中区域** 处理，待产品/Chief 在 hybrid-plan 中确认。
 - **RT 现有资产**：`ray_rt_passes.cpp` 的 `RayTracedScenePass`/`RayTracedShadowMaskPass`（`ray_rt_passes.cpp:432-470`，分别 dispatch path/shadow mask compute）；配置 `rt_shadows`（`ray_config.cpp:245-246`）；`ray_rt_passes.hlsl`/`ray_rt_shadow_mask_cs` 等。是否已具备可直接复用的 RTAO 输出需在 hybrid-plan 核对，当前不把它宣称为完成。
-- **Scheme3 侧可参考/复用**：`rt_scheme3.cpp`、`ray_pt_pass.cpp`、`ray_scene_bvh.hpp`、`ray_scene_bridge.cpp` 等（BVH/TLAS、路径追踪、预览去噪等）；具体共享接口待 hybrid-plan 设计，不在本记录中写实现。
+- **RayPT 侧可参考/复用**：`rt_raypt.cpp`、`ray_pt_pass.cpp`、`ray_scene_bvh.hpp`、`ray_scene_bridge.cpp` 等（BVH/TLAS、路径追踪、预览去噪等）；具体共享接口待 hybrid-plan 设计，不在本记录中写实现。
 
 ### 2.2 约束
 
@@ -64,5 +64,5 @@
 - `code/src/render/scene_passes/ray/ray_passes_stage1.cpp`、`ray_passes_stage2.cpp`、`ray_passes_stage3.cpp`
 - `code/src/render/scene_passes/ray/ray_programs.cpp`、`ray_config.cpp`
 - `code/src/render/scene_passes/ray/ray_rt_passes.cpp`、`ray_rt_passes.hlsl`
-- `code/src/render/rt/rt_scheme3.cpp`、`ray_pt_pass.cpp`、`ray_scene_bvh.hpp`、`ray_scene_bridge.cpp`
+- `code/src/render/rt/rt_raypt.cpp`、`ray_pt_pass.cpp`、`ray_scene_bvh.hpp`、`ray_scene_bridge.cpp`
 - 前置：`docs/ray/SCHEME3_VS_SCHEME2_TRANSITION.md`、tree-55e28b162e383103

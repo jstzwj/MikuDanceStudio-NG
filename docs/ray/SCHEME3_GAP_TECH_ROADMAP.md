@@ -11,7 +11,7 @@
 > [SCHEME3_VS_SCHEME2_TRANSITION.md](SCHEME3_VS_SCHEME2_TRANSITION.md) v0.2，等 0.0.11 放行后由项管分配资源。
 > 关联文档：[方案 3 与 CPU 参考对齐计划](SCHEME3_CPU_PARITY_PLAN.md)、
 > [对齐验收报告](SCHEME3_CPU_PARITY_REPORT.md)、[对齐后续任务](SCHEME3_CPU_PARITY_NEXT_STEPS.md)、
-> [路径追踪器](RAY_TRACING_PATH_TRACER.md)、[SVGF](svgf.md)、[SHaRC](SCHEME3_SHARC.md)。
+> [路径追踪器](RAY_TRACING_PATH_TRACER.md)、[SVGF](svgf.md)、[SHaRC](RAYPT_SHARC.md)。
 >
 > **2026-12-22 范围决策**：经用户确认，glint 的剩余方差（`glint_glass` 32 spp ratio 0.421，
 > D3D 尚未启用 glint）记录为**已知方差优化缺口，不阻塞其他功能**。该决策只豁免 glint 的

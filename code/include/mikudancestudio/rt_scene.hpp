@@ -143,8 +143,8 @@ struct RtRenderOptions {
     std::uint32_t threads = 0; // 0 = hardware concurrency
     // Progressive RGBA8 display only. Offline and linear outputs use the sample mean.
     bool suppressPreviewFireflies = false;
-    // Interactive preview quality: scheme 3 clamps fireflies and runs its
-    // bilateral denoise before returning bytes (the legacy worker relied on SVG).
+    // Interactive preview quality: RayPT clamps fireflies and runs its
+    // bilateral denoise before returning bytes.
     bool previewDenoise = false;
     // Interactive GPU display history only; never contributes to the film's spp.
     // Zero disables temporal reconstruction.
@@ -152,7 +152,7 @@ struct RtRenderOptions {
     float previewDepthRel = .05f;
     float previewNormalDot = .9f;
     float previewAlphaMin = .05f;
-    // Optional Vulkan radiance cache for interactive scheme-3 preview only.
+    // Optional Vulkan radiance cache for interactive RayPT preview only.
     bool previewSharc = false;
 };
 
@@ -175,41 +175,41 @@ bool RenderRtScene(const RtScene& scene, const RtRenderOptions& options,
 bool DispatchHiZ(const rhi::BackendOptions&, const std::vector<std::array<float, 4>>& rows,
                  unsigned triangles, std::vector<std::uint32_t>& hidden);
 
-// Progressive scheme-3 preview state. Owns its graphics host, uploaded scene
+// Progressive RayPT preview state. Owns its graphics host, uploaded scene
 // and film. Film samples accumulate until the scene or camera changes; an
 // enabled world-space radiance cache can survive camera-only moves.
-struct Scheme3Preview {
+struct RayPTPreview {
     struct State;
     std::shared_ptr<State> state;
     // Samples accumulated for the current view.
     unsigned samples = 0;
 };
 
-// True when the scheme-3 pass can render the scene (features it does not
-// implement yet are reported in reason).
-bool CanRenderWithScheme3(const RtScene&, std::string* reason = nullptr);
+// True when RayPT can render the scene (features it does not implement yet are
+// reported in reason).
+bool CanRenderWithRayPT(const RtScene&, std::string* reason = nullptr);
 
 // Renders one preview advance. `newScene` may be null to continue accumulating
 // the previous scene with its existing film options. `restart` forces a
 // resources rebuild (scene edits or mode changes).
-bool AdvanceScheme3Preview(Scheme3Preview&, const RtScene* newScene, const RtRenderOptions&,
-                           const rhi::BackendOptions&, std::vector<std::uint8_t>& rgba,
-                           std::string& engine, std::string& reason,
-                           const std::atomic_bool* cancelled = nullptr, bool restart = false);
+bool AdvanceRayPTPreview(RayPTPreview&, const RtScene* newScene, const RtRenderOptions&,
+                         const rhi::BackendOptions&, std::vector<std::uint8_t>& rgba,
+                         std::string& engine, std::string& reason,
+                         const std::atomic_bool* cancelled = nullptr, bool restart = false);
 
 // Starts a new film using the cached scene. The caller must verify that scene
 // geometry, materials and lighting (apart from orbit rounding) are unchanged.
 // False means the caller needs a full scene, unless rendering was cancelled.
-bool AdvanceScheme3PreviewCamera(Scheme3Preview&, const RtCamera&, const Float3& sunDirection,
-                                 const RtRenderOptions&, const rhi::BackendOptions&,
-                                 std::vector<std::uint8_t>& rgba, std::string& engine,
-                                 std::string& reason, const std::atomic_bool* cancelled = nullptr);
+bool AdvanceRayPTPreviewCamera(RayPTPreview&, const RtCamera&, const Float3& sunDirection,
+                               const RtRenderOptions&, const rhi::BackendOptions&,
+                               std::vector<std::uint8_t>& rgba, std::string& engine,
+                               std::string& reason, const std::atomic_bool* cancelled = nullptr);
 
-// Scheme-3 GPU path tracer with the same scene/film contract as RenderRtScene.
-bool RenderRtSceneScheme3(const RtScene&, const RtRenderOptions&, const rhi::BackendOptions&,
-                          std::vector<std::uint8_t>& rgba, std::string& engine, std::string& reason,
-                          const std::atomic_bool* cancelled = nullptr,
-                          std::vector<Float3>* linear = nullptr);
+// RayPT GPU path tracer with the same scene/film contract as RenderRtScene.
+bool RenderRtSceneRayPT(const RtScene&, const RtRenderOptions&, const rhi::BackendOptions&,
+                        std::vector<std::uint8_t>& rgba, std::string& engine, std::string& reason,
+                        const std::atomic_bool* cancelled = nullptr,
+                        std::vector<Float3>* linear = nullptr);
 
 // Owned by a single viewport. Each advance runs after the previous one completes.
 struct ReferencePreview {
@@ -217,8 +217,8 @@ struct ReferencePreview {
     std::shared_ptr<CpuState> cpu;
     bool allowTemporalDenoise = true; // Off for synchronous capture or export.
     unsigned samples = 0;
-    // Scheme-3 preview state; populated when the GPU path renders this preview.
-    Scheme3Preview scheme3;
+    // RayPT preview state; populated when the GPU path renders this preview.
+    RayPTPreview raypt;
     // TraceSceneFrame keeps the initial film settings across refinements.
     RtRenderOptions frameOptions;
     std::string settingsKey;   // Empty when sidecar dependencies cannot be verified.

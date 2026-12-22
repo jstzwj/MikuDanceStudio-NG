@@ -218,7 +218,7 @@ int main(int argc, char** argv) try {
         session.SetRenderPath(SceneRenderPath::RayTracingGpu);
         if (!emptyPresent)
             viewport.show();
-        const bool expectResident = !qEnvironmentVariableIsSet("MDS_SCHEME3_NO_RESIDENT");
+        const bool expectResident = !qEnvironmentVariableIsSet("MDS_RAYPT_NO_RESIDENT");
         timer.start();
         do {
             app.processEvents();
@@ -232,9 +232,9 @@ int main(int argc, char** argv) try {
                 const auto& engine = viewport.ReferenceEngine();
                 require(viewport.isExposed() && viewport.BackendType() == int(rhi::Backend::Vulkan),
                         "preview reached native Vulkan surface");
-                require(engine.find("scheme3 ") != std::string::npos &&
+                require(engine.find("RayPT ") != std::string::npos &&
                             viewport.ReferenceResident() == expectResident,
-                        "expected Scheme 3 presentation mode");
+                        "expected RayPT presentation mode");
                 if (expectResident)
                     require(viewport.PreviewDeviceReadbacks() == 0, "resident preview readback");
                 if (viewport.PresentedReferenceSamples() > firstSamples) {
@@ -360,10 +360,10 @@ int main(int argc, char** argv) try {
         }
         const auto cpuStill = exported().convertToFormat(QImage::Format_RGBA8888);
         const auto gpu = trace(SceneRenderPath::RayTracingGpu);
-        // Legacy starts with a single sample; Scheme 3 starts with a full batch.
-        const bool scheme3 =
-            viewport.PreparedFrame().passes.front().name.find("scheme3 ") != std::string::npos;
-        const unsigned initialSamples = scheme3 ? 4 : 1;
+        // RayPT starts with a full 4-sample preview batch.
+        const unsigned initialSamples = 4;
+        require(viewport.PreparedFrame().passes.front().name.find("RayPT ") != std::string::npos,
+                "GPU preview uses RayPT");
         require(viewport.ReferenceSamples() == initialSamples, "first GPU preview batch");
         auto gpuAbove64 = gpu;
         for (int i = 0; i < 16; ++i)

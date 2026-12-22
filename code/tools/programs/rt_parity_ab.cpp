@@ -1,10 +1,10 @@
-// CPU reference vs scheme-3 parity harness (P0 of
+// CPU reference vs RayPT parity harness (P0 of
 // docs/ray/SCHEME3_CPU_PARITY_PLAN.md).
 //
 // Both renderers consume the same rt::RtScene, so this tool isolates the
 // transport differences:
 //   * CPU        rt::RenderRtScene          (RayTracing (CPU))
-//   * scheme 3   rt::RenderRtSceneScheme3   (RayTracing (GPU), RenderGraph pass)
+//   * RayPT      rt::RenderRtSceneRayPT     (RayTracing (GPU), RenderGraph pass)
 //
 // Deliberate design choices, all of which the house A/B test does not have:
 //   * no automatic exposure matching: exposure is fixed at 1.0 on both sides;
@@ -53,7 +53,7 @@ using rt::Float2;
 using rt::Float3;
 
 constexpr float kScale = 0.01f; // 555-unit Cornell box at unit scale keeps the
-                                // fixed 0.0015 shadow bias sane on scheme 3.
+                                // fixed 0.0015 shadow bias sane on RayPT.
 
 Float3 V(float x, float y, float z) {
     return {x, y, z};
@@ -261,7 +261,7 @@ void BuildRoom(rt::RtScene& scene, bool emissiveLamp) {
     }
     // Aim below the ceiling lamp so neither renderer's linear mean is dominated
     // by the visible emitter: the CPU tessellates an analytic light into
-    // geometry, while scheme 3's analytic lights have no visible surface. The
+    // geometry, while RayPT's analytic lights have no visible surface. The
     // emitter itself is measured by the area probes' indirect energy instead.
     Camera(scene, V(278, 278, -800), V(278, 120, 278), 40.0f);
     scene.useSky = false;
@@ -271,7 +271,7 @@ void BuildRoom(rt::RtScene& scene, bool emissiveLamp) {
 }
 
 void BuildBackground(rt::RtScene& scene) {
-    // scheme 3 rejects scene-less builds, so a far plane behind the camera keeps
+    // RayPT rejects scene-less builds, so a far plane behind the camera keeps
     // the traversal valid while every primary ray escapes.
     Kit kit(scene);
     const std::uint32_t plane = kit.Material(Diffuse(V(0.1f, 0.1f, 0.1f)));
@@ -377,7 +377,7 @@ void BuildTwoLights(rt::RtScene& scene) {
 }
 
 // Fractional-coverage material: the CPU terminates stochastically on opacity,
-// scheme 3 has its own alpha handling, so the covered-region energy is the
+// RayPT has its own alpha handling, so the covered-region energy is the
 // metric that matters.
 void BuildOpacity(rt::RtScene& scene) {
     Kit kit(scene);
@@ -722,7 +722,7 @@ void BuildGlassColored(rt::RtScene& scene) {
 }
 
 // High-Abbe glass with HERO packets: exercises wavelength-dependent IOR and
-// the first-dispersive-interface split in the scheme-3 path.
+// the first-dispersive-interface split in the RayPT path.
 void BuildDispersion(rt::RtScene& scene) {
     rt::RtMaterial glass = ClearGlass();
     glass.ior = 1.6f;
@@ -731,15 +731,15 @@ void BuildDispersion(rt::RtScene& scene) {
     BuildGlassScene(scene, glass, 40.0f, false);
 }
 
-// Two concentric dielectric shells: the CPU keeps a medium stack, scheme 3 a
+// Two concentric dielectric shells: the CPU keeps a medium stack, RayPT a
 // single inside/outside flag, so nested glass is the sharpest media check.
 void BuildGlassNested(rt::RtScene& scene) {
     BuildGlassScene(scene, ClearGlass(), 40.0f, true);
 }
 
-// Rough dielectric: CPU uses GGX refraction, scheme 3 perturbs the normal.
+// Rough dielectric: CPU uses GGX refraction, RayPT perturbs the normal.
 // Focussed sunlight through a glass sphere onto a diffuse floor: the caustic
-// pattern is where the CPU's catalogue/pilot machinery and scheme 3's photon
+// pattern is where the CPU's catalogue/pilot machinery and RayPT's photon
 // splat diverge most (P5 coverage).
 void BuildCaustic(rt::RtScene& scene) {
     Kit kit(scene);
@@ -856,7 +856,7 @@ void BuildOrtho(rt::RtScene& scene) {
     kit.Quad({-300, 0, -100}, {300, 0, -100}, {300, 0, 300}, {-300, 0, 300}, {0, 1, 0}, white,
              1.0f / 600.0f);
     Camera(scene, V(0, 150, -300), V(0, 150, 300), 45.0f);
-    // The CPU camera honours this; scheme 3 currently renders a perspective view.
+    // The CPU camera honours this; RayPT also supports orthographic views.
     scene.camera.orthographicHalfHeight = 0.01f * 250.0f;
     scene.useSky = false;
     scene.sky.intensity = 0.0f;
@@ -993,8 +993,8 @@ const Probe kProbes[] = {
      20.0, false, false, false, 0.0},
 
     // The CPU reference's authored-emissive-geometry estimator runs ~4.3% above
-    // its own tessellated-analytic path (measured at 128 spp), while both scheme
-    // 3 paths agree within 0.4%. The window therefore carries that known
+    // its own tessellated-analytic path (measured at 128 spp), while both RayPT
+    // paths agree within 0.4%. The window therefore carries that known
     // reference-side excess instead of demanding the GPU copy it.
     {"area_emissive", "Cornell room, emissive ceiling geometry", BuildAreaEmissive, 0.97, 1.03,
      20.0, false, false, false, 0.0},
@@ -1044,7 +1044,7 @@ const Probe kProbes[] = {
      false, false, 0.0},
     {"glass_rough", "rough dielectric box (GGX vs perturbed normal)", BuildGlassRough, 0.95, 1.05,
      30.0, false, false, false, 0.0},
-    // Known gap (P5): scheme 3's photon splat under-represents the focal region.
+    // Known gap (P5): RayPT's photon splat under-represents the focal region.
     {"caustic", "focussed sunlight through a glass sphere", BuildCaustic, 0.95, 1.05, 30.0,
      false, true, false, 0.0},
     {"glint_glass", "small finite sun glint through a glass sphere",
@@ -1061,7 +1061,7 @@ const Probe kProbes[] = {
      false, 0.0},
     // Variance-limited, not biased: once the solar disc carries the MIS weight of
     // the path that reached it (see the sun NEE in ray_pt_passes.hlsl) the glossy
-    // highlight is resolved by the NEE cone sample alone, because scheme 3 has no
+    // highlight is resolved by the NEE cone sample alone, because RayPT has no
     // solar guiding. Measured ratio over 8/16/32/64 spp: 1.086/1.088/1.099/0.942
     // with a stable CPU mean (0.0309), so the window is widened instead of
     // tracking a known gap - it still alarms if the probe drifts past +-10%.
@@ -1164,7 +1164,7 @@ void CenterLinear(const std::vector<Float3>& film, std::uint32_t width, std::uin
 
 // Mean display luminance over pixels the frame actually covers. CPU writes
 // premultiplied black for escaped rays in a transparent background while
-// scheme 3 keeps the background colour behind alpha 0, so only covered pixels
+// RayPT keeps the background colour behind alpha 0, so only covered pixels
 // are comparable there.
 double CoveredLuma(const std::vector<std::uint8_t>& rgba, std::uint32_t width,
                    std::uint32_t height) {
@@ -1225,7 +1225,7 @@ rhi::BackendOptions ParseBackend(const std::string& name) {
     return options;
 }
 
-// D3D12 is the default scheme-3 backend on Windows; elsewhere the offscreen
+// D3D12 is the default RayPT backend on Windows; elsewhere the offscreen
 // Vulkan device (Lavapipe on CI) is the equivalent.
 const char* DefaultBackendName() {
 #ifdef _WIN32
@@ -1346,7 +1346,7 @@ bool ParseArguments(int argc, char** argv, Options& options) {
             options.imageDir = argv[++i];
         } else if (argument == "--help" || argument == "-h") {
             std::printf(
-                "rt_parity_ab: CPU reference vs scheme-3 parity harness\n"
+                "rt_parity_ab: CPU reference vs RayPT parity harness\n"
                 "  --probe NAME     run one probe (default: all)\n"
                 "  --width/--height output extent (default 64x48)\n"
                 "  --samples N      samples per pixel (default 16)\n"
@@ -1411,10 +1411,10 @@ Result RunProbe(const Probe& probe, const Options& options) {
     result.coveredCpu = CoveredLuma(cpuRgba, options.width, options.height);
     const auto backend = ParseBackend(options.backend);
     std::string engine;
-    result.gpuOk = rt::RenderRtSceneScheme3(scene, render, backend, gpuRgba, engine, reason,
-                                            nullptr, &gpuFilm);
+    result.gpuOk = rt::RenderRtSceneRayPT(scene, render, backend, gpuRgba, engine, reason,
+                                          nullptr, &gpuFilm);
     if (!result.gpuOk) {
-        result.reason = "scheme3: " + reason;
+        result.reason = "raypt: " + reason;
         return result;
     }
     result.engine = engine;
@@ -1456,8 +1456,8 @@ Result RunProbe(const Probe& probe, const Options& options) {
                 accumulate(film2, sumCpu, sumSqCpu))
                 ++cpuSeeds;
             film2.clear();
-            if (rt::RenderRtSceneScheme3(scene, repeat, backend, rgba2, engine, why, nullptr,
-                                         &film2) &&
+            if (rt::RenderRtSceneRayPT(scene, repeat, backend, rgba2, engine, why, nullptr,
+                                       &film2) &&
                 accumulate(film2, sumGpu, sumSqGpu))
                 ++gpuSeeds;
         }

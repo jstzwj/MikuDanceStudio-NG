@@ -1004,7 +1004,7 @@ def summarize_rt_parity_gate(ctest: dict) -> dict:
     entry["labels"] = list(test.get("labels", []))
     entry["tail"] = test.get("message", "")
     if entry["status"] == "skipped":
-        entry["tail"] = "全量 parity 门禁被跳过（主机无可用方案三后端），按未验证记录"
+        entry["tail"] = "全量 parity 门禁被跳过（主机无可用 RayPT 后端），按未验证记录"
     return entry
 
 

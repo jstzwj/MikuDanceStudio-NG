@@ -179,7 +179,7 @@ add_library(mikudancestudio_ray_scene_passes STATIC
     code/src/render/scene_passes/ray/ray_passes_stage2.cpp
     code/src/render/scene_passes/ray/ray_passes_stage3.cpp
     code/src/render/rt/ray_hiz.cpp
-    code/src/render/rt/rt_scheme3.cpp
+    code/src/render/rt/rt_raypt.cpp
     code/src/render/scene_passes/ray/ray_pt_pass.cpp
     code/src/render/scene_passes/ray/ray_pt_preview_denoise.cpp
     code/src/render/scene_passes/ray/ray_pt_preview_svgf.cpp

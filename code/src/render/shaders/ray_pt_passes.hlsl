@@ -174,9 +174,7 @@ BIND(8) StructuredBuffer<float4> gMaterials : register(t8);
 
 // Exact unpolarized dielectric Fresnel, matching the CPU reference's
 // InterfaceFresnel. Schlick underestimates the reflected share over most of the
-// angular range and left the glass probes 3-4% apart. Kept here rather than in
-// pt_sampling.hlsli so the legacy reference worker's DXBC does not need a
-// multi-minute fxc rebuild for a scheme-3-only change.
+// angular range and left the glass probes 3-4% apart.
 // ---------------------------------------------------------------------------
 // Reference mixture BSDF, transcribed from src/render/shaders/reference_bsdf.hlsli
 // (the source of truth; keep the two in sync). It is copied instead of #included

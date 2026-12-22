@@ -124,12 +124,13 @@ The portable Qt editor exposes DX11, DX12 and Vulkan on Windows when built with
 those backends. Its build disables the DX9 adapter, and its device factory has
 no DX9 window presenter.
 
-GPU path tracing runs exclusively through the scheme-3 RenderGraph stack:
-`ray::RayPTSceneResources` plus `RayTracedPathTracePass` on a `RenderGraph`, with
-an inline ray-query variant when the device supports it and a precompiled
-compute-BVH fallback otherwise (D3D12 DXIL, D3D11 DXBC, Vulkan SPIR-V). The
-legacy scheme-2 worker (`rt_gpu.cpp` / `reference_pt.hlsl`) has been retired;
-see [RHI_COMPUTE_BACKFILL_PLAN.md](../architecture/RHI_COMPUTE_BACKFILL_PLAN.md).
+GPU path tracing runs exclusively through the **RayPT** RenderGraph stack
+(`code/src/render/rt/rt_raypt.cpp`): `ray::RayPTSceneResources` plus
+`RayTracedPathTracePass` on a `RenderGraph`, with an inline ray-query variant
+when the device supports it and a precompiled compute-BVH fallback otherwise
+(D3D12 DXIL, D3D11 DXBC, Vulkan SPIR-V). The legacy scheme-2 worker
+(`rt_gpu.cpp` / `reference_pt.hlsl`) has been retired; see
+[RHI_COMPUTE_BACKFILL_PLAN.md](../architecture/RHI_COMPUTE_BACKFILL_PLAN.md).
 
 The Hi-Z visibility helper (`rt::DispatchHiZ`, `code/src/render/rt/ray_hiz.cpp`)
 keeps its own small offscreen `rhi::Device` for the viewport's occlusion pass.

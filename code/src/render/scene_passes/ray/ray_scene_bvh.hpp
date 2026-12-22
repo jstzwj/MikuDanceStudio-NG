@@ -1,5 +1,5 @@
 #pragma once
-// Minimal binary BVH over an indexed triangle mesh, used by the scheme-3 path
+// Minimal binary BVH over an indexed triangle mesh, used by the RayPT path
 // tracer when the device has no inline ray query. The layout matches what
 // ray_pt_passes.hlsl walks in its MDS_RAY_QUERY-less branch:
 //

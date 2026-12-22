@@ -366,7 +366,7 @@ int main(int argc, char** argv) {
     if (parser.isSet("no-ray-query"))
         qputenv("MDS_RT_DISABLE_RAY_QUERY", "1");
     if (parser.isSet("no-rt-denoise"))
-        qputenv("MDS_SCHEME3_NO_DENOISE", "1");
+        qputenv("MDS_RAYPT_NO_DENOISE", "1");
     if (parser.isSet("rt-preview-edge"))
         qputenv("MDS_RT_PREVIEW_EDGE", parser.value("rt-preview-edge").toLatin1());
     if (parser.isSet("rt-preview-samples"))

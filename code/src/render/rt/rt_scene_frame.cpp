@@ -477,7 +477,7 @@ bool CanUseDefaultReferenceSky(const SceneDisplayOptions& display,
     const char* explicitConfig = std::getenv("MDS_RAY_CONFIG");
     if (ray::ResolveSceneRenderPath(display) != SceneRenderPath::RayTracingGpu ||
         !display.rayConfigPath.empty() || (explicitConfig && *explicitConfig) ||
-        std::getenv("MDS_SCHEME3_CLAMP") || std::getenv("MDS_SCHEME3_FORCE_CLAMP"))
+        std::getenv("MDS_RAYPT_CLAMP") || std::getenv("MDS_RAYPT_FORCE_CLAMP"))
         return false;
 
     // Check presence, not successful parsing: a malformed/unreadable sidecar
@@ -672,7 +672,7 @@ static bool TraceSceneFrameImpl(const SceneRenderList& list, const SceneDisplayO
         return true;
     };
     const auto sharcDispatchFailed = [&] {
-        if (reason.rfind("scheme3_preview_sharc_dispatch_failed:", 0) != 0)
+        if (reason.rfind("raypt_preview_sharc_dispatch_failed:", 0) != 0)
             return false;
         if (preview)
             preview->samples = 0;
@@ -681,16 +681,16 @@ static bool TraceSceneFrameImpl(const SceneRenderList& list, const SceneDisplayO
     const auto onGpu = [&](auto&& dispatch) {
         return submitGpu ? submitGpu(dispatch) : dispatch();
     };
-    const auto publishScheme3 = [&] {
-        preview->samples = preview->scheme3.samples;
+    const auto publishRayPT = [&] {
+        preview->samples = preview->raypt.samples;
         return true;
     };
-    rt::ResidentScheme3Preview::Result resident;
+    rt::ResidentRayPTPreview::Result resident;
     const auto tryResident = [&](const rt::RtScene* scene, const rt::RtCamera* camera,
                                  const rt::Float3* sun) {
         if (!dispatchResident || !residentOwner || cancelledNow())
             return false;
-        if (!dispatchResident([&](rt::ResidentScheme3Preview& devicePreview) {
+        if (!dispatchResident([&](rt::ResidentRayPTPreview& devicePreview) {
                 return devicePreview.Advance(residentOwner, scene, camera, sun, opts, backend,
                                              fullWidth, fullHeight, resident, engine, reason,
                                              cancelled);
@@ -699,30 +699,30 @@ static bool TraceSceneFrameImpl(const SceneRenderList& list, const SceneDisplayO
                 reason.clear();
             return false;
         }
-        preview->scheme3 = {};
+        preview->raypt = {};
         preview->samples = resident.samples;
         return true;
     };
     auto advance = [&](rt::RtScene* scene) {
         if (!gpu) {
-            preview->scheme3 = {};
+            preview->raypt = {};
             return rt::AdvanceCpuPreview(*preview, scene, opts, rgba, reason, cancelled);
         }
         if (dispatchResident && preview &&
-            (scene ? rt::CanRenderWithScheme3(*scene) : !preview->scheme3.samples) &&
+            (scene ? rt::CanRenderWithRayPT(*scene) : !preview->raypt.samples) &&
             tryResident(scene, nullptr, nullptr))
             return true;
         if (cancelledNow() || sharcDispatchFailed())
             return false;
         return onGpu([&] {
             if (!preview)
-                return rt::RenderRtSceneScheme3(*scene, opts, backend, rgba, engine, reason,
-                                                cancelled);
-            if (!scene && !preview->scheme3.samples)
+                return rt::RenderRtSceneRayPT(*scene, opts, backend, rgba, engine, reason,
+                                              cancelled);
+            if (!scene && !preview->raypt.samples)
                 return false;
-            return rt::AdvanceScheme3Preview(preview->scheme3, scene, opts, backend, rgba, engine,
-                                             reason, cancelled, scene != nullptr) &&
-                   publishScheme3();
+            return rt::AdvanceRayPTPreview(preview->raypt, scene, opts, backend, rgba, engine,
+                                           reason, cancelled, scene != nullptr) &&
+                   publishRayPT();
         });
     };
     // A camera move starts a new film for that view. Interactive SVGF display
@@ -773,12 +773,12 @@ static bool TraceSceneFrameImpl(const SceneRenderList& list, const SceneDisplayO
         opts.transparentBackground = transparent;
         opts.exposure = config.exposure;
         opts.previewDenoise =
-            quality == ReferenceQuality::Preview && !std::getenv("MDS_SCHEME3_NO_DENOISE");
-        const char* sharcEnv = std::getenv("MDS_SCHEME3_SHARC");
+            quality == ReferenceQuality::Preview && !std::getenv("MDS_RAYPT_NO_DENOISE");
+        const char* sharcEnv = std::getenv("MDS_RAYPT_SHARC");
         opts.previewSharc = interactiveGpuPreview && sharcEnv && std::string_view(sharcEnv) == "1";
-        const bool scheme3Temporal = interactiveGpuPreview && opts.previewDenoise &&
-                                     (!config.svgfEnabledSpecified || config.svgfEnabled);
-        if (scheme3Temporal) {
+        const bool rayptTemporal = interactiveGpuPreview && opts.previewDenoise &&
+                                   (!config.svgfEnabledSpecified || config.svgfEnabled);
+        if (rayptTemporal) {
             opts.previewHistoryMax = config.svgfHistoryMax;
             opts.previewDepthRel = config.svgfDepthRel;
             opts.previewNormalDot = config.svgfNormalDot;
@@ -793,16 +793,15 @@ static bool TraceSceneFrameImpl(const SceneRenderList& list, const SceneDisplayO
             if (!UpdateReferenceCamera(list, camera, undoOrbit, reason))
                 return false;
             const auto sun = ReferenceSunDirection(list, undoOrbit);
-            if (!preview->scheme3.samples && tryResident(nullptr, &camera, &sun)) {
+            if (!preview->raypt.samples && tryResident(nullptr, &camera, &sun)) {
                 advanced = true;
             } else if (sharcDispatchFailed()) {
                 return false;
-            } else if (preview->scheme3.samples) {
+            } else if (preview->raypt.samples) {
                 advanced = onGpu([&] {
-                    return rt::AdvanceScheme3PreviewCamera(preview->scheme3, camera, sun, opts,
-                                                           backend, rgba, engine, reason,
-                                                           cancelled) &&
-                           publishScheme3();
+                    return rt::AdvanceRayPTPreviewCamera(preview->raypt, camera, sun, opts, backend,
+                                                         rgba, engine, reason, cancelled) &&
+                           publishRayPT();
                 });
             }
         }

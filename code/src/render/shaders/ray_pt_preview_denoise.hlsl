@@ -1,4 +1,4 @@
-// Scheme 3 preview-only processing. The film and tracer's own LDR output
+// RayPT preview-only processing. The film and tracer's own LDR output
 // are never written by either pass.
 #ifdef __spirv__
 #define BIND(n) [[vk::binding(n, 0)]]

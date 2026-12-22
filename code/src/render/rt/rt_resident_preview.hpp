@@ -7,12 +7,12 @@ namespace mikudancestudio::rt {
 
 // Device-owner-thread state, released before its borrowed device is retired.
 // A snapshot is immutable for the lifetime of the FrameCopy lease.
-class ResidentScheme3Preview {
+class ResidentRayPTPreview {
 public:
-    explicit ResidentScheme3Preview(rhi::Device&);
-    ~ResidentScheme3Preview();
-    ResidentScheme3Preview(const ResidentScheme3Preview&) = delete;
-    ResidentScheme3Preview& operator=(const ResidentScheme3Preview&) = delete;
+    explicit ResidentRayPTPreview(rhi::Device&);
+    ~ResidentRayPTPreview();
+    ResidentRayPTPreview(const ResidentRayPTPreview&) = delete;
+    ResidentRayPTPreview& operator=(const ResidentRayPTPreview&) = delete;
 
     struct Result {
         std::shared_ptr<const rhi::ResidentRgbaTexture> image;
@@ -32,7 +32,7 @@ private:
 // Runs only the same-device GPU work on the device owner. Scene cooking and
 // the independent fallback renderer remain on the calling worker.
 using ResidentPreviewDispatch =
-    std::function<bool(const std::function<bool(ResidentScheme3Preview&)>&)>;
+    std::function<bool(const std::function<bool(ResidentRayPTPreview&)>&)>;
 
 } // namespace mikudancestudio::rt
 

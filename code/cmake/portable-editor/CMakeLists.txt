@@ -47,8 +47,8 @@ if(TARGET mikudancestudio_editor_core AND TARGET mikudancestudio_scene_render)
     add_executable(mds_rt_examples "${MDS_SOURCE}/tools/programs/rt_examples.cpp")
     target_link_libraries(mds_rt_examples PRIVATE mikudancestudio_editor_core
         mikudancestudio_scene_render mikudancestudio_ray_scene_passes)
-    add_executable(scheme3_cornell "${MDS_SOURCE}/tools/programs/scheme3_cornell.cpp")
-    target_link_libraries(scheme3_cornell PRIVATE mikudancestudio_graphics
+    add_executable(raypt_cornell "${MDS_SOURCE}/tools/programs/raypt_cornell.cpp")
+    target_link_libraries(raypt_cornell PRIVATE mikudancestudio_graphics
         mikudancestudio_ray_scene_passes mikudancestudio_rhi)
     if(WIN32 AND MIKUDANCESTUDIO_RHI_D3D12)
         add_executable(rt_preview_ab "${MDS_SOURCE}/tools/programs/rt_preview_ab.cpp")
@@ -56,7 +56,7 @@ if(TARGET mikudancestudio_editor_core AND TARGET mikudancestudio_scene_render)
             mikudancestudio_scene_render mikudancestudio_ray_scene_passes
             mikudancestudio_rt_scene)
     endif()
-    # P0 of docs/ray/SCHEME3_CPU_PARITY_PLAN.md: fixed-exposure CPU-vs-scheme-3
+    # P0 of docs/ray/SCHEME3_CPU_PARITY_PLAN.md: fixed-exposure CPU-vs-RayPT
     # comparison with no preview clamp or denoise.
     add_executable(rt_parity_ab "${MDS_SOURCE}/tools/programs/rt_parity_ab.cpp")
     target_link_libraries(rt_parity_ab PRIVATE mikudancestudio_ray_scene_passes
@@ -82,12 +82,12 @@ if(TARGET mikudancestudio_editor_core AND TARGET mikudancestudio_scene_render)
     target_compile_definitions(rt_parity_ab_rgb PRIVATE
         MDS_PARITY_SPECTRAL_MODE=MDS_RT_RGB)
     if(BUILD_TESTING)
-        add_executable(rt_scheme_ab_test "${MDS_SOURCE}/tests/unit/rt/rt_scheme_ab_test.cpp")
-        target_link_libraries(rt_scheme_ab_test PRIVATE mikudancestudio_editor_core
+        add_executable(rt_raypt_test "${MDS_SOURCE}/tests/unit/rt/rt_raypt_test.cpp")
+        target_link_libraries(rt_raypt_test PRIVATE mikudancestudio_editor_core
             mikudancestudio_scene_render mikudancestudio_ray_scene_passes
             mikudancestudio_rt_scene)
-        add_test(NAME rt_scheme_ab COMMAND rt_scheme_ab_test)
-        set_tests_properties(rt_scheme_ab PROPERTIES LABELS "gpu;rt;slow" TIMEOUT 600)
+        add_test(NAME rt_raypt COMMAND rt_raypt_test)
+        set_tests_properties(rt_raypt PROPERTIES LABELS "gpu;rt;slow" TIMEOUT 600)
         if(WIN32 AND TARGET mikudancestudio_graphics AND TARGET mikudancestudio_ray_scene_passes)
             add_executable(rt_d3d11_photon_test
                 "${MDS_SOURCE}/tests/unit/rt/rt_d3d11_photon_test.cpp")
@@ -102,10 +102,10 @@ if(TARGET mikudancestudio_editor_core AND TARGET mikudancestudio_scene_render)
             # Exercise the native traversal and force Compute BVH on software Vulkan.
             foreach(driver hardware software)
                 add_test(NAME rt_preview_resident_vulkan_${driver}
-                         COMMAND rt_scheme_ab_test --resident ${driver})
+                         COMMAND rt_raypt_test --resident ${driver})
                 set_tests_properties(rt_preview_resident_vulkan_${driver} PROPERTIES
                     LABELS "graphics;gpu;rt" SKIP_RETURN_CODE 77 TIMEOUT 180
-                    ENVIRONMENT "MDS_RENDER_PATH=raytracing-gpu;MDS_RT_PREVIEW_SAMPLES=2;MDS_RAY_CONFIG=;MDS_SCHEME3_SHARC=0")
+                    ENVIRONMENT "MDS_RENDER_PATH=raytracing-gpu;MDS_RT_PREVIEW_SAMPLES=2;MDS_RAY_CONFIG=;MDS_RAYPT_SHARC=0")
             endforeach()
         endif()
         set(parity_emission_backends "")
@@ -137,14 +137,14 @@ if(TARGET mikudancestudio_editor_core AND TARGET mikudancestudio_scene_render)
                     WORKING_DIRECTORY "${MDS_SOURCE}/.." LABELS "gpu;rt;parity" RUN_SERIAL TRUE TIMEOUT 180)
             endforeach()
         endforeach()
-        # P0 parity baseline: records the CPU-vs-scheme-3 gap, never fails on a
+        # P0 parity baseline: records the CPU-vs-RayPT gap, never fails on a
         # transport difference (exit 2 = a probe could not be rendered).
         add_test(NAME rt_parity_ab_baseline COMMAND rt_parity_ab)
         set_tests_properties(rt_parity_ab_baseline PROPERTIES
             WORKING_DIRECTORY "${MDS_SOURCE}/.."
             LABELS "gpu;rt;parity" TIMEOUT 900)
         # P1 parity gate: exit 1 means a probe left its window. Exit 2 passes
-        # through SKIP_RETURN_CODE so a host without a scheme-3 backend skips
+        # through SKIP_RETURN_CODE so a host without a RayPT backend skips
         # instead of failing.
         add_test(NAME rt_parity_ab_gate COMMAND rt_parity_ab --gate --samples 32)
         set_tests_properties(rt_parity_ab_gate PROPERTIES

@@ -1,7 +1,7 @@
 // Headless A/B for the editor GPU preview path (TraceSceneFrame).
 //
 // Runs the same SceneRenderList through the CPU reference integrator and the
-// Scheme 3 GPU preview path, then compares the produced frames. Also verifies
+// RayPT GPU preview path, then compares the produced frames. Also verifies
 // camera-only preview reuse (--camera-reuse).
 #include "mikudancestudio/editor_session.hpp"
 #include "mikudancestudio/pmm_scene_evaluation.hpp"
@@ -131,11 +131,11 @@ bool CheckCameraReuse(render::SceneRenderList& list, SceneDisplayOptions& displa
             pixels.height != list.camera.height ||
             pixels.rgba.size() != std::size_t(pixels.width) * pixels.height * 4 ||
             preview.rebuiltScene != rebuild || preview.samples != samples ||
-            preview.scheme3.samples != samples) {
+            preview.raypt.samples != samples) {
             std::fprintf(stderr,
-                         "camera check: %s: %s (samples=%u, scheme3=%u, expected=%u; "
+                         "camera check: %s: %s (samples=%u, raypt=%u, expected=%u; "
                          "rebuilt=%d/%d; extent=%ux%u)\n",
-                         stage, reason.c_str(), preview.samples, preview.scheme3.samples, samples,
+                         stage, reason.c_str(), preview.samples, preview.raypt.samples, samples,
                          preview.rebuiltScene, rebuild, pixels.width, pixels.height);
             return false;
         }
@@ -189,7 +189,7 @@ bool CheckCameraReuse(render::SceneRenderList& list, SceneDisplayOptions& displa
         std::fprintf(stderr, "camera check: cancelled advance was not rejected\n");
         return false;
     }
-    std::puts("Scheme 3 camera reuse: perspective, refinement, orthographic, resize and config "
+    std::puts("RayPT camera reuse: perspective, refinement, orthographic, resize and config "
               "match; cancellation rejected");
     return true;
 }
@@ -280,8 +280,8 @@ int Run(const std::filesystem::path& scenePath, std::uint32_t width, std::uint32
         cpuReference.valid = !cpuReference.rgba.empty();
     }
 
-    // Scheme 3 editor preview path through TraceSceneFrame.
-    Frame scheme3Frame;
+    // RayPT editor preview path through TraceSceneFrame.
+    Frame rayptFrame;
     {
         rt::ReferencePreview preview;
         rhi::RenderFrame frame;
@@ -294,52 +294,52 @@ int Run(const std::filesystem::path& scenePath, std::uint32_t width, std::uint32
         unsigned advances = 1;
         if (const char* value = std::getenv("MDS_PREVIEW_AB_ADVANCES"))
             advances = (std::max)(1u, unsigned(std::atoi(value)));
-        const unsigned batch = preview.scheme3.samples;
+        const unsigned batch = preview.raypt.samples;
         for (unsigned step = 1; ok && step < advances; ++step) {
             ok = render::TraceSceneFrame(list, display, scenePath, quality, frame, localReason,
                                          backend, false, nullptr, &preview, false, false, nullptr);
-            if (ok && batch && preview.scheme3.samples != batch * (step + 1)) {
+            if (ok && batch && preview.raypt.samples != batch * (step + 1)) {
                 std::fprintf(stderr,
-                             "Scheme-3 preview changed batch size: %u samples after %u "
+                             "RayPT preview changed batch size: %u samples after %u "
                              "advances, expected %u\n",
-                             preview.scheme3.samples, step + 1, batch * (step + 1));
+                             preview.raypt.samples, step + 1, batch * (step + 1));
                 return 1;
             }
         }
         if (!ok) {
-            std::fprintf(stderr, "TraceSceneFrame(scheme3) failed: %s\n", localReason.c_str());
+            std::fprintf(stderr, "TraceSceneFrame(raypt) failed: %s\n", localReason.c_str());
             return 1;
         }
-        if (!ExtractFrame(frame, scheme3Frame)) {
-            std::fprintf(stderr, "TraceSceneFrame(scheme3) produced no frame pixels\n");
+        if (!ExtractFrame(frame, rayptFrame)) {
+            std::fprintf(stderr, "TraceSceneFrame(raypt) produced no frame pixels\n");
             return 1;
         }
     }
 
-    std::printf("frame %ux%u\n", scheme3Frame.width, scheme3Frame.height);
-    std::printf("cpu:     mean=%.1f left=%.1f right=%.1f center=%.1f\n",
+    std::printf("frame %ux%u\n", rayptFrame.width, rayptFrame.height);
+    std::printf("cpu:   mean=%.1f left=%.1f right=%.1f center=%.1f\n",
                 Mean(cpuReference, 0, 1, 0, 1), Mean(cpuReference, 0.10, 0.22, 0.30, 0.70),
                 Mean(cpuReference, 0.78, 0.90, 0.30, 0.70),
                 Mean(cpuReference, 0.42, 0.58, 0.30, 0.45));
-    std::printf("scheme3: mean=%.1f left=%.1f right=%.1f center=%.1f\n",
-                Mean(scheme3Frame, 0, 1, 0, 1), Mean(scheme3Frame, 0.10, 0.22, 0.30, 0.70),
-                Mean(scheme3Frame, 0.78, 0.90, 0.30, 0.70),
-                Mean(scheme3Frame, 0.42, 0.58, 0.30, 0.45));
-    std::printf("MAD=%.1f/255\n", Mad(cpuReference, scheme3Frame));
+    std::printf("raypt: mean=%.1f left=%.1f right=%.1f center=%.1f\n",
+                Mean(rayptFrame, 0, 1, 0, 1), Mean(rayptFrame, 0.10, 0.22, 0.30, 0.70),
+                Mean(rayptFrame, 0.78, 0.90, 0.30, 0.70),
+                Mean(rayptFrame, 0.42, 0.58, 0.30, 0.45));
+    std::printf("MAD=%.1f/255\n", Mad(cpuReference, rayptFrame));
 
     const std::string outputDir = PreviewOutputDir();
     if (EnsurePreviewOutputDir(outputDir)) {
         rt::WriteRtPng(PreviewOutputPath(outputDir, "rt_preview_ab_cpu.png"), cpuReference.width,
                        cpuReference.height, cpuReference.rgba, reason);
-        rt::WriteRtPng(PreviewOutputPath(outputDir, "rt_preview_ab_scheme3.png"),
-                       scheme3Frame.width, scheme3Frame.height, scheme3Frame.rgba, reason);
+        rt::WriteRtPng(PreviewOutputPath(outputDir, "rt_preview_ab_raypt.png"), rayptFrame.width,
+                       rayptFrame.height, rayptFrame.rgba, reason);
     }
 
     if (std::getenv("MDS_PREVIEW_AB_CHECK")) {
         const double cpuMean = Mean(cpuReference, 0, 1, 0, 1);
-        const double gpuMean = Mean(scheme3Frame, 0, 1, 0, 1);
+        const double gpuMean = Mean(rayptFrame, 0, 1, 0, 1);
         const double ratio = cpuMean > 1e-6 ? gpuMean / cpuMean : 0.0;
-        const double mad = Mad(cpuReference, scheme3Frame);
+        const double mad = Mad(cpuReference, rayptFrame);
         if (!(cpuMean > 2.0) || !(gpuMean > 2.0)) {
             std::fprintf(stderr, "preview A/B check: empty frame\n");
             return 1;

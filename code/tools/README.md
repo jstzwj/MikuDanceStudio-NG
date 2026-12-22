@@ -32,8 +32,8 @@
 | [`archive/strcheck2.py`](archive/strcheck2.py) | 审计原版 MMD v9.32 x64 `.rdata` 字符串在 `src`、`include` 的覆盖；默认报告写到 `out/audits/strcheck2_result.json`。 |
 | [`programs/accessory_load_bench.cpp`](programs/accessory_load_bench.cpp) | `.x` 附件加载基准（`mds_accessory_bench`）：计时文件读取、MSZIP 解压与 `AccessoryResource::Parse`，并打印导入顶点/索引/子集/材质的哈希，便于证明优化后逐字节不变。 |
 | [`programs/editor_open_bench.cpp`](programs/editor_open_bench.cpp) | 编辑器打开场景的基准（`mds_open_bench [--repeat N] <scene.pmm>`）：不含窗口与 GPU 设备的 PMM/模型/附件导入。 |
-| [`programs/rt_preview_ab.cpp`](programs/rt_preview_ab.cpp) | 编辑器预览 A/B harness：用 CPU 参考与方案 3 预览路径（`TraceSceneFrame`）分别渲染 `.pmm`，打印区域均值/MAD 并写 PNG，也通过 `--camera-reuse` 验证相机复用。`MDS_PREVIEW_AB_CHECK=1` 转为通过/失败判定，`MDS_PREVIEW_AB_ADVANCES` 等待渐进预览收敛。 |
-| [`programs/scheme3_cornell.cpp`](programs/scheme3_cornell.cpp) | 只用 `RayPTSceneResources` + `RayTracedPathTracePass` 渲染 Cornell box，带 Lavapipe 的探测/重试；`MDS_S3_DEVICE` 选后端，`MDS_S3_TRAVERSAL=query|bvh` 强制遍历方式。 |
+| [`programs/rt_preview_ab.cpp`](programs/rt_preview_ab.cpp) | 编辑器预览 A/B harness：用 CPU 参考与 RayPT 预览路径（`TraceSceneFrame`）分别渲染 `.pmm`，打印区域均值/MAD 并写 PNG，也通过 `--camera-reuse` 验证相机复用。`MDS_PREVIEW_AB_CHECK=1` 转为通过/失败判定，`MDS_PREVIEW_AB_ADVANCES` 等待渐进预览收敛。 |
+| [`programs/raypt_cornell.cpp`](programs/raypt_cornell.cpp) | 只用 `RayPTSceneResources` + `RayTracedPathTracePass` 渲染 Cornell box，带 Lavapipe 的探测/重试；`MDS_RAYPT_DEVICE` 选后端，`MDS_RAYPT_TRAVERSAL=query|bvh` 强制遍历方式。 |
 
 字符串审计使用启发式子串匹配，且总是成功退出，需要人工看报告；骨骼比较只汇总数值差异。
 这两者都不构成与原程序的完整行为等价证明。

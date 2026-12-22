@@ -8,57 +8,57 @@
 
 | 类型 | 种类 | 说明 |
 | --- | --- | --- |
-| [`ResidentScheme3Preview`](#residentscheme3preview) | 类 | 在 Vulkan 呈现设备上保存 Scheme 3 累积、降噪资源和不可变 RGBA8 快照池 |
+| [`ResidentRayPTPreview`](#residentrayptpreview) | 类 | 在 Vulkan 呈现设备上保存 RayPT 累积、降噪资源和不可变 RGBA8 快照池 |
 
-### ResidentScheme3Preview
+### ResidentRayPTPreview
 
 *类*
 
-在 Vulkan 呈现设备上保存 Scheme 3 累积、降噪资源和不可变 RGBA8 快照池。仅由设备所有者线程使用，在设备退出前释放。
+在 Vulkan 呈现设备上保存 RayPT 累积、降噪资源和不可变 RGBA8 快照池。仅由设备所有者线程使用，在设备退出前释放。
 
 > Device-owner-thread state, released before its borrowed device is retired. A snapshot is immutable for the lifetime of the FrameCopy lease.
 
 ```cpp
-class ResidentScheme3Preview
+class ResidentRayPTPreview
 ```
 
 来源：[`code/src/render/rt/rt_resident_preview.hpp:10`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rt/rt_resident_preview.hpp#L10)
 
 **方法**
 
-<details><summary><code>explicit ResidentScheme3Preview(rhi::Device&)</code></summary>
+<details><summary><code>explicit ResidentRayPTPreview(rhi::Device&)</code></summary>
 
 | 参数 | 类型 | 默认值 |
 | --- | --- | --- |
 | `-` | `rhi::Device&` | - |
 
 ```cpp
-ResidentScheme3Preview instance(device);
+ResidentRayPTPreview instance(device);
 ```
 
 </details>
 
-<details><summary><code>~ResidentScheme3Preview()</code></summary>
+<details><summary><code>~ResidentRayPTPreview()</code></summary>
 
 </details>
 
-<details><summary><code>ResidentScheme3Preview(const ResidentScheme3Preview&) = delete</code></summary>
+<details><summary><code>ResidentRayPTPreview(const ResidentRayPTPreview&) = delete</code></summary>
 
 | 参数 | 类型 | 默认值 |
 | --- | --- | --- |
-| `-` | `const ResidentScheme3Preview&` | - |
+| `-` | `const ResidentRayPTPreview&` | - |
 
 ```cpp
-ResidentScheme3Preview instance(residentScheme3Preview);
+ResidentRayPTPreview instance(residentRayPTPreview);
 ```
 
 </details>
 
-<details><summary><code>ResidentScheme3Preview& operator=(const ResidentScheme3Preview&) = delete</code></summary>
+<details><summary><code>ResidentRayPTPreview& operator=(const ResidentRayPTPreview&) = delete</code></summary>
 
 | 参数 | 类型 | 默认值 |
 | --- | --- | --- |
-| `-` | `const ResidentScheme3Preview&` | - |
+| `-` | `const ResidentRayPTPreview&` | - |
 
 </details>
 
@@ -80,7 +80,7 @@ ResidentScheme3Preview instance(residentScheme3Preview);
 | `cancelled` | `const std::atomic_bool*` | - |
 
 ```cpp
-auto result = residentScheme3Preview.Advance(owner, data, data2, sun, rtRenderOptions, backendOptions, width, height, result, engine, reason, cancelled);
+auto result = residentRayPTPreview.Advance(owner, data, data2, sun, rtRenderOptions, backendOptions, width, height, result, engine, reason, cancelled);
 ```
 
 </details>
@@ -88,7 +88,7 @@ auto result = residentScheme3Preview.Advance(owner, data, data2, sun, rtRenderOp
 <details><summary><code>void Collect()</code></summary>
 
 ```cpp
-residentScheme3Preview.Collect();
+residentRayPTPreview.Collect();
 ```
 
 </details>
@@ -99,7 +99,7 @@ residentScheme3Preview.Collect();
 
 ## 嵌套类型
 
-### ResidentScheme3Preview::Result
+### ResidentRayPTPreview::Result
 
 *结构体*
 
@@ -120,7 +120,7 @@ struct Result
 
 ## 别名
 
-- [`ResidentPreviewDispatch`](#residentpreviewdispatch) = `std::function<bool(const std::function<bool(ResidentScheme3Preview&)>&)>`
+- [`ResidentPreviewDispatch`](#residentpreviewdispatch) = `std::function<bool(const std::function<bool(ResidentRayPTPreview&)>&)>`
 
 ### ResidentPreviewDispatch
 
@@ -131,7 +131,7 @@ struct Result
 > Runs only the same-device GPU work on the device owner. Scene cooking and the independent fallback renderer remain on the calling worker.
 
 ```cpp
-using ResidentPreviewDispatch = std::function<bool(const std::function<bool(ResidentScheme3Preview&)>&)>;
+using ResidentPreviewDispatch = std::function<bool(const std::function<bool(ResidentRayPTPreview&)>&)>;
 ```
 
 来源：[`code/src/render/rt/rt_resident_preview.hpp:34`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rt/rt_resident_preview.hpp#L34)

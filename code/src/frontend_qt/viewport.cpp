@@ -158,7 +158,7 @@ struct Viewport::Pipeline {
     CommandThread render{"MDS Render"};
     CommandThread trace{"MDS Reference"};
     std::unique_ptr<rhi::ScenePreviewController> controller;
-    std::unique_ptr<rt::ResidentScheme3Preview> residentPreview;
+    std::unique_ptr<rt::ResidentRayPTPreview> residentPreview;
     bool drewToSurface = false; // Written by Translate, consumed after Complete.
     std::atomic<std::uint64_t> previewReadbacks{0};
     std::atomic<std::uint64_t> previewPresentations{0};
@@ -1303,7 +1303,7 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
 #ifdef MIKUDANCESTUDIO_RHI_VULKAN
     allowResident = allowTemporalDenoise && path == SceneRenderPath::RayTracingGpu &&
                     BackendType() == int(rhi::Backend::Vulkan) &&
-                    !qEnvironmentVariableIsSet("MDS_SCHEME3_NO_RESIDENT");
+                    !qEnvironmentVariableIsSet("MDS_RAYPT_NO_RESIDENT");
 #ifdef __ANDROID__
     // Keep software traversal off the presentation queue on Android.
     allowResident = allowResident && RayQuerySupported();
@@ -1442,8 +1442,7 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
                     device->BackendType() != rhi::Backend::Vulkan)
                     return false;
                 if (!pipeline->residentPreview)
-                    pipeline->residentPreview =
-                        std::make_unique<rt::ResidentScheme3Preview>(*device);
+                    pipeline->residentPreview = std::make_unique<rt::ResidentRayPTPreview>(*device);
                 return work(*pipeline->residentPreview);
             });
         };

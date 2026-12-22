@@ -1,12 +1,11 @@
-// Cornell Box rendered with the RenderGraph ray-query path tracer (scheme 3).
+// Cornell Box rendered with the RayPT RenderGraph path tracer.
 //
-// This is the user-layer pass path, not the GPU reference worker: it builds a
-// RayPTSceneResources (merged BLAS/TLAS + material table), imports it into a
-// RenderGraph, runs RayTracedPathTracePass and reads the storage texture back.
+// This is the user-layer pass path: it builds a RayPTSceneResources (merged
+// BLAS/TLAS + material table), imports it into a RenderGraph, runs
+// RayTracedPathTracePass and reads the storage texture back.
 //
-// Usage: scheme3_cornell <out.png> [width] [height] [spp]
-// Requires an inline-ray-query device: hardware Vulkan with VK_KHR_ray_query,
-// or Mesa Lavapipe (software Vulkan).
+// Usage: raypt_cornell <out.png> [width] [height] [spp]
+// Requires an inline-ray-query or compute-BVH capable offscreen device.
 
 #include "mikudancestudio/graphics/graphics.hpp"
 #include "mikudancestudio/graphics/render_graph.hpp"
@@ -197,21 +196,21 @@ bool WritePng(const std::string& path, std::uint32_t width, std::uint32_t height
 }
 
 int Fail(const char* what, const std::string& reason) {
-    std::printf("scheme3_cornell: %s: %s\n", what, reason.c_str());
+    std::printf("raypt_cornell: %s: %s\n", what, reason.c_str());
     return 1;
 }
 
 }  // namespace
 
 int main(int argc, char** argv) {
-    const std::string output = argc > 1 ? argv[1] : "cornell_scheme3.png";
+    const std::string output = argc > 1 ? argv[1] : "cornell_raypt.png";
     const std::uint32_t width = argc > 2 ? std::uint32_t(std::atoi(argv[2])) : 640;
     const std::uint32_t height = argc > 3 ? std::uint32_t(std::atoi(argv[3])) : 480;
     const std::uint32_t samples = argc > 4 ? std::uint32_t(std::atoi(argv[4])) : 256;
 
 
     std::string reason;
-    const char* deviceEnv = std::getenv("MDS_S3_DEVICE");
+    const char* deviceEnv = std::getenv("MDS_RAYPT_DEVICE");
     const std::string deviceName = deviceEnv ? deviceEnv : "vulkan";
     GraphicsDeviceType device = GraphicsDeviceType::Vulkan;
     if (deviceName == "d3d12")
@@ -223,7 +222,7 @@ int main(int argc, char** argv) {
         return Fail("offscreen device unavailable", reason);
     const auto info = SystemInfo::Current();
     ray::RayPTTraversal traversal = ray::RayPTTraversal::Auto;
-    if (const char* value = std::getenv("MDS_S3_TRAVERSAL")) {
+    if (const char* value = std::getenv("MDS_RAYPT_TRAVERSAL")) {
         const std::string mode = value;
         if (mode == "query")
             traversal = ray::RayPTTraversal::RayQuery;

@@ -1,4 +1,4 @@
-// Scheme-3 GPU path tracer backend for the RtScene entry points.
+// RayPT GPU path tracer backend for the RtScene entry points.
 //
 // The editor, exporter and CLI describe work as an rt::RtScene. This bridge
 // converts that description into the RenderGraph path-tracer resources
@@ -47,7 +47,7 @@ using graphics::TextureAccess;
 bool Unsupported(const RtScene& scene, std::string& reason) {
     for (const auto& material : scene.materials) {
         if (material.texture >= 0 && material.texture >= static_cast<int>(scene.textures.size()))
-            return reason = "scheme3_invalid_texture_index", true;
+            return reason = "raypt_invalid_texture_index", true;
     }
     return false;
 }
@@ -71,10 +71,10 @@ graphics::GraphicsDeviceType DeviceFor(rhi::Backend backend) {
 // remains available for CI, but an explicit hardware request must not silently
 // become Lavapipe/WARP. A default request may still fall back when the machine
 // has no hardware device, which keeps the offline parity tools portable.
-std::unique_ptr<GraphicsHost> CreateScheme3Host(const RtRenderOptions& options,
-                                                GraphicsDeviceType deviceType,
-                                                rhi::BackendDriver backendDriver,
-                                                std::string& reason) {
+std::unique_ptr<GraphicsHost> CreateRayPTHost(const RtRenderOptions& options,
+                                              GraphicsDeviceType deviceType,
+                                              rhi::BackendDriver backendDriver,
+                                              std::string& reason) {
     if (backendDriver != rhi::BackendDriver::Software) {
         if (auto host =
                 GraphicsHost::CreateOffscreen(options.width, options.height, deviceType, reason))
@@ -138,7 +138,7 @@ void BuildLightCatalogue(const RtScene& scene, std::vector<ray::RayPTLightTriang
 }
 
 float PreviewDenoiseTolerance() {
-    if (const char* value = std::getenv("MDS_SCHEME3_DENOISE_WEIGHT"))
+    if (const char* value = std::getenv("MDS_RAYPT_DENOISE_WEIGHT"))
         return (std::max)(0.0f, float(std::atof(value)));
     return 0.08f; // ~12 display levels of luminance difference.
 }
@@ -182,9 +182,9 @@ void DenoisePreview(std::vector<std::uint8_t>& rgba, std::uint32_t width, std::u
     }
 }
 
-// Preview firefly clamp; MDS_SCHEME3_CLAMP overrides it for A/B tuning.
+// Preview firefly clamp; MDS_RAYPT_CLAMP overrides it for A/B tuning.
 float FireflyClamp() {
-    if (const char* value = std::getenv("MDS_SCHEME3_CLAMP"))
+    if (const char* value = std::getenv("MDS_RAYPT_CLAMP"))
         return float(std::atof(value));
     // 4.0 keeps the emitter itself (about 4 in the editor Cornell scene)
     // unclipped while removing glass/gloss fireflies.
@@ -400,15 +400,15 @@ int RenderScene(const RtScene& scene, const RtRenderOptions& options,
                 graphics::GraphicsDeviceType deviceType, rhi::BackendDriver driver,
                 std::vector<std::uint8_t>& rgba, std::string& engine, std::string& reason,
                 const std::atomic_bool* cancelled, std::vector<Float3>* linear) {
-    auto host = CreateScheme3Host(options, deviceType, driver, reason);
+    auto host = CreateRayPTHost(options, deviceType, driver, reason);
     if (!host)
         return false;
     host->MakeCurrent();
     ray::RayPTSceneResources resources;
     if (!PrepareResources(scene, resources, options.width, options.height, reason))
         return false;
-    engine = resources.UsesRayQuery() ? "RayTracing (GPU, scheme3 ray-query)"
-                                      : "RayTracing (GPU, scheme3 compute-bvh)";
+    engine = resources.UsesRayQuery() ? "RayTracing (GPU, RayPT ray-query)"
+                                      : "RayTracing (GPU, RayPT compute-bvh)";
 
     ray::RayPTCamera camera;
     camera.eye = scene.camera.eye;
@@ -450,7 +450,7 @@ int RenderScene(const RtScene& scene, const RtRenderOptions& options,
     ptOptions.exposure = options.exposure;
     ptOptions.transparentBackground = options.transparentBackground;
     ptOptions.maxSampleRadiance = (options.suppressPreviewFireflies || options.previewDenoise ||
-                                   std::getenv("MDS_SCHEME3_FORCE_CLAMP"))
+                                   std::getenv("MDS_RAYPT_FORCE_CLAMP"))
                                       ? FireflyClamp()
                                       : 0.0f;
 
@@ -500,12 +500,12 @@ int RenderScene(const RtScene& scene, const RtRenderOptions& options,
             if (graph.Begin(reason)) {
                 const auto handles = ray::ImportRayPTResources(graph, resources);
                 if (photons)
-                    graph.AddPass<ray::RayTracedPhotonPass>("RtScenePhotons", resources, handles);
+                    graph.AddPass<ray::RayTracedPhotonPass>("RayPTScenePhotons", resources,
+                                                            handles);
                 else
-                    graph.AddPass<ray::RayTracedPathTracePass>("RtSceneScheme3", resources,
-                                                               handles);
+                    graph.AddPass<ray::RayTracedPathTracePass>("RayPTScene", resources, handles);
                 const auto presentTarget = graph.ImportTexture(target);
-                auto present = graph.AddPass("RtSceneScheme3Present");
+                auto present = graph.AddPass("RayPTScenePresent");
                 present.UseColorBuffer(presentTarget, 0, LoadOp::Clear, StoreOp::Store,
                                        Color{0, 0, 0, 1});
                 graph.SetFinalOutput(presentTarget);
@@ -540,7 +540,7 @@ int RenderScene(const RtScene& scene, const RtRenderOptions& options,
             // One particle per camera sample, as the legacy worker does.
             const std::uint32_t photonSamples =
                 (batch.photonSamplesPerPixel > 0u && resources.PhotonProgram() &&
-                 glassMaterials > 0u && !std::getenv("MDS_SCHEME3_NO_PHOTONS"))
+                 glassMaterials > 0u && !std::getenv("MDS_RAYPT_NO_PHOTONS"))
                     ? batch.samplesPerPixel
                     : 0u;
             if (photonSamples > 0u) {
@@ -557,11 +557,11 @@ int RenderScene(const RtScene& scene, const RtRenderOptions& options,
                 resources.SetPhotonBatch(photonSamples, batch.seed, false);
                 ok = resources.AdvancePreview(camera, sky, lights, batch, reason) && submit(false);
             }
-            // Parity debugging: MDS_SCHEME3_TRACE_BATCHES reports the linear
+            // Parity debugging: MDS_RAYPT_TRACE_BATCHES reports the linear
             // film at the frame centre after every dispatch, which tells a
             // normalisation defect (value drifts with the batch count) from a
             // transport difference.
-            if (ok && std::getenv("MDS_SCHEME3_TRACE_BATCHES")) {
+            if (ok && std::getenv("MDS_RAYPT_TRACE_BATCHES")) {
                 std::vector<float> trace;
                 std::string traceReason;
                 if (resources.ReadOutputLinear(trace, traceReason)) {
@@ -576,7 +576,7 @@ int RenderScene(const RtScene& scene, const RtRenderOptions& options,
                     }
                     const double mean = trace.empty() ? 0.0 : sum / double(trace.size());
                     std::fprintf(stderr,
-                                 "[scheme3] done=%u batch=%u centre=(%g,%g,%g) mean=%g "
+                                 "[raypt] done=%u batch=%u centre=(%g,%g,%g) mean=%g "
                                  "min=%g max=%g\n",
                                  done, batch.samplesPerPixel,
                                  index + 2 < trace.size() ? double(trace[index]) : -1.0,
@@ -623,7 +623,7 @@ int RenderScene(const RtScene& scene, const RtRenderOptions& options,
         }
     }
     if (!rendered) {
-        reason = "scheme3_empty_traversals";
+        reason = "raypt_empty_traversals";
         return false;
     }
     // A driver can report inline ray query yet return empty traversals (the
@@ -653,7 +653,7 @@ int RenderScene(const RtScene& scene, const RtRenderOptions& options,
         frame.clear();
         if (!render() || !resources.ReadOutputRgba(frame, reason))
             return false;
-        engine = "RayTracing (GPU, scheme3 compute-bvh)";
+        engine = "RayTracing (GPU, RayPT compute-bvh)";
     }
     rgba = std::move(frame);
     if (linear) {
@@ -709,7 +709,7 @@ std::uint64_t SceneFingerprint(const RtScene& scene) {
 
 } // namespace
 
-struct Scheme3Preview::State {
+struct RayPTPreview::State {
     std::shared_ptr<GraphicsHost> host;
     GraphicsDeviceType device = GraphicsDeviceType::Unknown;
     rhi::BackendDriver driver = rhi::BackendDriver::Hardware;
@@ -752,7 +752,7 @@ ray::RayPTCamera PreviewCamera(const RtCamera& camera) {
             camera.orthographicHalfHeight};
 }
 
-bool PreviewHostMatches(const Scheme3Preview::State& state, const RtRenderOptions& options,
+bool PreviewHostMatches(const RayPTPreview::State& state, const RtRenderOptions& options,
                         const rhi::BackendOptions& backend,
                         const std::shared_ptr<GraphicsHost>& borrowed) {
     return state.host && (!borrowed || state.host == borrowed) &&
@@ -762,7 +762,7 @@ bool PreviewHostMatches(const Scheme3Preview::State& state, const RtRenderOption
 
 bool WantsSvgf(const RtRenderOptions& options) {
     return options.previewHistoryMax && !options.transparentBackground &&
-           !std::getenv("MDS_SCHEME3_NO_DENOISE");
+           !std::getenv("MDS_RAYPT_NO_DENOISE");
 }
 
 bool WantsSharc(const RtRenderOptions& options) {
@@ -774,10 +774,10 @@ const char* SharcFailureReason(const std::string& reason) {
 }
 
 void ReportSharcUnavailable(const std::string& reason) {
-    std::fprintf(stderr, "Scheme 3 preview: SHaRC unavailable (%s)\n", SharcFailureReason(reason));
+    std::fprintf(stderr, "RayPT preview: SHaRC unavailable (%s)\n", SharcFailureReason(reason));
 }
 
-void InvalidatePreviewFilm(Scheme3Preview& preview) {
+void InvalidatePreviewFilm(RayPTPreview& preview) {
     preview.samples = 0;
     if (preview.state) {
         preview.state->resources.ResetPreview();
@@ -785,7 +785,7 @@ void InvalidatePreviewFilm(Scheme3Preview& preview) {
     }
 }
 
-void InvalidatePreview(Scheme3Preview& preview) {
+void InvalidatePreview(RayPTPreview& preview) {
     InvalidatePreviewFilm(preview);
     if (preview.state)
         preview.state->resources.ResetPreviewSharc();
@@ -798,11 +798,11 @@ enum class PreviewFrameResult {
     Complete
 };
 
-PreviewFrameResult AdvancePreviewFrame(Scheme3Preview::State& state, const RtRenderOptions& options,
+PreviewFrameResult AdvancePreviewFrame(RayPTPreview::State& state, const RtRenderOptions& options,
                                        std::vector<std::uint8_t>& rgba, std::string& reason,
                                        const SnapshotOutput* snapshot, bool svgf, bool sharc) {
     const bool denoise = !svgf && (options.previewDenoise || options.suppressPreviewFireflies) &&
-                         !std::getenv("MDS_SCHEME3_NO_DENOISE");
+                         !std::getenv("MDS_RAYPT_NO_DENOISE");
     if (snapshot && denoise &&
         ((!state.denoiser.Valid() && !state.denoiser.Build(state.width, state.height, reason)) ||
          !state.denoiser.UpdateParams(options.exposure, PreviewDenoiseTolerance(), reason)))
@@ -813,33 +813,33 @@ PreviewFrameResult AdvancePreviewFrame(Scheme3Preview::State& state, const RtRen
     const auto handles = ray::ImportRayPTResources(graph, state.resources, svgf, sharc);
     if (sharc) {
         if (!state.resources.PreviewSharcFrames())
-            graph.AddPass<ray::RayPTSharcPass>("Scheme3PreviewSharcClear", state.resources, handles,
+            graph.AddPass<ray::RayPTSharcPass>("RayPTPreviewSharcClear", state.resources, handles,
                                                ray::RayPTSharcStage::Clear);
-        graph.AddPass<ray::RayPTSharcPass>("Scheme3PreviewSharcUpdate", state.resources, handles,
+        graph.AddPass<ray::RayPTSharcPass>("RayPTPreviewSharcUpdate", state.resources, handles,
                                            ray::RayPTSharcStage::Update);
-        graph.AddPass<ray::RayPTSharcPass>("Scheme3PreviewSharcResolve", state.resources, handles,
+        graph.AddPass<ray::RayPTSharcPass>("RayPTPreviewSharcResolve", state.resources, handles,
                                            ray::RayPTSharcStage::Resolve);
     }
-    graph.AddPass<ray::RayTracedPathTracePass>("Scheme3Preview", state.resources, handles);
+    graph.AddPass<ray::RayTracedPathTracePass>("RayPTPreview", state.resources, handles);
     auto source = handles.outputTexture;
     if (svgf) {
-        graph.AddPass<ray::RayPTGuidePass>("Scheme3PreviewGuides", state.resources, handles);
+        graph.AddPass<ray::RayPTGuidePass>("RayPTPreviewGuides", state.resources, handles);
         source = ray::AddRayPTPreviewSvgfPasses(graph, state.svgf, handles.linearTexture,
                                                 handles.guidePosition, handles.guideNormal);
         if (!source) {
-            reason = "scheme3_preview_svgf_graph";
+            reason = "raypt_preview_svgf_graph";
             return PreviewFrameResult::NotSubmitted;
         }
     }
     if (snapshot) {
         if (denoise) {
             const auto filter = ray::ImportRayPTPreviewDenoiseResources(graph, state.denoiser);
-            graph.AddPass<ray::RayPTPreviewDenoisePass>("Scheme3PreviewDenoise", state.denoiser,
+            graph.AddPass<ray::RayPTPreviewDenoisePass>("RayPTPreviewDenoise", state.denoiser,
                                                         handles.linearTexture, filter);
             source = filter.output;
         }
         const auto dest = graph.ImportComputeTexture(snapshot->texture);
-        graph.AddPass<ray::RayPTPreviewScalePass>("Scheme3PreviewSnapshot", snapshot->scale, source,
+        graph.AddPass<ray::RayPTPreviewScalePass>("RayPTPreviewSnapshot", snapshot->scale, source,
                                                   dest, snapshot->width, snapshot->height);
     }
     CommandBuffer commands;
@@ -850,7 +850,7 @@ PreviewFrameResult AdvancePreviewFrame(Scheme3Preview::State& state, const RtRen
     if (!state.host->SubmitCommandBuffer(commands, &fence, reason))
         return PreviewFrameResult::SubmissionFailed;
     if (!fence.Wait(600000)) {
-        reason = "scheme3_preview_fence_wait_failed";
+        reason = "raypt_preview_fence_wait_failed";
         return PreviewFrameResult::SubmissionFailed;
     }
     if (!snapshot) {
@@ -868,7 +868,7 @@ PreviewFrameResult AdvancePreviewFrame(Scheme3Preview::State& state, const RtRen
     return PreviewFrameResult::Complete;
 }
 
-bool TracePreviewSamples(Scheme3Preview& preview, std::vector<std::uint8_t>& rgba,
+bool TracePreviewSamples(RayPTPreview& preview, std::vector<std::uint8_t>& rgba,
                          std::string& engine, std::string& reason,
                          const std::atomic_bool* cancelled, const SnapshotOutput* snapshot) {
     auto& state = *preview.state;
@@ -883,7 +883,7 @@ bool TracePreviewSamples(Scheme3Preview& preview, std::vector<std::uint8_t>& rgb
     ptOptions.exposure = render.exposure;
     ptOptions.transparentBackground = render.transparentBackground;
     ptOptions.maxSampleRadiance = (render.suppressPreviewFireflies || render.previewDenoise ||
-                                   std::getenv("MDS_SCHEME3_FORCE_CLAMP"))
+                                   std::getenv("MDS_RAYPT_FORCE_CLAMP"))
                                       ? FireflyClamp()
                                       : 0.0f;
     GraphicsHost::BindScope binding(*state.host);
@@ -935,8 +935,7 @@ bool TracePreviewSamples(Scheme3Preview& preview, std::vector<std::uint8_t>& rgb
         // graph into this film or switch preview paths in this call.
         state.sharcDispatchFailed = true;
         ReportSharcUnavailable(reason);
-        reason =
-            std::string("scheme3_preview_sharc_dispatch_failed: ") + SharcFailureReason(reason);
+        reason = std::string("raypt_preview_sharc_dispatch_failed: ") + SharcFailureReason(reason);
     }
     if (result != PreviewFrameResult::Complete || (cancelled && cancelled->load())) {
         // A failed dispatch/readback must not be continued as a published film.
@@ -952,8 +951,8 @@ bool TracePreviewSamples(Scheme3Preview& preview, std::vector<std::uint8_t>& rgb
     if (sharc)
         state.resources.CommitPreviewSharc();
     preview.samples += ptOptions.samplesPerPixel;
-    engine = state.resources.UsesRayQuery() ? "RayTracing (GPU, scheme3 ray-query"
-                                            : "RayTracing (GPU, scheme3 compute-bvh";
+    engine = state.resources.UsesRayQuery() ? "RayTracing (GPU, RayPT ray-query"
+                                            : "RayTracing (GPU, RayPT compute-bvh";
     if (svgf)
         engine += ", SVGF";
     if (sharc)
@@ -968,7 +967,7 @@ bool TracePreviewSamples(Scheme3Preview& preview, std::vector<std::uint8_t>& rgb
 
 } // namespace
 
-bool CanRenderWithScheme3(const RtScene& scene, std::string* reason) {
+bool CanRenderWithRayPT(const RtScene& scene, std::string* reason) {
     std::string local;
     const bool ok = !Unsupported(scene, local);
     if (reason)
@@ -978,12 +977,12 @@ bool CanRenderWithScheme3(const RtScene& scene, std::string* reason) {
 
 namespace {
 
-bool AdvanceScheme3PreviewImpl(Scheme3Preview& preview, const RtScene* newScene,
-                               const RtRenderOptions& options, const rhi::BackendOptions& backend,
-                               std::vector<std::uint8_t>& rgba, std::string& engine,
-                               std::string& reason, const std::atomic_bool* cancelled, bool restart,
-                               const std::shared_ptr<GraphicsHost>& borrowed,
-                               const SnapshotOutput* snapshot) {
+bool AdvanceRayPTPreviewImpl(RayPTPreview& preview, const RtScene* newScene,
+                             const RtRenderOptions& options, const rhi::BackendOptions& backend,
+                             std::vector<std::uint8_t>& rgba, std::string& engine,
+                             std::string& reason, const std::atomic_bool* cancelled, bool restart,
+                             const std::shared_ptr<GraphicsHost>& borrowed,
+                             const SnapshotOutput* snapshot) {
     reason.clear();
     if (cancelled && cancelled->load()) {
         InvalidatePreview(preview);
@@ -991,11 +990,11 @@ bool AdvanceScheme3PreviewImpl(Scheme3Preview& preview, const RtScene* newScene,
         return false;
     }
     if (!preview.state)
-        preview.state = std::make_shared<Scheme3Preview::State>();
+        preview.state = std::make_shared<RayPTPreview::State>();
     auto& state = *preview.state;
     const auto deviceType = DeviceFor(backend.backend);
     if (deviceType == GraphicsDeviceType::Unknown) {
-        reason = "scheme3_unsupported_backend";
+        reason = "raypt_unsupported_backend";
         return false;
     }
 
@@ -1004,7 +1003,7 @@ bool AdvanceScheme3PreviewImpl(Scheme3Preview& preview, const RtScene* newScene,
         InvalidatePreview(preview);
         state.hasScene = false;
         if (!newScene) {
-            reason = "scheme3_preview_scene_required";
+            reason = "raypt_preview_scene_required";
             return false;
         }
         if (Unsupported(*newScene, reason))
@@ -1019,7 +1018,7 @@ bool AdvanceScheme3PreviewImpl(Scheme3Preview& preview, const RtScene* newScene,
             if (borrowed)
                 state.host = borrowed;
             else
-                state.host = CreateScheme3Host(options, deviceType, backend.driver, reason);
+                state.host = CreateRayPTHost(options, deviceType, backend.driver, reason);
             if (!state.host)
                 return false;
             state.device = deviceType;
@@ -1039,7 +1038,7 @@ bool AdvanceScheme3PreviewImpl(Scheme3Preview& preview, const RtScene* newScene,
         // Compute-BVH must not take over the Android presentation queue if
         // resource creation selected it despite ray-query device support.
         if (snapshot && !state.resources.UsesRayQuery())
-            return reason = "scheme3_resident_requires_ray_query", false;
+            return reason = "raypt_resident_requires_ray_query", false;
 #endif
         if (WantsSharc(options) && !state.sharcDispatchFailed) {
             if (options.maxOpaqueBounces < 3u)
@@ -1073,19 +1072,19 @@ bool AdvanceScheme3PreviewImpl(Scheme3Preview& preview, const RtScene* newScene,
         state.hasScene = true;
         state.resources.ResetPreview();
     } else if (!preview.samples || !PreviewHostMatches(state, options, backend, borrowed)) {
-        reason = "scheme3_preview_scene_required";
+        reason = "raypt_preview_scene_required";
         return false;
     }
     return TracePreviewSamples(preview, rgba, engine, reason, cancelled, snapshot);
 }
 
-bool AdvanceScheme3PreviewCameraImpl(Scheme3Preview& preview, const RtCamera& camera,
-                                     const Float3& sunDirection, const RtRenderOptions& options,
-                                     const rhi::BackendOptions& backend,
-                                     std::vector<std::uint8_t>& rgba, std::string& engine,
-                                     std::string& reason, const std::atomic_bool* cancelled,
-                                     const std::shared_ptr<GraphicsHost>& borrowed,
-                                     const SnapshotOutput* snapshot) {
+bool AdvanceRayPTPreviewCameraImpl(RayPTPreview& preview, const RtCamera& camera,
+                                   const Float3& sunDirection, const RtRenderOptions& options,
+                                   const rhi::BackendOptions& backend,
+                                   std::vector<std::uint8_t>& rgba, std::string& engine,
+                                   std::string& reason, const std::atomic_bool* cancelled,
+                                   const std::shared_ptr<GraphicsHost>& borrowed,
+                                   const SnapshotOutput* snapshot) {
     reason.clear();
     if (cancelled && cancelled->load()) {
         InvalidatePreview(preview);
@@ -1093,7 +1092,7 @@ bool AdvanceScheme3PreviewCameraImpl(Scheme3Preview& preview, const RtCamera& ca
     }
     if (!preview.state || !preview.samples || !preview.state->hasScene ||
         !PreviewHostMatches(*preview.state, options, backend, borrowed))
-        return reason = "scheme3_preview_scene_required", false;
+        return reason = "raypt_preview_scene_required", false;
     auto& state = *preview.state;
     const auto& render = state.sceneOptions;
     if (render.samples != options.samples || render.seed != options.seed ||
@@ -1106,7 +1105,7 @@ bool AdvanceScheme3PreviewCameraImpl(Scheme3Preview& preview, const RtCamera& ca
         render.transparentBackground != options.transparentBackground ||
         render.maxOpaqueBounces != options.maxOpaqueBounces ||
         render.maxTransparentBounces != options.maxTransparentBounces)
-        return reason = "scheme3_preview_scene_required", false;
+        return reason = "raypt_preview_scene_required", false;
 
     const auto sameDirection = [](float a, float b) {
         return std::abs(a - b) <= 1e-4f * (std::max)({1.f, std::abs(a), std::abs(b)});
@@ -1130,28 +1129,28 @@ bool AdvanceScheme3PreviewCameraImpl(Scheme3Preview& preview, const RtCamera& ca
 
 } // namespace
 
-bool AdvanceScheme3Preview(Scheme3Preview& preview, const RtScene* newScene,
-                           const RtRenderOptions& options, const rhi::BackendOptions& backend,
-                           std::vector<std::uint8_t>& rgba, std::string& engine,
-                           std::string& reason, const std::atomic_bool* cancelled, bool restart) {
-    return AdvanceScheme3PreviewImpl(preview, newScene, options, backend, rgba, engine, reason,
-                                     cancelled, restart, {}, nullptr);
+bool AdvanceRayPTPreview(RayPTPreview& preview, const RtScene* newScene,
+                         const RtRenderOptions& options, const rhi::BackendOptions& backend,
+                         std::vector<std::uint8_t>& rgba, std::string& engine, std::string& reason,
+                         const std::atomic_bool* cancelled, bool restart) {
+    return AdvanceRayPTPreviewImpl(preview, newScene, options, backend, rgba, engine, reason,
+                                   cancelled, restart, {}, nullptr);
 }
 
-bool AdvanceScheme3PreviewCamera(Scheme3Preview& preview, const RtCamera& camera,
-                                 const Float3& sunDirection, const RtRenderOptions& options,
-                                 const rhi::BackendOptions& backend,
-                                 std::vector<std::uint8_t>& rgba, std::string& engine,
-                                 std::string& reason, const std::atomic_bool* cancelled) {
-    return AdvanceScheme3PreviewCameraImpl(preview, camera, sunDirection, options, backend, rgba,
-                                           engine, reason, cancelled, {}, nullptr);
+bool AdvanceRayPTPreviewCamera(RayPTPreview& preview, const RtCamera& camera,
+                               const Float3& sunDirection, const RtRenderOptions& options,
+                               const rhi::BackendOptions& backend, std::vector<std::uint8_t>& rgba,
+                               std::string& engine, std::string& reason,
+                               const std::atomic_bool* cancelled) {
+    return AdvanceRayPTPreviewCameraImpl(preview, camera, sunDirection, options, backend, rgba,
+                                         engine, reason, cancelled, {}, nullptr);
 }
 
-struct ResidentScheme3Preview::Impl {
+struct ResidentRayPTPreview::Impl {
     explicit Impl(rhi::Device& d) : device(d) {}
     rhi::Device& device;
     std::shared_ptr<GraphicsHost> host;
-    Scheme3Preview film;
+    RayPTPreview film;
     std::weak_ptr<ReferencePreview> owner;
     ray::RayPTPreviewScaleResources scale;
     struct Slot {
@@ -1184,13 +1183,13 @@ struct ResidentScheme3Preview::Impl {
     }
 };
 
-ResidentScheme3Preview::ResidentScheme3Preview(rhi::Device& device)
+ResidentRayPTPreview::ResidentRayPTPreview(rhi::Device& device)
     : impl_(std::make_unique<Impl>(device)) {
 }
 
-ResidentScheme3Preview::~ResidentScheme3Preview() = default;
+ResidentRayPTPreview::~ResidentRayPTPreview() = default;
 
-void ResidentScheme3Preview::Collect() {
+void ResidentRayPTPreview::Collect() {
     auto& state = *impl_;
     if (!state.host || state.device.Status().state != rhi::DeviceState::Ready)
         return;
@@ -1200,18 +1199,18 @@ void ResidentScheme3Preview::Collect() {
     state.CollectSlots();
 }
 
-bool ResidentScheme3Preview::Advance(const std::shared_ptr<ReferencePreview>& owner,
-                                     const RtScene* scene, const RtCamera* camera,
-                                     const Float3* sun, const RtRenderOptions& options,
-                                     const rhi::BackendOptions& backend, unsigned width,
-                                     unsigned height, Result& result, std::string& engine,
-                                     std::string& reason, const std::atomic_bool* cancelled) {
+bool ResidentRayPTPreview::Advance(const std::shared_ptr<ReferencePreview>& owner,
+                                   const RtScene* scene, const RtCamera* camera, const Float3* sun,
+                                   const RtRenderOptions& options,
+                                   const rhi::BackendOptions& backend, unsigned width,
+                                   unsigned height, Result& result, std::string& engine,
+                                   std::string& reason, const std::atomic_bool* cancelled) {
     result = {};
     auto& state = *impl_;
     if (!owner || !width || !height || (camera && !sun) ||
         backend.backend != rhi::Backend::Vulkan || state.device.BackendType() != backend.backend ||
         state.device.Status().state != rhi::DeviceState::Ready)
-        return reason = "scheme3_resident_device_unavailable", false;
+        return reason = "raypt_resident_device_unavailable", false;
     if (cancelled && cancelled->load()) {
         if (state.owner.lock() == owner)
             InvalidatePreview(state.film);
@@ -1222,7 +1221,7 @@ bool ResidentScheme3Preview::Advance(const std::shared_ptr<ReferencePreview>& ow
         state.owner = owner;
     }
     if (!scene && !state.film.samples)
-        return reason = "scheme3_preview_scene_required", false;
+        return reason = "raypt_preview_scene_required", false;
     if (!state.host)
         state.host = graphics::detail::BorrowComputeHost(state.device, GraphicsDeviceType::Vulkan);
     GraphicsHost::BindScope binding(*state.host);
@@ -1244,17 +1243,17 @@ bool ResidentScheme3Preview::Advance(const std::shared_ptr<ReferencePreview>& ow
     }
     const auto native = graphics::detail::NativeComputeTexture(*state.host, slot->texture);
     if (!native)
-        return reason = "scheme3_resident_texture_unavailable", false;
+        return reason = "raypt_resident_texture_unavailable", false;
     auto lease = std::make_shared<const rhi::ResidentRgbaTexture>(
         rhi::ResidentRgbaTexture{native, width, height});
     const SnapshotOutput snapshot{state.scale, slot->texture, width, height};
     std::vector<std::uint8_t> unused;
     const bool ok =
         camera
-            ? AdvanceScheme3PreviewCameraImpl(state.film, *camera, *sun, options, backend, unused,
-                                              engine, reason, cancelled, state.host, &snapshot)
-            : AdvanceScheme3PreviewImpl(state.film, scene, options, backend, unused, engine, reason,
-                                        cancelled, scene != nullptr, state.host, &snapshot);
+            ? AdvanceRayPTPreviewCameraImpl(state.film, *camera, *sun, options, backend, unused,
+                                            engine, reason, cancelled, state.host, &snapshot)
+            : AdvanceRayPTPreviewImpl(state.film, scene, options, backend, unused, engine, reason,
+                                      cancelled, scene != nullptr, state.host, &snapshot);
     if (!ok)
         return false;
     slot->lease = lease;
@@ -1262,16 +1261,16 @@ bool ResidentScheme3Preview::Advance(const std::shared_ptr<ReferencePreview>& ow
     return true;
 }
 
-bool RenderRtSceneScheme3(const RtScene& scene, const RtRenderOptions& options,
-                          const rhi::BackendOptions& backend, std::vector<std::uint8_t>& rgba,
-                          std::string& engine, std::string& reason,
-                          const std::atomic_bool* cancelled, std::vector<Float3>* linear) {
+bool RenderRtSceneRayPT(const RtScene& scene, const RtRenderOptions& options,
+                        const rhi::BackendOptions& backend, std::vector<std::uint8_t>& rgba,
+                        std::string& engine, std::string& reason, const std::atomic_bool* cancelled,
+                        std::vector<Float3>* linear) {
     reason.clear();
     if (Unsupported(scene, reason))
         return false;
     const auto deviceType = DeviceFor(backend.backend);
     if (deviceType == GraphicsDeviceType::Unknown) {
-        reason = "scheme3_unsupported_backend";
+        reason = "raypt_unsupported_backend";
         return false;
     }
     const int result = RenderScene(scene, options, deviceType, backend.driver, rgba, engine, reason,

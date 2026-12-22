@@ -6921,7 +6921,7 @@
       "nested": [],
       "title": "交互预览内部实现",
       "types": [
-        "rt::ResidentScheme3Preview"
+        "rt::ResidentRayPTPreview"
       ]
     },
     {
@@ -60162,7 +60162,7 @@
     },
     "rt::ResidentPreviewDispatch": {
       "bases": [],
-      "declaration": "using ResidentPreviewDispatch = std::function<bool(const std::function<bool(ResidentScheme3Preview&)>&)>",
+      "declaration": "using ResidentPreviewDispatch = std::function<bool(const std::function<bool(ResidentRayPTPreview&)>&)>",
       "diagnostic": false,
       "doc": "Runs only the same-device GPU work on the device owner. Scene cooking and the independent fallback renderer remain on the calling worker.",
       "group": "preview_internal",
@@ -60186,28 +60186,28 @@
       "sourceUrl": "https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rt/rt_resident_preview.hpp#L34",
       "summary": "调度同设备 GPU 工作的同步回调；场景烘焙和独立设备回退留在发起任务的线程。",
       "template": "",
-      "underlying": "std::function<bool(const std::function<bool(ResidentScheme3Preview&)>&)>",
+      "underlying": "std::function<bool(const std::function<bool(ResidentRayPTPreview&)>&)>",
       "usage": [],
       "value": "",
       "values": []
     },
-    "rt::ResidentScheme3Preview": {
+    "rt::ResidentRayPTPreview": {
       "bases": [],
-      "declaration": "class ResidentScheme3Preview",
+      "declaration": "class ResidentRayPTPreview",
       "diagnostic": false,
       "doc": "Device-owner-thread state, released before its borrowed device is retired. A snapshot is immutable for the lifetime of the FrameCopy lease.",
       "group": "preview_internal",
       "header": "code/src/render/rt/rt_resident_preview.hpp",
       "headerName": "src/render/rt/rt_resident_preview.hpp",
-      "id": "rt::ResidentScheme3Preview",
-      "key": "rt::ResidentScheme3Preview",
+      "id": "rt::ResidentRayPTPreview",
+      "key": "rt::ResidentRayPTPreview",
       "kind": "class",
       "kindLabel": "类",
       "line": 10,
       "members": [
         {
-          "anchor": "member-ResidentScheme3Preview",
-          "call": "ResidentScheme3Preview instance(device);",
+          "anchor": "member-ResidentRayPTPreview",
+          "call": "ResidentRayPTPreview instance(device);",
           "callable": true,
           "default": "",
           "doc": "",
@@ -60215,7 +60215,7 @@
           "kind": "method",
           "line": 12,
           "modifiers": "explicit",
-          "name": "ResidentScheme3Preview",
+          "name": "ResidentRayPTPreview",
           "params": [
             {
               "default": "",
@@ -60226,7 +60226,7 @@
           "pure": false,
           "qualifiers": "",
           "returnType": "",
-          "signature": "explicit ResidentScheme3Preview(rhi::Device&)",
+          "signature": "explicit ResidentRayPTPreview(rhi::Device&)",
           "sourceUrl": "https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rt/rt_resident_preview.hpp#L12",
           "static": false,
           "template": "",
@@ -60234,7 +60234,7 @@
           "virtual": false
         },
         {
-          "anchor": "member-ResidentScheme3Preview-2",
+          "anchor": "member-ResidentRayPTPreview-2",
           "call": "",
           "callable": false,
           "default": "",
@@ -60243,12 +60243,12 @@
           "kind": "method",
           "line": 13,
           "modifiers": "",
-          "name": "~ResidentScheme3Preview",
+          "name": "~ResidentRayPTPreview",
           "params": [],
           "pure": false,
           "qualifiers": "",
           "returnType": "",
-          "signature": "~ResidentScheme3Preview()",
+          "signature": "~ResidentRayPTPreview()",
           "sourceUrl": "https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rt/rt_resident_preview.hpp#L13",
           "static": false,
           "template": "",
@@ -60256,8 +60256,8 @@
           "virtual": false
         },
         {
-          "anchor": "member-ResidentScheme3Preview-3",
-          "call": "ResidentScheme3Preview instance(residentScheme3Preview);",
+          "anchor": "member-ResidentRayPTPreview-3",
+          "call": "ResidentRayPTPreview instance(residentRayPTPreview);",
           "callable": true,
           "default": "",
           "doc": "",
@@ -60265,18 +60265,18 @@
           "kind": "method",
           "line": 14,
           "modifiers": "",
-          "name": "ResidentScheme3Preview",
+          "name": "ResidentRayPTPreview",
           "params": [
             {
               "default": "",
               "name": "",
-              "type": "const ResidentScheme3Preview&"
+              "type": "const ResidentRayPTPreview&"
             }
           ],
           "pure": false,
           "qualifiers": "= delete",
           "returnType": "",
-          "signature": "ResidentScheme3Preview(const ResidentScheme3Preview&) = delete",
+          "signature": "ResidentRayPTPreview(const ResidentRayPTPreview&) = delete",
           "sourceUrl": "https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rt/rt_resident_preview.hpp#L14",
           "static": false,
           "template": "",
@@ -60298,13 +60298,13 @@
             {
               "default": "",
               "name": "",
-              "type": "const ResidentScheme3Preview&"
+              "type": "const ResidentRayPTPreview&"
             }
           ],
           "pure": false,
           "qualifiers": "= delete",
-          "returnType": "ResidentScheme3Preview&",
-          "signature": "ResidentScheme3Preview& operator=(const ResidentScheme3Preview&) = delete",
+          "returnType": "ResidentRayPTPreview&",
+          "signature": "ResidentRayPTPreview& operator=(const ResidentRayPTPreview&) = delete",
           "sourceUrl": "https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rt/rt_resident_preview.hpp#L15",
           "static": false,
           "template": "",
@@ -60313,7 +60313,7 @@
         },
         {
           "anchor": "member-Advance",
-          "call": "auto result = residentScheme3Preview.Advance(owner, data, data2, sun, rtRenderOptions, backendOptions, width, height, result, engine, reason, cancelled);",
+          "call": "auto result = residentRayPTPreview.Advance(owner, data, data2, sun, rtRenderOptions, backendOptions, width, height, result, engine, reason, cancelled);",
           "callable": true,
           "default": "",
           "doc": "",
@@ -60396,7 +60396,7 @@
         },
         {
           "anchor": "member-Collect",
-          "call": "residentScheme3Preview.Collect();",
+          "call": "residentRayPTPreview.Collect();",
           "callable": true,
           "default": "",
           "doc": "",
@@ -60417,26 +60417,26 @@
           "virtual": false
         }
       ],
-      "name": "ResidentScheme3Preview",
+      "name": "ResidentRayPTPreview",
       "namespace": "mikudancestudio::rt",
       "nested": [
-        "rt::ResidentScheme3Preview::Result"
+        "rt::ResidentRayPTPreview::Result"
       ],
       "notes": [],
       "parent": "",
       "parentName": "",
       "scope": "",
       "seeAlso": [],
-      "slug": "type-rt-residentscheme3preview",
+      "slug": "type-rt-residentrayptpreview",
       "sourceUrl": "https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rt/rt_resident_preview.hpp#L10",
-      "summary": "在 Vulkan 呈现设备上保存 Scheme 3 累积、降噪资源和不可变 RGBA8 快照池。仅由设备所有者线程使用，在设备退出前释放。",
+      "summary": "在 Vulkan 呈现设备上保存 RayPT 累积、降噪资源和不可变 RGBA8 快照池。仅由设备所有者线程使用，在设备退出前释放。",
       "template": "",
       "underlying": "",
       "usage": [],
       "value": "",
       "values": []
     },
-    "rt::ResidentScheme3Preview::Result": {
+    "rt::ResidentRayPTPreview::Result": {
       "bases": [],
       "declaration": "struct Result",
       "diagnostic": false,
@@ -60444,8 +60444,8 @@
       "group": "preview_internal",
       "header": "code/src/render/rt/rt_resident_preview.hpp",
       "headerName": "src/render/rt/rt_resident_preview.hpp",
-      "id": "rt::ResidentScheme3Preview::Result",
-      "key": "rt::ResidentScheme3Preview::Result",
+      "id": "rt::ResidentRayPTPreview::Result",
+      "key": "rt::ResidentRayPTPreview::Result",
       "kind": "struct",
       "kindLabel": "结构体",
       "line": 17,
@@ -60499,11 +60499,11 @@
       "namespace": "mikudancestudio::rt",
       "nested": [],
       "notes": [],
-      "parent": "rt::ResidentScheme3Preview",
-      "parentName": "ResidentScheme3Preview",
-      "scope": "ResidentScheme3Preview",
+      "parent": "rt::ResidentRayPTPreview",
+      "parentName": "ResidentRayPTPreview",
+      "scope": "ResidentRayPTPreview",
       "seeAlso": [],
-      "slug": "type-rt-residentscheme3preview-result",
+      "slug": "type-rt-residentrayptpreview-result",
       "sourceUrl": "https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rt/rt_resident_preview.hpp#L17",
       "summary": "一次 GPU 预览推进的结果，包括持有不可变快照的共享租约以及当前累积样本数。",
       "template": "",

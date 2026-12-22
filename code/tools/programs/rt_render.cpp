@@ -338,8 +338,8 @@ int main(int argc, char** argv) {
         if (options.gpuSoftware)
             backend.driver = rhi::BackendDriver::Software;
         std::string executor;
-        if (!rt::RenderRtSceneScheme3(scene, render, backend, rgba, executor, reason, nullptr,
-                                      linear)) {
+        if (!rt::RenderRtSceneRayPT(scene, render, backend, rgba, executor, reason, nullptr,
+                                    linear)) {
             std::fprintf(stderr, "GPU render failed: %s\n", reason.c_str());
             return 1;
         }

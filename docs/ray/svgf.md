@@ -1,6 +1,6 @@
 # SVGF 降噪开发路线
 
-> 状态：方案 3 的交互 GPU 路径追踪预览已接入时域重投影和两轮方差引导滤波。光栅管线不使用此实现。
+> 状态：RayPT 的交互 GPU 路径追踪预览已接入时域重投影和两轮方差引导滤波。光栅管线不使用此实现。
 > 目标读者：实现者、评审者。
 > 适用范围：`ray::` 用户层渲染管线（Ray-MMD 19-pass 光栅管线）与 RT/PT 离屏管线。
 > 相关文档：[RenderGraph](../architecture/RENDER_GRAPH.md)、[RenderGraph 光线追踪](RENDER_GRAPH_RAYTRACING.md)、
@@ -8,15 +8,15 @@
 
 ## 当前实现与使用
 
-在编辑器中选择 **RayTracing (GPU)**：支持方案 3 的不透明交互预览默认使用 SVGF。
+在编辑器中选择 **RayTracing (GPU)**：RayPT 的不透明交互预览默认使用 SVGF。
 在场景的 `.ray.txt` 中设 `svgf_enabled = false` 可关闭时域滤波；环境变量
-`MDS_SCHEME3_NO_DENOISE=1` 同时关闭方案 3 的 SVGF 和备用双边滤波，便于 A/B 对照。
+`MDS_RAYPT_NO_DENOISE=1` 同时关闭 RayPT 的 SVGF 和备用双边滤波，便于 A/B 对照。
 可调参数为 `svgf_history_max`、`svgf_alpha_min`、`svgf_depth_rel`、`svgf_normal_dot`；
 历史上限设为 1 可单独查看空间滤波。
 
-Vulkan 方案 3 另有默认关闭的 [SHaRC 辐射度缓存](SCHEME3_SHARC.md)，与 SVGF 显示降噪独立。
+Vulkan RayPT 另有默认关闭的 [SHaRC 辐射度缓存](RAYPT_SHARC.md)，与 SVGF 显示降噪独立。
 
-### 方案 3：采样计数与显示历史是两回事
+### RayPT：采样计数与显示历史是两回事
 
 - 相机移动会为新视角重置原始 film；HUD 仍只报真实的 `spp`。停稳时继续累积原始 film，
   不把已经累积进去的样本再与旧画面混合一次。
@@ -26,7 +26,9 @@ Vulkan 方案 3 另有默认关闭的 [SHaRC 辐射度缓存](SCHEME3_SHARC.md)�
 - 几何、材质或光照改变时丢弃历史；不跟踪变形网格。Android Vulkan 驻留预览直接在 GPU 上
   接入缩放和画面合成；同步捕获与离线导出不使用 SVGF 显示历史。
 
-### 旧版参考光追（方案 2）
+### 旧版参考光追（方案 2，已退役）
+
+> 该旧路径（`AdvanceGpuPreview` / `ReferenceCS` / `reference_temporal.hlsli`）已随方案 2 清理移除；下文仅保留历史记录。
 
 不支持方案 3 而回退至旧版 GPU 参考追踪时，只有显式设置 `svgf_enabled = true` 才启用旧实现。
 旧路径走 `TraceSceneFrame` → `AdvanceGpuPreview` → `ReferenceCS`。
@@ -54,7 +56,7 @@ P95 12.53 ms。计时范围为已加载场景的相机更新，整窗呈现和�
 3.83，15×15 墙面区域平均标准差从 31.40 降到 4.92。帧差同时包含真实运动。
 本机图像和统计在 `out/evidence/ui-launch/rt-temporal/`。
 
-以下保留最初的分阶段规划及各路线的目标；其中的默认策略、计划参数和资源规格不是方案 3 的实现说明。
+以下保留最初的分阶段规划及各路线的目标；其中的默认策略、计划参数和资源规格不是 RayPT 的实现说明。
 
 ## 0. TL;DR
 
