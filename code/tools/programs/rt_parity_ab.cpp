@@ -738,9 +738,9 @@ void BuildGlassNested(rt::RtScene& scene) {
 }
 
 // Rough dielectric: CPU uses GGX refraction, RayPT perturbs the normal.
-// Focussed sunlight through a glass sphere onto a diffuse floor: the caustic
-// pattern is where the CPU's catalogue/pilot machinery and RayPT's photon
-// splat diverge most (P5 coverage).
+// Focussed sunlight through a glass sphere onto a diffuse floor: caustic
+// transport is a known gap (CPU uses catalogue/pilot walks; RayPT omits
+// dedicated caustic passes).
 void BuildCaustic(rt::RtScene& scene) {
     Kit kit(scene);
     const std::uint32_t white = kit.Material(Diffuse(V(0.73f, 0.73f, 0.73f)));
@@ -1044,7 +1044,7 @@ const Probe kProbes[] = {
      false, false, 0.0},
     {"glass_rough", "rough dielectric box (GGX vs perturbed normal)", BuildGlassRough, 0.95, 1.05,
      30.0, false, false, false, 0.0},
-    // Known gap (P5): RayPT's photon splat under-represents the focal region.
+    // Known gap: RayPT omits dedicated caustic passes.
     {"caustic", "focussed sunlight through a glass sphere", BuildCaustic, 0.95, 1.05, 30.0,
      false, true, false, 0.0},
     {"glint_glass", "small finite sun glint through a glass sphere",

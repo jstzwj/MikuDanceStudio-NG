@@ -152,8 +152,6 @@ struct RtRenderOptions {
     float previewDepthRel = .05f;
     float previewNormalDot = .9f;
     float previewAlphaMin = .05f;
-    // Optional Vulkan radiance cache for interactive RayPT preview only.
-    bool previewSharc = false;
 };
 
 // Evaluate only opaque primary misses in a procedural sky, without allocating
@@ -176,8 +174,7 @@ bool DispatchHiZ(const rhi::BackendOptions&, const std::vector<std::array<float,
                  unsigned triangles, std::vector<std::uint32_t>& hidden);
 
 // Progressive RayPT preview state. Owns its graphics host, uploaded scene
-// and film. Film samples accumulate until the scene or camera changes; an
-// enabled world-space radiance cache can survive camera-only moves.
+// and film. Film samples accumulate until the scene or camera changes.
 struct RayPTPreview {
     struct State;
     std::shared_ptr<State> state;

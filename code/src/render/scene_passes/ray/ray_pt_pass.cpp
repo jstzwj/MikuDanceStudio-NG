@@ -6,10 +6,9 @@
 #if defined(MIKUDANCESTUDIO_RAY_DXIL)
 // dxc emits the blob as `const BYTE[]`.
 typedef unsigned char BYTE;
-#include "ray_photon_query_cs.hpp"
+#include "ray_pt_compute_dxil.hpp"
 #include "ray_pt_guide_query_cs.hpp"
 #include "ray_pt_path_cs.hpp"
-#include "ray_pt_compute_dxil.hpp"
 // The compute-BVH variant is shipped as HLSL text; the RHI compiles it to
 // cs_5_0 for the D3D backends, which do not need a ray-query shader model.
 #include "ray_pt_compute_hlsl.hpp"
@@ -17,7 +16,6 @@ typedef unsigned char BYTE;
 #if defined(MIKUDANCESTUDIO_RAY_DXBC)
 typedef unsigned char BYTE;
 #include "ray_pt_compute_dxbc.hpp"
-#include "ray_photon_compute_dxbc.hpp"
 #endif
 
 #include <algorithm>
@@ -29,13 +27,6 @@ typedef unsigned char BYTE;
 
 namespace mikudancestudio::ray {
 namespace {
-
-constexpr std::uint32_t kSharcCapacity = 1u << 18;
-constexpr std::uint32_t kSharcResolveThreads = 64;
-
-constexpr std::uint32_t DivRoundUp(std::uint32_t size, std::uint32_t divisor) {
-    return size / divisor + (size % divisor != 0);
-}
 
 struct alignas(16) RayPTParamsGpu {
     float camEyeTan[4]{};          // xyz eye, w tan(fovY/2)
@@ -63,20 +54,10 @@ struct alignas(16) RayPTParamsGpu {
     float spotDir[4][4]{};
     float spotColor[4][4]{};
     float spotCone[4][4]{};
-    std::uint32_t photonInfo[4]{}; // x photons per pixel, y clear-only, z seed, w reserved
-    float photonScale[4]{};        // x 1/photonCount, y splat scale
-    float photonFocus[4]{};        // xyz glass-cluster centre, w radius
-    float cameraMisc[4]{};         // x orthographic half height (0 = perspective)
-#if defined(MDS_SHARC_SDK)
-    float sharcAnchor[4]{};
-    std::uint32_t sharcInfo[4]{}; // cache frame, update tile side, capacity, reserved
-#endif
+    float glassBounds[4]{}; // xyz glass-cluster centre, w radius
+    float cameraMisc[4]{};  // x orthographic half height (0 = perspective)
 };
-static_assert(offsetof(RayPTParamsGpu, cameraMisc) == 880);
-#if defined(MDS_SHARC_SDK)
-static_assert(offsetof(RayPTParamsGpu, sharcAnchor) == 896);
-static_assert(offsetof(RayPTParamsGpu, sharcInfo) == 912 && sizeof(RayPTParamsGpu) == 928);
-#endif
+static_assert(offsetof(RayPTParamsGpu, cameraMisc) == 848 && sizeof(RayPTParamsGpu) == 864);
 
 float HalfToFloat(std::uint16_t half) {
     const std::uint32_t sign = (half >> 15) & 0x1u;
@@ -146,12 +127,7 @@ enum class RayPTModuleKind {
 
 enum class RayPTProgramKind {
     PathTrace,
-    Photon,
     Guide,
-    SharcClear,
-    SharcUpdate,
-    SharcResolve,
-    SharcRender,
 };
 
 graphics::ComputeProgramHandle
@@ -159,31 +135,10 @@ CreateRayPTComputeProgram(const unsigned char* moduleData, std::size_t moduleByt
                           RayPTModuleKind kind, std::string& reason,
                           RayPTProgramKind program = RayPTProgramKind::PathTrace) {
     graphics::ComputeProgramDesc desc;
-    const bool photonPass = program == RayPTProgramKind::Photon;
     const bool guidePass = program == RayPTProgramKind::Guide;
-    const bool sharcClear = program == RayPTProgramKind::SharcClear;
-    const bool sharcUpdate = program == RayPTProgramKind::SharcUpdate;
-    const bool sharcResolve = program == RayPTProgramKind::SharcResolve;
-    const bool sharcRender = program == RayPTProgramKind::SharcRender;
-    const auto deviceKind = graphics::SystemInfo::Current().deviceType;
-    const bool d3dDevice = deviceKind == graphics::GraphicsDeviceType::Direct3D11 ||
-                           deviceKind == graphics::GraphicsDeviceType::Direct3D12;
-    const unsigned photonSlot = 13u;
-    if (photonPass) {
-        desc.name = "ray_photon_cs";
-        desc.entry = "RayPhotonCS";
-    } else if (guidePass) {
+    if (guidePass) {
         desc.name = "ray_pt_guide_cs";
         desc.entry = "RayPTGuideCS";
-    } else if (sharcClear) {
-        desc.name = "ray_pt_sharc_clear_cs";
-        desc.entry = "RayPTSharcClearCS";
-    } else if (sharcResolve) {
-        desc.name = "ray_pt_sharc_resolve_cs";
-        desc.entry = "RayPTSharcResolveCS";
-    } else if (sharcUpdate || sharcRender) {
-        desc.name = sharcUpdate ? "ray_pt_sharc_update_cs" : "ray_pt_sharc_render_cs";
-        desc.entry = "RayTracedPathTraceCS";
     } else {
         desc.name = kind == RayPTModuleKind::DxilQuery || kind == RayPTModuleKind::SpirvQuery
                         ? "ray_pt_path_cs"
@@ -211,26 +166,17 @@ CreateRayPTComputeProgram(const unsigned char* moduleData, std::size_t moduleByt
     const bool usesRayQuery =
         kind == RayPTModuleKind::DxilQuery || kind == RayPTModuleKind::SpirvQuery;
     const auto addBinding = [&](graphics::ShaderBindingKind bindingKind, unsigned slot,
-                                std::size_t bytes = 0, bool readOnly = false,
-                                const char* name = nullptr) {
+                                std::size_t bytes = 0, bool readOnly = false) {
         graphics::ShaderBinding binding;
         binding.kind = bindingKind;
         binding.slot = slot;
         binding.stages = 4;
         binding.bytes = bytes;
         binding.readOnly = readOnly;
-        if (name)
-            binding.name = name;
         desc.bindings.push_back(binding);
     };
     if (usesRayQuery)
         addBinding(graphics::ShaderBindingKind::AccelerationStructure, 11);
-    if (sharcClear || sharcResolve) {
-        addBinding(graphics::ShaderBindingKind::Constants, 2, sizeof(RayPTParamsGpu));
-        for (unsigned slot : {16u, 17u, 18u})
-            addBinding(graphics::ShaderBindingKind::StorageBuffer, slot);
-        return graphics::Graphics::CreateComputeProgram(desc, reason);
-    }
     if (guidePass) {
         addBinding(graphics::ShaderBindingKind::StorageTexture, 0);
         addBinding(graphics::ShaderBindingKind::StorageTexture, 1);
@@ -242,26 +188,8 @@ CreateRayPTComputeProgram(const unsigned char* moduleData, std::size_t moduleByt
         addBinding(graphics::ShaderBindingKind::Texture, 15);
         return graphics::Graphics::CreateComputeProgram(desc, reason);
     }
-    if (photonPass) {
-        addBinding(graphics::ShaderBindingKind::Constants, 2, sizeof(RayPTParamsGpu));
-        addBinding(graphics::ShaderBindingKind::StorageBuffer, 3, 0, true);
-        addBinding(graphics::ShaderBindingKind::StorageBuffer, 4, 0, true);
-        addBinding(graphics::ShaderBindingKind::StorageBuffer, 5, 0, true);
-        addBinding(graphics::ShaderBindingKind::StorageBuffer, 6, 0, true);
-        addBinding(graphics::ShaderBindingKind::StorageBuffer, 7, 0, true, "gTriMaterial");
-        addBinding(graphics::ShaderBindingKind::StorageBuffer, 8, 0, true);
-        if (!usesRayQuery)
-            addBinding(graphics::ShaderBindingKind::StorageBuffer, 9, 0, true);
-        addBinding(graphics::ShaderBindingKind::StorageBuffer, 10, 0, true);
-        addBinding(graphics::ShaderBindingKind::StorageBuffer, 14, 0, true);
-        addBinding(graphics::ShaderBindingKind::StorageBuffer, photonSlot, 0, false, "gPhotonOut");
-        addBinding(graphics::ShaderBindingKind::Texture, 15);
-        return graphics::Graphics::CreateComputeProgram(desc, reason);
-    }
-    if (!sharcUpdate) {
-        addBinding(graphics::ShaderBindingKind::StorageTexture, 1);
-        addBinding(graphics::ShaderBindingKind::StorageTexture, 0);
-    }
+    addBinding(graphics::ShaderBindingKind::StorageTexture, 1);
+    addBinding(graphics::ShaderBindingKind::StorageTexture, 0);
     addBinding(graphics::ShaderBindingKind::Constants, 2, sizeof(RayPTParamsGpu));
     addBinding(graphics::ShaderBindingKind::StorageBuffer, 3, 0, true);
     addBinding(graphics::ShaderBindingKind::StorageBuffer, 4, 0, true);
@@ -273,13 +201,6 @@ CreateRayPTComputeProgram(const unsigned char* moduleData, std::size_t moduleByt
     addBinding(graphics::ShaderBindingKind::StorageBuffer, 12, 0, true);
     addBinding(graphics::ShaderBindingKind::StorageBuffer, 14, 0, true);
     addBinding(graphics::ShaderBindingKind::Texture, 15);
-    if (!sharcUpdate)
-        addBinding(graphics::ShaderBindingKind::StorageBuffer, 13, 0, true);
-    if (sharcUpdate || sharcRender) {
-        addBinding(graphics::ShaderBindingKind::StorageBuffer, 16, 0, sharcRender);
-        addBinding(graphics::ShaderBindingKind::StorageBuffer, sharcUpdate ? 17 : 18, 0,
-                   sharcRender);
-    }
     if (!usesRayQuery)
         addBinding(graphics::ShaderBindingKind::StorageBuffer, 9, 0, true);
     return graphics::Graphics::CreateComputeProgram(desc, reason);
@@ -292,20 +213,11 @@ RayPTSceneResources::~RayPTSceneResources() {
 }
 
 void RayPTSceneResources::Release() {
-    ReleasePreviewSharc();
     if (program_) {
         graphics::Graphics::Destroy(program_);
         program_ = {};
     }
-    if (photonProgram_) {
-        graphics::Graphics::Destroy(photonProgram_);
-        photonProgram_ = {};
-    }
     ReleasePreviewGuides();
-    if (photonBuffer_) {
-        graphics::Graphics::Destroy(photonBuffer_);
-        photonBuffer_ = {};
-    }
     if (outputTexture_) {
         graphics::Graphics::Destroy(outputTexture_);
         outputTexture_ = {};
@@ -663,20 +575,6 @@ bool RayPTSceneResources::Build(const RayPTMesh& mesh, const std::vector<RayPTMa
         return false;
     }
 
-    // Screen-space caustic splat buffer (legacy worker's particle buffer).
-    {
-        const std::size_t bytes = std::size_t(width) * height * 4u * sizeof(float);
-        std::vector<float> zeros(bytes / sizeof(float), 0.0f);
-        graphics::BufferDesc desc{graphics::BufferUsage::Structured, bytes, false};
-        desc.stride = 16;
-        photonBuffer_ =
-            graphics::Graphics::CreateBuffer(desc, graphics::ByteView{zeros.data(), bytes}, reason);
-        if (!photonBuffer_) {
-            Release();
-            return false;
-        }
-    }
-
     const auto deviceType = graphics::SystemInfo::Current().deviceType;
     const bool d3d = deviceType == graphics::GraphicsDeviceType::Direct3D12 ||
                      deviceType == graphics::GraphicsDeviceType::Direct3D11;
@@ -725,62 +623,9 @@ bool RayPTSceneResources::Build(const RayPTMesh& mesh, const std::vector<RayPTMa
         Release();
         return false;
     }
-    // Caustic photon kernel: same traversal family, RayPhotonCS entry. D3D11
-    // consumes the build-time FXC DXBC variant; its reflection names keep the
-    // portable photon slot 13 while the native splat UAV is u7 (and the
-    // read-only gTriMaterial buffer stays on t7). D3D12 remains disabled
-    // until its DXIL path can resolve those names without DXBC reflection.
-    if (deviceType == graphics::GraphicsDeviceType::Direct3D11) {
-#if defined(MIKUDANCESTUDIO_RAY_DXBC)
-        photonProgram_ =
-            CreateRayPTComputeProgram(ray_photon_compute_dxbc, sizeof(ray_photon_compute_dxbc),
-                                      RayPTModuleKind::DxbcBvh, reason, RayPTProgramKind::Photon);
-#endif
-    } else if (deviceType == graphics::GraphicsDeviceType::Direct3D12) {
-        photonProgram_ = {};
-    } else if (usesRayQuery_) {
-#if defined(MIKUDANCESTUDIO_RAY_DXIL)
-        if (d3d)
-            photonProgram_ = CreateRayPTComputeProgram(
-                ray_photon_query_cs, sizeof(ray_photon_query_cs), RayPTModuleKind::DxilQuery,
-                reason, RayPTProgramKind::Photon);
-#endif
-#if defined(MIKUDANCESTUDIO_RAY_SPIRV)
-        if (!d3d)
-            photonProgram_ = CreateRayPTComputeProgram(
-                reinterpret_cast<const unsigned char*>(rhi::spirv::ray_photon_cs),
-                sizeof(rhi::spirv::ray_photon_cs), RayPTModuleKind::SpirvQuery, reason,
-                RayPTProgramKind::Photon);
-#endif
-    } else {
-#if defined(MIKUDANCESTUDIO_RAY_DXIL)
-        if (d3d)
-            photonProgram_ = CreateRayPTComputeProgram(
-                rhi::hlsl::ray_photon_compute_cs, rhi::hlsl::ray_photon_compute_cs_size,
-                RayPTModuleKind::HlslBvh, reason, RayPTProgramKind::Photon);
-#endif
-#if defined(MIKUDANCESTUDIO_RAY_SPIRV)
-        if (!d3d)
-            photonProgram_ = CreateRayPTComputeProgram(
-                reinterpret_cast<const unsigned char*>(rhi::spirv::ray_photon_cs_compute),
-                sizeof(rhi::spirv::ray_photon_cs_compute), RayPTModuleKind::SpirvBvh, reason,
-                RayPTProgramKind::Photon);
-#endif
-    }
-    // A missing photon program only disables caustics; the path tracer is still
-    // complete without it.
-    if (std::getenv("MDS_RAY_PT_DEBUG")) {
-        if (photonProgram_)
-            std::fprintf(stderr, "ray_pt: photon program enabled\n");
-        else
-            std::fprintf(stderr, "ray_pt: photon program unavailable: %s\n",
-                         reason.empty() ? "unspecified" : reason.c_str());
-    }
-    if (!photonProgram_)
-        reason.clear();
 
-    // Bounding sphere of the transmission geometry: the photon pass aims its
-    // particles there, mirroring the legacy optical-chain launch.
+    // Bounding sphere of transmission geometry: lets SensorMedia skip interior
+    // medium probes when the camera lies outside all glass volumes.
     {
         double lo[3] = {1e30, 1e30, 1e30};
         double hi[3] = {-1e30, -1e30, -1e30};
@@ -806,10 +651,10 @@ bool RayPTSceneResources::Build(const RayPTMesh& mesh, const std::vector<RayPTMa
                 centre[axis] = (lo[axis] + hi[axis]) * 0.5;
             for (int axis = 0; axis < 3; ++axis)
                 radiusSq += (hi[axis] - centre[axis]) * (hi[axis] - centre[axis]);
-            photonFocus_ = {float(centre[0]), float(centre[1]), float(centre[2]),
+            glassBounds_ = {float(centre[0]), float(centre[1]), float(centre[2]),
                             float(std::sqrt(radiusSq))};
         } else {
-            photonFocus_ = {0.0f, 0.0f, 0.0f, 0.0f};
+            glassBounds_ = {0.0f, 0.0f, 0.0f, 0.0f};
         }
     }
     width_ = width;
@@ -932,49 +777,15 @@ bool RayPTSceneResources::UpdateParamsInternal(const RayPTCamera& camera, const 
         params.spotCone[i][0] = light.innerConeCos;
         params.spotCone[i][1] = light.outerConeCos;
     }
-    // Caustic photon dispatch: the camera pass adds the splats when x > 0.
-    params.photonInfo[0] = photonSamples_;
-    params.photonInfo[1] = photonClear_ ? 1u : 0u;
-    params.photonInfo[2] = photonSeed_;
-    const std::uint32_t photonCount =
-        (std::max)(1u, photonSamples_ * (std::max)(1u, width_) * (std::max)(1u, height_));
-    params.photonScale[0] = photonSamples_ ? 1.0f / float(photonCount) : 0.0f;
-    // The particle transport deposits with its own jacobian in the legacy worker,
-    // so the kernel-density normalisation here needs one empirical gain.
-    static const float photonSplatScale = [] {
-        const char* value = std::getenv("MDS_RAYPT_PHOTON_SPLAT");
-        return value ? float(std::atof(value)) : 10.0f;
-    }();
-    params.photonScale[1] = photonSamples_ ? photonSplatScale : 0.0f;
-    static const float photonRadius = [] {
-        const char* value = std::getenv("MDS_RAYPT_PHOTON_RADIUS");
-        return value ? float(std::atof(value)) : 1.0f;
-    }();
-    params.photonScale[2] = photonRadius;
-    params.photonFocus[0] = photonFocus_[0];
-    params.photonFocus[1] = photonFocus_[1];
-    params.photonFocus[2] = photonFocus_[2];
-    params.photonFocus[3] = photonFocus_[3];
-    if (std::getenv("MDS_RAY_PT_DEBUG"))
-        std::fprintf(stderr,
-                     "ray_pt: params photonSamples=%u clear=%u seed=%u focus=%g lightTris=%u\n",
-                     photonSamples_, photonClear_ ? 1u : 0u, photonSeed_, photonFocus_[3],
-                     lightTriangleCount_);
+    params.glassBounds[0] = glassBounds_[0];
+    params.glassBounds[1] = glassBounds_[1];
+    params.glassBounds[2] = glassBounds_[2];
+    params.glassBounds[3] = glassBounds_[3];
     params.cameraMisc[0] = (std::max)(0.0f, camera.orthographicHalfHeight);
     // y: solar angular radius in radians (0 = delta sun).
     params.cameraMisc[1] = (std::max)(0.0f, sky.sunAngularRadius);
     // w: glass scenes use the reference camera sequence and glint pilot.
     params.cameraMisc[3] = hasGlass_ ? 1.0f : 0.0f;
-#if defined(MDS_SHARC_SDK)
-    if (HasPreviewSharc()) {
-        if (!sharcFrames_)
-            sharcAnchor_ = camera.eye;
-        std::copy(sharcAnchor_.begin(), sharcAnchor_.end(), params.sharcAnchor);
-        params.sharcInfo[0] = sharcFrames_;
-        params.sharcInfo[1] = sharcTileSide_;
-        params.sharcInfo[2] = kSharcCapacity;
-    }
-#endif
     return graphics::Graphics::WriteBuffer(paramsBuffer_,
                                            graphics::ByteView{&params, sizeof(params)}, reason);
 }
@@ -990,81 +801,6 @@ bool RayPTSceneResources::AdvancePreview(const RayPTCamera& camera, const RayPTS
 
 void RayPTSceneResources::ResetPreview() {
     previewSamples_ = 0;
-}
-
-bool RayPTSceneResources::EnablePreviewSharc(std::string& reason) {
-    reason.clear();
-#if defined(MDS_SHARC_SDK) && defined(MIKUDANCESTUDIO_RAY_SPIRV)
-    if (HasPreviewSharc())
-        return true;
-    if (!Valid()) {
-        reason = "sharc_preview_scene_unavailable";
-        return false;
-    }
-    const auto& info = graphics::SystemInfo::Current();
-    if (info.deviceType != graphics::GraphicsDeviceType::Vulkan ||
-        !info.features.shaderInt64Atomics || !info.features.shaderFloat16Storage) {
-        reason = "sharc_requires_vulkan_int64_atomics_and_float16_storage";
-        return false;
-    }
-
-    // Limit update traffic and the SDK's integer per-slot radiance sum, even at
-    // very high resolutions. Each tile emits at most one cache sample.
-    while (std::uint64_t(DivRoundUp(width_, sharcTileSide_)) * DivRoundUp(height_, sharcTileSide_) >
-           131072u)
-        sharcTileSide_ *= 2;
-
-    const auto createBuffer = [&](std::size_t stride) {
-        graphics::BufferDesc desc{graphics::BufferUsage::Structured, kSharcCapacity * stride,
-                                  false};
-        desc.stride = stride;
-        return graphics::Graphics::CreateBuffer(desc, {}, reason);
-    };
-    const auto createProgram = [&](const auto& module, RayPTProgramKind kind, bool rayQuery) {
-        return CreateRayPTComputeProgram(
-            reinterpret_cast<const unsigned char*>(module), sizeof(module),
-            rayQuery ? RayPTModuleKind::SpirvQuery : RayPTModuleKind::SpirvBvh, reason, kind);
-    };
-    const auto createPathVariant = [&](const auto& query, const auto& bvh, RayPTProgramKind kind) {
-        return usesRayQuery_ ? createProgram(query, kind, true) : createProgram(bvh, kind, false);
-    };
-    using namespace rhi::spirv;
-    if (!(sharcKeys_ = createBuffer(8)) || !(sharcAccumulation_ = createBuffer(16)) ||
-        !(sharcResolved_ = createBuffer(16)) ||
-        !(sharcClearProgram_ =
-              createProgram(ray_pt_sharc_clear_cs, RayPTProgramKind::SharcClear, false)) ||
-        !(sharcResolveProgram_ =
-              createProgram(ray_pt_sharc_resolve_cs, RayPTProgramKind::SharcResolve, false)) ||
-        !(sharcUpdateProgram_ =
-              createPathVariant(ray_pt_sharc_update_cs, ray_pt_sharc_update_cs_compute,
-                                RayPTProgramKind::SharcUpdate)) ||
-        !(sharcRenderProgram_ =
-              createPathVariant(ray_pt_sharc_render_cs, ray_pt_sharc_render_cs_compute,
-                                RayPTProgramKind::SharcRender))) {
-        ReleasePreviewSharc();
-        return false;
-    }
-    return true;
-#else
-    reason = "sharc_sdk_not_configured";
-    return false;
-#endif
-}
-
-void RayPTSceneResources::ReleasePreviewSharc() {
-    for (auto* program :
-         {&sharcClearProgram_, &sharcUpdateProgram_, &sharcResolveProgram_, &sharcRenderProgram_}) {
-        if (*program)
-            graphics::Graphics::Destroy(*program);
-        *program = {};
-    }
-    for (auto* buffer : {&sharcKeys_, &sharcAccumulation_, &sharcResolved_}) {
-        if (*buffer)
-            graphics::Graphics::Destroy(*buffer);
-        *buffer = {};
-    }
-    ResetPreviewSharc();
-    sharcTileSide_ = 4;
 }
 
 bool RayPTSceneResources::EnablePreviewGuides(std::string& reason) {
@@ -1181,39 +917,8 @@ bool RayPTSceneResources::ReadOutputLinear(std::vector<float>& outRgb, std::stri
     return true;
 }
 
-struct RayPTSharcGraphAccess {
-    static void Import(graphics::RenderGraph& graph, const RayPTSceneResources& resources,
-                       RayPTGraphHandles& handles) {
-        handles.sharcKeys = graph.ImportBuffer(resources.sharcKeys_);
-        handles.sharcAccumulation = graph.ImportBuffer(resources.sharcAccumulation_);
-        handles.sharcResolved = graph.ImportBuffer(resources.sharcResolved_);
-    }
-
-    static graphics::ComputeProgramHandle Program(const RayPTSceneResources& resources,
-                                                  RayPTSharcStage stage) {
-        switch (stage) {
-        case RayPTSharcStage::Clear:
-            return resources.sharcClearProgram_;
-        case RayPTSharcStage::Update:
-            return resources.sharcUpdateProgram_;
-        case RayPTSharcStage::Resolve:
-            return resources.sharcResolveProgram_;
-        }
-        return {};
-    }
-
-    static graphics::ComputeProgramHandle RenderProgram(const RayPTSceneResources& resources) {
-        return resources.sharcRenderProgram_;
-    }
-
-    static std::uint32_t TileSide(const RayPTSceneResources& resources) {
-        return resources.sharcTileSide_;
-    }
-};
-
 RayPTGraphHandles ImportRayPTResources(graphics::RenderGraph& graph,
-                                       const RayPTSceneResources& resources, bool importGuides,
-                                       bool importSharc) {
+                                       const RayPTSceneResources& resources, bool importGuides) {
     RayPTGraphHandles handles;
     if (resources.UsesRayQuery())
         handles.tlas = graph.ImportAccelerationStructure(resources.Tlas());
@@ -1231,51 +936,12 @@ RayPTGraphHandles ImportRayPTResources(graphics::RenderGraph& graph,
     handles.triangleAlbedoBuffer = graph.ImportBuffer(resources.TriangleAlbedoBuffer());
     handles.environmentBuffer = graph.ImportBuffer(resources.EnvironmentBuffer());
     handles.lightTriangleBuffer = graph.ImportBuffer(resources.LightTriangleBuffer());
-    handles.photonBuffer = graph.ImportBuffer(resources.PhotonBuffer());
     handles.atlasTexture = graph.ImportTexture(resources.AtlasTexture());
     if (importGuides && resources.GuideProgram()) {
         handles.guidePosition = graph.ImportComputeTexture(resources.GuidePosition());
         handles.guideNormal = graph.ImportComputeTexture(resources.GuideNormal());
     }
-    if (importSharc && resources.HasPreviewSharc())
-        RayPTSharcGraphAccess::Import(graph, resources, handles);
     return handles;
-}
-
-RayTracedPhotonPass::RayTracedPhotonPass(const RayPTSceneResources& resources,
-                                         RayPTGraphHandles handles)
-    : resources_(resources), handles_(handles) {
-}
-
-void RayTracedPhotonPass::Setup(graphics::RenderGraphPassBuilder& builder) {
-    graphics::RenderGraphComputeBindings bindings;
-    if (resources_.UsesRayQuery())
-        bindings.accelerationStructures.push_back({11, handles_.tlas});
-    bindings.buffers.push_back({2, handles_.paramsBuffer});
-    bindings.buffers.push_back({3, handles_.positionsBuffer});
-    bindings.buffers.push_back({4, handles_.normalsBuffer});
-    bindings.buffers.push_back({5, handles_.uvsBuffer});
-    bindings.buffers.push_back({6, handles_.indicesBuffer});
-    bindings.buffers.push_back({7, handles_.triangleMaterialBuffer});
-    bindings.buffers.push_back({8, handles_.materialBuffer});
-    bindings.buffers.push_back({10, handles_.triangleAlbedoBuffer});
-    bindings.buffers.push_back({14, handles_.lightTriangleBuffer});
-    bindings.buffers.push_back({resources_.PhotonSlot(), handles_.photonBuffer});
-    bindings.graphTextures.push_back({15, handles_.atlasTexture});
-    if (!resources_.UsesRayQuery())
-        bindings.buffers.push_back({9, handles_.bvhBuffer});
-    const std::uint32_t groupsX = (resources_.Width() + 7u) / 8u;
-    const std::uint32_t groupsY = (resources_.Height() + 7u) / 8u;
-    if (std::getenv("MDS_RAY_PT_DEBUG"))
-        std::fprintf(stderr, "ray_pt: photon dispatch program=%d groups=%ux%u\n",
-                     resources_.PhotonProgram() ? 1 : 0, groupsX, groupsY);
-    if (resources_.UsesRayQuery())
-        builder.DispatchRayQuery(resources_.PhotonProgram(), bindings, groupsX, groupsY, 1u);
-    else
-        builder.DispatchCompute(resources_.PhotonProgram(), bindings, groupsX, groupsY, 1u);
-}
-
-void RayTracedPhotonPass::Execute(graphics::RenderGraphContext&) {
 }
 
 RayTracedPathTracePass::RayTracedPathTracePass(const RayPTSceneResources& resources,
@@ -1283,75 +949,26 @@ RayTracedPathTracePass::RayTracedPathTracePass(const RayPTSceneResources& resour
     : resources_(resources), handles_(handles) {
 }
 
-namespace {
-
-graphics::RenderGraphComputeBindings PathSceneBindings(const RayPTGraphHandles& handles,
-                                                       bool rayQuery) {
-    graphics::RenderGraphComputeBindings bindings;
-    if (rayQuery)
-        bindings.accelerationStructures.push_back({11, handles.tlas});
-    bindings.buffers = {{2, handles.paramsBuffer},       {3, handles.positionsBuffer},
-                        {4, handles.normalsBuffer},      {5, handles.uvsBuffer},
-                        {6, handles.indicesBuffer},      {7, handles.triangleMaterialBuffer},
-                        {8, handles.materialBuffer},     {10, handles.triangleAlbedoBuffer},
-                        {12, handles.environmentBuffer}, {14, handles.lightTriangleBuffer}};
-    bindings.graphTextures.push_back({15, handles.atlasTexture});
-    if (!rayQuery)
-        bindings.buffers.push_back({9, handles.bvhBuffer});
-    return bindings;
-}
-
-} // namespace
-
-RayPTSharcPass::RayPTSharcPass(const RayPTSceneResources& resources, RayPTGraphHandles handles,
-                               RayPTSharcStage stage)
-    : resources_(resources), handles_(handles), stage_(stage) {
-}
-
-void RayPTSharcPass::Setup(graphics::RenderGraphPassBuilder& builder) {
-    const auto program = RayPTSharcGraphAccess::Program(resources_, stage_);
-    graphics::RenderGraphComputeBindings bindings;
-    if (stage_ == RayPTSharcStage::Update) {
-        const bool rayQuery = resources_.UsesRayQuery();
-        bindings = PathSceneBindings(handles_, rayQuery);
-        bindings.buffers.push_back({16, handles_.sharcKeys});
-        bindings.buffers.push_back({17, handles_.sharcAccumulation});
-        const auto groupSize = 8u * RayPTSharcGraphAccess::TileSide(resources_);
-        const auto groupsX = DivRoundUp(resources_.Width(), groupSize);
-        const auto groupsY = DivRoundUp(resources_.Height(), groupSize);
-        if (rayQuery)
-            builder.DispatchRayQuery(program, bindings, groupsX, groupsY, 1u);
-        else
-            builder.DispatchCompute(program, bindings, groupsX, groupsY, 1u);
-    } else {
-        bindings.buffers = {{2, handles_.paramsBuffer},
-                            {16, handles_.sharcKeys},
-                            {17, handles_.sharcAccumulation},
-                            {18, handles_.sharcResolved}};
-        builder.DispatchCompute(program, bindings, kSharcCapacity / kSharcResolveThreads, 1u, 1u);
-    }
-}
-
-void RayPTSharcPass::Execute(graphics::RenderGraphContext&) {
-}
-
 void RayTracedPathTracePass::Setup(graphics::RenderGraphPassBuilder& builder) {
-    auto bindings = PathSceneBindings(handles_, resources_.UsesRayQuery());
-    bindings.graphStorageTextures.push_back({1, handles_.outputTexture});
-    bindings.graphStorageTextures.push_back({0, handles_.linearTexture});
-    bindings.buffers.push_back({13, handles_.photonBuffer});
-    auto program = resources_.Program();
-    if (handles_.sharcResolved && resources_.PreviewSharcReady()) {
-        bindings.buffers.push_back({16, handles_.sharcKeys});
-        bindings.buffers.push_back({18, handles_.sharcResolved});
-        program = RayPTSharcGraphAccess::RenderProgram(resources_);
-    }
+    graphics::RenderGraphComputeBindings bindings;
+    const bool rayQuery = resources_.UsesRayQuery();
+    if (rayQuery)
+        bindings.accelerationStructures.push_back({11, handles_.tlas});
+    bindings.graphStorageTextures = {{1, handles_.outputTexture}, {0, handles_.linearTexture}};
+    bindings.buffers = {{2, handles_.paramsBuffer},       {3, handles_.positionsBuffer},
+                        {4, handles_.normalsBuffer},      {5, handles_.uvsBuffer},
+                        {6, handles_.indicesBuffer},      {7, handles_.triangleMaterialBuffer},
+                        {8, handles_.materialBuffer},     {10, handles_.triangleAlbedoBuffer},
+                        {12, handles_.environmentBuffer}, {14, handles_.lightTriangleBuffer}};
+    bindings.graphTextures.push_back({15, handles_.atlasTexture});
+    if (!rayQuery)
+        bindings.buffers.push_back({9, handles_.bvhBuffer});
     const std::uint32_t groupsX = (resources_.Width() + 7u) / 8u;
     const std::uint32_t groupsY = (resources_.Height() + 7u) / 8u;
-    if (resources_.UsesRayQuery())
-        builder.DispatchRayQuery(program, bindings, groupsX, groupsY, 1u);
+    if (rayQuery)
+        builder.DispatchRayQuery(resources_.Program(), bindings, groupsX, groupsY, 1u);
     else
-        builder.DispatchCompute(program, bindings, groupsX, groupsY, 1u);
+        builder.DispatchCompute(resources_.Program(), bindings, groupsX, groupsY, 1u);
 }
 
 void RayTracedPathTracePass::Execute(graphics::RenderGraphContext&) {

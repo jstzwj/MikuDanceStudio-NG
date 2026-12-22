@@ -30,8 +30,6 @@ if(ray_dxil_compiler)
         "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_pt_passes.hlsl" -DMDS_RAY_QUERY=1 -DMDS_ENABLE_GLINT=1)
     mds_ray_dxil_flags(ray_pt_guide_query_cs RayPTGuideCS
         "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_pt_passes.hlsl" -DMDS_RAY_QUERY=1)
-    mds_ray_dxil_flags(ray_photon_query_cs RayPhotonCS
-        "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_pt_passes.hlsl" -DMDS_PHOTON_PASS=1 -DMDS_RAY_QUERY=1)
     # Compute-BVH path for D3D12: precompile the same entry with DXC so the
     # runtime never has to feed this large kernel through D3DCompile.
     set(MDS_RAY_DXIL_TARGET cs_6_0)
@@ -47,8 +45,6 @@ if(ray_dxil_compiler)
             --output "${ray_pt_compute_hlsl}"
             --common "${PROJECT_SOURCE_DIR}/code/src/render/shaders/pt_sampling.hlsli"
             "ray_pt_compute_cs=${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_pt_passes.hlsl"
-            "ray_photon_compute_cs=${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_pt_passes.hlsl"
-            --module-define ray_photon_compute_cs=MDS_PHOTON_PASS
         DEPENDS "${PROJECT_SOURCE_DIR}/code/tools/build/embed_hlsl.py"
             "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_pt_passes.hlsl"
             "${PROJECT_SOURCE_DIR}/code/src/render/shaders/pt_sampling.hlsli"
@@ -79,23 +75,6 @@ if(ray_dxil_compiler)
                 "${PROJECT_SOURCE_DIR}/code/src/render/shaders/acescg.hlsli" VERBATIM)
         target_sources(mikudancestudio_ray_scene_passes PRIVATE "${ray_pt_compute_dxbc}")
         target_compile_definitions(mikudancestudio_ray_scene_passes PRIVATE MIKUDANCESTUDIO_RAY_DXBC=1)
-
-        # D3D11 caustic photon pass. Its output UAV uses u7 while the portable
-        # binding slot remains 13; the RHI resolves the declared gPhotonOut name.
-        set(ray_photon_compute_dxbc "${CMAKE_CURRENT_BINARY_DIR}/generated/ray_photon_compute_dxbc.hpp")
-        add_custom_command(OUTPUT "${ray_photon_compute_dxbc}"
-            COMMAND "${ray_fxc}" /nologo /T cs_5_0 /E RayPhotonCS
-                /D MDS_PHOTON_PASS=1
-                /I "${PROJECT_SOURCE_DIR}/code/src/render/shaders"
-                /Vn ray_photon_compute_dxbc /Fh "${ray_photon_compute_dxbc}"
-                "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_pt_passes.hlsl"
-            DEPENDS "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_pt_passes.hlsl"
-                "${PROJECT_SOURCE_DIR}/code/src/render/shaders/pt_sampling.hlsli"
-                "${PROJECT_SOURCE_DIR}/code/src/render/shaders/reference_spectrum.hlsli"
-                "${PROJECT_SOURCE_DIR}/code/src/render/shaders/reference_sampler.hlsli"
-                "${PROJECT_SOURCE_DIR}/code/src/render/shaders/spectral_table.hlsli"
-                "${PROJECT_SOURCE_DIR}/code/src/render/shaders/acescg.hlsli" VERBATIM)
-        target_sources(mikudancestudio_ray_scene_passes PRIVATE "${ray_photon_compute_dxbc}")
     endif()
 
     target_sources(mikudancestudio_ray_scene_passes PRIVATE ${MDS_RAY_DXIL_FILES})

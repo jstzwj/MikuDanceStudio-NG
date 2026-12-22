@@ -14,7 +14,7 @@
 可调参数为 `svgf_history_max`、`svgf_alpha_min`、`svgf_depth_rel`、`svgf_normal_dot`；
 历史上限设为 1 可单独查看空间滤波。
 
-Vulkan RayPT 另有默认关闭的 [SHaRC 辐射度缓存](RAYPT_SHARC.md)，与 SVGF 显示降噪独立。
+Vulkan RayPT 的桌面视口支持零像素读回的 GPU 常驻预览路径，详见 [Vulkan 常驻预览](RAYPT_RESIDENT_PREVIEW.md)。
 
 ### RayPT：采样计数与显示历史是两回事
 

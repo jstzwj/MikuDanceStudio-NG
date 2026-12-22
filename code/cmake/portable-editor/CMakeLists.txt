@@ -88,16 +88,6 @@ if(TARGET mikudancestudio_editor_core AND TARGET mikudancestudio_scene_render)
             mikudancestudio_rt_scene)
         add_test(NAME rt_raypt COMMAND rt_raypt_test)
         set_tests_properties(rt_raypt PROPERTIES LABELS "gpu;rt;slow" TIMEOUT 600)
-        if(WIN32 AND TARGET mikudancestudio_graphics AND TARGET mikudancestudio_ray_scene_passes)
-            add_executable(rt_d3d11_photon_test
-                "${MDS_SOURCE}/tests/unit/rt/rt_d3d11_photon_test.cpp")
-            target_link_libraries(rt_d3d11_photon_test PRIVATE mikudancestudio_graphics
-                mikudancestudio_ray_scene_passes mikudancestudio_rhi)
-            add_test(NAME rt_d3d11_photon COMMAND rt_d3d11_photon_test)
-            set_tests_properties(rt_d3d11_photon PROPERTIES
-                LABELS "graphics;gpu;rt;d3d11" SKIP_RETURN_CODE 77 TIMEOUT 120
-                RUN_SERIAL TRUE)
-        endif()
         if(MIKUDANCESTUDIO_RHI_VULKAN AND NOT ANDROID)
             # Exercise the native traversal and force Compute BVH on software Vulkan.
             foreach(driver hardware software)
@@ -105,7 +95,7 @@ if(TARGET mikudancestudio_editor_core AND TARGET mikudancestudio_scene_render)
                          COMMAND rt_raypt_test --resident ${driver})
                 set_tests_properties(rt_preview_resident_vulkan_${driver} PROPERTIES
                     LABELS "graphics;gpu;rt" SKIP_RETURN_CODE 77 TIMEOUT 180
-                    ENVIRONMENT "MDS_RENDER_PATH=raytracing-gpu;MDS_RT_PREVIEW_SAMPLES=2;MDS_RAY_CONFIG=;MDS_RAYPT_SHARC=0")
+                    ENVIRONMENT "MDS_RENDER_PATH=raytracing-gpu;MDS_RT_PREVIEW_SAMPLES=2;MDS_RAY_CONFIG=")
             endforeach()
         endif()
         set(parity_emission_backends "")

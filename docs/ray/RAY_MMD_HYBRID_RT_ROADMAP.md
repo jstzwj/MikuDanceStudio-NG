@@ -27,7 +27,7 @@
 - **AO**：`RaySSAOVisibilityPass`（`ray_passes_stage1.cpp:261-294`；由 SSDO 流程使用）；`ray_config.cpp` 有 SSDO/SSR 开关。
 - **GI/SSDO**：`RaySSDOPass`（`ray_passes_stage2.cpp:119-184`，Horizon Occlusion + bilateral blur）；`ray_passes_stage3.cpp:563-628`。
 - **SSR 已存在**：`RaySSRPass`（`ray_passes_stage2.cpp:453-549`，ConeTrace + BlurX/Y + Combine）；配置 `enableSSR`（`ray_config.cpp:230`）。因此“添加 SSR”技术要求应按 **保留现有 SSR，增加 RT 补全其未命中区域** 处理，待产品/Chief 在 hybrid-plan 中确认。
-- **RT 现有资产**：`ray_rt_passes.cpp` 的 `RayTracedScenePass`/`RayTracedShadowMaskPass`（`ray_rt_passes.cpp:432-470`，分别 dispatch path/shadow mask compute）；配置 `rt_shadows`（`ray_config.cpp:245-246`）；`ray_rt_passes.hlsl`/`ray_rt_shadow_mask_cs` 等。是否已具备可直接复用的 RTAO 输出需在 hybrid-plan 核对，当前不把它宣称为完成。
+- **RT 现有资产（历史说明）**：早期独立的 `ray_rt_passes.cpp`/`ray_rt_passes.hlsl` 已随 2026-12-22 光追瘦身移除；后续如需混合光追，应直接复用 RayPT 的 `ray_pt_pass.cpp`/`ray_scene_bvh.hpp` 资源栈，不再维护平行光追 pass。
 - **RayPT 侧可参考/复用**：`rt_raypt.cpp`、`ray_pt_pass.cpp`、`ray_scene_bvh.hpp`、`ray_scene_bridge.cpp` 等（BVH/TLAS、路径追踪、预览去噪等）；具体共享接口待 hybrid-plan 设计，不在本记录中写实现。
 
 ### 2.2 约束

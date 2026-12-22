@@ -78,7 +78,7 @@
         "shaderFloat16Storage": "已启用原生 16 位浮点着色器运算及 16 位存储缓冲区访问。"
       },
       "notes": [
-        "在启用可选 SHaRC SDK 的 Vulkan 构建中，两项可选着色器特性独立协商；缺少任意一项不影响设备创建。未启用时报告 false。"
+        "Vulkan 后端在显式启用对应构建宏时按需协商这两项可选着色器特性；缺少任意一项不影响设备创建，未启用时报告 false。"
       ]
     },
     "rhi::CompletionState": {

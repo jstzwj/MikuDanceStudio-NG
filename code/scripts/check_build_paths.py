@@ -50,13 +50,9 @@ KNOWN = {
     ("code/cmake/Win32LegacyTests.cmake", "ray.fx"),
     ("code/cmake/VulkanShaders.cmake", "vulkan/vulkan.h"),
     ("code/cmake/portable-baseline/CMakeLists.txt", "vulkan/vulkan.h"),
-    # Root CMakeLists: names that appear in comments, in an external SDK header
-    # list, or that configure_file writes into the build tree.
+    # Root CMakeLists: names that appear in comments or that configure_file
+    # writes into the build tree.
     ("CMakeLists.txt", "RaySpirvShaders.cmake"),
-    ("CMakeLists.txt", "HashGridCommon.h"),
-    ("CMakeLists.txt", "HashGridTypes.h"),
-    ("CMakeLists.txt", "SharcCommon.h"),
-    ("CMakeLists.txt", "SharcTypes.h"),
     ("CMakeLists.txt", "d3dx_api.hpp"),
     ("CMakeLists.txt", "mmhack_state.h"),
     ("CMakeLists.txt", "generated/mikudancestudio/version.hpp"),

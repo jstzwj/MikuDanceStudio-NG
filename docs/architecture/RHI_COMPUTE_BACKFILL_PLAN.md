@@ -1163,7 +1163,7 @@ rhi_d3d11.cpp / rhi_d3d12.cpp / rhi_metal.mm / vulkan/*    原生 API 仅限此�
 | S3 方案 2 收编 | ✅ 完成 | `rt_gpu.cpp` 只用 `rhi::Device`；像素 A/B 逐字节一致；边界检查 `--strict` |
 | S4 D3D12 AS / RayQuery | 🟡 完成（正向待能力机） | 探测/AS/绑定/DXIL/方案 2 RQ/方案 3·4 DXIL 变体 + `graphics_d3d12_rt` 就绪；本机无 DXR 1.1 设备，正向路径由 CI/能力机验证 |
 | S5 Metal compute | ⬜ 未开始 | 范围待确认；需要 macOS + Metal 工具链 |
-| S6 收敛 | ✅ 已完成 | 原方案 3 正式命名为 **RayPT** 并接管全部 GPU RT 消费者（`rt_raypt.cpp`、`raypt_cornell`、`rt_raypt`）；`rt_gpu.cpp`、`reference_pt.hlsl`、DXBC/DXIL/SPIR-V 参考变体与 `rt_gpu_reference_test` 已删除 |
+| S6 收敛 | ✅ 已完成 | 原方案 3 正式命名为 **RayPT** 并完成瘦身（`rt_raypt.cpp`、`raypt_cornell`、`rt_raypt`）；`rt_gpu.cpp`、`reference_pt.hlsl`、`rt_gpu_reference_test` 以及 `ray_rt_passes`、Photon Pass 与 SHaRC 均已移除 |
 
 ---
 

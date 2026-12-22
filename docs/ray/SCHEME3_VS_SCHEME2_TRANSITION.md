@@ -9,7 +9,7 @@
 > - 移除 `rt_scene.hpp`、`rt_scene_frame.cpp`、`rt_render.cpp`、`main.cpp`、`viewport.cpp` 中的方案 2 入口、回退与开关（`--rt-scheme2`、`MDS_RT_SCHEME3*`、`MDS_RT_LEGACY_WORKER`、`requestSharedFrame`）；
 > - `rt_preview_ab` 改为 CPU 参考 vs Scheme 3 预览对照，`rt_scheme_ab_test` 补回 HDR 线性 film 读回契约；
 > - 保留 CPU 参考 `rt_scene.cpp`、`reference_transport.hlsli`、`ray_rt_passes`、SHaRC 与 Photon Pass；
-> - 随后将原 Scheme 3 正式命名为 **RayPT**（`rt_raypt.cpp`、`raypt_cornell.cpp`、`rt_raypt_test.cpp`、`RAYPT_SHARC.md`、`RenderRtSceneRayPT` / `AdvanceRayPTPreview*` / `RayPTPreview` / `ResidentRayPTPreview`、`MDS_RAYPT_*`）。
+> - 随后将原 Scheme 3 正式命名为 **RayPT**（`rt_raypt.cpp`、`raypt_cornell.cpp`、`rt_raypt_test.cpp`、`RenderRtSceneRayPT` / `AdvanceRayPTPreview*` / `RayPTPreview` / `ResidentRayPTPreview`、`MDS_RAYPT_*`），并进一步完成第二轮瘦身：移除 `ray_rt_passes`（含 `ray_scene_bridge.cpp` 中的软光追桥与 `graphics_lavapipe_rt_test`）、焦散 Photon Pass（含 `RayPhotonCS` / `rt_d3d11_photon_test`）以及可选 SHaRC 缓存（含 `MDS_SHARC_SDK_ROOT` 与 6 个 SHaRC SPIR-V 变体），全程不改动 RHI 层。
 > 以下保留原 v0.2 计划正文作为历史记录。
 
 > 2026-12-21 · W557/W555 · 牵头：技术总监 · 配合：图形图像、测试开发、构建发布、客户端（Android 设备）

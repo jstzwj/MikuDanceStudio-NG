@@ -113,10 +113,6 @@ struct RayPTOptions {
     float maxSampleRadiance = 0.0f;
     // Escaped primary rays write alpha 0 so the frame can composite.
     bool transparentBackground = false;
-    // Caustic photon pass: light particles traced through glass and splatted into
-    // a screen-space buffer that the camera pass adds (matches the legacy
-    // worker's light particles). 0 disables the pass.
-    std::uint32_t photonSamplesPerPixel = 2;
 };
 
 // Which intersection backend the resources use. Auto prefers inline ray query
@@ -179,22 +175,9 @@ public:
     bool EnablePreviewGuides(std::string& reason);
     void ReleasePreviewGuides();
 
-    // Optional Vulkan cache. Reset invalidates world-space lighting; a film-only
-    // reset can retain the cache. Commit only after all cache dispatches finish.
-    bool EnablePreviewSharc(std::string& reason);
-    void ReleasePreviewSharc();
-    void ResetPreviewSharc() { sharcFrames_ = 0; }
-    void CommitPreviewSharc() {
-        if (HasPreviewSharc() && sharcFrames_ != UINT32_MAX)
-            ++sharcFrames_;
-    }
-    std::uint32_t PreviewSharcFrames() const { return sharcFrames_; }
-    bool HasPreviewSharc() const { return bool(sharcRenderProgram_); }
-    bool PreviewSharcReady() const { return HasPreviewSharc() && sharcFrames_ >= 2; }
-
     bool ReadOutputRgba(std::vector<std::uint8_t>& outRgba, std::string& reason) const;
-    // Unexposed linear radiance (RGB, row-major), matching the scheme-2 film
-    // contract. Read from the Rgba16Float companion texture.
+    // Unexposed linear radiance (RGB, row-major). Read from the Rgba16Float
+    // companion texture.
     bool ReadOutputLinear(std::vector<float>& outRgb, std::string& reason) const;
     void Release();
 
@@ -212,18 +195,6 @@ public:
     graphics::AccelerationStructureHandle Tlas() const { return tlas_; }
     graphics::ComputeTextureHandle OutputTexture() const { return outputTexture_; }
     graphics::GraphicsBufferHandle ParamsBuffer() const { return paramsBuffer_; }
-    graphics::GraphicsBufferHandle PhotonBuffer() const { return photonBuffer_; }
-    graphics::ComputeProgramHandle PhotonProgram() const { return photonProgram_; }
-    // Portable descriptor slot of the photon splat buffer. D3D11 resolves the
-    // writable gPhotonOut binding to native u7 by reflection name (SM5 exposes
-    // only eight UAVs); Vulkan uses binding 13 directly.
-    unsigned PhotonSlot() const { return 13u; }
-    // Caustic photon dispatch parameters, consumed by the next UpdateParams call.
-    void SetPhotonBatch(std::uint32_t samplesPerPixel, std::uint32_t seed, bool clear) {
-        photonSamples_ = samplesPerPixel;
-        photonSeed_ = seed;
-        photonClear_ = clear;
-    }
     graphics::GraphicsBufferHandle PositionsBuffer() const { return positionsBuffer_; }
     graphics::GraphicsBufferHandle NormalsBuffer() const { return normalsBuffer_; }
     graphics::GraphicsBufferHandle UvsBuffer() const { return uvsBuffer_; }
@@ -246,7 +217,6 @@ public:
     graphics::GraphicsBufferHandle LightTriangleBuffer() const { return lightTriangleBuffer_; }
 
 private:
-    friend struct RayPTSharcGraphAccess;
     bool UpdateParamsInternal(const RayPTCamera& camera, const RayPTSky& sky,
                               const std::vector<RayPTAreaLight>& lights,
                               const RayPTOptions& options, std::uint32_t accumulatedSamples,
@@ -264,12 +234,7 @@ private:
     std::vector<std::uint8_t> atlasRgba_;
     std::uint32_t atlasWidth_ = 0, atlasHeight_ = 0;
     bool atlasEnabled_ = false;
-    graphics::GraphicsBufferHandle photonBuffer_{};
-    graphics::ComputeProgramHandle photonProgram_{};
-    std::array<float, 4> photonFocus_{0.0f, 0.0f, 0.0f, 0.0f};
-    std::uint32_t photonSamples_ = 0;
-    std::uint32_t photonSeed_ = 0;
-    bool photonClear_ = false;
+    std::array<float, 4> glassBounds_{0.0f, 0.0f, 0.0f, 0.0f};
     bool hasGlass_ = false;
     float maxRadiance_ = 0.0f;
     bool transparentBackground_ = false;
@@ -295,11 +260,6 @@ private:
     bool usesRayQuery_ = false;
     bool triangleAlbedoEnabled_ = false;
     std::uint32_t previewSamples_ = 0;
-    graphics::ComputeProgramHandle sharcClearProgram_{}, sharcUpdateProgram_{};
-    graphics::ComputeProgramHandle sharcResolveProgram_{}, sharcRenderProgram_{};
-    graphics::GraphicsBufferHandle sharcKeys_{}, sharcAccumulation_{}, sharcResolved_{};
-    std::array<float, 3> sharcAnchor_{};
-    std::uint32_t sharcFrames_ = 0, sharcTileSide_ = 4;
 };
 
 struct RayPTGraphHandles {
@@ -318,8 +278,6 @@ struct RayPTGraphHandles {
     graphics::RenderGraphBufferHandle environmentBuffer{};
     graphics::TextureHandle atlasTexture{};
     graphics::RenderGraphBufferHandle lightTriangleBuffer{};
-    graphics::RenderGraphBufferHandle photonBuffer{};
-    graphics::RenderGraphBufferHandle sharcKeys{}, sharcAccumulation{}, sharcResolved{};
     // Both RGBA16F: world position and normal, w = packed positive surface / 0 miss / -1 unstable.
     graphics::ComputeTextureHandle guidePosition{};
     graphics::ComputeTextureHandle guideNormal{};
@@ -327,40 +285,7 @@ struct RayPTGraphHandles {
 
 RayPTGraphHandles ImportRayPTResources(graphics::RenderGraph& graph,
                                        const RayPTSceneResources& resources,
-                                       bool importGuides = false, bool importSharc = false);
-
-enum class RayPTSharcStage {
-    Clear,
-    Update,
-    Resolve
-};
-
-class RayPTSharcPass final : public graphics::RenderGraphPass {
-public:
-    RayPTSharcPass(const RayPTSceneResources& resources, RayPTGraphHandles handles,
-                   RayPTSharcStage stage);
-    void Setup(graphics::RenderGraphPassBuilder& builder) override;
-    void Execute(graphics::RenderGraphContext&) override;
-
-private:
-    const RayPTSceneResources& resources_;
-    RayPTGraphHandles handles_;
-    RayPTSharcStage stage_;
-};
-
-// RenderGraph pass that dispatches RayPhotonCS: light particles are traced from
-// the emissive catalogue through glass (Beer-Lambert in ACEScg) and splatted into
-// the screen-space photon buffer.
-class RayTracedPhotonPass final : public graphics::RenderGraphPass {
-public:
-    RayTracedPhotonPass(const RayPTSceneResources& resources, RayPTGraphHandles handles);
-    void Setup(graphics::RenderGraphPassBuilder& builder) override;
-    void Execute(graphics::RenderGraphContext& context) override;
-
-private:
-    const RayPTSceneResources& resources_;
-    RayPTGraphHandles handles_;
-};
+                                       bool importGuides = false);
 
 // Dispatches RayTracedPathTraceCS (multi-bounce path tracer with glass, emissive
 // area lights and Russian roulette).

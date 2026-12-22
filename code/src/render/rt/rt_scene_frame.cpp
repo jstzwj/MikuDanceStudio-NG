@@ -671,13 +671,6 @@ static bool TraceSceneFrameImpl(const SceneRenderList& list, const SceneDisplayO
         reason = "reference-render-cancelled";
         return true;
     };
-    const auto sharcDispatchFailed = [&] {
-        if (reason.rfind("raypt_preview_sharc_dispatch_failed:", 0) != 0)
-            return false;
-        if (preview)
-            preview->samples = 0;
-        return true;
-    };
     const auto onGpu = [&](auto&& dispatch) {
         return submitGpu ? submitGpu(dispatch) : dispatch();
     };
@@ -695,7 +688,7 @@ static bool TraceSceneFrameImpl(const SceneRenderList& list, const SceneDisplayO
                                              fullWidth, fullHeight, resident, engine, reason,
                                              cancelled);
             })) {
-            if (!cancelledNow() && !sharcDispatchFailed())
+            if (!cancelledNow())
                 reason.clear();
             return false;
         }
@@ -712,7 +705,7 @@ static bool TraceSceneFrameImpl(const SceneRenderList& list, const SceneDisplayO
             (scene ? rt::CanRenderWithRayPT(*scene) : !preview->raypt.samples) &&
             tryResident(scene, nullptr, nullptr))
             return true;
-        if (cancelledNow() || sharcDispatchFailed())
+        if (cancelledNow())
             return false;
         return onGpu([&] {
             if (!preview)
@@ -741,7 +734,7 @@ static bool TraceSceneFrameImpl(const SceneRenderList& list, const SceneDisplayO
             opts = initial;
     }
     if (!continued) {
-        if (cancelledNow() || sharcDispatchFailed())
+        if (cancelledNow())
             return false;
         ray::RayConfig config;
         // The viewport sets allowTemporalDenoise for asynchronous non-capture
@@ -774,8 +767,6 @@ static bool TraceSceneFrameImpl(const SceneRenderList& list, const SceneDisplayO
         opts.exposure = config.exposure;
         opts.previewDenoise =
             quality == ReferenceQuality::Preview && !std::getenv("MDS_RAYPT_NO_DENOISE");
-        const char* sharcEnv = std::getenv("MDS_RAYPT_SHARC");
-        opts.previewSharc = interactiveGpuPreview && sharcEnv && std::string_view(sharcEnv) == "1";
         const bool rayptTemporal = interactiveGpuPreview && opts.previewDenoise &&
                                    (!config.svgfEnabledSpecified || config.svgfEnabled);
         if (rayptTemporal) {
@@ -795,8 +786,6 @@ static bool TraceSceneFrameImpl(const SceneRenderList& list, const SceneDisplayO
             const auto sun = ReferenceSunDirection(list, undoOrbit);
             if (!preview->raypt.samples && tryResident(nullptr, &camera, &sun)) {
                 advanced = true;
-            } else if (sharcDispatchFailed()) {
-                return false;
             } else if (preview->raypt.samples) {
                 advanced = onGpu([&] {
                     return rt::AdvanceRayPTPreviewCamera(preview->raypt, camera, sun, opts, backend,
@@ -806,7 +795,7 @@ static bool TraceSceneFrameImpl(const SceneRenderList& list, const SceneDisplayO
             }
         }
         if (!advanced) {
-            if (cancelledNow() || sharcDispatchFailed())
+            if (cancelledNow())
                 return false;
             if (preview) {
                 preview->settingsKey.clear();

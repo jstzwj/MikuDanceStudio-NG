@@ -3,8 +3,7 @@
 // The editor, exporter and CLI describe work as an rt::RtScene. This bridge
 // converts that description into the RenderGraph path-tracer resources
 // (RayPTSceneResources + RayTracedPathTracePass) and manages interactive
-// progressive preview state (including SVGF, optional SHaRC and Vulkan
-// resident presentation).
+// progressive preview state (including SVGF and Vulkan resident presentation).
 #include "mikudancestudio/rt_scene.hpp"
 #include "mikudancestudio/rhi_backend.hpp"
 
@@ -494,16 +493,12 @@ int RenderScene(const RtScene& scene, const RtRenderOptions& options,
         if (!target)
             return false;
         bool ok = true;
-        const auto submit = [&](bool photons) {
+        const auto submit = [&]() {
             bool submitted = false;
             RenderGraph graph;
             if (graph.Begin(reason)) {
                 const auto handles = ray::ImportRayPTResources(graph, resources);
-                if (photons)
-                    graph.AddPass<ray::RayTracedPhotonPass>("RayPTScenePhotons", resources,
-                                                            handles);
-                else
-                    graph.AddPass<ray::RayTracedPathTracePass>("RayPTScene", resources, handles);
+                graph.AddPass<ray::RayTracedPathTracePass>("RayPTScene", resources, handles);
                 const auto presentTarget = graph.ImportTexture(target);
                 auto present = graph.AddPass("RayPTScenePresent");
                 present.UseColorBuffer(presentTarget, 0, LoadOp::Clear, StoreOp::Store,
@@ -537,26 +532,7 @@ int RenderScene(const RtScene& scene, const RtRenderOptions& options,
             batch.samplesPerPixel = batchCount;
             batch.seed = ptOptions.seed + done;
             const auto batchStart = std::chrono::steady_clock::now();
-            // One particle per camera sample, as the legacy worker does.
-            const std::uint32_t photonSamples =
-                (batch.photonSamplesPerPixel > 0u && resources.PhotonProgram() &&
-                 glassMaterials > 0u && !std::getenv("MDS_RAYPT_NO_PHOTONS"))
-                    ? batch.samplesPerPixel
-                    : 0u;
-            if (photonSamples > 0u) {
-                // Clear the splat buffer, trace this batch's particles, then let
-                // the camera pass add them (legacy particle ordering).
-                resources.SetPhotonBatch(0u, batch.seed, true);
-                ok = resources.UpdateParams(camera, sky, lights, batch, reason) && submit(true);
-                if (ok) {
-                    resources.SetPhotonBatch(photonSamples, batch.seed, false);
-                    ok = resources.UpdateParams(camera, sky, lights, batch, reason) && submit(true);
-                }
-            }
-            if (ok) {
-                resources.SetPhotonBatch(photonSamples, batch.seed, false);
-                ok = resources.AdvancePreview(camera, sky, lights, batch, reason) && submit(false);
-            }
+            ok = resources.AdvancePreview(camera, sky, lights, batch, reason) && submit();
             // Parity debugging: MDS_RAYPT_TRACE_BATCHES reports the linear
             // film at the frame centre after every dispatch, which tells a
             // normalisation defect (value drifts with the batch count) from a
@@ -718,14 +694,12 @@ struct RayPTPreview::State {
     ray::RayPTPreviewDenoiseResources denoiser;
     ray::RayPTPreviewSvgfResources svgf;
     bool svgfUnavailable = false;
-    bool sharcDispatchFailed = false;
     std::uint32_t filmSeed = 1;
     std::uint64_t fingerprint = 0;
     bool hasScene = false;
     RtRenderOptions sceneOptions;
     ray::RayPTCamera camera;
     ray::RayPTSky sky;
-    Float3 sharcSunDirection{};
     std::vector<ray::RayPTAreaLight> lights;
     std::uint32_t backendKind = 0;
 
@@ -765,19 +739,7 @@ bool WantsSvgf(const RtRenderOptions& options) {
            !std::getenv("MDS_RAYPT_NO_DENOISE");
 }
 
-bool WantsSharc(const RtRenderOptions& options) {
-    return options.previewSharc && !options.transparentBackground;
-}
-
-const char* SharcFailureReason(const std::string& reason) {
-    return reason.empty() ? "unknown error" : reason.c_str();
-}
-
-void ReportSharcUnavailable(const std::string& reason) {
-    std::fprintf(stderr, "RayPT preview: SHaRC unavailable (%s)\n", SharcFailureReason(reason));
-}
-
-void InvalidatePreviewFilm(RayPTPreview& preview) {
+void InvalidatePreview(RayPTPreview& preview) {
     preview.samples = 0;
     if (preview.state) {
         preview.state->resources.ResetPreview();
@@ -785,41 +747,19 @@ void InvalidatePreviewFilm(RayPTPreview& preview) {
     }
 }
 
-void InvalidatePreview(RayPTPreview& preview) {
-    InvalidatePreviewFilm(preview);
-    if (preview.state)
-        preview.state->resources.ResetPreviewSharc();
-}
-
-enum class PreviewFrameResult {
-    NotSubmitted,
-    SubmissionFailed,
-    ReadbackFailed,
-    Complete
-};
-
-PreviewFrameResult AdvancePreviewFrame(RayPTPreview::State& state, const RtRenderOptions& options,
-                                       std::vector<std::uint8_t>& rgba, std::string& reason,
-                                       const SnapshotOutput* snapshot, bool svgf, bool sharc) {
+bool AdvancePreviewFrame(RayPTPreview::State& state, const RtRenderOptions& options,
+                         std::vector<std::uint8_t>& rgba, std::string& reason,
+                         const SnapshotOutput* snapshot, bool svgf) {
     const bool denoise = !svgf && (options.previewDenoise || options.suppressPreviewFireflies) &&
                          !std::getenv("MDS_RAYPT_NO_DENOISE");
     if (snapshot && denoise &&
         ((!state.denoiser.Valid() && !state.denoiser.Build(state.width, state.height, reason)) ||
          !state.denoiser.UpdateParams(options.exposure, PreviewDenoiseTolerance(), reason)))
-        return PreviewFrameResult::NotSubmitted;
+        return false;
     RenderGraph graph;
     if (!graph.Begin(reason))
-        return PreviewFrameResult::NotSubmitted;
-    const auto handles = ray::ImportRayPTResources(graph, state.resources, svgf, sharc);
-    if (sharc) {
-        if (!state.resources.PreviewSharcFrames())
-            graph.AddPass<ray::RayPTSharcPass>("RayPTPreviewSharcClear", state.resources, handles,
-                                               ray::RayPTSharcStage::Clear);
-        graph.AddPass<ray::RayPTSharcPass>("RayPTPreviewSharcUpdate", state.resources, handles,
-                                           ray::RayPTSharcStage::Update);
-        graph.AddPass<ray::RayPTSharcPass>("RayPTPreviewSharcResolve", state.resources, handles,
-                                           ray::RayPTSharcStage::Resolve);
-    }
+        return false;
+    const auto handles = ray::ImportRayPTResources(graph, state.resources, svgf);
     graph.AddPass<ray::RayTracedPathTracePass>("RayPTPreview", state.resources, handles);
     auto source = handles.outputTexture;
     if (svgf) {
@@ -828,7 +768,7 @@ PreviewFrameResult AdvancePreviewFrame(RayPTPreview::State& state, const RtRende
                                                 handles.guidePosition, handles.guideNormal);
         if (!source) {
             reason = "raypt_preview_svgf_graph";
-            return PreviewFrameResult::NotSubmitted;
+            return false;
         }
     }
     if (snapshot) {
@@ -845,13 +785,13 @@ PreviewFrameResult AdvancePreviewFrame(RayPTPreview::State& state, const RtRende
     CommandBuffer commands;
     RenderTextureHandle resolved;
     if (!graph.End(reason) || !graph.Compile(commands, resolved, reason))
-        return PreviewFrameResult::NotSubmitted;
+        return false;
     GraphicsFence fence;
     if (!state.host->SubmitCommandBuffer(commands, &fence, reason))
-        return PreviewFrameResult::SubmissionFailed;
+        return false;
     if (!fence.Wait(600000)) {
         reason = "raypt_preview_fence_wait_failed";
-        return PreviewFrameResult::SubmissionFailed;
+        return false;
     }
     if (!snapshot) {
         bool ok;
@@ -863,9 +803,9 @@ PreviewFrameResult AdvancePreviewFrame(RayPTPreview::State& state, const RtRende
                 DenoisePreview(rgba, state.width, state.height);
         }
         if (!ok)
-            return PreviewFrameResult::ReadbackFailed;
+            return false;
     }
-    return PreviewFrameResult::Complete;
+    return true;
 }
 
 bool TracePreviewSamples(RayPTPreview& preview, std::vector<std::uint8_t>& rgba,
@@ -887,12 +827,8 @@ bool TracePreviewSamples(RayPTPreview& preview, std::vector<std::uint8_t>& rgba,
                                       ? FireflyClamp()
                                       : 0.0f;
     GraphicsHost::BindScope binding(*state.host);
-    bool sharc = state.resources.HasPreviewSharc();
-    const bool sharcReady = state.resources.PreviewSharcReady();
     bool svgf = false;
-    const auto prepareSvgf = [&] {
-        if (!WantsSvgf(render) || state.svgfUnavailable)
-            return false;
+    if (WantsSvgf(render) && !state.svgfUnavailable) {
         const ray::RayPTPreviewSvgfSettings settings{
             render.previewHistoryMax, render.previewDepthRel, render.previewNormalDot,
             render.previewAlphaMin};
@@ -906,38 +842,17 @@ bool TracePreviewSamples(RayPTPreview& preview, std::vector<std::uint8_t>& rgba,
             state.resources.ReleasePreviewGuides();
             state.svgfUnavailable = true;
             reason.clear(); // Keep the existing preview on devices without SVGF resources.
-            return false;
+        } else {
+            svgf = true;
         }
-        return true;
-    };
-    const auto trace = [&] {
-        svgf = prepareSvgf();
-        // New camera films get fresh jitter/path samples under SVGF. The tracer adds the
-        // current film's sample offset; subtract it here to keep one RNG stream.
-        ptOptions.seed = svgf ? state.filmSeed - preview.samples : render.seed;
-        if (!state.resources.AdvancePreview(state.camera, state.sky, state.lights, ptOptions,
-                                            reason))
-            return PreviewFrameResult::NotSubmitted;
-        return AdvancePreviewFrame(state, render, rgba, reason, snapshot, svgf, sharc);
-    };
-    auto result = trace();
-    if (sharc && result == PreviewFrameResult::NotSubmitted && !(cancelled && cancelled->load())) {
-        // No graph work was submitted. Drop both histories before retrying the
-        // baseline, so it cannot accumulate into earlier cache-estimated samples.
-        ReportSharcUnavailable(reason);
-        InvalidatePreview(preview);
-        state.resources.ReleasePreviewSharc();
-        sharc = false;
-        reason.clear();
-        result = trace();
-    } else if (sharc && result == PreviewFrameResult::SubmissionFailed) {
-        // An error can occur after partial submission. Do not retry another
-        // graph into this film or switch preview paths in this call.
-        state.sharcDispatchFailed = true;
-        ReportSharcUnavailable(reason);
-        reason = std::string("raypt_preview_sharc_dispatch_failed: ") + SharcFailureReason(reason);
     }
-    if (result != PreviewFrameResult::Complete || (cancelled && cancelled->load())) {
+    // New camera films get fresh jitter/path samples under SVGF. The tracer adds the
+    // current film's sample offset; subtract it here to keep one RNG stream.
+    ptOptions.seed = svgf ? state.filmSeed - preview.samples : render.seed;
+    const bool ok =
+        state.resources.AdvancePreview(state.camera, state.sky, state.lights, ptOptions, reason) &&
+        AdvancePreviewFrame(state, render, rgba, reason, snapshot, svgf);
+    if (!ok || (cancelled && cancelled->load())) {
         // A failed dispatch/readback must not be continued as a published film.
         InvalidatePreview(preview);
         if (cancelled && cancelled->load())
@@ -948,17 +863,11 @@ bool TracePreviewSamples(RayPTPreview& preview, std::vector<std::uint8_t>& rgba,
         state.svgf.CommitFrame();
         state.filmSeed += ptOptions.samplesPerPixel;
     }
-    if (sharc)
-        state.resources.CommitPreviewSharc();
     preview.samples += ptOptions.samplesPerPixel;
     engine = state.resources.UsesRayQuery() ? "RayTracing (GPU, RayPT ray-query"
                                             : "RayTracing (GPU, RayPT compute-bvh";
     if (svgf)
         engine += ", SVGF";
-    if (sharc)
-        engine += sharcReady ? ", SHaRC" : ", SHaRC warmup";
-    else if (WantsSharc(render))
-        engine += ", SHaRC unavailable";
     if (snapshot)
         engine += ", resident";
     engine += ')';
@@ -1025,7 +934,6 @@ bool AdvanceRayPTPreviewImpl(RayPTPreview& preview, const RtScene* newScene,
             state.driver = backend.driver;
             state.width = options.width;
             state.height = options.height;
-            state.sharcDispatchFailed = false;
         }
         GraphicsHost::BindScope binding(*state.host);
         if (!WantsSvgf(options))
@@ -1040,13 +948,6 @@ bool AdvanceRayPTPreviewImpl(RayPTPreview& preview, const RtScene* newScene,
         if (snapshot && !state.resources.UsesRayQuery())
             return reason = "raypt_resident_requires_ray_query", false;
 #endif
-        if (WantsSharc(options) && !state.sharcDispatchFailed) {
-            if (options.maxOpaqueBounces < 3u)
-                ReportSharcUnavailable("requires at least three opaque bounces");
-            else if (!state.resources.EnablePreviewSharc(reason))
-                ReportSharcUnavailable(reason);
-            reason.clear();
-        }
         state.camera = PreviewCamera(newScene->camera);
         state.sky.zenith = newScene->sky.zenith;
         state.sky.horizon = newScene->sky.horizon;
@@ -1060,7 +961,6 @@ bool AdvanceRayPTPreviewImpl(RayPTPreview& preview, const RtScene* newScene,
             state.sky.intensity = newScene->sky.intensity;
         }
         state.sky.sunDirection = newScene->sky.sunDirection;
-        state.sharcSunDirection = state.sky.sunDirection;
         state.sky.sunAngularRadius = newScene->sky.sunAngularRadius;
         state.sky.sunColor = newScene->sky.sunColor;
         // Same as RenderScene: the sun is independent of the sky switch.
@@ -1101,7 +1001,6 @@ bool AdvanceRayPTPreviewCameraImpl(RayPTPreview& preview, const RtCamera& camera
         render.previewDepthRel != options.previewDepthRel ||
         render.previewNormalDot != options.previewNormalDot ||
         render.previewAlphaMin != options.previewAlphaMin ||
-        render.previewSharc != options.previewSharc ||
         render.transparentBackground != options.transparentBackground ||
         render.maxOpaqueBounces != options.maxOpaqueBounces ||
         render.maxTransparentBounces != options.maxTransparentBounces)
@@ -1113,12 +1012,6 @@ bool AdvanceRayPTPreviewCameraImpl(RayPTPreview& preview, const RtCamera& camera
     if (state.sky.sunIntensity > 0.f && !std::equal(sunDirection.begin(), sunDirection.end(),
                                                     state.sky.sunDirection.begin(), sameDirection))
         state.svgf.InvalidateHistory();
-    if (state.resources.HasPreviewSharc() && state.sky.sunIntensity > 0.f &&
-        !std::equal(sunDirection.begin(), sunDirection.end(), state.sharcSunDirection.begin(),
-                    sameDirection)) {
-        state.resources.ResetPreviewSharc();
-        state.sharcSunDirection = sunDirection;
-    }
     state.camera = PreviewCamera(camera);
     state.sky.sunDirection = sunDirection;
     // At weight zero the shader overwrites every pixel; it never reads old radiance.
