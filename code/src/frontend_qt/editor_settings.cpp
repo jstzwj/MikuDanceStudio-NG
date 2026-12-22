@@ -153,6 +153,13 @@ EditorSettings EditorSettingsStore::Load(QString& diagnostic) const {
     s.backend = object["backend"].toInt(s.backend);
     s.renderPath = object["renderPath"].toInt(s.renderPath);
     s.rayConfigPath = object["rayConfigPath"].toString(s.rayConfigPath);
+    s.hybridRtOverride = object["hybridRtOverride"].toBool(s.hybridRtOverride);
+    s.hybridRtEnabled = object["hybridRtEnabled"].toBool(s.hybridRtEnabled);
+    s.hybridRtShadows = object["hybridRtShadows"].toBool(s.hybridRtShadows);
+    s.hybridRtao = object["hybridRtao"].toBool(s.hybridRtao);
+    s.hybridSurfelGi = object["hybridSurfelGi"].toBool(s.hybridSurfelGi);
+    s.hybridSsrPtFallback = object["hybridSsrPtFallback"].toBool(s.hybridSsrPtFallback);
+    s.hybridSvgf = object["hybridSvgf"].toBool(s.hybridSvgf);
     s.separate = object["separate"].toBool(s.separate);
     s.alwaysOnTop = object["alwaysOnTop"].toBool(s.alwaysOnTop);
     s.separateGeometry = QByteArray::fromBase64(object["geometry"].toString().toLatin1(),
@@ -203,6 +210,13 @@ bool EditorSettingsStore::Save(const EditorSettings& input, QString& diagnostic)
                                   {"backend", s.backend},
                                   {"renderPath", s.renderPath},
                                   {"rayConfigPath", s.rayConfigPath},
+                                  {"hybridRtOverride", s.hybridRtOverride},
+                                  {"hybridRtEnabled", s.hybridRtEnabled},
+                                  {"hybridRtShadows", s.hybridRtShadows},
+                                  {"hybridRtao", s.hybridRtao},
+                                  {"hybridSurfelGi", s.hybridSurfelGi},
+                                  {"hybridSsrPtFallback", s.hybridSsrPtFallback},
+                                  {"hybridSvgf", s.hybridSvgf},
                                   {"separate", s.separate},
                                   {"alwaysOnTop", s.alwaysOnTop},
                                   {"geometry", QString::fromLatin1(s.separateGeometry.toBase64())},

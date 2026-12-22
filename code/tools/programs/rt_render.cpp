@@ -8,6 +8,8 @@
 //   mds_rt_render <scene.pmm> <out.png> [--width N] [--height N] [--samples N]
 //                 [--seed N] [--threads N] [--exposure F] [--bounces N]
 //                 [--gpu | --gpu-software | --raster] [--legacy-glass-shadows | --refracted-glass-shadows]
+//                 [--ray-set key=value]... [--frames N] [--accessory path.x]...
+//                 (accepts .pmm scenes or direct .pmx/.pmd models)
 #include "mikudancestudio/editor_session.hpp"
 #include "mikudancestudio/pmm_scene_evaluation.hpp"
 #include "mikudancestudio/ray_config.hpp"
@@ -19,6 +21,8 @@
 #include "mikudancestudio/scene_frame_producer.hpp"
 
 #include <algorithm>
+#include <cctype>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -40,11 +44,20 @@ struct Options {
     std::uint32_t threads = 0;
     std::uint32_t bounces = UINT32_MAX;
     float exposure = 0.0f; // 0 = use the .ray.txt / default
+    float camEyeY = 10.5f;
+    float camDist = -30.0f;
+    float camYawRad = 0.22f;
+    float camPitchRad = 0.08f;
+    bool customCam = false;
     bool gpu = false;
     bool gpuSoftware = false;
     bool raster = false;
     bool legacyGlassShadows = false;
     bool refractedGlassShadows = false;
+    std::uint32_t frames = 1;
+    std::vector<std::filesystem::path> accessories;
+    // `key=value` overrides applied on top of the scene's .ray.txt sidecar.
+    std::vector<std::string> raySet;
 };
 
 bool WritePfm(const std::filesystem::path& path, unsigned width, unsigned height,
@@ -93,6 +106,24 @@ bool Parse(int argc, char** argv, Options& options, std::string& reason) {
             options.gpuSoftware = true;
         } else if (arg == "--raster") {
             options.raster = true;
+        } else if (arg == "--frames") {
+            options.frames =
+                std::max<std::uint32_t>(1u, std::uint32_t(std::atoi(value("--frames").c_str())));
+        } else if (arg == "--accessory") {
+            options.accessories.push_back(std::filesystem::u8path(value("--accessory")));
+        } else if (arg == "--cam-dist") {
+            options.camDist = float(std::atof(value("--cam-dist").c_str()));
+            options.customCam = true;
+        } else if (arg == "--cam-y") {
+            options.camEyeY = float(std::atof(value("--cam-y").c_str()));
+            options.customCam = true;
+        } else if (arg == "--ray-set") {
+            const std::string kv = value("--ray-set");
+            if (kv.find('=') == std::string::npos) {
+                reason = "--ray-set expects key=value, got '" + kv + "'";
+                return false;
+            }
+            options.raySet.push_back(kv);
         } else if (arg == "--refracted-glass-shadows") {
             options.refractedGlassShadows = true;
         } else if (arg == "--legacy-glass-shadows") {
@@ -118,11 +149,12 @@ bool Parse(int argc, char** argv, Options& options, std::string& reason) {
     return true;
 }
 
-// Editor preview path: compile the Ray-MMD RenderGraph frame from the legacy
-// scene frame and render it through the portable RHI SceneRenderer.
-bool RenderRaster(const rhi::RenderFrame& legacyFrame, const ray::RayConfig& config,
-                  std::uint32_t width, std::uint32_t height, std::vector<std::uint8_t>& outRgba,
-                  std::string& reason) {
+// Editor preview path: compile the Ray-MMD RenderGraph frame from the live
+// SceneRenderList (matching Viewport & ExportJob) and render through RHI.
+bool RenderRaster(const render::SceneRenderList& sceneList, const ray::RayConfig& config,
+                  std::uint32_t frames, std::vector<std::uint8_t>& outRgba, std::string& reason) {
+    const std::uint32_t width = sceneList.camera.width;
+    const std::uint32_t height = sceneList.camera.height;
     rhi::BackendOptions backendOptions;
     backendOptions.backend = rhi::Backend::Vulkan;
     auto backend = rhi::CreateOffscreenBackendDevice(width, height, backendOptions);
@@ -131,13 +163,39 @@ bool RenderRaster(const rhi::RenderFrame& legacyFrame, const ray::RayConfig& con
         return false;
     }
     rhi::RenderFrame rayFrame;
-    if (!ray::BuildRaySceneFrame(legacyFrame, config, width, height, rayFrame, reason)) {
-        std::fprintf(stderr, "BuildRaySceneFrame failed: %s\n", reason.c_str());
-        return false;
+    double coldMs = 0.0;
+    double warmTotalMs = 0.0;
+    std::uint32_t warmCount = 0;
+    for (std::uint32_t f = 0; f < frames; ++f) {
+        const auto t0 = std::chrono::steady_clock::now();
+        if (!ray::BuildRaySceneFrame(sceneList, config, rayFrame, reason)) {
+            std::fprintf(stderr, "BuildRaySceneFrame failed: %s\n", reason.c_str());
+            return false;
+        }
+        const auto t1 = std::chrono::steady_clock::now();
+        const double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+        if (f == 0)
+            coldMs = ms;
+        else {
+            warmTotalMs += ms;
+            ++warmCount;
+        }
+    }
+    const bool usedHybrid =
+        !rayFrame.passes.empty() && rayFrame.passes.front().name == "ray_hybrid_rt";
+    if (usedHybrid && !rayFrame.resources.empty() &&
+        !rayFrame.resources.front().texture.levels.empty()) {
+        const auto& px = rayFrame.resources.front().texture.levels.front().pixels;
+        outRgba.assign(px.begin(), px.end());
+        std::fprintf(stderr, "hybrid RenderGraph timing: frames=%u cold=%.1fms warm_avg=%.1fms\n",
+                     frames, coldMs, warmCount ? (warmTotalMs / warmCount) : coldMs);
+        ray::ResetRayHybridBridge();
+        return outRgba.size() == std::size_t(width) * height * 4u;
     }
     rhi::SceneRenderer renderer(*backend.device);
     rhi::PreparedModelFrame prepared;
     rhi::CompletionToken token;
+    const auto t0 = std::chrono::steady_clock::now();
     auto result = renderer.Prepare(1, rayFrame, prepared);
     if (result)
         result = renderer.Submit(prepared, token);
@@ -151,6 +209,10 @@ bool RenderRaster(const rhi::RenderFrame& legacyFrame, const ray::RayConfig& con
         reason = "raster_readback_failed";
         return false;
     }
+    const auto t1 = std::chrono::steady_clock::now();
+    const double submitMs = std::chrono::duration<double, std::milli>(t1 - t0).count();
+    std::fprintf(stderr, "raster RenderGraph timing: build=%.1fms submit+readback=%.1fms\n", coldMs,
+                 submitMs);
     outRgba = std::move(readback.bytes);
     return true;
 }
@@ -170,9 +232,47 @@ int main(int argc, char** argv) {
     }
 
     editor::EditorSession session;
-    if (!session.Open(options.scene, reason)) {
+    std::string ext = options.scene.extension().string();
+    for (char& ch : ext)
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    if (ext == ".pmx" || ext == ".pmd") {
+        if (!session.New(reason) || !session.ImportModel(options.scene, reason)) {
+            std::fprintf(stderr, "ImportModel failed: %s\n", reason.c_str());
+            return 1;
+        }
+        // Standard full-body unbound camera per LOCAL_VISUAL_REGRESSION.md.
+        // Note: PmmCameraKey::target stores Euler rotation angles in RADIANS!
+        if (!session.Edit(
+                "rt-render-model-camera",
+                [&](auto& document, std::string& why) {
+                    if (document.cameraKeys.dense.empty()) {
+                        why = "no-camera-key";
+                        return false;
+                    }
+                    auto& key = document.cameraKeys.dense.front();
+                    key.eye = {0.0f, options.camEyeY, 0.0f};
+                    key.target = {options.camPitchRad, options.camYawRad, 0.0f};
+                    key.distance = options.camDist;
+                    key.fov = 32;
+                    key.parentModel = -1;
+                    key.parentBone = -1;
+                    return true;
+                },
+                reason)) {
+            std::fprintf(stderr, "Camera setup failed: %s\n", reason.c_str());
+            return 1;
+        }
+        session.SelectModel(255, reason);
+    } else if (!session.Open(options.scene, reason)) {
         std::fprintf(stderr, "Open failed: %s\n", reason.c_str());
         return 1;
+    }
+    for (const auto& acc : options.accessories) {
+        if (!session.ImportAccessory(acc, reason)) {
+            std::fprintf(stderr, "ImportAccessory(%s) failed: %s\n", acc.string().c_str(),
+                         reason.c_str());
+            return 1;
+        }
     }
     if (!session.PrepareView(reason)) {
         std::fprintf(stderr, "PrepareView failed: %s\n", reason.c_str());
@@ -227,21 +327,31 @@ int main(int argc, char** argv) {
         if (!std::filesystem::is_regular_file(sidecar) || !ray::LoadRayConfigFile(sidecar, config))
             ray::LoadRayConfigForScene(options.scene, config);
     }
+    for (const auto& kv : options.raySet) {
+        const auto eq = kv.find('=');
+        std::string warning;
+        ray::ParseRayConfigText(kv.substr(0, eq) + " = " + kv.substr(eq + 1) + "\n", config,
+                                &warning);
+        if (!warning.empty())
+            std::fprintf(stderr, "--ray-set %s: %s\n", kv.c_str(), warning.c_str());
+    }
 
     if (options.raster && options.output.extension() == ".pfm") {
         std::fprintf(stderr, "Linear PFM output requires the reference path tracer\n");
         return 2;
     }
     if (options.raster) {
-        rhi::RenderFrame frame;
-        if (!producer.BuildLegacy(session.Runtime(), settings, frame, reason)) {
-            std::fprintf(stderr, "BuildLegacy failed: %s\n", reason.c_str());
+        render::SceneRenderList sceneList;
+        if (!producer.ExtractScene(session.Runtime(), settings, sceneList, reason)) {
+            std::fprintf(stderr, "ExtractScene failed: %s\n", reason.c_str());
             return 1;
         }
 
-        std::fprintf(stderr, "rendering editor Ray-MMD path (raster)\n");
+        std::fprintf(stderr, "rendering editor Ray-MMD path (%s, draws=%zu, frames=%u)\n",
+                     config.hybridRtEnabled ? "hybrid-rt" : "raster", sceneList.draws.size(),
+                     options.frames);
         std::vector<std::uint8_t> pixels;
-        if (!RenderRaster(frame, config, options.width, options.height, pixels, reason)) {
+        if (!RenderRaster(sceneList, config, options.frames, pixels, reason)) {
             std::fprintf(stderr, "raster render failed: %s\n", reason.c_str());
             return 1;
         }
@@ -251,8 +361,8 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "WritePng failed: %s\n", reason.c_str());
             return 1;
         }
-        std::printf("wrote %s (%ux%u, raster)\n", options.output.string().c_str(), options.width,
-                    options.height);
+        std::printf("wrote %s (%ux%u, %s)\n", options.output.string().c_str(), options.width,
+                    options.height, config.hybridRtEnabled ? "hybrid-rt" : "raster");
         return 0;
     }
 

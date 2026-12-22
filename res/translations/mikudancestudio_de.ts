@@ -715,7 +715,6 @@
             <source>example scene</source>
             <translation>Beispielszene</translation>
         </message>
-
         <message id="file.save">
             <source>save(&amp;S)</source>
             <translation>Speichern(&amp;S)</translation>
@@ -3405,6 +3404,38 @@ Bitte zuerst einen Körper hinzufügen.</translation>
         <message id="menu.rayconfig.default">
             <source>Automatic search</source>
             <translation>Automatische Suche</translation>
+        </message>
+        <message id="menu.hybridrt">
+            <source>Hybrid Real-Time RT</source>
+            <translation>Hybrides Echtzeit-RT</translation>
+        </message>
+        <message id="menu.hybridrt.enable">
+            <source>Enable Hybrid RT</source>
+            <translation>Hybrides RT aktivieren</translation>
+        </message>
+        <message id="menu.hybridrt.shadows">
+            <source>RT Soft Shadows</source>
+            <translation>RT-Weiche Schatten</translation>
+        </message>
+        <message id="menu.hybridrt.rtao">
+            <source>RT Ambient Occlusion (RTAO)</source>
+            <translation>RT-Umgebungsverdeckung (RTAO)</translation>
+        </message>
+        <message id="menu.hybridrt.surfelgi">
+            <source>SurfelGI Diffuse GI</source>
+            <translation>SurfelGI Diffuse GI</translation>
+        </message>
+        <message id="menu.hybridrt.ssrpt">
+            <source>SSR + Out-of-Screen PT Fallback</source>
+            <translation>SSR + PT-Reflexions-Fallback außerhalb des Bildschirms</translation>
+        </message>
+        <message id="menu.hybridrt.svgf">
+            <source>SVGF Denoising</source>
+            <translation>SVGF-Entrauschung</translation>
+        </message>
+        <message id="menu.hybridrt.reset">
+            <source>Follow Ray Config File</source>
+            <translation>Ray-Konfigurationsdatei folgen</translation>
         </message>
     </context>
 </TS>

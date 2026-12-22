@@ -715,7 +715,6 @@
             <source>example scene</source>
             <translation>示例场景</translation>
         </message>
-
         <message id="file.save">
             <source>save(&amp;S)</source>
             <translation>保存(&amp;S)</translation>
@@ -3405,6 +3404,38 @@ Please add body first.</source>
         <message id="menu.rayconfig.default">
             <source>Automatic search</source>
             <translation>自动搜索</translation>
+        </message>
+        <message id="menu.hybridrt">
+            <source>Hybrid Real-Time RT</source>
+            <translation>混合实时光追</translation>
+        </message>
+        <message id="menu.hybridrt.enable">
+            <source>Enable Hybrid RT</source>
+            <translation>启用混合实时光追</translation>
+        </message>
+        <message id="menu.hybridrt.shadows">
+            <source>RT Soft Shadows</source>
+            <translation>光追软阴影</translation>
+        </message>
+        <message id="menu.hybridrt.rtao">
+            <source>RT Ambient Occlusion (RTAO)</source>
+            <translation>光追环境光遮蔽 (RTAO)</translation>
+        </message>
+        <message id="menu.hybridrt.surfelgi">
+            <source>SurfelGI Diffuse GI</source>
+            <translation>SurfelGI 全局光照</translation>
+        </message>
+        <message id="menu.hybridrt.ssrpt">
+            <source>SSR + Out-of-Screen PT Fallback</source>
+            <translation>SSR + 超屏 PT 反射回退</translation>
+        </message>
+        <message id="menu.hybridrt.svgf">
+            <source>SVGF Denoising</source>
+            <translation>SVGF 时空降噪</translation>
+        </message>
+        <message id="menu.hybridrt.reset">
+            <source>Follow Ray Config File</source>
+            <translation>跟随 Ray 配置文件</translation>
         </message>
     </context>
 </TS>

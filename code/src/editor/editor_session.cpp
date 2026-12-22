@@ -502,6 +502,12 @@ void EditorSession::SetRayConfigPath(std::string path) {
         ++appearanceRevision_;
     }
 }
+void EditorSession::SetHybridRtOptions(const HybridRtDisplayOptions& options) {
+    if (display_.hybridRt != options) {
+        display_.hybridRt = options;
+        ++appearanceRevision_;
+    }
+}
 void EditorSession::SetPhysicsFloor(bool enabled) {
     runtime_->SetPhysicsFloor(enabled);
 }

@@ -210,6 +210,15 @@ EditorWindow::EditorWindow(std::filesystem::path assets, bool testing,
         if (saved.renderPath >= 0)
             session_.SetRenderPath(static_cast<SceneRenderPath>(saved.renderPath));
         session_.SetRayConfigPath(saved.rayConfigPath.toStdString());
+        HybridRtDisplayOptions hybridRt;
+        hybridRt.overrideActive = saved.hybridRtOverride;
+        hybridRt.enabled = saved.hybridRtEnabled;
+        hybridRt.rtShadows = saved.hybridRtShadows;
+        hybridRt.rtao = saved.hybridRtao;
+        hybridRt.surfelGi = saved.hybridSurfelGi;
+        hybridRt.ssrPtFallback = saved.hybridSsrPtFallback;
+        hybridRt.svgf = saved.hybridSvgf;
+        session_.SetHybridRtOptions(hybridRt);
         fileHistory_.enabled = saved.rememberFolders;
         fileHistory_.Restore(saved.directories);
         language_.Set(saved.language);
@@ -450,6 +459,14 @@ void EditorWindow::SaveSettings() {
     settings.backend = viewport_ ? int(viewport_->Options().backend) : -1;
     settings.renderPath = int(session_.DisplayOptions().renderPath);
     settings.rayConfigPath = QString::fromStdString(session_.DisplayOptions().rayConfigPath);
+    const auto& hybridRt = session_.DisplayOptions().hybridRt;
+    settings.hybridRtOverride = hybridRt.overrideActive;
+    settings.hybridRtEnabled = hybridRt.enabled;
+    settings.hybridRtShadows = hybridRt.rtShadows;
+    settings.hybridRtao = hybridRt.rtao;
+    settings.hybridSurfelGi = hybridRt.surfelGi;
+    settings.hybridSsrPtFallback = hybridRt.ssrPtFallback;
+    settings.hybridSvgf = hybridRt.svgf;
     settings.firstRunSeen = firstRunSeen_;
     settings.recentProject = recentProject_.isEmpty() ? Path(session_.Path()) : recentProject_;
     settings.uiMode = storedUiMode_;
@@ -605,6 +622,15 @@ void EditorWindow::ApplyBackend(rhi::Backend backend) {
     SaveSettings();
     RefreshMenus();
     Refresh();
+}
+void EditorWindow::ApplyHybridRtOptions(const HybridRtDisplayOptions& options) {
+    session_.SetHybridRtOptions(options);
+    SaveSettings();
+    RefreshMenus();
+    UpdateFrame();
+}
+void EditorWindow::ResetHybridRtOptions() {
+    ApplyHybridRtOptions(HybridRtDisplayOptions{});
 }
 void EditorWindow::SetRayConfigPath(const QString& path) {
     session_.SetRayConfigPath(path.toStdString());

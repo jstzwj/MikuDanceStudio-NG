@@ -309,10 +309,26 @@ int main(int argc, char** argv) try {
           "ray config clear removes the explicit path");
     Check(!rayConfigStatus->text().contains(QStringLiteral("preferences-ray.txt")),
           "ray config menu status clears the explicit path");
+    auto* hybridMenu = window.findChild<QMenu*>("menu.hybridrt");
+    auto* hybridEnable = window.findChild<QAction*>("render.hybridrt.enable");
+    auto* hybridShadows = window.findChild<QAction*>("render.hybridrt.shadows");
+    auto* hybridReset = window.findChild<QAction*>("render.hybridrt.reset");
+    Check(hybridMenu && hybridEnable && hybridShadows && hybridReset, "hybrid RT menu entries");
+    Check(!hybridEnable->isChecked() && !hybridShadows->isEnabled() && !hybridReset->isEnabled(),
+          "hybrid RT menu starts in follow-config state");
+    hybridEnable->trigger();
+    Check(session.DisplayOptions().hybridRt.overrideActive &&
+              session.DisplayOptions().hybridRt.enabled && hybridEnable->isChecked() &&
+              hybridShadows->isEnabled() && hybridReset->isEnabled(),
+          "enabling hybrid RT sets override and enables sub-toggles");
+    hybridShadows->trigger();
+    Check(!session.DisplayOptions().hybridRt.rtShadows && !hybridShadows->isChecked(),
+          "toggling RT soft shadows updates display options");
     if (argc == 4) {
         auto saved = store.Load(diagnostic);
         Check(saved.language == "system" && saved.renderPath == int(SceneRenderPath::RayTracing) &&
-                  saved.rayConfigPath.isEmpty(),
+                  saved.rayConfigPath.isEmpty() && saved.hybridRtOverride &&
+                  saved.hybridRtEnabled && !saved.hybridRtShadows,
               "menu rendering preferences persist");
         saved.language = "fr-CA";
         Check(store.Save(saved, diagnostic), "store regional preference");
@@ -322,7 +338,16 @@ int main(int argc, char** argv) try {
               "restart restores regional preference without showing window");
         Check(restarted.Session().DisplayOptions().renderPath == SceneRenderPath::RayTracing,
               "restart restores the render path chosen from the menu");
+        Check(restarted.Session().DisplayOptions().hybridRt.overrideActive &&
+                  restarted.Session().DisplayOptions().hybridRt.enabled &&
+                  !restarted.Session().DisplayOptions().hybridRt.rtShadows,
+              "restart restores hybrid RT overrides chosen from the menu");
     }
+    hybridReset->trigger();
+    Check(!session.DisplayOptions().hybridRt.overrideActive &&
+              !session.DisplayOptions().hybridRt.enabled && !hybridReset->isEnabled() &&
+              !hybridShadows->isEnabled(),
+          "resetting hybrid RT returns to follow-config state");
     for (auto* action : window.findChildren<QAction*>())
         if (action->property("mmdCommandId").toInt() == MDS_CMD_TOGGLE_UI_LANGUAGE)
             Check(!action->isVisible(),

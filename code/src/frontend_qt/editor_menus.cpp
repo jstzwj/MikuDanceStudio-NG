@@ -290,6 +290,46 @@ void EditorWindow::BuildMenus() {
     // The checked entry follows the resolved request (MDS_RENDER_PATH and CLI
     // overrides included), so refresh it whenever the submenu opens.
     connect(renderPath, &QMenu::aboutToShow, this, [this] { RefreshMenus(); });
+    auto* hybridRt = rendering->addMenu(language_.Text("menu.hybridrt"));
+    hybridRt->setObjectName("menu.hybridrt");
+    hybridRt->setProperty("mmdTextId", "menu.hybridrt");
+    hybridRt->menuAction()->setMenuRole(QAction::NoRole);
+    const auto addHybridToggle = [&](const char* objectName, const char* textId, auto mutator) {
+        auto* action = hybridRt->addAction(language_.Text(textId));
+        action->setObjectName(objectName);
+        action->setProperty("mmdTextId", textId);
+        action->setMenuRole(QAction::NoRole);
+        action->setCheckable(true);
+        actions_[objectName] = action;
+        connect(action, &QAction::triggered, this, [this, mutator](bool checked) {
+            auto opts = session_.DisplayOptions().hybridRt;
+            opts.overrideActive = true;
+            mutator(opts, checked);
+            ApplyHybridRtOptions(opts);
+        });
+        return action;
+    };
+    addHybridToggle("render.hybridrt.enable", "menu.hybridrt.enable",
+                    [](HybridRtDisplayOptions& o, bool checked) { o.enabled = checked; });
+    hybridRt->addSeparator();
+    addHybridToggle("render.hybridrt.shadows", "menu.hybridrt.shadows",
+                    [](HybridRtDisplayOptions& o, bool checked) { o.rtShadows = checked; });
+    addHybridToggle("render.hybridrt.rtao", "menu.hybridrt.rtao",
+                    [](HybridRtDisplayOptions& o, bool checked) { o.rtao = checked; });
+    addHybridToggle("render.hybridrt.surfelgi", "menu.hybridrt.surfelgi",
+                    [](HybridRtDisplayOptions& o, bool checked) { o.surfelGi = checked; });
+    addHybridToggle("render.hybridrt.ssrpt", "menu.hybridrt.ssrpt",
+                    [](HybridRtDisplayOptions& o, bool checked) { o.ssrPtFallback = checked; });
+    addHybridToggle("render.hybridrt.svgf", "menu.hybridrt.svgf",
+                    [](HybridRtDisplayOptions& o, bool checked) { o.svgf = checked; });
+    hybridRt->addSeparator();
+    auto* resetHybridRt = hybridRt->addAction(language_.Text("menu.hybridrt.reset"));
+    resetHybridRt->setObjectName("render.hybridrt.reset");
+    resetHybridRt->setProperty("mmdTextId", "menu.hybridrt.reset");
+    resetHybridRt->setMenuRole(QAction::NoRole);
+    actions_["render.hybridrt.reset"] = resetHybridRt;
+    connect(resetHybridRt, &QAction::triggered, this, &EditorWindow::ResetHybridRtOptions);
+    connect(hybridRt, &QMenu::aboutToShow, this, [this] { RefreshMenus(); });
     auto* rayConfig = rendering->addAction(language_.Text("menu.rayconfig"));
     rayConfig->setObjectName("render.rayconfig");
     rayConfig->setProperty("mmdTextId", "menu.rayconfig");
@@ -379,6 +419,22 @@ void EditorWindow::RefreshMenus() {
         for (auto* action : renderer->actions())
             action->setChecked(action->property("rhiBackend").toInt() ==
                                int(viewport_->Options().backend));
+    const auto& hybridRt = session_.DisplayOptions().hybridRt;
+    const auto syncHybridAction = [&](const char* objectName, bool checked, bool enabled) {
+        if (auto* action = findChild<QAction*>(objectName)) {
+            action->setChecked(checked);
+            action->setEnabled(enabled);
+        }
+    };
+    syncHybridAction("render.hybridrt.enable", hybridRt.overrideActive && hybridRt.enabled, true);
+    const bool hybridSubEnabled = hybridRt.overrideActive && hybridRt.enabled;
+    syncHybridAction("render.hybridrt.shadows", hybridRt.rtShadows, hybridSubEnabled);
+    syncHybridAction("render.hybridrt.rtao", hybridRt.rtao, hybridSubEnabled);
+    syncHybridAction("render.hybridrt.surfelgi", hybridRt.surfelGi, hybridSubEnabled);
+    syncHybridAction("render.hybridrt.ssrpt", hybridRt.ssrPtFallback, hybridSubEnabled);
+    syncHybridAction("render.hybridrt.svgf", hybridRt.svgf, hybridSubEnabled);
+    if (auto* reset = findChild<QAction*>("render.hybridrt.reset"))
+        reset->setEnabled(hybridRt.overrideActive);
     const auto rayConfigPath = QString::fromStdString(session_.DisplayOptions().rayConfigPath);
     if (auto* action = findChild<QAction*>("render.rayconfig"))
         action->setToolTip(rayConfigPath.isEmpty() ? QString()

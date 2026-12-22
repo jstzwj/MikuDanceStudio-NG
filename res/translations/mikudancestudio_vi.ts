@@ -715,7 +715,6 @@
             <source>example scene</source>
             <translation>cảnh mẫu</translation>
         </message>
-
         <message id="file.save">
             <source>save(&amp;S)</source>
             <translation>lưu(&amp;S)</translation>
@@ -3405,6 +3404,38 @@ Hãy thêm vật rắn trước.</translation>
         <message id="menu.rayconfig.default">
             <source>Automatic search</source>
             <translation>Tìm kiếm tự động</translation>
+        </message>
+        <message id="menu.hybridrt">
+            <source>Hybrid Real-Time RT</source>
+            <translation>RT thời gian thực kết hợp</translation>
+        </message>
+        <message id="menu.hybridrt.enable">
+            <source>Enable Hybrid RT</source>
+            <translation>Bật RT kết hợp</translation>
+        </message>
+        <message id="menu.hybridrt.shadows">
+            <source>RT Soft Shadows</source>
+            <translation>Bóng mềm RT</translation>
+        </message>
+        <message id="menu.hybridrt.rtao">
+            <source>RT Ambient Occlusion (RTAO)</source>
+            <translation>Che khuất môi trường RT (RTAO)</translation>
+        </message>
+        <message id="menu.hybridrt.surfelgi">
+            <source>SurfelGI Diffuse GI</source>
+            <translation>GI khuếch tán SurfelGI</translation>
+        </message>
+        <message id="menu.hybridrt.ssrpt">
+            <source>SSR + Out-of-Screen PT Fallback</source>
+            <translation>SSR + dự phòng phản xạ PT ngoài màn hình</translation>
+        </message>
+        <message id="menu.hybridrt.svgf">
+            <source>SVGF Denoising</source>
+            <translation>Khử nhiễu SVGF</translation>
+        </message>
+        <message id="menu.hybridrt.reset">
+            <source>Follow Ray Config File</source>
+            <translation>Theo tệp cấu hình Ray</translation>
         </message>
     </context>
 </TS>

@@ -1678,6 +1678,22 @@ inline constexpr TranslationMessage kTranslationMessages[] = {
     {QT_TRID_NOOP("menu.backend"), "Graphics backend"},
     //% "Automatic search"
     {QT_TRID_NOOP("menu.rayconfig.default"), "Automatic search"},
+    //% "Hybrid Real-Time RT"
+    {QT_TRID_NOOP("menu.hybridrt"), "Hybrid Real-Time RT"},
+    //% "Enable Hybrid RT"
+    {QT_TRID_NOOP("menu.hybridrt.enable"), "Enable Hybrid RT"},
+    //% "RT Soft Shadows"
+    {QT_TRID_NOOP("menu.hybridrt.shadows"), "RT Soft Shadows"},
+    //% "RT Ambient Occlusion (RTAO)"
+    {QT_TRID_NOOP("menu.hybridrt.rtao"), "RT Ambient Occlusion (RTAO)"},
+    //% "SurfelGI Diffuse GI"
+    {QT_TRID_NOOP("menu.hybridrt.surfelgi"), "SurfelGI Diffuse GI"},
+    //% "SSR + Out-of-Screen PT Fallback"
+    {QT_TRID_NOOP("menu.hybridrt.ssrpt"), "SSR + Out-of-Screen PT Fallback"},
+    //% "SVGF Denoising"
+    {QT_TRID_NOOP("menu.hybridrt.svgf"), "SVGF Denoising"},
+    //% "Follow Ray Config File"
+    {QT_TRID_NOOP("menu.hybridrt.reset"), "Follow Ray Config File"},
 };
 struct EmptyTranslation { const char* id; const char* language; };
 inline constexpr EmptyTranslation kEmptyTranslations[] = {

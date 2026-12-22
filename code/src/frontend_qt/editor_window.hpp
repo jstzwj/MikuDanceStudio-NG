@@ -240,6 +240,8 @@ private:
     bool classicWindowSaved_ = false;
     QSize velvetSize_{-1, -1};
     void ApplyBackend(rhi::Backend);
+    void ApplyHybridRtOptions(const HybridRtDisplayOptions&);
+    void ResetHybridRtOptions();
     void ChooseRayConfig();
     void SetRayConfigPath(const QString&);
     void OpenSettingsFolder();

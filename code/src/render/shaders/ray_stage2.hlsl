@@ -496,8 +496,10 @@ float4 SSRCombinePS(FullscreenVSOut i) : SV_TARGET0 {
         float2 ndc = float2(i.uv.x * 2.0f - 1.0f, 1.0f - i.uv.y * 2.0f);
         float3 viewPos = float3(ndc.x * Param0.y, ndc.y * Param0.z, 1.0f) * m.linearDepth;
         float3 V = normalize(-viewPos);
-        float3 F = FresnelSchlick(m.specular, saturate(dot(m.normal, V)));
         float rough = SmoothnessToRoughness(m.smoothness);
+        float NoV = saturate(dot(m.normal, V));
+        float3 maxSpec = max(float3(1.0f - rough, 1.0f - rough, 1.0f - rough), m.specular);
+        float3 F = m.specular + (maxSpec - m.specular) * pow5(saturate(1.0f - NoV));
         float weight = saturate(refl.a * m.smoothness * Param0.x);
         float3 blendFactor = saturate(F * weight);
         float3 specRefl = max(refl.rgb, 0.0f) * (1.0f - rough * 0.35f);

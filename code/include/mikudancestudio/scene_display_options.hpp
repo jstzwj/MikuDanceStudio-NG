@@ -16,12 +16,30 @@ enum class SceneRenderPath : std::uint8_t {
 constexpr bool IsRayTracing(SceneRenderPath path) {
     return path == SceneRenderPath::RayTracing || path == SceneRenderPath::RayTracingGpu;
 }
+// Live UI overrides for Ray-MMD hybrid real-time ray tracing.
+// When `overrideActive` is false, `.ray.txt` / RayConfig defaults govern.
+struct HybridRtDisplayOptions {
+    bool overrideActive = false;
+    bool enabled = false;
+    bool rtShadows = true;
+    bool rtao = true;
+    bool surfelGi = true;
+    bool ssrPtFallback = true;
+    bool svgf = true;
+    bool operator==(const HybridRtDisplayOptions& o) const {
+        return overrideActive == o.overrideActive && enabled == o.enabled &&
+               rtShadows == o.rtShadows && rtao == o.rtao && surfelGi == o.surfelGi &&
+               ssrPtFallback == o.ssrPtFallback && svgf == o.svgf;
+    }
+    bool operator!=(const HybridRtDisplayOptions& o) const { return !(*this == o); }
+};
 // Live display switches, separate from PMM tracks and undoable document state.
 struct SceneDisplayOptions {
     SceneRenderPath renderPath = SceneRenderPath::RayDefault;
     // Optional explicit path to a plain-text Ray-MMD parameter file (.txt).
     // Empty searches `<scene>.ray.txt`, `<sceneDir>/ray.txt`, `./ray.txt`.
     std::string rayConfigPath;
+    HybridRtDisplayOptions hybridRt;
     bool transparentModels = false;
     bool hideModels = false;
     bool mipmaps = true;

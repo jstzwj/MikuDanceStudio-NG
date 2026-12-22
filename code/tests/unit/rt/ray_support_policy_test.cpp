@@ -191,6 +191,64 @@ int Run() {
     // Without any sidecar the built-in defaults stay in effect.
     const auto plain = ray::ResolveRayConfig(display, directory / "missing.pmm");
     CHECK(std::abs(plain.sunIntensity - 3.2f) < 1e-4f);
+    CHECK(!plain.hybridRtEnabled);
+
+    // HybridRtDisplayOptions override precedence:
+    // 1) overrideActive == false preserves `.ray.txt` hybrid flags.
+    const auto hybridScene = directory / "hybrid_scene.pmm";
+    {
+        std::ofstream pmm(hybridScene, std::ios::binary);
+        CHECK(bool(pmm));
+        std::ofstream sidecar(directory / "hybrid_scene.ray.txt");
+        CHECK(bool(sidecar));
+        sidecar << "hybrid_rt_enabled = 1\n"
+                << "hybrid_rt_shadows = 1\n"
+                << "hybrid_rtao = 0\n"
+                << "hybrid_surfel_gi = 1\n"
+                << "hybrid_ssr_pt_fallback = 0\n"
+                << "hybrid_svgf = 1\n"
+                << "enable_ssr = 0\n";
+    }
+    {
+        SceneDisplayOptions noOverride;
+        noOverride.hybridRt.overrideActive = false;
+        noOverride.hybridRt.enabled = false;
+        const auto cfg = ray::ResolveRayConfig(noOverride, hybridScene);
+        CHECK(cfg.hybridRtEnabled);
+        CHECK(cfg.hybridRtShadows);
+        CHECK(!cfg.hybridRtao);
+        CHECK(cfg.hybridSurfelGi);
+        CHECK(!cfg.hybridSsrPtFallback);
+        CHECK(cfg.hybridSvgf);
+    }
+    // 2) overrideActive == true overrides `.ray.txt` and forces enableSSR when
+    //    hybridRtEnabled && hybridSsrPtFallback.
+    {
+        SceneDisplayOptions withOverride;
+        withOverride.hybridRt.overrideActive = true;
+        withOverride.hybridRt.enabled = true;
+        withOverride.hybridRt.rtShadows = false;
+        withOverride.hybridRt.rtao = true;
+        withOverride.hybridRt.surfelGi = false;
+        withOverride.hybridRt.ssrPtFallback = true;
+        withOverride.hybridRt.svgf = false;
+        const auto cfg = ray::ResolveRayConfig(withOverride, hybridScene);
+        CHECK(cfg.hybridRtEnabled);
+        CHECK(!cfg.hybridRtShadows);
+        CHECK(cfg.hybridRtao);
+        CHECK(!cfg.hybridSurfelGi);
+        CHECK(cfg.hybridSsrPtFallback);
+        CHECK(cfg.enableSSR);
+        CHECK(!cfg.hybridSvgf);
+    }
+    // 3) overrideActive == true with enabled == false turns off `.ray.txt` hybrid RT.
+    {
+        SceneDisplayOptions forceOff;
+        forceOff.hybridRt.overrideActive = true;
+        forceOff.hybridRt.enabled = false;
+        const auto cfg = ray::ResolveRayConfig(forceOff, hybridScene);
+        CHECK(!cfg.hybridRtEnabled);
+    }
 
     std::filesystem::remove_all(directory, ec);
     std::printf("ray_support_policy_test ALL PASSED\n");

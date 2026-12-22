@@ -715,7 +715,6 @@
             <source>example scene</source>
             <translation>escena de ejemplo</translation>
         </message>
-
         <message id="file.save">
             <source>save(&amp;S)</source>
             <translation>guardar(&amp;S)</translation>
@@ -3405,6 +3404,38 @@ Añade uno primero.</translation>
         <message id="menu.rayconfig.default">
             <source>Automatic search</source>
             <translation>Búsqueda automática</translation>
+        </message>
+        <message id="menu.hybridrt">
+            <source>Hybrid Real-Time RT</source>
+            <translation>RT híbrido en tiempo real</translation>
+        </message>
+        <message id="menu.hybridrt.enable">
+            <source>Enable Hybrid RT</source>
+            <translation>Activar RT híbrido</translation>
+        </message>
+        <message id="menu.hybridrt.shadows">
+            <source>RT Soft Shadows</source>
+            <translation>Sombras suaves RT</translation>
+        </message>
+        <message id="menu.hybridrt.rtao">
+            <source>RT Ambient Occlusion (RTAO)</source>
+            <translation>Oclusión ambiental RT (RTAO)</translation>
+        </message>
+        <message id="menu.hybridrt.surfelgi">
+            <source>SurfelGI Diffuse GI</source>
+            <translation>GI difusa SurfelGI</translation>
+        </message>
+        <message id="menu.hybridrt.ssrpt">
+            <source>SSR + Out-of-Screen PT Fallback</source>
+            <translation>SSR + respaldo PT fuera de pantalla</translation>
+        </message>
+        <message id="menu.hybridrt.svgf">
+            <source>SVGF Denoising</source>
+            <translation>Reducción de ruido SVGF</translation>
+        </message>
+        <message id="menu.hybridrt.reset">
+            <source>Follow Ray Config File</source>
+            <translation>Seguir archivo de configuración Ray</translation>
         </message>
     </context>
 </TS>

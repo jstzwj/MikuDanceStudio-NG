@@ -715,7 +715,6 @@
             <source>example scene</source>
             <translation>예제 장면</translation>
         </message>
-
         <message id="file.save">
             <source>save(&amp;S)</source>
             <translation>저장(&amp;S)</translation>
@@ -3405,6 +3404,38 @@ Please add body first.</source>
         <message id="menu.rayconfig.default">
             <source>Automatic search</source>
             <translation>자동 검색</translation>
+        </message>
+        <message id="menu.hybridrt">
+            <source>Hybrid Real-Time RT</source>
+            <translation>하이브리드 실시간 RT</translation>
+        </message>
+        <message id="menu.hybridrt.enable">
+            <source>Enable Hybrid RT</source>
+            <translation>하이브리드 RT 활성화</translation>
+        </message>
+        <message id="menu.hybridrt.shadows">
+            <source>RT Soft Shadows</source>
+            <translation>RT 소프트 그림자</translation>
+        </message>
+        <message id="menu.hybridrt.rtao">
+            <source>RT Ambient Occlusion (RTAO)</source>
+            <translation>RT 앰비언트 오클루전 (RTAO)</translation>
+        </message>
+        <message id="menu.hybridrt.surfelgi">
+            <source>SurfelGI Diffuse GI</source>
+            <translation>SurfelGI 확산 GI</translation>
+        </message>
+        <message id="menu.hybridrt.ssrpt">
+            <source>SSR + Out-of-Screen PT Fallback</source>
+            <translation>SSR + 화면 밖 PT 반사 폴백</translation>
+        </message>
+        <message id="menu.hybridrt.svgf">
+            <source>SVGF Denoising</source>
+            <translation>SVGF 디노이징</translation>
+        </message>
+        <message id="menu.hybridrt.reset">
+            <source>Follow Ray Config File</source>
+            <translation>Ray 설정 파일 따르기</translation>
         </message>
     </context>
 </TS>

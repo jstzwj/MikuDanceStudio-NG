@@ -715,7 +715,6 @@
             <source>example scene</source>
             <translation>örnek sahne</translation>
         </message>
-
         <message id="file.save">
             <source>save(&amp;S)</source>
             <translation>kaydet(&amp;S)</translation>
@@ -3405,6 +3404,38 @@ Please add body first.</source>
         <message id="menu.rayconfig.default">
             <source>Automatic search</source>
             <translation>Otomatik arama</translation>
+        </message>
+        <message id="menu.hybridrt">
+            <source>Hybrid Real-Time RT</source>
+            <translation>Hibrit Gerçek Zamanlı RT</translation>
+        </message>
+        <message id="menu.hybridrt.enable">
+            <source>Enable Hybrid RT</source>
+            <translation>Hibrit RT'yi Etkinleştir</translation>
+        </message>
+        <message id="menu.hybridrt.shadows">
+            <source>RT Soft Shadows</source>
+            <translation>RT Yumuşak Gölgeler</translation>
+        </message>
+        <message id="menu.hybridrt.rtao">
+            <source>RT Ambient Occlusion (RTAO)</source>
+            <translation>RT Ortam Kapatma (RTAO)</translation>
+        </message>
+        <message id="menu.hybridrt.surfelgi">
+            <source>SurfelGI Diffuse GI</source>
+            <translation>SurfelGI Yayınık GI</translation>
+        </message>
+        <message id="menu.hybridrt.ssrpt">
+            <source>SSR + Out-of-Screen PT Fallback</source>
+            <translation>SSR + Ekran Dışı PT Yansıma Yedeği</translation>
+        </message>
+        <message id="menu.hybridrt.svgf">
+            <source>SVGF Denoising</source>
+            <translation>SVGF Gürültü Giderme</translation>
+        </message>
+        <message id="menu.hybridrt.reset">
+            <source>Follow Ray Config File</source>
+            <translation>Ray Yapılandırma Dosyasını İzle</translation>
         </message>
     </context>
 </TS>

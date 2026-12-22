@@ -715,7 +715,6 @@
             <source>example scene</source>
             <translation>пример сцены</translation>
         </message>
-
         <message id="file.save">
             <source>save(&amp;S)</source>
             <translation>сохранить(&amp;S)</translation>
@@ -3405,6 +3404,38 @@ Please add body first.</source>
         <message id="menu.rayconfig.default">
             <source>Automatic search</source>
             <translation>Автоматический поиск</translation>
+        </message>
+        <message id="menu.hybridrt">
+            <source>Hybrid Real-Time RT</source>
+            <translation>Гибридный RT в реальном времени</translation>
+        </message>
+        <message id="menu.hybridrt.enable">
+            <source>Enable Hybrid RT</source>
+            <translation>Включить гибридный RT</translation>
+        </message>
+        <message id="menu.hybridrt.shadows">
+            <source>RT Soft Shadows</source>
+            <translation>Мягкие тени RT</translation>
+        </message>
+        <message id="menu.hybridrt.rtao">
+            <source>RT Ambient Occlusion (RTAO)</source>
+            <translation>Фоновое затенение RT (RTAO)</translation>
+        </message>
+        <message id="menu.hybridrt.surfelgi">
+            <source>SurfelGI Diffuse GI</source>
+            <translation>Диффузное GI SurfelGI</translation>
+        </message>
+        <message id="menu.hybridrt.ssrpt">
+            <source>SSR + Out-of-Screen PT Fallback</source>
+            <translation>SSR + запасной PT вне экрана</translation>
+        </message>
+        <message id="menu.hybridrt.svgf">
+            <source>SVGF Denoising</source>
+            <translation>Шумоподавление SVGF</translation>
+        </message>
+        <message id="menu.hybridrt.reset">
+            <source>Follow Ray Config File</source>
+            <translation>Следовать файлу конфигурации Ray</translation>
         </message>
     </context>
 </TS>

@@ -22,6 +22,13 @@ struct EditorSettings {
     int renderPath =
         -1; // SceneRenderPath, -1 = platform default, 0 = Ray-MMD, 1 = fixed-function, 2 = RayTracing CPU, 3 = RayTracing GPU
     QString rayConfigPath;
+    bool hybridRtOverride = false;
+    bool hybridRtEnabled = false;
+    bool hybridRtShadows = true;
+    bool hybridRtao = true;
+    bool hybridSurfelGi = true;
+    bool hybridSsrPtFallback = true;
+    bool hybridSvgf = true;
     bool separate = false, alwaysOnTop = false;
     QByteArray separateGeometry;
     QSize separateSize{800, 657};

@@ -714,6 +714,28 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
         RayMeshDraw md;
         md.mesh = meshHandle;
         md.world = ToMat4(item.world);
+        if (!accessory && item.material.drawsOutline && item.outlineVertices &&
+            !item.outlineVertices->bytes.empty()) {
+            const HybridMeshKey okey{item.outlineVertices->key.id,
+                                     item.outlineVertices->key.version,
+                                     item.indices ? item.indices->key.id : 0ull,
+                                     item.indices ? item.indices->key.version : 0ull,
+                                     item.firstIndex,
+                                     item.indexCount};
+            MeshHandle outlineMesh{};
+            if (const auto it = rt.meshCache.find(okey); it != rt.meshCache.end()) {
+                outlineMesh = it->second;
+            } else {
+                std::string outErr;
+                outlineMesh =
+                    UploadLiveSliceMesh(item.outlineVertices, item.indices, item.vertexLayout,
+                                        item.firstIndex, item.indexCount, outErr);
+                if (outlineMesh)
+                    rt.meshCache[okey] = outlineMesh;
+            }
+            if (outlineMesh)
+                md.outlineMesh = outlineMesh;
+        }
         if (item.material.baseTexture)
             md.albedoTexture = getReplayTex(item.material.baseTexture);
 
@@ -736,6 +758,19 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
         md.material.castShadow = !md.additive;
         md.material.drawOutline = scene.config.enableOutline && !md.additive && (alpha >= 0.99f) &&
                                   (accessory || item.material.drawsOutline);
+        if (md.material.drawOutline) {
+            if (accessory || !item.material.drawsOutline) {
+                md.material.outlineColor = scene.config.outlineColor;
+                md.material.outlineWidth = scene.config.outlineWidth;
+                md.material.outlineOpacity = scene.config.outlineOpacity;
+            } else {
+                md.material.outlineColor = {item.material.outlineColor[0],
+                                            item.material.outlineColor[1],
+                                            item.material.outlineColor[2]};
+                md.material.outlineOpacity = item.material.outlineColor[3];
+                md.material.outlineWidth = md.outlineMesh ? 0.0f : scene.config.outlineWidth;
+            }
+        }
 
         const float emiLum = 0.299f * emi[0] + 0.587f * emi[1] + 0.114f * emi[2];
         if (md.transparent && !md.additive) {
@@ -1033,13 +1068,22 @@ RayConfig ResolveRayConfig(const SceneDisplayOptions& display,
     RayConfig cfg;
     if (!display.rayConfigPath.empty()) {
         LoadRayConfigFile(std::filesystem::u8path(display.rayConfigPath), cfg);
-        return cfg;
+    } else if (const char* env = std::getenv("MDS_RAY_CONFIG");
+               env && *env && LoadRayConfigFile(std::filesystem::u8path(env), cfg)) {
+        // Loaded from MDS_RAY_CONFIG.
+    } else {
+        LoadRayConfigForScene(sceneHintPath, cfg);
     }
-    if (const char* env = std::getenv("MDS_RAY_CONFIG")) {
-        if (*env && LoadRayConfigFile(std::filesystem::u8path(env), cfg))
-            return cfg;
+    if (display.hybridRt.overrideActive) {
+        cfg.hybridRtEnabled = display.hybridRt.enabled;
+        cfg.hybridRtShadows = display.hybridRt.rtShadows;
+        cfg.hybridRtao = display.hybridRt.rtao;
+        cfg.hybridSurfelGi = display.hybridRt.surfelGi;
+        cfg.hybridSsrPtFallback = display.hybridRt.ssrPtFallback;
+        cfg.hybridSvgf = display.hybridRt.svgf;
+        if (cfg.hybridRtEnabled && cfg.hybridSsrPtFallback)
+            cfg.enableSSR = true;
     }
-    LoadRayConfigForScene(sceneHintPath, cfg);
     return cfg;
 }
 
@@ -1061,6 +1105,8 @@ bool BuildRaySceneFrame(const render::SceneRenderList& sceneList, const RayConfi
             reason.clear();
             return true;
         }
+        if (std::getenv("MDS_HYBRID_DEBUG"))
+            std::fprintf(stderr, "ray_hybrid fallback: %s\n", hybridReason.c_str());
         // Automatic fallback to pure-raster Ray-MMD when Compute is unavailable or empty scene.
     }
 
