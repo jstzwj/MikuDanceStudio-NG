@@ -237,6 +237,8 @@ void RayDeferredOpaquePass::Execute(RenderGraphContext& context) {
             scene_.config.ssdoBouncePower, scene_.config.enableSSSS ? 1.0f : 0.0f);
     SetVec4(c.param3, scene_.config.shadowTint[0], scene_.config.shadowTint[1],
             scene_.config.shadowTint[2], handles_.hybridShadowTex ? 1.0f : 0.0f);
+    SetVec4(c.param4, scene_.config.hybridSurfelGiIntensity, 0.0f,
+            handles_.hybridGiTex ? 1.0f : 0.0f, 0.0f);
     UploadConstants(cmd, c);
 
     for (std::uint32_t i = 0; i < 4; ++i)
@@ -252,6 +254,10 @@ void RayDeferredOpaquePass::Execute(RenderGraphContext& context) {
     cmd.SetTexture(6, context.ResolveSampled(handles_.envLight));
     cmd.SetTexture(7, context.ResolveSampled(handles_.lightDiff));
     cmd.SetTexture(8, context.ResolveSampled(handles_.lightSpec));
+    if (handles_.hybridGiTex)
+        cmd.SetTexture(9, handles_.hybridGiTex);
+    else
+        cmd.SetTexture(9, lib_.WhiteTexture());
     cmd.DrawMesh(lib_.FullscreenMesh(), RayIdentityMatrix(), lib_.DeferredOpaqueMat());
 }
 

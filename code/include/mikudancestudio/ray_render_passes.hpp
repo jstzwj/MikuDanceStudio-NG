@@ -317,6 +317,7 @@ struct RayGraphHandles {
     // Optional hybrid RT compute outputs (sampleable directly by deferred passes).
     graphics::ComputeTextureHandle hybridShadowTex{};
     graphics::ComputeTextureHandle hybridSsdoTex{};
+    graphics::ComputeTextureHandle hybridGiTex{};
     graphics::RenderGraphTextureHandle shadingTemp{};
     graphics::RenderGraphTextureHandle shadingSpec{};
     graphics::RenderGraphTextureHandle transparentColor{};

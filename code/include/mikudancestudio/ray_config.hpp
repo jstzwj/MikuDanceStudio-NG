@@ -243,6 +243,10 @@ struct RayConfig {
     float hybridSvgfPhiDepth = 1.5f;
     float hybridSvgfTemporalAlpha = 0.10f;
     std::uint32_t hybridSvgfMaxHistory = 32;
+    float hybridSurfelCellSize = 0.5f;
+    std::uint32_t hybridSurfelRaysPerSurfel = 6;
+    float hybridSurfelGiIntensity = 1.0f;
+    float hybridSurfelMaxRadiance = 12.0f;
 
     // Optional up to 4 analytic lights configured directly in ray.txt
     std::array<RayAnalyticLight, 4> lights{};

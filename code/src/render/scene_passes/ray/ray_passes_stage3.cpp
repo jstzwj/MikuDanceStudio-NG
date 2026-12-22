@@ -564,6 +564,7 @@ bool BuildRayPipelineGraph(RenderGraph& graph, const RayProgramLibrary& lib,
         hybridAvailable && scene.config.hybridRtShadows && scene.config.enableShadows;
     const bool useHybridRtao =
         hybridAvailable && scene.config.hybridRtao && scene.config.enableSSDO;
+    const bool useHybridSurfelGi = hybridAvailable && scene.config.hybridSurfelGi;
 
     if (scene.config.enableShadows && !useHybridShadow) {
         for (std::uint32_t c = 0; c < 4; ++c)
@@ -627,6 +628,10 @@ bool BuildRayPipelineGraph(RenderGraph& graph, const RayProgramLibrary& lib,
     if (useHybridShadow || useHybridRtao) {
         if (!AddRayHybridShadowAoPasses(graph, *imports.hybrid, scene, handles, useHybridShadow,
                                         useHybridRtao))
+            return false;
+    }
+    if (useHybridSurfelGi) {
+        if (!AddRayHybridSurfelGiPasses(graph, *imports.hybrid, scene, handles))
             return false;
     }
 

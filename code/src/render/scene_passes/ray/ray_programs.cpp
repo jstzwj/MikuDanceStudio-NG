@@ -767,7 +767,7 @@ bool RayProgramLibrary::Initialize(std::string& reason) {
 
         auto pDefOp = makeProgram("ray_deferred_opaque", "FullscreenVS", fsVsBytes, false,
                                   "DeferredOpaquePS", MDS_RAY_SPIRV(ray_deferred_opaque_ps),
-                                  kStagePS, {0, 1, 2, 3, 4, 5, 6, 7, 8}, {0}, 2);
+                                  kStagePS, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9}, {0}, 2);
         matDeferredOpaque_ = makeMat(pDefOp, FullscreenRaster());
 
         auto pSsssSt =

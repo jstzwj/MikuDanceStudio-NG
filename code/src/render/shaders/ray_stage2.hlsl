@@ -228,7 +228,14 @@ DeferredOpaqueOut DeferredOpaquePS(FullscreenVSOut i) {
     float3 iblDiff, iblSpec;
     SampleIBLYcbcr(Tex6, i.uv, ViewportParams.xy, iblDiff, iblSpec);
     float envShadow = lerp(1.0f, min(shadow, saturate(dot(m.normal, L) * 3.0f)), Param1.w);
-    diffuse += iblDiff * ssao * envShadow;
+    if (Param4.z > 0.5f) {
+        float4 giSample = Tex9.SampleLevel(SampPoint, i.uv, 0);
+        float3 surfelDiff = max(giSample.rgb, 0.0f) * Param4.x;
+        float cov = saturate(giSample.a);
+        diffuse += lerp(iblDiff * ssao * envShadow, surfelDiff * ssao, cov);
+    } else {
+        diffuse += iblDiff * ssao * envShadow;
+    }
     specular += iblSpec * SpecularOcclusion(abs(dot(m.normal, V)) + 1e-5f, ssao, m.smoothness) * (envShadow * envShadow * envShadow);
 
     diffuse += Tex7.SampleLevel(SampPoint, i.uv, 0).rgb;
