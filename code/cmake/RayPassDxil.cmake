@@ -26,10 +26,6 @@ if(ray_dxil_compiler)
         set(MDS_RAY_DXIL_FILES ${MDS_RAY_DXIL_FILES} "${output}" PARENT_SCOPE)
     endfunction()
 
-    mds_ray_dxil_flags(ray_rt_path_cs RayTracedPathCS
-        "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_rt_passes.hlsl")
-    mds_ray_dxil_flags(ray_rt_shadow_mask_cs RayTracedShadowMaskCS
-        "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_rt_passes.hlsl")
     mds_ray_dxil_flags(ray_pt_path_cs RayTracedPathTraceCS
         "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_pt_passes.hlsl" -DMDS_RAY_QUERY=1 -DMDS_ENABLE_GLINT=1)
     mds_ray_dxil_flags(ray_pt_guide_query_cs RayPTGuideCS

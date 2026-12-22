@@ -48,12 +48,11 @@ int main() {
     CHECK(!ViewportDisplayLegacyAllowed(&velvet, false, true, false)); // picture
     CHECK(!ViewportDisplayLegacyAllowed(&velvet, false, false, true)); // background video
 
-    // 3. Ray visible sky override only without skybox / explicit sky / software RT.
-    CHECK(ViewportDisplayRaySkyAllowed(&velvet, false, false, false));
-    CHECK(!ViewportDisplayRaySkyAllowed(&velvet, true, false, false)); // skybox
-    CHECK(!ViewportDisplayRaySkyAllowed(&velvet, false, true, false)); // explicit sky_*
-    CHECK(!ViewportDisplayRaySkyAllowed(&velvet, false, false, true)); // software RT
-    CHECK(!ViewportDisplayRaySkyAllowed(&disabled, false, false, false));
+    // 3. Ray visible sky override only without skybox or explicit sky_*.
+    CHECK(ViewportDisplayRaySkyAllowed(&velvet, false, false));
+    CHECK(!ViewportDisplayRaySkyAllowed(&velvet, true, false)); // skybox
+    CHECK(!ViewportDisplayRaySkyAllowed(&velvet, false, true)); // explicit sky_*
+    CHECK(!ViewportDisplayRaySkyAllowed(&disabled, false, false));
 
     // 4. Calibrated Ray sky inputs for the W-28 candidate colours + fallback.
     const auto linearB = ViewportDisplayRaySkyLinear(velvet);

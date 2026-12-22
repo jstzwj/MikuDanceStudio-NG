@@ -37,11 +37,11 @@ inline bool ViewportDisplayLegacyAllowed(const ViewportDisplayBackground* backgr
     return background && background->enabled && !blackBackground && !picture && !video;
 }
 
-// True when RayDefault may replace the visible procedural sky. A skybox,
-// explicit sky_* colours and the software RT path keep the project rendering.
+// True when RayDefault may replace the visible procedural sky. A skybox or
+// explicit sky_* colours keep the project rendering.
 inline bool ViewportDisplayRaySkyAllowed(const ViewportDisplayBackground* background, bool skybox,
-                                         bool explicitSkyColor, bool softwareRT) {
-    return background && background->enabled && !skybox && !explicitSkyColor && !softwareRT;
+                                         bool explicitSkyColor) {
+    return background && background->enabled && !skybox && !explicitSkyColor;
 }
 
 // sRGB 0-255 -> linear 0-1 (IEC 61966-2-1). Fallback for colours that have no

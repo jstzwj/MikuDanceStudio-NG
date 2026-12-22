@@ -177,7 +177,6 @@ int Run() {
     const auto config = ray::ResolveRayConfig(display, project);
     CHECK(std::abs(config.sunIntensity - 0.25f) < 1e-4f);
     CHECK(std::abs(config.exposure - 0.5f) < 1e-4f);
-    CHECK(!config.enableSoftwareRT);
 
     const auto appended = directory / "append.pmm";
     {

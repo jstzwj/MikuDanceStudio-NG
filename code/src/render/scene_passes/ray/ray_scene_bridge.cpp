@@ -1,8 +1,6 @@
 #include "mikudancestudio/ray_scene_frame.hpp"
 #include "mikudancestudio/graphics_frame_compiler.hpp"
-#include "mikudancestudio/graphics_host.hpp"
 #include "mikudancestudio/ray_render_passes.hpp"
-#include "mikudancestudio/ray_rt_passes.hpp"
 #include "ray_texture_io.hpp"
 
 #include <algorithm>
@@ -208,8 +206,8 @@ struct CachedDiskTexture {
     float rgbmMaxRange = 0.0f;
 };
 
-// Persistent offline RenderGraph compiler, RayProgramLibrary, and optional
-// Lavapipe software RT host shared by live editor Viewport and ExportJob frames.
+// Persistent offline RenderGraph compiler and RayProgramLibrary shared by live
+// editor Viewport and ExportJob frames.
 struct BridgeRuntime {
     std::mutex mutex;
     OfflineRenderGraphCompiler compiler;
@@ -218,236 +216,12 @@ struct BridgeRuntime {
     std::unordered_map<std::string, TextureHandle> tex2dCache;
     std::unordered_map<std::string, TextureHandle> iesCache;
     std::uint32_t taaFrameIndex = 0;
-    std::uint64_t rtFrameCounter = 1;
-    std::unique_ptr<GraphicsHost> rtHost;
-    bool rtHostAttempted = false;
     bool initialized = false;
 };
 
 BridgeRuntime& GetBridgeRuntime() {
     static BridgeRuntime rt;
     return rt;
-}
-
-std::array<float, 3> SampleTextureAverage(const std::shared_ptr<const ModelReplayResource>& tex) {
-    if (!tex || tex->texture.levels.empty())
-        return {1.0f, 1.0f, 1.0f};
-    const auto& lvl = tex->texture.levels.front();
-    if (lvl.pixels.size() < 4)
-        return {1.0f, 1.0f, 1.0f};
-    double r = 0.0, g = 0.0, b = 0.0;
-    const std::size_t px = lvl.pixels.size() / 4;
-    const std::size_t step = (std::max<std::size_t>)(1, px / 256);
-    std::size_t count = 0;
-    for (std::size_t i = 0; i < px; i += step) {
-        r += double(lvl.pixels[i * 4 + 0]) / 255.0;
-        g += double(lvl.pixels[i * 4 + 1]) / 255.0;
-        b += double(lvl.pixels[i * 4 + 2]) / 255.0;
-        ++count;
-    }
-    if (!count)
-        return {1.0f, 1.0f, 1.0f};
-    return {float(r / count), float(g / count), float(b / count)};
-}
-
-// Render the SceneRenderList through Lavapipe software ray tracing (pure RT
-// RenderGraph, isolated multi-host GraphicsHost) and wrap the RGBA8 result as
-// a validated RenderFrame FrameCopy pass onto target 1.
-bool TryBuildSoftwareRTFrame(BridgeRuntime& bridge, const render::SceneRenderList& sceneList,
-                             const RayConfig& inConfig, RenderFrame& outFrame,
-                             std::string& reason) {
-    const std::uint32_t width = sceneList.camera.width;
-    const std::uint32_t height = sceneList.camera.height;
-    if (!width || !height)
-        return false;
-
-    if (!bridge.rtHostAttempted) {
-        bridge.rtHostAttempted = true;
-        std::string hostReason;
-        auto candidate =
-            GraphicsHost::CreateOffscreenSoftware(64, 64, GraphicsDeviceType::Vulkan, hostReason);
-        if (candidate && candidate->Info().features.rayQuery) {
-            bridge.rtHost = std::move(candidate);
-        }
-    }
-    if (!bridge.rtHost)
-        return false;
-
-    // Build posed world-space triangles + per-subset material albedo.
-    RayRTMeshInput sceneMesh;
-    sceneMesh.roughness = 0.48f;
-    sceneMesh.metallic = 0.04f;
-    std::uint32_t baseVertex = 0;
-    for (const auto& d : sceneList.draws) {
-        if (!d.vertices || d.vertices->bytes.empty() || !d.indices || d.indices->bytes.empty())
-            continue;
-        if (d.material.diffuse[3] <= 0.05f)
-            continue;
-        const std::size_t stride = 32u + AdditionalVertexUvs(d.vertexLayout) * 16u;
-        const auto* vBytes = reinterpret_cast<const std::uint8_t*>(d.vertices->bytes.data());
-        const std::size_t vTotal = d.vertices->bytes.size() / stride;
-        if (vTotal < 3)
-            continue;
-        const bool u32 = (d.indices->indexFormat == rhi::IndexFormat::UInt32);
-        const std::size_t elemSize = u32 ? 4u : 2u;
-        const std::size_t idxTotal = d.indices->bytes.size() / elemSize;
-        if (d.firstIndex >= idxTotal)
-            continue;
-        const std::uint32_t count =
-            (std::min<std::uint32_t>)(d.indexCount, std::uint32_t(idxTotal - d.firstIndex));
-        const std::uint32_t tris = count / 3;
-        if (!tris)
-            continue;
-
-        const auto texTint = SampleTextureAverage(d.material.baseTexture);
-        const std::array<float, 3> subAlbedo{
-            std::clamp(d.material.diffuse[0] * texTint[0], 0.02f, 1.0f),
-            std::clamp(d.material.diffuse[1] * texTint[1], 0.02f, 1.0f),
-            std::clamp(d.material.diffuse[2] * texTint[2], 0.02f, 1.0f),
-        };
-        const auto& w = d.world;
-        const auto xformPos = [&](const float* p) -> std::array<float, 3> {
-            return {p[0] * w[0] + p[1] * w[4] + p[2] * w[8] + w[12],
-                    p[0] * w[1] + p[1] * w[5] + p[2] * w[9] + w[13],
-                    p[0] * w[2] + p[1] * w[6] + p[2] * w[10] + w[14]};
-        };
-        const auto* iBytes = reinterpret_cast<const std::uint8_t*>(d.indices->bytes.data());
-        for (std::uint32_t t = 0; t < tris; ++t) {
-            std::uint32_t idx[3];
-            bool valid = true;
-            for (int k = 0; k < 3; ++k) {
-                const std::size_t pos = std::size_t(d.firstIndex + t * 3 + k) * elemSize;
-                if (u32) {
-                    std::memcpy(&idx[k], iBytes + pos, 4);
-                } else {
-                    std::uint16_t u16 = 0;
-                    std::memcpy(&u16, iBytes + pos, 2);
-                    idx[k] = u16;
-                }
-                if (idx[k] >= vTotal) {
-                    valid = false;
-                    break;
-                }
-            }
-            if (!valid)
-                continue;
-            std::array<float, 3> nSum{0, 0, 0};
-            for (int k = 0; k < 3; ++k) {
-                float p[3], nrm[3];
-                std::memcpy(p, vBytes + std::size_t(idx[k]) * stride, 12);
-                std::memcpy(nrm, vBytes + std::size_t(idx[k]) * stride + 12, 12);
-                const auto wp = xformPos(p);
-                sceneMesh.positions.push_back(wp[0]);
-                sceneMesh.positions.push_back(wp[1]);
-                sceneMesh.positions.push_back(wp[2]);
-                sceneMesh.indices.push_back(baseVertex++);
-                nSum[0] += nrm[0];
-                nSum[1] += nrm[1];
-                nSum[2] += nrm[2];
-            }
-            sceneMesh.triangleNormals.push_back(nSum[0]);
-            sceneMesh.triangleNormals.push_back(nSum[1]);
-            sceneMesh.triangleNormals.push_back(nSum[2]);
-            sceneMesh.triangleAlbedos.push_back(subAlbedo[0]);
-            sceneMesh.triangleAlbedos.push_back(subAlbedo[1]);
-            sceneMesh.triangleAlbedos.push_back(subAlbedo[2]);
-        }
-    }
-
-    // Add a subtle studio floor so contact shadows and glossy reflections appear even on standalone models.
-    RayRTMeshInput floorMesh;
-    floorMesh.positions = {-120.0f, 0.0f, -120.0f, 120.0f,  0.0f, -120.0f,
-                           120.0f,  0.0f, 120.0f,  -120.0f, 0.0f, 120.0f};
-    floorMesh.indices = {0, 2, 1, 0, 3, 2};
-    floorMesh.albedo = {0.72f, 0.74f, 0.78f};
-    floorMesh.roughness = 0.25f;
-    floorMesh.metallic = 0.05f;
-
-    std::vector<RayRTMeshInput> rtMeshes;
-    rtMeshes.push_back(std::move(floorMesh));
-    if (!sceneMesh.indices.empty())
-        rtMeshes.push_back(std::move(sceneMesh));
-
-    RayConfig rtCfg = inConfig;
-    if (sceneList.light.enabled) {
-        const float lx = -sceneList.light.direction[0];
-        const float ly = -sceneList.light.direction[1];
-        const float lz = -sceneList.light.direction[2];
-        if (lx * lx + ly * ly + lz * lz > 1e-4f)
-            rtCfg.sunDirection = RayNormalize3({lx, ly, lz});
-    }
-
-    const Matrix4x4 viewInv = RayInverseRigid(ToMat4(sceneList.camera.view));
-    const float p5 = std::fabs(sceneList.camera.projection[5]);
-    RayRTCamera cam;
-    cam.eye = {viewInv.m[12], viewInv.m[13], viewInv.m[14]};
-    cam.target = {viewInv.m[12] + viewInv.m[8], viewInv.m[13] + viewInv.m[9],
-                  viewInv.m[14] + viewInv.m[10]};
-    cam.up = {viewInv.m[4], viewInv.m[5], viewInv.m[6]};
-    cam.fovYRadians = (p5 > 1e-4f) ? (2.0f * std::atan(1.0f / p5)) : (30.0f * 3.14159265f / 180.0f);
-
-    std::vector<std::uint8_t> rgba;
-    {
-        auto bindRT = bridge.rtHost->Bind();
-        RayRTSceneResources resources;
-        std::string rtErr;
-        if (!resources.Build(rtMeshes, width, height, rtErr))
-            return false;
-        if (!resources.UpdateParams(cam, rtCfg, std::uint32_t(bridge.rtFrameCounter), rtErr))
-            return false;
-
-        RenderGraph rtGraph(*bridge.rtHost);
-        if (!rtGraph.Begin(rtErr))
-            return false;
-        const auto rtHandles = ImportRayRTResources(rtGraph, resources);
-        rtGraph.AddPass<RayTracedScenePass>("LavapipeSoftwareRTScene", resources, rtHandles);
-        if (!rtGraph.End(rtErr))
-            return false;
-
-        GraphicsFence fence;
-        if (!rtGraph.Execute(&fence, &rtErr) || !fence.Wait(30000))
-            return false;
-        if (!resources.ReadOutputRgba(rgba, rtErr))
-            return false;
-    }
-
-    if (rgba.size() != std::size_t(width) * height * 4)
-        return false;
-
-    RenderFrame frame;
-    frame.source = sceneList.source;
-    frame.finalColor = 1u;
-    const auto access = rhi::TextureAccess::ColorAttachment | rhi::TextureAccess::Sampled |
-                        rhi::TextureAccess::CopySource;
-    FrameTarget rtTarget;
-    rtTarget.id = 1u;
-    rtTarget.description = rhi::RenderTextureDesc{width, height, TextureFormat::Rgba8, access};
-    frame.targets.push_back(std::move(rtTarget));
-
-    ModelReplayResource upload;
-    upload.key = {0x9000000000000001ull, bridge.rtFrameCounter++};
-    upload.kind = ReplayResourceKind::Texture;
-    upload.texture.srgb = false;
-    RgbaImage img;
-    img.width = width;
-    img.height = height;
-    img.pixels = std::move(rgba);
-    upload.texture.levels.push_back(std::move(img));
-    frame.resources.push_back(std::move(upload));
-
-    FramePass copyPass;
-    copyPass.name = "ray_software_rt_present";
-    copyPass.copy = FrameCopy{frame.resources.back().key, 1u};
-    frame.passes.push_back(std::move(copyPass));
-
-    const auto check = ValidateRenderFrame(frame);
-    if (!check) {
-        reason = "ray_software_rt_frame_invalid: " + check.reason;
-        return false;
-    }
-    outFrame = std::move(frame);
-    reason.clear();
-    return true;
 }
 
 } // namespace
@@ -531,15 +305,6 @@ bool BuildRaySceneFrame(const render::SceneRenderList& sceneList, const RayConfi
 
     auto& bridge = GetBridgeRuntime();
     std::lock_guard<std::mutex> lock(bridge.mutex);
-
-    // Honor `.ray.txt` `rt_enabled = true`: render via Lavapipe software ray
-    // tracing on its own isolated GraphicsHost when rayQuery is supported,
-    // falling back cleanly to the 19-pass raster Ray-MMD pipeline otherwise.
-    if (inConfig.enableSoftwareRT) {
-        std::string rtReason;
-        if (TryBuildSoftwareRTFrame(bridge, sceneList, inConfig, outFrame, rtReason))
-            return true;
-    }
 
     auto scope = bridge.compiler.Activate();
     if (!bridge.initialized) {
@@ -688,7 +453,7 @@ bool BuildRaySceneFrame(const render::SceneRenderList& sceneList, const RayConfi
         scene.skyboxTexture = getCachedEnv(scene.config.skyboxTexturePath, scene.skyboxMaxRange);
     }
     if (ViewportDisplayRaySkyAllowed(display, static_cast<bool>(scene.skyboxTexture),
-                                     inConfig.skyColorExplicit, inConfig.enableSoftwareRT))
+                                     inConfig.skyColorExplicit))
         scene.displaySkyLinear = ViewportDisplayRaySkyLinear(*display);
     for (std::size_t li = 0; li < scene.config.lights.size(); ++li) {
         if (!scene.config.lights[li].iesProfilePath.empty())

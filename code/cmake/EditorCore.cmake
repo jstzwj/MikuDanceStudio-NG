@@ -39,22 +39,6 @@ function(mds_add_editor_core)
             add_test(NAME ray_camera_visibility COMMAND ray_default_scene_test --visibility)
             set_tests_properties(ray_default_scene PROPERTIES LABELS "graphics;gpu;ray"
                 SKIP_RETURN_CODE 77)
-            add_executable(graphics_lavapipe_rt_test "${root}/tests/unit/graphics/graphics_lavapipe_rt_test.cpp")
-            target_link_libraries(graphics_lavapipe_rt_test PRIVATE mikudancestudio_editor_core
-                mikudancestudio_scene_render mikudancestudio_ray_scene_passes)
-            target_compile_definitions(graphics_lavapipe_rt_test PRIVATE
-                MDS_TEST_SOURCE_DIR="${root}"
-                MDS_TEST_ASSETS_DIR="${CMAKE_BINARY_DIR}/assets")
-            add_test(NAME graphics_lavapipe_rt COMMAND graphics_lavapipe_rt_test)
-            set_tests_properties(graphics_lavapipe_rt PROPERTIES LABELS "graphics;ray;rt;lavapipe"
-                SKIP_RETURN_CODE 77 TIMEOUT 180)
-            if(WIN32 AND MIKUDANCESTUDIO_RHI_D3D12)
-                # Same pass layout on D3D12; skips (77) when the device has no
-                # DXR tier 1.1 / shader model 6.5.
-                add_test(NAME graphics_d3d12_rt COMMAND graphics_lavapipe_rt_test dx12)
-                set_tests_properties(graphics_d3d12_rt PROPERTIES LABELS "graphics;ray;rt;d3d12"
-                    SKIP_RETURN_CODE 77 TIMEOUT 300)
-            endif()
         endif()
         add_executable(editor_effects_test "${root}/tests/unit/editor/editor_effects_test.cpp")
         target_link_libraries(editor_effects_test PRIVATE mikudancestudio_editor_core)

@@ -240,16 +240,10 @@ bool ParseRayConfigText(std::string_view text, RayConfig& out, std::string* warn
             ok = ParseBool(val, out.enableOutline);
         else if (key == "transparent_forward" || key == "enable_transparent_forward")
             ok = ParseBool(val, out.transparentForward);
-        else if (key == "rt_enabled" || key == "enable_software_rt")
-            ok = ParseBool(val, out.enableSoftwareRT);
-        else if (key == "rt_shadows")
-            ok = ParseBool(val, out.rtShadows);
-        else if (key == "rt_reflections")
-            ok = ParseBool(val, out.rtReflections);
-        else if (key == "rt_ao_samples")
-            ok = ParseUint(val, out.rtAoSamples);
-        else if (key == "rt_floor_reflectivity")
-            ok = ParseFloat(val, out.rtFloorReflectivity);
+        else if (key == "rt_enabled" || key == "enable_software_rt" || key == "rt_shadows" ||
+                 key == "rt_reflections" || key == "rt_ao_samples" ||
+                 key == "rt_floor_reflectivity")
+            ok = true; // Retired software-RT keys: ignored for older .ray.txt files.
 
         else if (key == "sun_direction")
             ok = ParseFloatArray(val, out.sunDirection);

@@ -183,7 +183,6 @@ add_library(mikudancestudio_ray_scene_passes STATIC
     code/src/render/scene_passes/ray/ray_pt_pass.cpp
     code/src/render/scene_passes/ray/ray_pt_preview_denoise.cpp
     code/src/render/scene_passes/ray/ray_pt_preview_svgf.cpp
-    code/src/render/scene_passes/ray/ray_rt_passes.cpp
     code/src/render/scene_passes/ray/ray_scene_bridge.cpp)
 target_link_libraries(mikudancestudio_ray_scene_passes PUBLIC mikudancestudio_graphics
     PRIVATE mikudancestudio_rhi)

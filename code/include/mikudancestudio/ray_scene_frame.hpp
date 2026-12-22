@@ -59,9 +59,8 @@ std::string RayDefaultUnavailableReason(const render::SceneRenderList& sceneList
                                         const RayDefaultPathInputs& inputs);
 
 // Primary entry point: compile a renderer-agnostic SceneRenderList directly
-// into the 19-pass Ray-MMD PBR RenderFrame (or Lavapipe Software RT output
-// when `config.enableSoftwareRT` is enabled and available), without building
-// or scraping a legacy fixed-function RenderFrame.
+// into the 19-pass Ray-MMD PBR RenderFrame, without building or scraping a
+// legacy fixed-function RenderFrame.
 bool BuildRaySceneFrame(const render::SceneRenderList& sceneList, const RayConfig& config,
                         rhi::RenderFrame& outFrame, std::string& reason,
                         bool* reusedSchedule = nullptr, const HiZDispatch& hiz = {},

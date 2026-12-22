@@ -75,22 +75,6 @@ mds_ray_spirv(ray_smaa_weight_ps SMAABlendingWeightPS ps_6_0 ray_stage3.hlsl)
 mds_ray_spirv(ray_smaa_blend_ps SMAANeighborhoodBlendPS ps_6_0 ray_stage3.hlsl)
 mds_ray_spirv(ray_copy_ps CopyPS ps_6_0 ray_stage3.hlsl)
 
-# Lavapipe / Vulkan 1.3 Software Ray Tracing (VK_KHR_ray_query) compute shaders
-function(mds_ray_rt_spirv name entry)
-    set(output "${MDS_RAY_SPIRV_DIR}/${name}.spv")
-    add_custom_command(OUTPUT "${output}"
-        COMMAND "${MDS_DXC}" -spirv -fspv-target-env=vulkan1.3 -fvk-use-dx-layout
-            -T cs_6_5 -E ${entry} -Ges -Gis -Fo "${output}"
-            "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_rt_passes.hlsl"
-        COMMAND "${MDS_SPIRV_VAL}" --target-env vulkan1.3 --relax-block-layout "${output}"
-        DEPENDS "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_rt_passes.hlsl" VERBATIM)
-    set(MDS_RAY_SPIRV_MODULES ${MDS_RAY_SPIRV_MODULES} "${name}=${output}" PARENT_SCOPE)
-    set(MDS_RAY_SPIRV_FILES ${MDS_RAY_SPIRV_FILES} "${output}" PARENT_SCOPE)
-endfunction()
-
-mds_ray_rt_spirv(ray_rt_path_cs RayTracedPathCS)
-mds_ray_rt_spirv(ray_rt_shadow_mask_cs RayTracedShadowMaskCS)
-
 # Multi-bounce path tracer (VK_KHR_ray_query compute, see ray_pt_passes.hpp).
 function(mds_ray_pt_spirv name entry source)
     cmake_parse_arguments(PARSE_ARGV 3 PT "SHARC" "" "")
