@@ -14,6 +14,8 @@
 
 namespace mikudancestudio::ray {
 
+class RayHybridRtResources;
+
 // Shared 624-byte constant buffer layout mirroring `cbuffer RayConstants : register(b0)`
 // in `src/render/shaders/ray_passes.hlsl`.
 struct alignas(16) RayPassConstants {
@@ -312,6 +314,9 @@ struct RayGraphHandles {
     graphics::RenderGraphTextureHandle outlineMap{};
     graphics::RenderGraphTextureHandle shadowMap{};
     graphics::RenderGraphTextureHandle ssdoMap{};
+    // Optional hybrid RT compute outputs (sampleable directly by deferred passes).
+    graphics::ComputeTextureHandle hybridShadowTex{};
+    graphics::ComputeTextureHandle hybridSsdoTex{};
     graphics::RenderGraphTextureHandle shadingTemp{};
     graphics::RenderGraphTextureHandle shadingSpec{};
     graphics::RenderGraphTextureHandle transparentColor{};
@@ -914,6 +919,10 @@ struct RayPipelineImports {
     graphics::RenderTextureHandle tonemapLdr{};
     graphics::RenderTextureHandle aaHistory{};
     graphics::RenderTextureHandle finalOutput{};
+    // Optional live GPU hybrid RT resources (RT Shadow / RTAO / SVGF / SurfelGI / SSR fallback).
+    // When non-null and enabled in RayConfig, BuildRayPipelineGraph replaces the
+    // corresponding raster passes with user-layer Compute/RayQuery RenderGraph passes.
+    RayHybridRtResources* hybrid = nullptr;
 };
 
 // Builds the complete 19-pass Ray-MMD RenderGraph (Stages 1 -> 2 -> 3) into `graph`,

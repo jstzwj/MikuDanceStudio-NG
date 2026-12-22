@@ -86,6 +86,11 @@ target_compile_definitions(ray_stage3_passes_test PRIVATE
 add_test(NAME ray_stage3_passes COMMAND ray_stage3_passes_test)
 set_tests_properties(ray_stage3_passes PROPERTIES LABELS "graphics;gpu;ray;ab"
     SKIP_RETURN_CODE 77)
+add_executable(ray_hybrid_rt_test code/tests/unit/rt/ray_hybrid_rt_test.cpp)
+target_link_libraries(ray_hybrid_rt_test PRIVATE mikudancestudio_ray_scene_passes)
+add_test(NAME ray_hybrid_rt COMMAND ray_hybrid_rt_test)
+set_tests_properties(ray_hybrid_rt PROPERTIES LABELS "graphics;gpu;ray"
+    SKIP_RETURN_CODE 77)
 add_executable(graphics_compute_test code/tests/unit/graphics/graphics_compute_test.cpp)
 target_link_libraries(graphics_compute_test PRIVATE mikudancestudio_graphics)
 if(WIN32)

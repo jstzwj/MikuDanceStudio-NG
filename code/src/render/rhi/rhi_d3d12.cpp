@@ -2170,6 +2170,7 @@ public:
             description.Flags = geometry.opaque ? D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE
                                                 : D3D12_RAYTRACING_GEOMETRY_FLAG_NONE;
             description.Triangles.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT;
+            description.Triangles.VertexCount = geometry.vertexCount;
             description.Triangles.VertexBuffer = D3D12_GPU_VIRTUAL_ADDRESS_AND_STRIDE{
                 vertices->GetGPUVirtualAddress(), geometry.vertexStride};
             if (geometry.indices && geometry.indexCount) {

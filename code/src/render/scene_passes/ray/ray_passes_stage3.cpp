@@ -1,3 +1,4 @@
+#include "mikudancestudio/ray_hybrid_passes.hpp"
 #include "mikudancestudio/ray_render_passes.hpp"
 #include "ray_pass_internal.hpp"
 
@@ -17,14 +18,9 @@ RayBokehDOFPass::RayBokehDOFPass(const RayProgramLibrary& lib, const RaySceneInp
                                  RenderGraphTextureHandle inputA, RenderGraphTextureHandle inputB,
                                  RenderGraphTextureHandle inputC,
                                  RenderGraphTextureHandle outputTarget)
-    : lib_(lib),
-      scene_(scene),
-      handles_(handles),
-      stage_(stage),
-      inputA_(inputA),
-      inputB_(inputB),
-      inputC_(inputC),
-      outputTarget_(outputTarget) {}
+    : lib_(lib), scene_(scene), handles_(handles), stage_(stage), inputA_(inputA), inputB_(inputB),
+      inputC_(inputC), outputTarget_(outputTarget) {
+}
 
 void RayBokehDOFPass::Setup(RenderGraphPassBuilder& builder) {
     if (stage_ == SubStage::CoC) {
@@ -112,12 +108,9 @@ RayEyeAdaptationPass::RayEyeAdaptationPass(const RayProgramLibrary& lib,
                                            const RaySceneInputs& scene, RayGraphHandles& handles,
                                            SubStage stage, RenderGraphTextureHandle inputA,
                                            RenderGraphTextureHandle outputTarget)
-    : lib_(lib),
-      scene_(scene),
-      handles_(handles),
-      stage_(stage),
-      inputA_(inputA),
-      outputTarget_(outputTarget) {}
+    : lib_(lib), scene_(scene), handles_(handles), stage_(stage), inputA_(inputA),
+      outputTarget_(outputTarget) {
+}
 
 void RayEyeAdaptationPass::Setup(RenderGraphPassBuilder& builder) {
     if (stage_ == SubStage::LogLuminance) {
@@ -184,12 +177,9 @@ RayBloomGlarePass::RayBloomGlarePass(const RayProgramLibrary& lib, const RayScen
                                      RayGraphHandles& handles, SubStage stage,
                                      std::array<RenderGraphTextureHandle, 4> inputs,
                                      RenderGraphTextureHandle outputTarget)
-    : lib_(lib),
-      scene_(scene),
-      handles_(handles),
-      stage_(stage),
-      inputs_(inputs),
-      outputTarget_(outputTarget) {}
+    : lib_(lib), scene_(scene), handles_(handles), stage_(stage), inputs_(inputs),
+      outputTarget_(outputTarget) {
+}
 
 void RayBloomGlarePass::Setup(RenderGraphPassBuilder& builder) {
     const std::uint32_t halfW = scene_.width > 1 ? scene_.width / 2 : 1u;
@@ -213,27 +203,32 @@ void RayBloomGlarePass::Setup(RenderGraphPassBuilder& builder) {
         break;
     case SubStage::Blur2X:
         builder.SetName("RayBloomBlur2XPass");
-        w = qtrW; h = qtrH;
+        w = qtrW;
+        h = qtrH;
         builder.ReadTexture(inputs_[0]);
         break;
     case SubStage::Blur2Y:
         builder.SetName("RayBloomBlur2YPass");
-        w = qtrW; h = qtrH;
+        w = qtrW;
+        h = qtrH;
         builder.ReadTexture(inputs_[0]);
         break;
     case SubStage::Blur3X:
         builder.SetName("RayBloomBlur3XPass");
-        w = qtrW; h = qtrH;
+        w = qtrW;
+        h = qtrH;
         builder.ReadTexture(inputs_[0]);
         break;
     case SubStage::Blur3Y:
         builder.SetName("RayBloomBlur3YPass");
-        w = qtrW; h = qtrH;
+        w = qtrW;
+        h = qtrH;
         builder.ReadTexture(inputs_[0]);
         break;
     case SubStage::StarStreak:
         builder.SetName("RayStarStreakPass");
-        w = qtrW; h = qtrH;
+        w = qtrW;
+        h = qtrH;
         builder.ReadTexture(inputs_[0]);
         break;
     case SubStage::GhostGlareComp:
@@ -242,8 +237,7 @@ void RayBloomGlarePass::Setup(RenderGraphPassBuilder& builder) {
             builder.ReadTexture(inputs_[k]);
         break;
     }
-    handles_.bloomComp =
-        EnsureColor(builder, outputTarget_, w, h, GraphicsFormat::Rgba16Float);
+    handles_.bloomComp = EnsureColor(builder, outputTarget_, w, h, GraphicsFormat::Rgba16Float);
     builder.UseColorBuffer(handles_.bloomComp, 0, LoadOp::Clear, StoreOp::Store, Color{0, 0, 0, 0});
 }
 
@@ -283,8 +277,8 @@ void RayBloomGlarePass::Execute(RenderGraphContext& context) {
         const bool isX = (stage_ == SubStage::Blur2X || stage_ == SubStage::Blur3X);
         cmd.SetViewport(Viewport{0, 0, qtrW, qtrH, 0.0f, 1.0f});
         SetViewportConstants(c, qtrW, qtrH);
-        SetVec4(c.param0, isX ? 1.0f / float(qtrW) : 0.0f, !isX ? 1.0f / float(qtrH) : 0.0f,
-                0.0f, 0.0f);
+        SetVec4(c.param0, isX ? 1.0f / float(qtrW) : 0.0f, !isX ? 1.0f / float(qtrH) : 0.0f, 0.0f,
+                0.0f);
         UploadConstants(cmd, c);
         cmd.SetTexture(0, context.ResolveSampled(inputs_[0]));
         cmd.DrawMesh(lib_.FullscreenMesh(), RayIdentityMatrix(), lib_.GaussianBlurMat());
@@ -347,9 +341,9 @@ void AddRayBloomGlarePasses(RenderGraph& graph, const RayProgramLibrary& lib,
                                      std::array<RenderGraphTextureHandle, 4>{b2y});
     const auto streak = handles.bloomComp;
 
-    graph.AddPass<RayBloomGlarePass>("RayGhostGlareCompPass", lib, scene, handles, S::GhostGlareComp,
-                                     std::array<RenderGraphTextureHandle, 4>{b1y, b2y, b3y, streak},
-                                     outputTarget);
+    graph.AddPass<RayBloomGlarePass>(
+        "RayGhostGlareCompPass", lib, scene, handles, S::GhostGlareComp,
+        std::array<RenderGraphTextureHandle, 4>{b1y, b2y, b3y, streak}, outputTarget);
 }
 
 // ============================================================================
@@ -360,12 +354,13 @@ RayTonemapColorGradingPass::RayTonemapColorGradingPass(const RayProgramLibrary& 
                                                        const RaySceneInputs& scene,
                                                        RayGraphHandles& handles,
                                                        RenderGraphTextureHandle outputTarget)
-    : lib_(lib), scene_(scene), handles_(handles), outputTarget_(outputTarget) {}
+    : lib_(lib), scene_(scene), handles_(handles), outputTarget_(outputTarget) {
+}
 
 void RayTonemapColorGradingPass::Setup(RenderGraphPassBuilder& builder) {
     builder.SetName("RayTonemapColorGradingPass");
-    const auto hdrIn =
-        (scene_.config.enableBokehDOF && handles_.bokehOut) ? handles_.bokehOut : handles_.shadingMap;
+    const auto hdrIn = (scene_.config.enableBokehDOF && handles_.bokehOut) ? handles_.bokehOut
+                                                                           : handles_.shadingMap;
     builder.ReadTexture(hdrIn);
     builder.ReadTexture(handles_.bloomComp);
     builder.ReadTexture(handles_.eyeAdapt);
@@ -378,8 +373,8 @@ void RayTonemapColorGradingPass::Setup(RenderGraphPassBuilder& builder) {
 void RayTonemapColorGradingPass::Execute(RenderGraphContext& context) {
     auto& cmd = context.Commands();
     cmd.SetViewport(Viewport{0, 0, scene_.width, scene_.height, 0.0f, 1.0f});
-    const auto hdrIn =
-        (scene_.config.enableBokehDOF && handles_.bokehOut) ? handles_.bokehOut : handles_.shadingMap;
+    const auto hdrIn = (scene_.config.enableBokehDOF && handles_.bokehOut) ? handles_.bokehOut
+                                                                           : handles_.shadingMap;
 
     RayPassConstants c{};
     SetViewportConstants(c, scene_.width, scene_.height);
@@ -407,11 +402,9 @@ RayAntiAliasingPass::RayAntiAliasingPass(const RayProgramLibrary& lib, const Ray
                                          RayGraphHandles& handles,
                                          RenderGraphTextureHandle historyTex,
                                          RenderGraphTextureHandle outputTarget)
-    : lib_(lib),
-      scene_(scene),
-      handles_(handles),
-      historyTex_(historyTex),
-      outputTarget_(outputTarget) {}
+    : lib_(lib), scene_(scene), handles_(handles), historyTex_(historyTex),
+      outputTarget_(outputTarget) {
+}
 
 void RayAntiAliasingPass::Setup(RenderGraphPassBuilder& builder) {
     builder.SetName("RayAntiAliasingPass");
@@ -446,7 +439,8 @@ void RayAntiAliasingPass::Execute(RenderGraphContext& context) {
 RaySMAAPass::RaySMAAPass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
                          RayGraphHandles& handles, SubStage stage,
                          RenderGraphTextureHandle outputTarget)
-    : lib_(lib), scene_(scene), handles_(handles), stage_(stage), outputTarget_(outputTarget) {}
+    : lib_(lib), scene_(scene), handles_(handles), stage_(stage), outputTarget_(outputTarget) {
+}
 
 void RaySMAAPass::Setup(RenderGraphPassBuilder& builder) {
     if (stage_ == SubStage::EdgeDetect) {
@@ -483,13 +477,21 @@ void RaySMAAPass::Execute(RenderGraphContext& context) {
     float maxSteps = 12.0f;
     switch (scene_.config.aaMode) {
     case RayAntiAliasingMode::SMAALow:
-        edgeThresh = 0.15f; maxSteps = 6.0f; break;
+        edgeThresh = 0.15f;
+        maxSteps = 6.0f;
+        break;
     case RayAntiAliasingMode::SMAAMedium:
-        edgeThresh = 0.10f; maxSteps = 10.0f; break;
+        edgeThresh = 0.10f;
+        maxSteps = 10.0f;
+        break;
     case RayAntiAliasingMode::SMAAHigh:
-        edgeThresh = 0.08f; maxSteps = 16.0f; break;
+        edgeThresh = 0.08f;
+        maxSteps = 16.0f;
+        break;
     case RayAntiAliasingMode::SMAAUltra:
-        edgeThresh = 0.05f; maxSteps = 24.0f; break;
+        edgeThresh = 0.05f;
+        maxSteps = 24.0f;
+        break;
     default:
         break;
     }
@@ -538,7 +540,8 @@ bool BuildRayPipelineGraph(RenderGraph& graph, const RayProgramLibrary& lib,
     // === STAGE 1 (Passes 1 - 8) ===
     if (imports.mainDepth)
         handles.depthMain = imp(imports.mainDepth);
-    graph.AddPass<RayForwardBasePass>("RayForwardBasePass", lib, scene, handles, imp(imports.scnMap));
+    graph.AddPass<RayForwardBasePass>("RayForwardBasePass", lib, scene, handles,
+                                      imp(imports.scnMap));
 
     std::array<RenderGraphTextureHandle, 4> gOp{}, gAl{};
     for (int i = 0; i < 4; ++i) {
@@ -554,13 +557,21 @@ bool BuildRayPipelineGraph(RenderGraph& graph, const RayProgramLibrary& lib,
         AddRayGBufferPasses(graph, lib, scene, handles, gOp, gAl);
     }
 
-    if (scene.config.enableShadows) {
+    const bool hybridAvailable = imports.hybrid && imports.hybrid->HasGeometry() &&
+                                 scene.config.hybridRtEnabled &&
+                                 graphics::SystemInfo::Current().features.compute;
+    const bool useHybridShadow =
+        hybridAvailable && scene.config.hybridRtShadows && scene.config.enableShadows;
+    const bool useHybridRtao =
+        hybridAvailable && scene.config.hybridRtao && scene.config.enableSSDO;
+
+    if (scene.config.enableShadows && !useHybridShadow) {
         for (std::uint32_t c = 0; c < 4; ++c)
             graph.AddPass<RayPSSMCascadePass>("RayPSSMCascade" + std::to_string(c), lib, scene,
                                               handles, c, imp(imports.pssm[c]));
     }
 
-    if (scene.config.enableSSDO) {
+    if (scene.config.enableSSDO && !useHybridRtao) {
         graph.AddPass<RaySSAOVisibilityPass>("RaySSAOVisibilityPass", lib, scene, handles,
                                              imp(imports.ssaoVisibility));
     }
@@ -602,8 +613,8 @@ bool BuildRayPipelineGraph(RenderGraph& graph, const RayProgramLibrary& lib,
                                             imp(imports.fogMap));
     } else {
         auto clr = graph.AddPass("RayFogClear");
-        handles.fogMap =
-            clr.CreateTransientTexture(ColorDesc(scene.width, scene.height, GraphicsFormat::Rgba16Float));
+        handles.fogMap = clr.CreateTransientTexture(
+            ColorDesc(scene.width, scene.height, GraphicsFormat::Rgba16Float));
         clr.UseColorBuffer(handles.fogMap, 0, LoadOp::Clear, StoreOp::Store, Color{0, 0, 0, 0});
     }
 
@@ -613,23 +624,34 @@ bool BuildRayPipelineGraph(RenderGraph& graph, const RayProgramLibrary& lib,
     }
 
     // === STAGE 2 (Passes 9 - 14) ===
-    if (scene.config.enableShadows) {
-        AddRaySunShadowPasses(graph, lib, scene, handles, imp(imports.shadowMap));
-    } else {
-        auto clr = graph.AddPass("RayShadowDefaultWhite");
-        handles.shadowMap =
-            clr.CreateTransientTexture(ColorDesc(scene.width, scene.height, GraphicsFormat::R8Unorm));
-        clr.UseColorBuffer(handles.shadowMap, 0, LoadOp::Clear, StoreOp::Store, Color{1, 1, 1, 1});
+    if (useHybridShadow || useHybridRtao) {
+        if (!AddRayHybridShadowAoPasses(graph, *imports.hybrid, scene, handles, useHybridShadow,
+                                        useHybridRtao))
+            return false;
     }
 
-    if (scene.config.enableSSDO) {
-        AddRaySSDOPasses(graph, lib, scene, handles, imp(imports.ssdoMap));
-    } else {
-        auto clr = graph.AddPass("RaySSDODefaultNeutral");
-        handles.ssdoMap =
-            clr.CreateTransientTexture(ColorDesc(scene.width, scene.height, GraphicsFormat::Rgba8Unorm));
-        clr.UseColorBuffer(handles.ssdoMap, 0, LoadOp::Clear, StoreOp::Store,
-                           Color{0.5f, 0.5f, 1.0f, 1.0f});
+    if (!useHybridShadow) {
+        if (scene.config.enableShadows) {
+            AddRaySunShadowPasses(graph, lib, scene, handles, imp(imports.shadowMap));
+        } else {
+            auto clr = graph.AddPass("RayShadowDefaultWhite");
+            handles.shadowMap = clr.CreateTransientTexture(
+                ColorDesc(scene.width, scene.height, GraphicsFormat::R8Unorm));
+            clr.UseColorBuffer(handles.shadowMap, 0, LoadOp::Clear, StoreOp::Store,
+                               Color{1, 1, 1, 1});
+        }
+    }
+
+    if (!useHybridRtao) {
+        if (scene.config.enableSSDO) {
+            AddRaySSDOPasses(graph, lib, scene, handles, imp(imports.ssdoMap));
+        } else {
+            auto clr = graph.AddPass("RaySSDODefaultNeutral");
+            handles.ssdoMap = clr.CreateTransientTexture(
+                ColorDesc(scene.width, scene.height, GraphicsFormat::Rgba8Unorm));
+            clr.UseColorBuffer(handles.ssdoMap, 0, LoadOp::Clear, StoreOp::Store,
+                               Color{0.5f, 0.5f, 1.0f, 1.0f});
+        }
     }
 
     graph.AddPass<RayDeferredOpaquePass>("RayDeferredOpaquePass", lib, scene, handles,
@@ -640,8 +662,7 @@ bool BuildRayPipelineGraph(RenderGraph& graph, const RayProgramLibrary& lib,
     }
 
     if (scene.config.transparentForward) {
-        AddRayTransparentPasses(graph, lib, scene, handles,
-                                imp(imports.deferredTransparentOut));
+        AddRayTransparentPasses(graph, lib, scene, handles, imp(imports.deferredTransparentOut));
     } else {
         AddRayDeferredTransparentPasses(graph, lib, scene, handles,
                                         imp(imports.deferredTransparentOut));

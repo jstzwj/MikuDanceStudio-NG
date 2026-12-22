@@ -203,8 +203,10 @@ void RayDeferredOpaquePass::Setup(RenderGraphPassBuilder& builder) {
     builder.SetName("RayDeferredOpaquePass");
     for (int i = 0; i < 4; ++i)
         builder.ReadTexture(handles_.gbufferOpaque[i]);
-    builder.ReadTexture(handles_.shadowMap);
-    builder.ReadTexture(handles_.ssdoMap);
+    if (!handles_.hybridShadowTex)
+        builder.ReadTexture(handles_.shadowMap);
+    if (!handles_.hybridSsdoTex)
+        builder.ReadTexture(handles_.ssdoMap);
     builder.ReadTexture(handles_.envLight);
     builder.ReadTexture(handles_.lightDiff);
     builder.ReadTexture(handles_.lightSpec);
@@ -234,13 +236,19 @@ void RayDeferredOpaquePass::Execute(RenderGraphContext& context) {
     SetVec4(c.param2, scene_.camera.tanHalfFovX, scene_.camera.tanHalfFovY,
             scene_.config.ssdoBouncePower, scene_.config.enableSSSS ? 1.0f : 0.0f);
     SetVec4(c.param3, scene_.config.shadowTint[0], scene_.config.shadowTint[1],
-            scene_.config.shadowTint[2], 0.0f);
+            scene_.config.shadowTint[2], handles_.hybridShadowTex ? 1.0f : 0.0f);
     UploadConstants(cmd, c);
 
     for (std::uint32_t i = 0; i < 4; ++i)
         cmd.SetTexture(i, context.ResolveSampled(handles_.gbufferOpaque[i]));
-    cmd.SetTexture(4, context.ResolveSampled(handles_.shadowMap));
-    cmd.SetTexture(5, context.ResolveSampled(handles_.ssdoMap));
+    if (handles_.hybridShadowTex)
+        cmd.SetTexture(4, handles_.hybridShadowTex);
+    else
+        cmd.SetTexture(4, context.ResolveSampled(handles_.shadowMap));
+    if (handles_.hybridSsdoTex)
+        cmd.SetTexture(5, handles_.hybridSsdoTex);
+    else
+        cmd.SetTexture(5, context.ResolveSampled(handles_.ssdoMap));
     cmd.SetTexture(6, context.ResolveSampled(handles_.envLight));
     cmd.SetTexture(7, context.ResolveSampled(handles_.lightDiff));
     cmd.SetTexture(8, context.ResolveSampled(handles_.lightSpec));
@@ -376,7 +384,8 @@ void RayDeferredTransparentPass::Setup(RenderGraphPassBuilder& builder) {
         builder.ReadTexture(handles_.gbufferOpaque[3]);
         builder.ReadTexture(handles_.shadingTemp);
         builder.ReadTexture(handles_.scnMap);
-        builder.ReadTexture(handles_.shadowMap);
+        if (!handles_.hybridShadowTex)
+            builder.ReadTexture(handles_.shadowMap);
         builder.ReadTexture(handles_.envLightAlpha);
         builder.ReadTexture(handles_.lightAlpha);
         builder.ReadTexture(handles_.fogMap);
@@ -419,7 +428,10 @@ void RayDeferredTransparentPass::Execute(RenderGraphContext& context) {
         cmd.SetTexture(5, context.ResolveSampled(handles_.gbufferOpaque[3]));
         cmd.SetTexture(6, context.ResolveSampled(handles_.shadingTemp));
         cmd.SetTexture(7, context.ResolveSampled(handles_.scnMap));
-        cmd.SetTexture(8, context.ResolveSampled(handles_.shadowMap));
+        if (handles_.hybridShadowTex)
+            cmd.SetTexture(8, handles_.hybridShadowTex);
+        else
+            cmd.SetTexture(8, context.ResolveSampled(handles_.shadowMap));
         cmd.SetTexture(9, context.ResolveSampled(handles_.envLightAlpha));
         cmd.SetTexture(10, context.ResolveSampled(handles_.lightAlpha));
         cmd.SetTexture(11, context.ResolveSampled(handles_.fogMap));

@@ -217,7 +217,7 @@ DeferredOpaqueOut DeferredOpaquePS(FullscreenVSOut i) {
     float3 bentN = normalize(ssdoSample.xyz * 2.0f - 1.0f);
     float ssao = min(ssdoSample.w, m.visibility);
     float ssdoTerm = pow(saturate(1.0f - saturate(dot(bentN, L)) * 0.35f), max(Param2.z, 0.01f));
-    float sunShadow = shadow * ssdoTerm;
+    float sunShadow = (Param3.w > 0.5f) ? shadow : (shadow * ssdoTerm);
 
     float3 sunDiff, sunSpec;
     EvaluateSurfaceBRDF(m, m.normal, L, V, sunShadow, sunDiff, sunSpec);

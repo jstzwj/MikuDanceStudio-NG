@@ -223,6 +223,27 @@ struct RayConfig {
     float svgfNormalDot = .9f;
     float svgfAlphaMin = .05f;
 
+    // Hybrid Real-Time Ray Tracing (RenderGraph Compute/RayQuery passes).
+    // All feature switches default OFF so the raster Ray-MMD baseline is unchanged.
+    bool hybridRtEnabled = false;
+    bool hybridRtShadows = false;
+    bool hybridRtao = false;
+    bool hybridSurfelGi = false;
+    bool hybridSsrPtFallback = false;
+    bool hybridSvgf = true;
+    float hybridSunAngularRadius = 0.0175f; // ~1 deg soft sun cone (0 = hard RT shadow)
+    std::uint32_t hybridShadowSamples = 1;
+    float hybridRtaoRadius = 2.0f;
+    float hybridRtaoBias = 0.02f;
+    float hybridRtaoIntensity = 1.0f;
+    std::uint32_t hybridRtaoSamples = 2;
+    std::uint32_t hybridSvgfAtrousIterations = 3;
+    float hybridSvgfPhiColor = 4.0f;
+    float hybridSvgfPhiNormal = 64.0f;
+    float hybridSvgfPhiDepth = 1.5f;
+    float hybridSvgfTemporalAlpha = 0.10f;
+    std::uint32_t hybridSvgfMaxHistory = 32;
+
     // Optional up to 4 analytic lights configured directly in ray.txt
     std::array<RayAnalyticLight, 4> lights{};
 

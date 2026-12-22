@@ -30,11 +30,19 @@ if(ray_dxil_compiler)
         "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_pt_passes.hlsl" -DMDS_RAY_QUERY=1 -DMDS_ENABLE_GLINT=1)
     mds_ray_dxil_flags(ray_pt_guide_query_cs RayPTGuideCS
         "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_pt_passes.hlsl" -DMDS_RAY_QUERY=1)
+    mds_ray_dxil_flags(ray_hybrid_shadow_ao_query_cs RayHybridShadowAoCS
+        "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_hybrid_rt.hlsl" -DMDS_HYBRID_SHADOW_AO=1 -DMDS_RAY_QUERY=1)
     # Compute-BVH path for D3D12: precompile the same entry with DXC so the
     # runtime never has to feed this large kernel through D3DCompile.
     set(MDS_RAY_DXIL_TARGET cs_6_0)
     mds_ray_dxil_flags(ray_pt_compute_dxil RayTracedPathTraceCS
         "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_pt_passes.hlsl" -DMDS_ENABLE_GLINT=1)
+    mds_ray_dxil_flags(ray_hybrid_shadow_ao_bvh_dxil RayHybridShadowAoCS
+        "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_hybrid_rt.hlsl" -DMDS_HYBRID_SHADOW_AO=1)
+    mds_ray_dxil_flags(ray_hybrid_svgf_temporal_dxil RayHybridSvgfTemporalCS
+        "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_hybrid_rt.hlsl" -DMDS_HYBRID_SVGF_TEMPORAL=1)
+    mds_ray_dxil_flags(ray_hybrid_svgf_atrous_dxil RayHybridSvgfAtrousCS
+        "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_hybrid_rt.hlsl" -DMDS_HYBRID_SVGF_ATROUS=1)
     set(MDS_RAY_DXIL_TARGET cs_6_5)
 
     # Compute-BVH fallback for the same pass: plain HLSL embedded as text and

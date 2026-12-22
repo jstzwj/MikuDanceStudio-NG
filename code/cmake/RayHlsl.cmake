@@ -26,6 +26,7 @@ add_custom_command(OUTPUT "${MDS_RAY_HLSL_HEADER}"
 
 set(MDS_RAY_PT_PREVIEW_SHADER "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_pt_preview_denoise.hlsl")
 set(MDS_RAY_PT_PREVIEW_SVGF_SHADER "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_pt_preview_svgf.hlsl")
+set(MDS_RAY_HYBRID_RT_SHADER "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_hybrid_rt.hlsl")
 set(MDS_RAY_PT_PREVIEW_HLSL_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/ray_pt_preview_hlsl.hpp")
 add_custom_command(OUTPUT "${MDS_RAY_PT_PREVIEW_HLSL_HEADER}"
     COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/code/tools/build/embed_hlsl.py"
@@ -34,5 +35,6 @@ add_custom_command(OUTPUT "${MDS_RAY_PT_PREVIEW_HLSL_HEADER}"
         "ray_pt_preview_denoise=${MDS_RAY_PT_PREVIEW_SHADER}"
         "ray_pt_preview_scale=${MDS_RAY_PT_PREVIEW_SHADER}"
         "ray_pt_preview_svgf=${MDS_RAY_PT_PREVIEW_SVGF_SHADER}"
+        "ray_hybrid_rt=${MDS_RAY_HYBRID_RT_SHADER}"
     DEPENDS "${PROJECT_SOURCE_DIR}/code/tools/build/embed_hlsl.py" "${MDS_RAY_PT_PREVIEW_SHADER}"
-        "${MDS_RAY_PT_PREVIEW_SVGF_SHADER}" VERBATIM)
+        "${MDS_RAY_PT_PREVIEW_SVGF_SHADER}" "${MDS_RAY_HYBRID_RT_SHADER}" VERBATIM)

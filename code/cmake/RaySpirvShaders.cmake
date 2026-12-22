@@ -102,6 +102,10 @@ mds_ray_pt_spirv(ray_pt_preview_scale_cs PreviewScaleCS "${MDS_RAY_PT_PREVIEW_SH
 mds_ray_pt_spirv(ray_pt_preview_svgf_temporal_cs PreviewSvgfTemporalCS "${MDS_RAY_PT_PREVIEW_SVGF_SHADER}" -DMDS_SVGF_TEMPORAL=1)
 mds_ray_pt_spirv(ray_pt_preview_svgf_atrous_cs PreviewSvgfAtrousCS "${MDS_RAY_PT_PREVIEW_SVGF_SHADER}" -DMDS_SVGF_ATROUS_FIRST=1)
 mds_ray_pt_spirv(ray_pt_preview_svgf_resolve_cs PreviewSvgfResolveCS "${MDS_RAY_PT_PREVIEW_SVGF_SHADER}")
+mds_ray_pt_spirv(ray_hybrid_shadow_ao_query_cs RayHybridShadowAoCS "${MDS_RAY_HYBRID_RT_SHADER}" -DMDS_HYBRID_SHADOW_AO=1 -DMDS_RAY_QUERY=1)
+mds_ray_pt_spirv(ray_hybrid_shadow_ao_bvh_cs RayHybridShadowAoCS "${MDS_RAY_HYBRID_RT_SHADER}" -DMDS_HYBRID_SHADOW_AO=1)
+mds_ray_pt_spirv(ray_hybrid_svgf_temporal_cs RayHybridSvgfTemporalCS "${MDS_RAY_HYBRID_RT_SHADER}" -DMDS_HYBRID_SVGF_TEMPORAL=1)
+mds_ray_pt_spirv(ray_hybrid_svgf_atrous_cs RayHybridSvgfAtrousCS "${MDS_RAY_HYBRID_RT_SHADER}" -DMDS_HYBRID_SVGF_ATROUS=1)
 mds_ray_pt_spirv(ray_hiz_cs HiZCS "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_hiz.hlsl")
 
 set(MDS_RAY_SPIRV_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/ray_builtin_spirv.hpp")

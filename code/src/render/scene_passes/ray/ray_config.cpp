@@ -220,6 +220,47 @@ bool ParseRayConfigText(std::string_view text, RayConfig& out, std::string* warn
                 warn(key);
             continue;
         }
+        if (key.rfind("hybrid_", 0) == 0) {
+            if (key == "hybrid_rt_enabled")
+                ok = ParseBool(val, out.hybridRtEnabled);
+            else if (key == "hybrid_rt_shadows")
+                ok = ParseBool(val, out.hybridRtShadows);
+            else if (key == "hybrid_rtao")
+                ok = ParseBool(val, out.hybridRtao);
+            else if (key == "hybrid_surfel_gi")
+                ok = ParseBool(val, out.hybridSurfelGi);
+            else if (key == "hybrid_ssr_pt_fallback")
+                ok = ParseBool(val, out.hybridSsrPtFallback);
+            else if (key == "hybrid_svgf")
+                ok = ParseBool(val, out.hybridSvgf);
+            else if (key == "hybrid_sun_angular_radius")
+                ok = ParseFloat(val, out.hybridSunAngularRadius);
+            else if (key == "hybrid_shadow_samples")
+                ok = ParseUint(val, out.hybridShadowSamples);
+            else if (key == "hybrid_rtao_radius")
+                ok = ParseFloat(val, out.hybridRtaoRadius);
+            else if (key == "hybrid_rtao_bias")
+                ok = ParseFloat(val, out.hybridRtaoBias);
+            else if (key == "hybrid_rtao_intensity")
+                ok = ParseFloat(val, out.hybridRtaoIntensity);
+            else if (key == "hybrid_rtao_samples")
+                ok = ParseUint(val, out.hybridRtaoSamples);
+            else if (key == "hybrid_svgf_atrous_iterations")
+                ok = ParseUint(val, out.hybridSvgfAtrousIterations);
+            else if (key == "hybrid_svgf_phi_color")
+                ok = ParseFloat(val, out.hybridSvgfPhiColor);
+            else if (key == "hybrid_svgf_phi_normal")
+                ok = ParseFloat(val, out.hybridSvgfPhiNormal);
+            else if (key == "hybrid_svgf_phi_depth")
+                ok = ParseFloat(val, out.hybridSvgfPhiDepth);
+            else if (key == "hybrid_svgf_temporal_alpha")
+                ok = ParseFloat(val, out.hybridSvgfTemporalAlpha);
+            else if (key == "hybrid_svgf_max_history")
+                ok = ParseUint(val, out.hybridSvgfMaxHistory);
+            if (!ok)
+                warn(key);
+            continue;
+        }
         if (key == "enable_shadows")
             ok = ParseBool(val, out.enableShadows);
         else if (key == "enable_ssdo")
@@ -533,6 +574,18 @@ bool ParseRayConfigText(std::string_view text, RayConfig& out, std::string* warn
     out.svgfDepthRel = std::clamp(out.svgfDepthRel, .01f, .2f);
     out.svgfNormalDot = std::clamp(out.svgfNormalDot, .5f, 1.f);
     out.svgfAlphaMin = std::clamp(out.svgfAlphaMin, .01f, 1.f);
+    out.hybridSunAngularRadius = std::clamp(out.hybridSunAngularRadius, 0.0f, 0.25f);
+    out.hybridShadowSamples = std::clamp(out.hybridShadowSamples, 1u, 16u);
+    out.hybridRtaoRadius = std::clamp(out.hybridRtaoRadius, 0.05f, 100.0f);
+    out.hybridRtaoBias = std::clamp(out.hybridRtaoBias, 0.0005f, 1.0f);
+    out.hybridRtaoIntensity = std::clamp(out.hybridRtaoIntensity, 0.05f, 4.0f);
+    out.hybridRtaoSamples = std::clamp(out.hybridRtaoSamples, 1u, 32u);
+    out.hybridSvgfAtrousIterations = std::clamp(out.hybridSvgfAtrousIterations, 1u, 5u);
+    out.hybridSvgfPhiColor = std::clamp(out.hybridSvgfPhiColor, 0.1f, 64.0f);
+    out.hybridSvgfPhiNormal = std::clamp(out.hybridSvgfPhiNormal, 1.0f, 256.0f);
+    out.hybridSvgfPhiDepth = std::clamp(out.hybridSvgfPhiDepth, 0.05f, 32.0f);
+    out.hybridSvgfTemporalAlpha = std::clamp(out.hybridSvgfTemporalAlpha, 0.01f, 1.0f);
+    out.hybridSvgfMaxHistory = std::clamp(out.hybridSvgfMaxHistory, 1u, 64u);
     out.contrast = std::max(out.contrast, 0.05f);
     out.saturation = std::max(out.saturation, 0.0f);
     out.gamma = std::max(out.gamma, 0.1f);
@@ -680,6 +733,24 @@ std::string SerializeRayConfigText(const RayConfig& c) {
     o << "svgf_depth_rel = " << c.svgfDepthRel << "\n";
     o << "svgf_normal_dot = " << c.svgfNormalDot << "\n";
     o << "svgf_alpha_min = " << c.svgfAlphaMin << "\n";
+    o << "hybrid_rt_enabled = " << (c.hybridRtEnabled ? "true" : "false") << "\n";
+    o << "hybrid_rt_shadows = " << (c.hybridRtShadows ? "true" : "false") << "\n";
+    o << "hybrid_rtao = " << (c.hybridRtao ? "true" : "false") << "\n";
+    o << "hybrid_surfel_gi = " << (c.hybridSurfelGi ? "true" : "false") << "\n";
+    o << "hybrid_ssr_pt_fallback = " << (c.hybridSsrPtFallback ? "true" : "false") << "\n";
+    o << "hybrid_svgf = " << (c.hybridSvgf ? "true" : "false") << "\n";
+    o << "hybrid_sun_angular_radius = " << c.hybridSunAngularRadius << "\n";
+    o << "hybrid_shadow_samples = " << c.hybridShadowSamples << "\n";
+    o << "hybrid_rtao_radius = " << c.hybridRtaoRadius << "\n";
+    o << "hybrid_rtao_bias = " << c.hybridRtaoBias << "\n";
+    o << "hybrid_rtao_intensity = " << c.hybridRtaoIntensity << "\n";
+    o << "hybrid_rtao_samples = " << c.hybridRtaoSamples << "\n";
+    o << "hybrid_svgf_atrous_iterations = " << c.hybridSvgfAtrousIterations << "\n";
+    o << "hybrid_svgf_phi_color = " << c.hybridSvgfPhiColor << "\n";
+    o << "hybrid_svgf_phi_normal = " << c.hybridSvgfPhiNormal << "\n";
+    o << "hybrid_svgf_phi_depth = " << c.hybridSvgfPhiDepth << "\n";
+    o << "hybrid_svgf_temporal_alpha = " << c.hybridSvgfTemporalAlpha << "\n";
+    o << "hybrid_svgf_max_history = " << c.hybridSvgfMaxHistory << "\n";
     return o.str();
 }
 
