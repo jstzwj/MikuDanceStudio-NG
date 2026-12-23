@@ -43,14 +43,25 @@ public:
                        RayPTTraversal traversal = RayPTTraversal::Auto,
                        const std::vector<RayPTMaterial>* materials = nullptr);
 
+    // Split static stage vs dynamic character geometry so RayQuery (D3D12/Vulkan)
+    // reuses staticBlas_ across animated frames and skips redundant atlas uploads.
+    bool BuildGeometrySplit(const RayPTMesh& staticMesh,
+                            const std::vector<RayPTMaterial>& staticMaterials,
+                            std::uint64_t staticKey, const RayPTMesh& dynamicMesh,
+                            const std::vector<RayPTMaterial>& dynamicMaterials, bool atlasChanged,
+                            std::string& reason, RayPTTraversal traversal = RayPTTraversal::Auto);
+
     // Allocate or resize M1 Shadow/RTAO + SVGF render targets and programs.
-    bool EnsureRenderTargets(std::uint32_t width, std::uint32_t height, std::string& reason);
+    bool EnsureRenderTargets(std::uint32_t width, std::uint32_t height, std::string& reason,
+                             bool halfRes = false);
 
     // Lazily allocate or resize M2 SurfelGI pool, GI SVGF buffers, and programs.
-    bool EnsureSurfelGiResources(std::uint32_t width, std::uint32_t height, std::string& reason);
+    bool EnsureSurfelGiResources(std::uint32_t width, std::uint32_t height, std::string& reason,
+                                 bool halfRes = false);
 
     // Lazily allocate or resize M3 SSR PT fallback + Reflection SVGF resources and programs.
-    bool EnsureSsrPtResources(std::uint32_t width, std::uint32_t height, std::string& reason);
+    bool EnsureSsrPtResources(std::uint32_t width, std::uint32_t height, std::string& reason,
+                              bool halfRes = false);
 
     // Convenience helper: BuildGeometry + EnsureRenderTargets in one call.
     bool Build(const RayPTMesh& mesh, std::uint32_t width, std::uint32_t height,
@@ -100,10 +111,19 @@ public:
     bool UsesRayQuery() const { return usesRayQuery_; }
     std::uint32_t Width() const { return width_; }
     std::uint32_t Height() const { return height_; }
+    std::uint32_t TraceWidth() const { return traceWidth_; }
+    std::uint32_t TraceHeight() const { return traceHeight_; }
+    bool HalfRes() const { return halfRes_; }
     std::uint32_t GiWidth() const { return giWidth_; }
     std::uint32_t GiHeight() const { return giHeight_; }
+    std::uint32_t GiTraceWidth() const { return giTraceWidth_; }
+    std::uint32_t GiTraceHeight() const { return giTraceHeight_; }
+    bool GiHalfRes() const { return giHalfRes_; }
     std::uint32_t ReflWidth() const { return reflWidth_; }
     std::uint32_t ReflHeight() const { return reflHeight_; }
+    std::uint32_t ReflTraceWidth() const { return reflTraceWidth_; }
+    std::uint32_t ReflTraceHeight() const { return reflTraceHeight_; }
+    bool ReflHalfRes() const { return reflHalfRes_; }
     std::uint32_t FrameIndex() const { return frameIndex_; }
     std::uint32_t ActiveAtrousIterations() const { return activeAtrousIterations_; }
     std::uint32_t ActiveGiAtrousIterations() const { return activeGiAtrousIterations_; }
@@ -226,7 +246,7 @@ private:
     bool EnsurePrograms(std::string& reason);
     bool EnsureSurfelGiPrograms(std::string& reason);
     bool EnsureSsrPtPrograms(std::string& reason);
-    void ReleaseGeometry();
+    void ReleaseGeometry(bool keepStaticBlas = false, bool keepAtlas = false);
     void ReleaseRenderTargets();
     void ReleaseSurfelGiResources();
     void ReleaseSsrPtResources();
@@ -244,7 +264,11 @@ private:
     std::uint32_t bvhTriangleOffset_ = 0;
     std::uint32_t triangleCount_ = 0;
     std::uint32_t materialCount_ = 0;
+    std::uint64_t cachedStaticKey_ = 0;
+    bool staticHasAlphaCutout_ = false;
     graphics::AccelerationStructureHandle blas_{};
+    graphics::AccelerationStructureHandle staticBlas_{};
+    graphics::AccelerationStructureHandle dynamicBlas_{};
     graphics::AccelerationStructureHandle tlas_{};
     graphics::GraphicsBufferHandle bvhBuffer_{};
     graphics::GraphicsBufferHandle positionsBuffer_{};
@@ -265,6 +289,9 @@ private:
     // M1 Shadow/AO + SVGF state
     std::uint32_t width_ = 0;
     std::uint32_t height_ = 0;
+    std::uint32_t traceWidth_ = 0;
+    std::uint32_t traceHeight_ = 0;
+    bool halfRes_ = false;
     std::uint32_t historyIndex_ = 0;
     std::uint32_t activeAtrousIterations_ = 1;
     bool hasHistory_ = false;
@@ -289,6 +316,9 @@ private:
     // M2 SurfelGI + GI SVGF state
     std::uint32_t giWidth_ = 0;
     std::uint32_t giHeight_ = 0;
+    std::uint32_t giTraceWidth_ = 0;
+    std::uint32_t giTraceHeight_ = 0;
+    bool giHalfRes_ = false;
     std::uint32_t surfelPoolIndex_ = 0;
     std::uint32_t giHistoryIndex_ = 0;
     std::uint32_t surfelFrameStamp_ =
@@ -320,6 +350,9 @@ private:
     // M3 SSR PT Fallback + Reflection SVGF state
     std::uint32_t reflWidth_ = 0;
     std::uint32_t reflHeight_ = 0;
+    std::uint32_t reflTraceWidth_ = 0;
+    std::uint32_t reflTraceHeight_ = 0;
+    bool reflHalfRes_ = false;
     std::uint32_t reflHistoryIndex_ = 0;
     std::uint32_t activeReflAtrousIterations_ = 1;
     bool hasReflHistory_ = false;
@@ -404,12 +437,15 @@ private:
 
 class RayHybridSvgfAtrousPass final : public graphics::RenderGraphPass {
 public:
-    RayHybridSvgfAtrousPass(
-        const RayHybridRtResources& resources, graphics::RenderGraphTextureHandle gbufferNormal,
-        graphics::RenderGraphTextureHandle gbufferDepth,
-        graphics::RenderGraphBufferHandle paramsBuf, graphics::ComputeTextureHandle atrousIn,
-        graphics::ComputeTextureHandle bentNormalIn, graphics::ComputeTextureHandle atrousOut,
-        graphics::ComputeTextureHandle outputShadow, graphics::ComputeTextureHandle outputSsdo);
+    RayHybridSvgfAtrousPass(const RayHybridRtResources& resources,
+                            graphics::RenderGraphTextureHandle gbufferNormal,
+                            graphics::RenderGraphTextureHandle gbufferDepth,
+                            graphics::RenderGraphBufferHandle paramsBuf,
+                            graphics::ComputeTextureHandle atrousIn,
+                            graphics::ComputeTextureHandle bentNormalIn,
+                            graphics::ComputeTextureHandle atrousOut,
+                            graphics::ComputeTextureHandle outputShadow,
+                            graphics::ComputeTextureHandle outputSsdo, bool isFinalPass = false);
     void Setup(graphics::RenderGraphPassBuilder& builder) override;
     void Execute(graphics::RenderGraphContext& context) override;
 
@@ -423,6 +459,7 @@ private:
     graphics::ComputeTextureHandle atrousOut_{};
     graphics::ComputeTextureHandle outputShadow_{};
     graphics::ComputeTextureHandle outputSsdo_{};
+    bool isFinalPass_ = false;
 };
 
 bool AddRayHybridShadowAoPasses(graphics::RenderGraph& graph, RayHybridRtResources& resources,
@@ -541,7 +578,7 @@ public:
                               graphics::RenderGraphBufferHandle paramsBuf,
                               graphics::ComputeTextureHandle atrousIn,
                               graphics::ComputeTextureHandle atrousOut,
-                              graphics::ComputeTextureHandle outputGi);
+                              graphics::ComputeTextureHandle outputGi, bool isFinalPass = false);
     void Setup(graphics::RenderGraphPassBuilder& builder) override;
     void Execute(graphics::RenderGraphContext& context) override;
 
@@ -553,6 +590,7 @@ private:
     graphics::ComputeTextureHandle atrousIn_{};
     graphics::ComputeTextureHandle atrousOut_{};
     graphics::ComputeTextureHandle outputGi_{};
+    bool isFinalPass_ = false;
 };
 
 bool AddRayHybridSurfelGiPasses(graphics::RenderGraph& graph, RayHybridRtResources& resources,
@@ -639,7 +677,8 @@ public:
                                 graphics::RenderGraphBufferHandle paramsBuf,
                                 graphics::ComputeTextureHandle atrousIn,
                                 graphics::ComputeTextureHandle atrousOut,
-                                graphics::ComputeTextureHandle outputRefl);
+                                graphics::ComputeTextureHandle outputRefl,
+                                bool isFinalPass = false);
     void Setup(graphics::RenderGraphPassBuilder& builder) override;
     void Execute(graphics::RenderGraphContext& context) override;
 
@@ -652,6 +691,7 @@ private:
     graphics::ComputeTextureHandle atrousIn_{};
     graphics::ComputeTextureHandle atrousOut_{};
     graphics::ComputeTextureHandle outputRefl_{};
+    bool isFinalPass_ = false;
 };
 
 bool AddRayHybridSsrPtPasses(graphics::RenderGraph& graph, RayHybridRtResources& resources,

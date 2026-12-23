@@ -102,6 +102,45 @@ if(ray_dxil_compiler)
                 "${PROJECT_SOURCE_DIR}/code/src/render/shaders/spectral_table.hlsli"
                 "${PROJECT_SOURCE_DIR}/code/src/render/shaders/acescg.hlsli" VERBATIM)
         target_sources(mikudancestudio_ray_scene_passes PRIVATE "${ray_pt_compute_dxbc}")
+        set(MDS_RAY_DXBC_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/ray_dxbc")
+        file(MAKE_DIRECTORY "${MDS_RAY_DXBC_DIR}")
+        set(MDS_RAY_DXBC_FILES)
+
+        function(mds_ray_dxbc name entry source)
+            set(output "${MDS_RAY_DXBC_DIR}/${name}.hpp")
+            add_custom_command(OUTPUT "${output}"
+                COMMAND "${ray_fxc}" /nologo /T cs_5_0 /O3 ${ARGN} /E ${entry}
+                    /I "${PROJECT_SOURCE_DIR}/code/src/render/shaders"
+                    /Vn "${name}" /Fh "${output}" "${source}"
+                DEPENDS "${source}" VERBATIM)
+            set(MDS_RAY_DXBC_FILES ${MDS_RAY_DXBC_FILES} "${output}" PARENT_SCOPE)
+        endfunction()
+
+        mds_ray_dxbc(ray_hybrid_shadow_ao_bvh_dxbc RayHybridShadowAoCS
+            "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_hybrid_rt.hlsl" /D MDS_HYBRID_SHADOW_AO=1)
+        mds_ray_dxbc(ray_hybrid_svgf_temporal_dxbc RayHybridSvgfTemporalCS
+            "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_hybrid_rt.hlsl" /D MDS_HYBRID_SVGF_TEMPORAL=1)
+        mds_ray_dxbc(ray_hybrid_svgf_atrous_dxbc RayHybridSvgfAtrousCS
+            "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_hybrid_rt.hlsl" /D MDS_HYBRID_SVGF_ATROUS=1)
+        mds_ray_dxbc(ray_hybrid_surfel_allocate_dxbc RayHybridSurfelAllocateCS
+            "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_hybrid_surfel_gi.hlsl" /D MDS_SURFEL_ALLOCATE=1)
+        mds_ray_dxbc(ray_hybrid_surfel_trace_bvh_dxbc RayHybridSurfelTraceCS
+            "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_hybrid_surfel_gi.hlsl" /D MDS_SURFEL_TRACE=1)
+        mds_ray_dxbc(ray_hybrid_surfel_sample_dxbc RayHybridSurfelSampleCS
+            "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_hybrid_surfel_gi.hlsl" /D MDS_SURFEL_SAMPLE=1)
+        mds_ray_dxbc(ray_hybrid_gi_svgf_temporal_dxbc RayHybridGiSvgfTemporalCS
+            "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_hybrid_surfel_gi.hlsl" /D MDS_GI_SVGF_TEMPORAL=1)
+        mds_ray_dxbc(ray_hybrid_gi_svgf_atrous_dxbc RayHybridGiSvgfAtrousCS
+            "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_hybrid_surfel_gi.hlsl" /D MDS_GI_SVGF_ATROUS=1)
+        mds_ray_dxbc(ray_hybrid_ssr_pt_bvh_dxbc RayHybridSsrPtFallbackCS
+            "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_hybrid_ssr_pt.hlsl" /D MDS_HYBRID_SSR_PT=1)
+        mds_ray_dxbc(ray_hybrid_refl_svgf_temporal_dxbc RayHybridReflSvgfTemporalCS
+            "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_hybrid_ssr_pt.hlsl" /D MDS_REFL_SVGF_TEMPORAL=1)
+        mds_ray_dxbc(ray_hybrid_refl_svgf_atrous_dxbc RayHybridReflSvgfAtrousCS
+            "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_hybrid_ssr_pt.hlsl" /D MDS_REFL_SVGF_ATROUS=1)
+
+        target_sources(mikudancestudio_ray_scene_passes PRIVATE ${MDS_RAY_DXBC_FILES})
+        target_include_directories(mikudancestudio_ray_scene_passes PRIVATE "${MDS_RAY_DXBC_DIR}")
         target_compile_definitions(mikudancestudio_ray_scene_passes PRIVATE MIKUDANCESTUDIO_RAY_DXBC=1)
     endif()
 

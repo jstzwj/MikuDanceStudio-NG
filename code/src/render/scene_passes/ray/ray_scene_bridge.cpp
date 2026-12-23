@@ -9,7 +9,9 @@
 #include <array>
 #include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -357,6 +359,15 @@ struct HybridBridgeRuntime {
     graphics::Matrix4x4 prevView{};
     graphics::Matrix4x4 prevViewProj{};
     std::uint64_t cachedGeometryHash = 0;
+    std::uint64_t cachedAtlasHash = 0;
+    struct PackedAtlasSlot {
+        std::array<float, 4> rect{0.0f, 0.0f, 1.0f, 1.0f};
+        bool hasAlphaCutout = false;
+        bool valid = false;
+    };
+    std::unordered_map<std::uint64_t, PackedAtlasSlot> cachedAtlasSlots;
+    std::unordered_map<std::uint64_t, RayPTMesh> cachedStaticPieces;
+    std::unordered_map<std::uint64_t, std::uint64_t> cachedStaticPieceHashes;
     std::unordered_map<std::string, CachedDiskTexture> envCache;
     std::unordered_map<std::string, TextureHandle> tex2dCache;
     std::unordered_map<std::string, TextureHandle> iesCache;
@@ -426,6 +437,10 @@ struct HybridBridgeRuntime {
         targetWidth = 0;
         targetHeight = 0;
         cachedGeometryHash = 0;
+        cachedAtlasHash = 0;
+        cachedAtlasSlots.clear();
+        cachedStaticPieces.clear();
+        cachedStaticPieceHashes.clear();
         initialized = false;
         unavailable = false;
     }
@@ -766,9 +781,33 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
         return (c <= 0.04045f) ? (c / 12.92f) : std::pow((c + 0.055f) / 1.055f, 2.4f);
     };
 
-    std::vector<RayPTMaterial> resolvedRtMaterials;
-    std::vector<const ModelReplayResource*> rtMaterialBaseTextures;
-    RayPTMesh rtMesh;
+    const bool profileEnabled = std::getenv("MDS_HYBRID_PROFILE") != nullptr;
+    const auto tFrameStart = std::chrono::steady_clock::now();
+    auto msSince = [](std::chrono::steady_clock::time_point a,
+                      std::chrono::steady_clock::time_point b) {
+        return std::chrono::duration<double, std::milli>(b - a).count();
+    };
+    double atlasMs = 0.0;
+    double geomMs = 0.0;
+    std::vector<RayPTMaterial> staticRtMaterials;
+    std::vector<RayPTMaterial> dynamicRtMaterials;
+    std::vector<const ModelReplayResource*> staticRtBaseTextures;
+    std::vector<const ModelReplayResource*> dynamicRtBaseTextures;
+    RayPTMesh staticRtMesh;
+    RayPTMesh dynamicRtMesh;
+    std::uint64_t staticKey = 14695981039346656037ull;
+    auto mixStatic = [&](const void* data, std::size_t size) {
+        const auto* p = static_cast<const std::uint8_t*>(data);
+        for (std::size_t i = 0; i < size; ++i) {
+            staticKey ^= p[i];
+            staticKey *= 1099511628211ull;
+        }
+    };
+    std::uint64_t atlasHash = 14695981039346656037ull;
+    auto mixAtlas = [&](std::uint64_t v) {
+        atlasHash ^= v;
+        atlasHash *= 1099511628211ull;
+    };
     const std::uint64_t curMotionFrame = ++rt.motionFrameNo;
 
     for (const auto& item : sceneList.draws) {
@@ -1021,25 +1060,87 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
             }
             ptm.opacity = alpha;
             ptm.alphaCutout = (alpha < 0.99f);
-            const std::uint32_t matIdx = static_cast<std::uint32_t>(resolvedRtMaterials.size());
-            resolvedRtMaterials.push_back(ptm);
-            rtMaterialBaseTextures.push_back(item.material.baseTexture.get());
+            if (item.material.baseTexture) {
+                mixAtlas(item.material.baseTexture->key.id);
+                mixAtlas(item.material.baseTexture->key.version);
+            }
+            const bool isStatic = accessory;
+            auto& dstMesh = isStatic ? staticRtMesh : dynamicRtMesh;
+            auto& dstMats = isStatic ? staticRtMaterials : dynamicRtMaterials;
+            auto& dstTexs = isStatic ? staticRtBaseTextures : dynamicRtBaseTextures;
+            const std::uint32_t matIdx = static_cast<std::uint32_t>(dstMats.size());
+            dstMats.push_back(ptm);
+            dstTexs.push_back(item.material.baseTexture.get());
 
-            render::SceneRenderList singleItemList;
-            singleItemList.draws.push_back(item);
-            RayPTMesh piece;
-            if (ExtractRayPTMeshFromSceneRenderList(singleItemList, piece, nullptr)) {
+            const std::uint64_t pieceKey = (std::uint64_t(item.sceneObject) << 32u) |
+                                           static_cast<std::uint32_t>(item.sceneSubset);
+            const std::uint64_t pieceHash = [&]() {
+                std::uint64_t ph = 14695981039346656037ull;
+                auto mixP = [&](const void* data, std::size_t sz) {
+                    const auto* bp = static_cast<const std::uint8_t*>(data);
+                    for (std::size_t i = 0; i < sz; ++i) {
+                        ph ^= bp[i];
+                        ph *= 1099511628211ull;
+                    }
+                };
+                if (item.vertices) {
+                    mixP(&item.vertices->key.id, sizeof(item.vertices->key.id));
+                    mixP(&item.vertices->key.version, sizeof(item.vertices->key.version));
+                }
+                if (item.indices) {
+                    mixP(&item.indices->key.id, sizeof(item.indices->key.id));
+                    mixP(&item.indices->key.version, sizeof(item.indices->key.version));
+                }
+                mixP(&item.firstIndex, sizeof(item.firstIndex));
+                mixP(&item.indexCount, sizeof(item.indexCount));
+                mixP(item.world.data(), sizeof(item.world));
+                return ph;
+            }();
+            if (isStatic) {
+                mixStatic(&pieceKey, sizeof(pieceKey));
+                mixStatic(&pieceHash, sizeof(pieceHash));
+                mixStatic(ptm.albedo.data(), sizeof(ptm.albedo));
+                mixStatic(ptm.emission.data(), sizeof(ptm.emission));
+                mixStatic(&ptm.emissionScale, sizeof(ptm.emissionScale));
+                mixStatic(&ptm.opacity, sizeof(ptm.opacity));
+            }
+
+            const RayPTMesh* piecePtr = nullptr;
+            RayPTMesh freshPiece;
+            if (isStatic) {
+                const auto hIt = rt.cachedStaticPieceHashes.find(pieceKey);
+                const auto mIt = rt.cachedStaticPieces.find(pieceKey);
+                if (hIt != rt.cachedStaticPieceHashes.end() && hIt->second == pieceHash &&
+                    mIt != rt.cachedStaticPieces.end()) {
+                    piecePtr = &mIt->second;
+                } else {
+                    render::SceneRenderList singleItemList;
+                    singleItemList.draws.push_back(item);
+                    if (ExtractRayPTMeshFromSceneRenderList(singleItemList, freshPiece, nullptr)) {
+                        rt.cachedStaticPieceHashes[pieceKey] = pieceHash;
+                        rt.cachedStaticPieces[pieceKey] = std::move(freshPiece);
+                        piecePtr = &rt.cachedStaticPieces[pieceKey];
+                    }
+                }
+            } else {
+                render::SceneRenderList singleItemList;
+                singleItemList.draws.push_back(item);
+                if (ExtractRayPTMeshFromSceneRenderList(singleItemList, freshPiece, nullptr))
+                    piecePtr = &freshPiece;
+            }
+
+            if (piecePtr && !piecePtr->indices.empty()) {
                 const std::uint32_t baseV =
-                    static_cast<std::uint32_t>(rtMesh.positions.size() / 3u);
-                rtMesh.positions.insert(rtMesh.positions.end(), piece.positions.begin(),
-                                        piece.positions.end());
-                rtMesh.normals.insert(rtMesh.normals.end(), piece.normals.begin(),
-                                      piece.normals.end());
-                rtMesh.uvs.insert(rtMesh.uvs.end(), piece.uvs.begin(), piece.uvs.end());
-                for (std::uint32_t idx : piece.indices)
-                    rtMesh.indices.push_back(baseV + idx);
-                const std::size_t pieceTris = piece.indices.size() / 3u;
-                rtMesh.triangleMaterial.insert(rtMesh.triangleMaterial.end(), pieceTris, matIdx);
+                    static_cast<std::uint32_t>(dstMesh.positions.size() / 3u);
+                dstMesh.positions.insert(dstMesh.positions.end(), piecePtr->positions.begin(),
+                                         piecePtr->positions.end());
+                dstMesh.normals.insert(dstMesh.normals.end(), piecePtr->normals.begin(),
+                                       piecePtr->normals.end());
+                dstMesh.uvs.insert(dstMesh.uvs.end(), piecePtr->uvs.begin(), piecePtr->uvs.end());
+                for (std::uint32_t idx : piecePtr->indices)
+                    dstMesh.indices.push_back(baseV + idx);
+                const std::size_t pieceTris = piecePtr->indices.size() / 3u;
+                dstMesh.triangleMaterial.insert(dstMesh.triangleMaterial.end(), pieceTris, matIdx);
             }
         }
 
@@ -1063,105 +1164,118 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
     }
 
     if (rebuildGeometry) {
-        if (rtMesh.indices.empty())
+        if (staticRtMesh.indices.empty() && dynamicRtMesh.indices.empty())
             return false;
 
-        // Pack unique base textures into a shared RGBA8 atlas (preserving real alpha for
-        // hair/eyelash cutout traversal + textured diffuse bounce & reflections).
-        struct PackedAtlasSlot {
-            std::array<float, 4> rect{0.0f, 0.0f, 1.0f, 1.0f};
-            bool hasAlphaCutout = false;
-            bool valid = false;
-        };
-        constexpr std::uint32_t kMaxTexDim = 256u;
-        constexpr std::uint32_t kAtlasDim = 2048u;
-        std::unordered_map<std::uint64_t, PackedAtlasSlot> packedSlots;
-        std::vector<const ModelReplayResource*> uniqueTextures;
-        for (const auto* tex : rtMaterialBaseTextures) {
-            if (!tex || !tex->key.id || tex->kind != ReplayResourceKind::Texture ||
-                tex->texture.levels.empty())
-                continue;
-            const auto& lvl = tex->texture.levels.front();
-            if (!lvl.width || !lvl.height ||
-                lvl.pixels.size() < std::size_t(lvl.width) * lvl.height * 4u)
-                continue;
-            if (packedSlots.emplace(tex->key.id, PackedAtlasSlot{}).second)
-                uniqueTextures.push_back(tex);
-        }
-        if (!uniqueTextures.empty()) {
-            std::vector<std::uint8_t> atlasRgba(std::size_t(kAtlasDim) * kAtlasDim * 4u, 255u);
-            std::uint32_t cursorX = 0u;
-            std::uint32_t cursorY = 0u;
-            std::uint32_t shelfH = 0u;
-            bool anyPacked = false;
-            for (const auto* tex : uniqueTextures) {
-                const auto& lvl = tex->texture.levels.front();
-                const std::uint32_t scale =
-                    (std::max)(1u, (std::max)(lvl.width, lvl.height) / kMaxTexDim);
-                const std::uint32_t tw = (std::max)(1u, lvl.width / scale);
-                const std::uint32_t th = (std::max)(1u, lvl.height / scale);
-                const std::uint32_t padW = tw + 2u;
-                const std::uint32_t padH = th + 2u;
-                if (cursorX + padW > kAtlasDim) {
-                    cursorX = 0u;
-                    cursorY += shelfH;
-                    shelfH = 0u;
-                }
-                if (cursorY + padH > kAtlasDim)
-                    continue;
-                bool hasTransparent = false;
-                for (std::uint32_t y = 0u; y < padH; ++y) {
-                    const std::uint32_t wy = (y + th - 1u) % th;
-                    const std::uint32_t sy = (std::min)(lvl.height - 1u, wy * scale);
-                    for (std::uint32_t x = 0u; x < padW; ++x) {
-                        const std::uint32_t wx = (x + tw - 1u) % tw;
-                        const std::uint32_t sx = (std::min)(lvl.width - 1u, wx * scale);
-                        const std::size_t src = (std::size_t(sy) * lvl.width + sx) * 4u;
-                        const std::size_t dst =
-                            (std::size_t(cursorY + y) * kAtlasDim + (cursorX + x)) * 4u;
-                        atlasRgba[dst + 0u] = lvl.pixels[src + 0u];
-                        atlasRgba[dst + 1u] = lvl.pixels[src + 1u];
-                        atlasRgba[dst + 2u] = lvl.pixels[src + 2u];
-                        atlasRgba[dst + 3u] = lvl.pixels[src + 3u];
-                        if (lvl.pixels[src + 3u] < 245u)
-                            hasTransparent = true;
-                    }
-                }
-                auto& slot = packedSlots[tex->key.id];
-                slot.rect = {float(cursorX + 1u) / float(kAtlasDim),
-                             float(cursorY + 1u) / float(kAtlasDim), float(tw) / float(kAtlasDim),
-                             float(th) / float(kAtlasDim)};
-                slot.hasAlphaCutout = hasTransparent;
-                slot.valid = true;
-                cursorX += padW;
-                shelfH = (std::max)(shelfH, padH);
-                anyPacked = true;
-            }
-            if (anyPacked) {
-                for (std::size_t mi = 0; mi < resolvedRtMaterials.size(); ++mi) {
-                    const auto* tex = rtMaterialBaseTextures[mi];
-                    if (!tex)
+        const auto tAtlas0 = std::chrono::steady_clock::now();
+        const bool atlasChanged = (atlasHash != rt.cachedAtlasHash) || !rt.hybrid.HasAlbedoAtlas();
+        if (atlasChanged) {
+            constexpr std::uint32_t kMaxTexDim = 256u;
+            constexpr std::uint32_t kAtlasDim = 2048u;
+            rt.cachedAtlasSlots.clear();
+            std::vector<const ModelReplayResource*> uniqueTextures;
+            auto gatherTex = [&](const std::vector<const ModelReplayResource*>& texList) {
+                for (const auto* tex : texList) {
+                    if (!tex || !tex->key.id || tex->kind != ReplayResourceKind::Texture ||
+                        tex->texture.levels.empty())
                         continue;
-                    if (const auto it = packedSlots.find(tex->key.id);
-                        it != packedSlots.end() && it->second.valid) {
-                        resolvedRtMaterials[mi].atlas = true;
-                        resolvedRtMaterials[mi].atlasRect = it->second.rect;
-                        if (it->second.hasAlphaCutout)
-                            resolvedRtMaterials[mi].alphaCutout = true;
-                    }
+                    const auto& lvl = tex->texture.levels.front();
+                    if (!lvl.width || !lvl.height ||
+                        lvl.pixels.size() < std::size_t(lvl.width) * lvl.height * 4u)
+                        continue;
+                    if (rt.cachedAtlasSlots
+                            .emplace(tex->key.id, HybridBridgeRuntime::PackedAtlasSlot{})
+                            .second)
+                        uniqueTextures.push_back(tex);
                 }
-                rt.hybrid.SetAlbedoAtlas(std::move(atlasRgba), kAtlasDim, kAtlasDim);
+            };
+            gatherTex(staticRtBaseTextures);
+            gatherTex(dynamicRtBaseTextures);
+            if (!uniqueTextures.empty()) {
+                std::vector<std::uint8_t> atlasRgba(std::size_t(kAtlasDim) * kAtlasDim * 4u, 255u);
+                std::uint32_t cursorX = 0u;
+                std::uint32_t cursorY = 0u;
+                std::uint32_t shelfH = 0u;
+                bool anyPacked = false;
+                for (const auto* tex : uniqueTextures) {
+                    const auto& lvl = tex->texture.levels.front();
+                    const std::uint32_t scale =
+                        (std::max)(1u, (std::max)(lvl.width, lvl.height) / kMaxTexDim);
+                    const std::uint32_t tw = (std::max)(1u, lvl.width / scale);
+                    const std::uint32_t th = (std::max)(1u, lvl.height / scale);
+                    const std::uint32_t padW = tw + 2u;
+                    const std::uint32_t padH = th + 2u;
+                    if (cursorX + padW > kAtlasDim) {
+                        cursorX = 0u;
+                        cursorY += shelfH;
+                        shelfH = 0u;
+                    }
+                    if (cursorY + padH > kAtlasDim)
+                        continue;
+                    bool hasTransparent = false;
+                    for (std::uint32_t y = 0u; y < padH; ++y) {
+                        const std::uint32_t wy = (y + th - 1u) % th;
+                        const std::uint32_t sy = (std::min)(lvl.height - 1u, wy * scale);
+                        for (std::uint32_t x = 0u; x < padW; ++x) {
+                            const std::uint32_t wx = (x + tw - 1u) % tw;
+                            const std::uint32_t sx = (std::min)(lvl.width - 1u, wx * scale);
+                            const std::size_t src = (std::size_t(sy) * lvl.width + sx) * 4u;
+                            const std::size_t dst =
+                                (std::size_t(cursorY + y) * kAtlasDim + (cursorX + x)) * 4u;
+                            atlasRgba[dst + 0u] = lvl.pixels[src + 0u];
+                            atlasRgba[dst + 1u] = lvl.pixels[src + 1u];
+                            atlasRgba[dst + 2u] = lvl.pixels[src + 2u];
+                            atlasRgba[dst + 3u] = lvl.pixels[src + 3u];
+                            if (lvl.pixels[src + 3u] < 245u)
+                                hasTransparent = true;
+                        }
+                    }
+                    auto& slot = rt.cachedAtlasSlots[tex->key.id];
+                    slot.rect = {float(cursorX + 1u) / float(kAtlasDim),
+                                 float(cursorY + 1u) / float(kAtlasDim),
+                                 float(tw) / float(kAtlasDim), float(th) / float(kAtlasDim)};
+                    slot.hasAlphaCutout = hasTransparent;
+                    slot.valid = true;
+                    cursorX += padW;
+                    shelfH = (std::max)(shelfH, padH);
+                    anyPacked = true;
+                }
+                if (anyPacked)
+                    rt.hybrid.SetAlbedoAtlas(std::move(atlasRgba), kAtlasDim, kAtlasDim);
+                else
+                    rt.hybrid.ClearAlbedoAtlas();
             } else {
                 rt.hybrid.ClearAlbedoAtlas();
             }
-        } else {
-            rt.hybrid.ClearAlbedoAtlas();
+            rt.cachedAtlasHash = atlasHash;
         }
+        auto applyAtlasSlots = [&](std::vector<RayPTMaterial>& mats,
+                                   const std::vector<const ModelReplayResource*>& texs) {
+            for (std::size_t mi = 0; mi < mats.size(); ++mi) {
+                const auto* tex = texs[mi];
+                if (!tex)
+                    continue;
+                if (const auto it = rt.cachedAtlasSlots.find(tex->key.id);
+                    it != rt.cachedAtlasSlots.end() && it->second.valid) {
+                    mats[mi].atlas = true;
+                    mats[mi].atlasRect = it->second.rect;
+                    if (it->second.hasAlphaCutout)
+                        mats[mi].alphaCutout = true;
+                }
+            }
+        };
+        applyAtlasSlots(staticRtMaterials, staticRtBaseTextures);
+        applyAtlasSlots(dynamicRtMaterials, dynamicRtBaseTextures);
+        const auto tGeom0 = std::chrono::steady_clock::now();
+        atlasMs = msSince(tAtlas0, tGeom0);
 
         std::string geomErr;
-        if (!rt.hybrid.BuildGeometry(rtMesh, geomErr, RayPTTraversal::Auto, &resolvedRtMaterials)) {
+        if (!rt.hybrid.BuildGeometrySplit(staticRtMesh, staticRtMaterials, staticKey, dynamicRtMesh,
+                                          dynamicRtMaterials, atlasChanged, geomErr,
+                                          RayPTTraversal::Auto)) {
             return false;
         }
+        geomMs = msSince(tGeom0, std::chrono::steady_clock::now());
         rt.cachedGeometryHash = geomHash;
     }
 
@@ -1175,6 +1289,7 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
     scene.prevViewProj = rt.hasPrevCamera ? rt.prevViewProj
                                           : RayMultiplyMatrix(scene.camera.view, scene.camera.proj);
 
+    const auto tGraph0 = std::chrono::steady_clock::now();
     RenderGraphOptions graphOpts;
     graphOpts.allowPassCulling = true;
     graphOpts.nativePassBatching = false;
@@ -1210,6 +1325,7 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
     if (!graph.End(reason))
         return false;
 
+    const auto tExec0 = std::chrono::steady_clock::now();
     GraphicsFence fence;
     const auto exec = graph.Execute(&fence, &reason);
     if (!exec)
@@ -1223,9 +1339,20 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
     rt.prevViewProj = RayMultiplyMatrix(scene.camera.view, scene.camera.proj);
     rt.hasPrevCamera = true;
 
+    const auto tRead0 = std::chrono::steady_clock::now();
     RenderTargetReadback rb;
     if (!rt.host->ReadTarget(rt.finalTarget, rb, reason))
         return false;
+    if (profileEnabled) {
+        const auto tEnd = std::chrono::steady_clock::now();
+        std::fprintf(stderr,
+                     "[hybrid-profile] mode=%s half=%d slice=%u atlas=%.1fms geom=%.1fms "
+                     "graph=%.1fms exec=%.1fms read=%.1fms total=%.1fms\n",
+                     rt.hybrid.UsesRayQuery() ? "RayQuery" : "ComputeBVH",
+                     scene.config.hybridHalfRes ? 1 : 0, scene.config.hybridSurfelTimeSlice,
+                     atlasMs, geomMs, msSince(tGraph0, tExec0), msSince(tExec0, tRead0),
+                     msSince(tRead0, tEnd), msSince(tFrameStart, tEnd));
+    }
 
     RenderFrame compiled;
     compiled.source = sceneList.source;

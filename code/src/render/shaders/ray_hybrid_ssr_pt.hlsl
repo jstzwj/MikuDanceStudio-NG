@@ -257,7 +257,7 @@ TraceHit TraceClosestHit(float3 origin, float3 direction, float tMin, float tMax
         q.Proceed();
         res.hit = (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT);
         res.t = res.hit ? q.CommittedRayT() : 0.0f;
-        res.primitive = res.hit ? q.CommittedPrimitiveIndex() : 0u;
+        res.primitive = res.hit ? (q.CommittedInstanceID() + q.CommittedPrimitiveIndex()) : 0u;
         res.bary = res.hit ? q.CommittedTriangleBarycentrics() : float2(0.0f, 0.0f);
         return res;
     }
@@ -266,13 +266,14 @@ TraceHit TraceClosestHit(float3 origin, float3 direction, float tMin, float tMax
     [loop]
     while (q.Proceed()) {
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
-            if (TestAlphaPass(q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics()))
+            if (TestAlphaPass(q.CandidateInstanceID() + q.CandidatePrimitiveIndex(),
+                              q.CandidateTriangleBarycentrics()))
                 q.CommitNonOpaqueTriangleHit();
         }
     }
     res.hit = (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT);
     res.t = res.hit ? q.CommittedRayT() : 0.0f;
-    res.primitive = res.hit ? q.CommittedPrimitiveIndex() : 0u;
+    res.primitive = res.hit ? (q.CommittedInstanceID() + q.CommittedPrimitiveIndex()) : 0u;
     res.bary = res.hit ? q.CommittedTriangleBarycentrics() : float2(0.0f, 0.0f);
     return res;
 }
@@ -295,7 +296,8 @@ bool TraceAnyHit(float3 origin, float3 direction, float tMin, float tMax) {
     [loop]
     while (q.Proceed()) {
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
-            if (TestAlphaPass(q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics())) {
+            if (TestAlphaPass(q.CandidateInstanceID() + q.CandidatePrimitiveIndex(),
+                              q.CandidateTriangleBarycentrics())) {
                 q.CommitNonOpaqueTriangleHit();
                 q.Abort();
             }
@@ -592,15 +594,21 @@ void RayHybridSsrPtFallbackCS(uint3 tid : SV_DispatchThreadID) {
         return;
 
     int2 p = int2(tid.xy);
-    float4 gb1 = gGBuffer1.Load(int3(p, 0));
-    float linearDepth = gGBuffer4.Load(int3(p, 0)).x;
+    uint gbW = gDimsFrame.x;
+    uint gbH = gDimsFrame.y;
+    gGBuffer4.GetDimensions(gbW, gbH);
+    uint2 gbSize = uint2(max(gbW, 1u), max(gbH, 1u));
+    uint2 traceScale = max(uint2(1u, 1u), (gbSize + gDimsFrame.xy - uint2(1u, 1u)) / max(gDimsFrame.xy, uint2(1u, 1u)));
+    int2 gbP = min(p * int2(traceScale), int2(gbSize) - int2(1, 1));
+    float4 gb1 = gGBuffer1.Load(int3(gbP, 0));
+    float linearDepth = gGBuffer4.Load(int3(gbP, 0)).x;
     float smoothness = gb1.w;
     if (linearDepth <= 0.0f || smoothness < gCameraSsr.z) {
         gRawReflOut[p] = float4(0.0f, 0.0f, 0.0f, -1.0f);
         return;
     }
 
-    float4 ssr = gSsrRaw.Load(int3(p, 0));
+    float4 ssr = gSsrRaw.Load(int3(gbP, 0));
     float ssrConf = saturate(ssr.a);
     float3 ssrRgb = max(ssr.rgb, 0.0f);
 
@@ -610,8 +618,8 @@ void RayHybridSsrPtFallbackCS(uint3 tid : SV_DispatchThreadID) {
         return;
     }
 
-    float3 viewN = DecodeGbufferNormal(gGBuffer2.Load(int3(p, 0)).xyz);
-    float3 viewPos = ReconstructViewPos(p, gDimsFrame.xy, linearDepth, gCameraSsr.xy);
+    float3 viewN = DecodeGbufferNormal(gGBuffer2.Load(int3(gbP, 0)).xyz);
+    float3 viewPos = ReconstructViewPos(gbP, gbSize, linearDepth, gCameraSsr.xy);
     float3 worldPos =
         TransformPointRowMajor(viewPos, gViewInvRow0, gViewInvRow1, gViewInvRow2, gViewInvRow3);
     float3 worldN = normalize(TransformDirRowMajor(viewN, gViewInvRow0, gViewInvRow1, gViewInvRow2));
@@ -774,8 +782,14 @@ void RayHybridReflSvgfTemporalCS(uint3 tid : SV_DispatchThreadID) {
 
     int2 p = int2(tid.xy);
     uint idx = PixelIndex(p);
+    uint gbW = gDimsFlags.x;
+    uint gbH = gDimsFlags.y;
+    gGBuffer4.GetDimensions(gbW, gbH);
+    uint2 gbSize = uint2(max(gbW, 1u), max(gbH, 1u));
+    uint2 traceScale = max(uint2(1u, 1u), (gbSize + gDimsFlags.xy - uint2(1u, 1u)) / max(gDimsFlags.xy, uint2(1u, 1u)));
+    int2 gbP = min(p * int2(traceScale), int2(gbSize) - int2(1, 1));
     float4 raw = gRawReflIn.Load(int3(p, 0));
-    float linearDepth = gGBuffer4.Load(int3(p, 0)).x;
+    float linearDepth = gGBuffer4.Load(int3(gbP, 0)).x;
 
     if (linearDepth <= 0.0f || raw.a < 0.0f) {
         HybridReflHistory emptyH;
@@ -792,9 +806,9 @@ void RayHybridReflSvgfTemporalCS(uint3 tid : SV_DispatchThreadID) {
         return;
     }
 
-    float smoothness = gGBuffer1.Load(int3(p, 0)).w;
-    float3 viewN = DecodeGbufferNormal(gGBuffer2.Load(int3(p, 0)).xyz);
-    float3 viewPos = ReconstructViewPos(p, gDimsFlags.xy, linearDepth, gCameraParams.xy);
+    float smoothness = gGBuffer1.Load(int3(gbP, 0)).w;
+    float3 viewN = DecodeGbufferNormal(gGBuffer2.Load(int3(gbP, 0)).xyz);
+    float3 viewPos = ReconstructViewPos(gbP, gbSize, linearDepth, gCameraParams.xy);
     float3 worldPos =
         TransformPointRowMajor(viewPos, gViewInvRow0, gViewInvRow1, gViewInvRow2, gViewInvRow3);
     float3 worldN = normalize(TransformDirRowMajor(viewN, gViewInvRow0, gViewInvRow1, gViewInvRow2));
@@ -810,7 +824,7 @@ void RayHybridReflSvgfTemporalCS(uint3 tid : SV_DispatchThreadID) {
     bool bypass = ((gDimsFlags.w & 1u) != 0u);
     bool hasMotionVectors = ((gDimsFlags.w & 2u) != 0u);
     if (!bypass && gDimsFlags.z != 0u) {
-        float2 currUv = (float2(p) + 0.5f) / float2(gDimsFlags.xy);
+        float2 currUv = (float2(gbP) + 0.5f) / float2(gbSize);
         float4 camClip = TransformPointRowMajor4(worldPos, gPrevViewProjRow0, gPrevViewProjRow1,
                                                  gPrevViewProjRow2, gPrevViewProjRow3);
         float3 prevSurfaceView = TransformPointRowMajor(worldPos, gPrevViewRow0, gPrevViewRow1,
@@ -820,7 +834,7 @@ void RayHybridReflSvgfTemporalCS(uint3 tid : SV_DispatchThreadID) {
         bool validReproj = false;
         bool useMv = false;
         if (hasMotionVectors) {
-            float4 mv = gMotionVectors.Load(int3(p, 0));
+            float4 mv = gMotionVectors.Load(int3(gbP, 0));
             if (mv.a > 0.5f && mv.z > 1e-4f) {
                 float2 mvPrevUv = currUv + mv.xy;
                 bool objectMoved = true;
@@ -918,10 +932,11 @@ void RayHybridReflSvgfTemporalCS(uint3 tid : SV_DispatchThreadID) {
                             int2 q = p + int2(nx, ny);
                             if (!InBounds(q))
                                 continue;
-                            float qDepth = gGBuffer4.Load(int3(q, 0)).x;
+                            int2 gbQ = min(q * int2(traceScale), int2(gbSize) - int2(1, 1));
+                            float qDepth = gGBuffer4.Load(int3(gbQ, 0)).x;
                             if (qDepth <= 0.0f || abs(qDepth - linearDepth) > depthTol)
                                 continue;
-                            float3 qN = DecodeGbufferNormal(gGBuffer2.Load(int3(q, 0)).xyz);
+                            float3 qN = DecodeGbufferNormal(gGBuffer2.Load(int3(gbQ, 0)).xyz);
                             if (dot(viewN, qN) < gCameraParams.w)
                                 continue;
                             float4 qRaw = gRawReflIn.Load(int3(q, 0));
@@ -961,10 +976,11 @@ void RayHybridReflSvgfTemporalCS(uint3 tid : SV_DispatchThreadID) {
                 int2 q = p + int2(dx, dy);
                 if (!InBounds(q))
                     continue;
-                float qDepth = gGBuffer4.Load(int3(q, 0)).x;
+                int2 gbQ = min(q * int2(traceScale), int2(gbSize) - int2(1, 1));
+                float qDepth = gGBuffer4.Load(int3(gbQ, 0)).x;
                 if (qDepth <= 0.0f)
                     continue;
-                float3 qN = DecodeGbufferNormal(gGBuffer2.Load(int3(q, 0)).xyz);
+                float3 qN = DecodeGbufferNormal(gGBuffer2.Load(int3(gbQ, 0)).xyz);
                 float wn = pow(saturate(dot(viewN, qN)), 32.0f);
                 float wz = exp(-abs(qDepth - linearDepth) / max(depthTol, 1e-3f));
                 float w = wn * wz;
@@ -1025,9 +1041,71 @@ void RayHybridReflSvgfAtrousCS(uint3 tid : SV_DispatchThreadID) {
         return;
 
     int2 p = int2(tid.xy);
+    // Final bilateral upsample path when gPhiParams.w > 1.5 (half-res -> full-res).
+    if (gPhiParams.w > 1.5f) {
+        float centerDepth = gGBuffer4.Load(int3(p, 0)).x;
+        float centerSmooth = gGBuffer1.Load(int3(p, 0)).w;
+        if (centerDepth <= 0.0f) {
+            gOutputRefl[p] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+            return;
+        }
+        uint inW = 1u, inH = 1u;
+        gReflAtrousIn.GetDimensions(inW, inH);
+        int2 inSize = int2(max(inW, 1u), max(inH, 1u));
+        int2 fullSize = int2(max(gDimsStep.x, 1u), max(gDimsStep.y, 1u));
+        uint2 scaleU = max(uint2(1u, 1u), (uint2(fullSize) + uint2(inSize) - uint2(1u, 1u)) / uint2(inSize));
+        float3 centerN = DecodeGbufferNormal(gGBuffer2.Load(int3(p, 0)).xyz);
+        float2 tc = (float2(p) + 0.5f) * (float2(inSize) / float2(fullSize)) - 0.5f;
+        int2 base = int2(floor(tc));
+        float2 fracT = frac(tc);
+        float phiNormal = max(gPhiParams.y, 1.0f);
+        float depthScale = max(gPhiParams.z, 0.05f) * max(centerDepth * 0.04f, 1e-3f) + 1e-4f;
+        float wSum = 0.0f;
+        float3 rgbSum = float3(0.0f, 0.0f, 0.0f);
+        [unroll]
+        for (int dy = 0; dy < 2; ++dy) {
+            [unroll]
+            for (int dx = 0; dx < 2; ++dx) {
+                int2 tap = clamp(base + int2(dx, dy), int2(0, 0), inSize - int2(1, 1));
+                float4 val = gReflAtrousIn.Load(int3(tap, 0));
+                if (val.a < 0.0f)
+                    continue;
+                int2 gbTap = min(tap * int2(scaleU), fullSize - int2(1, 1));
+                float qDepth = gGBuffer4.Load(int3(gbTap, 0)).x;
+                if (qDepth <= 0.0f)
+                    continue;
+                float qSmooth = gGBuffer1.Load(int3(gbTap, 0)).w;
+                float3 qN = DecodeGbufferNormal(gGBuffer2.Load(int3(gbTap, 0)).xyz);
+                float bw = (dx == 0 ? (1.0f - fracT.x) : fracT.x) * (dy == 0 ? (1.0f - fracT.y) : fracT.y);
+                float wn = pow(saturate(dot(centerN, qN)), phiNormal * 0.5f);
+                float wz = exp(-abs(centerDepth - qDepth) / depthScale);
+                float ws = exp(-abs(centerSmooth - qSmooth) * 16.0f);
+                float w = bw * wn * wz * ws;
+                if (w > 1e-5f) {
+                    wSum += w;
+                    rgbSum += w * max(val.rgb, 0.0f);
+                }
+            }
+        }
+        if (wSum > 1e-5f) {
+            gOutputRefl[p] = float4(clamp(rgbSum / wSum, 0.0f, 65504.0f), 1.0f);
+        } else {
+            int2 nn = clamp(int2(floor(tc + 0.5f)), int2(0, 0), inSize - int2(1, 1));
+            float4 val = gReflAtrousIn.Load(int3(nn, 0));
+            gOutputRefl[p] = float4(max(val.rgb, 0.0f), val.a >= 0.0f ? 1.0f : 0.0f);
+        }
+        return;
+    }
+
+    uint gbW = gDimsStep.x;
+    uint gbH = gDimsStep.y;
+    gGBuffer4.GetDimensions(gbW, gbH);
+    uint2 gbSize = uint2(max(gbW, 1u), max(gbH, 1u));
+    uint2 traceScale = max(uint2(1u, 1u), (gbSize + gDimsStep.xy - uint2(1u, 1u)) / max(gDimsStep.xy, uint2(1u, 1u)));
+    int2 gbP = min(p * int2(traceScale), int2(gbSize) - int2(1, 1));
     float4 center = gReflAtrousIn.Load(int3(p, 0));
-    float centerDepth = gGBuffer4.Load(int3(p, 0)).x;
-    float centerSmooth = gGBuffer1.Load(int3(p, 0)).w;
+    float centerDepth = gGBuffer4.Load(int3(gbP, 0)).x;
+    float centerSmooth = gGBuffer1.Load(int3(gbP, 0)).w;
 
     // Preserve razor-sharp reflections on near-perfect mirrors (smoothness >= 0.94)
     // and bypass invalid/uncovered pixels.
@@ -1040,7 +1118,7 @@ void RayHybridReflSvgfAtrousCS(uint3 tid : SV_DispatchThreadID) {
         return;
     }
 
-    float3 centerN = DecodeGbufferNormal(gGBuffer2.Load(int3(p, 0)).xyz);
+    float3 centerN = DecodeGbufferNormal(gGBuffer2.Load(int3(gbP, 0)).xyz);
     float centerLum = Luminance(max(center.rgb, 0.0f));
     float rough = clamp(1.0f - centerSmooth, 0.06f, 1.0f);
 
@@ -1085,14 +1163,15 @@ void RayHybridReflSvgfAtrousCS(uint3 tid : SV_DispatchThreadID) {
             int2 q = p + int2(dx, dy) * stepSize;
             if (!InBounds(q))
                 continue;
-            float qDepth = gGBuffer4.Load(int3(q, 0)).x;
+            int2 gbQ = min(q * int2(traceScale), int2(gbSize) - int2(1, 1));
+            float qDepth = gGBuffer4.Load(int3(gbQ, 0)).x;
             if (qDepth <= 0.0f)
                 continue;
             float4 qVal = gReflAtrousIn.Load(int3(q, 0));
             if (qVal.a < 0.0f)
                 continue;
-            float qSmooth = gGBuffer1.Load(int3(q, 0)).w;
-            float3 qN = DecodeGbufferNormal(gGBuffer2.Load(int3(q, 0)).xyz);
+            float qSmooth = gGBuffer1.Load(int3(gbQ, 0)).w;
+            float3 qN = DecodeGbufferNormal(gGBuffer2.Load(int3(gbQ, 0)).xyz);
             float h = kKernel[dx + 1] * kKernel[dy + 1];
             float wn = pow(saturate(dot(centerN, qN)), phiNormal);
             float wz = exp(-abs(centerDepth - qDepth) / depthScale);

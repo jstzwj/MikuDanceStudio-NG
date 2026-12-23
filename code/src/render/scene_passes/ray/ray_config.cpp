@@ -233,6 +233,8 @@ bool ParseRayConfigText(std::string_view text, RayConfig& out, std::string* warn
                 ok = ParseBool(val, out.hybridSsrPtFallback);
             else if (key == "hybrid_svgf")
                 ok = ParseBool(val, out.hybridSvgf);
+            else if (key == "hybrid_half_res")
+                ok = ParseBool(val, out.hybridHalfRes);
             else if (key == "hybrid_sun_angular_radius")
                 ok = ParseFloat(val, out.hybridSunAngularRadius);
             else if (key == "hybrid_shadow_samples")
@@ -261,6 +263,8 @@ bool ParseRayConfigText(std::string_view text, RayConfig& out, std::string* warn
                 ok = ParseFloat(val, out.hybridSurfelCellSize);
             else if (key == "hybrid_surfel_rays_per_surfel")
                 ok = ParseUint(val, out.hybridSurfelRaysPerSurfel);
+            else if (key == "hybrid_surfel_time_slice")
+                ok = ParseUint(val, out.hybridSurfelTimeSlice);
             else if (key == "hybrid_surfel_gi_intensity")
                 ok = ParseFloat(val, out.hybridSurfelGiIntensity);
             else if (key == "hybrid_surfel_max_radiance")
@@ -757,6 +761,7 @@ std::string SerializeRayConfigText(const RayConfig& c) {
     o << "hybrid_surfel_gi = " << (c.hybridSurfelGi ? "true" : "false") << "\n";
     o << "hybrid_ssr_pt_fallback = " << (c.hybridSsrPtFallback ? "true" : "false") << "\n";
     o << "hybrid_svgf = " << (c.hybridSvgf ? "true" : "false") << "\n";
+    o << "hybrid_half_res = " << (c.hybridHalfRes ? "true" : "false") << "\n";
     o << "hybrid_sun_angular_radius = " << c.hybridSunAngularRadius << "\n";
     o << "hybrid_shadow_samples = " << c.hybridShadowSamples << "\n";
     o << "hybrid_rtao_radius = " << c.hybridRtaoRadius << "\n";
@@ -771,6 +776,7 @@ std::string SerializeRayConfigText(const RayConfig& c) {
     o << "hybrid_svgf_max_history = " << c.hybridSvgfMaxHistory << "\n";
     o << "hybrid_surfel_cell_size = " << c.hybridSurfelCellSize << "\n";
     o << "hybrid_surfel_rays_per_surfel = " << c.hybridSurfelRaysPerSurfel << "\n";
+    o << "hybrid_surfel_time_slice = " << c.hybridSurfelTimeSlice << "\n";
     o << "hybrid_surfel_gi_intensity = " << c.hybridSurfelGiIntensity << "\n";
     o << "hybrid_surfel_max_radiance = " << c.hybridSurfelMaxRadiance << "\n";
     o << "hybrid_ssr_pt_samples = " << c.hybridSsrPtSamples << "\n";

@@ -231,6 +231,7 @@ struct RayConfig {
     bool hybridSurfelGi = false;
     bool hybridSsrPtFallback = false;
     bool hybridSvgf = true;
+    bool hybridHalfRes = false;
     float hybridSunAngularRadius = 0.0175f; // ~1 deg soft sun cone (0 = hard RT shadow)
     std::uint32_t hybridShadowSamples = 1;
     float hybridRtaoRadius = 2.0f;
@@ -245,6 +246,7 @@ struct RayConfig {
     std::uint32_t hybridSvgfMaxHistory = 32;
     float hybridSurfelCellSize = 0.5f;
     std::uint32_t hybridSurfelRaysPerSurfel = 6;
+    std::uint32_t hybridSurfelTimeSlice = 1;
     float hybridSurfelGiIntensity = 1.0f;
     float hybridSurfelMaxRadiance = 12.0f;
     std::uint32_t hybridSsrPtSamples = 1;

@@ -45,6 +45,8 @@ int TestRayConfigRoundTrip() {
     CHECK("config", !defaults.hybridSurfelGi);
     CHECK("config", !defaults.hybridSsrPtFallback);
     CHECK("config", defaults.hybridSvgf);
+    CHECK("config", !defaults.hybridHalfRes);
+    CHECK("config", defaults.hybridSurfelTimeSlice == 1u);
 
     const char* text = R"(
 hybrid_rt_enabled = true
@@ -53,6 +55,8 @@ hybrid_rtao = true
 hybrid_surfel_gi = true
 hybrid_ssr_pt_fallback = true
 hybrid_svgf = false
+hybrid_half_res = true
+hybrid_surfel_time_slice = 4
 hybrid_sun_angular_radius = 0.035
 hybrid_shadow_samples = 4
 hybrid_rtao_radius = 3.5
@@ -99,6 +103,8 @@ hybrid_svgf_max_history = 24
     CHECK("config", reparsed.hybridSurfelGi == parsed.hybridSurfelGi);
     CHECK("config", reparsed.hybridSsrPtFallback == parsed.hybridSsrPtFallback);
     CHECK("config", reparsed.hybridSvgf == parsed.hybridSvgf);
+    CHECK("config", reparsed.hybridHalfRes == parsed.hybridHalfRes);
+    CHECK("config", reparsed.hybridSurfelTimeSlice == parsed.hybridSurfelTimeSlice);
     CHECK("config", reparsed.hybridShadowSamples == parsed.hybridShadowSamples);
     CHECK("config", reparsed.hybridRtaoSamples == parsed.hybridRtaoSamples);
     CHECK("config", reparsed.hybridSvgfAtrousIterations == parsed.hybridSvgfAtrousIterations);
@@ -530,6 +536,45 @@ int RunBackend(GraphicsDeviceType deviceType, const char* label) {
                     holeShadow, solidShadow);
         CHECK(label, holeShadow > 0.85f);
         CHECK(label, solidShadow < 0.15f);
+    }
+
+    // --- Test 6: Phase 3 half-res RT + joint bilateral upsample ---
+    {
+        hybrid.ResetHistory();
+        auto sc = scene;
+        sc.config.hybridRtEnabled = true;
+        sc.config.hybridRtShadows = true;
+        sc.config.hybridRtao = true;
+        sc.config.hybridSvgf = true;
+        sc.config.hybridHalfRes = true;
+        sc.config.hybridSunAngularRadius = 0.0f;
+        sc.config.hybridShadowSamples = 1u;
+        sc.config.hybridRtaoRadius = 3.5f;
+        sc.config.hybridRtaoSamples = 4u;
+        sc.config.hybridSvgfAtrousIterations = 3u;
+
+        RenderGraphStats stats{};
+        std::vector<std::uint8_t> rgba;
+        CHECK(label, runFrame(sc, &hybrid, stats, rgba));
+        hybrid.CommitFrame();
+        CHECK(label, hybrid.HalfRes());
+        CHECK(label, hybrid.TraceWidth() == (W + 1u) / 2u);
+        CHECK(label, hybrid.TraceHeight() == (H + 1u) / 2u);
+        CHECK(label, stats.computePasses == 5u);
+
+        std::vector<float> shadowOut, ssdoOut;
+        CHECK(label, hybrid.ReadOutputShadow(shadowOut, reason));
+        CHECK(label, hybrid.ReadOutputSsdo(ssdoOut, reason));
+        for (float v : shadowOut)
+            CHECK(label, std::isfinite(v));
+        for (float v : ssdoOut)
+            CHECK(label, std::isfinite(v));
+        const float underShadow = PatchMeanChannel(shadowOut, W, shadowedX, shadowedY, 1, 0);
+        const float openShadow = PatchMeanChannel(shadowOut, W, sunlitX, sunlitY, 1, 0);
+        std::printf("ray_hybrid_rt[%s]: half-res upsample shadow(under=%.3f, open=%.3f)\n", label,
+                    underShadow, openShadow);
+        CHECK(label, underShadow < 0.25f);
+        CHECK(label, openShadow > 0.75f);
     }
 
     std::printf("ray_hybrid_rt[%s]: PASS\n", label);
