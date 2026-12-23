@@ -269,6 +269,79 @@ struct HybridMeshKeyHash {
     }
 };
 
+struct HybridVertexHistory {
+    std::uint64_t version = 0;
+    std::uint64_t lastSeenFrame = 0;
+    bool hasPrev = false;
+    std::vector<float> currPositions;
+    std::vector<float> prevPositions;
+};
+
+struct HybridSubsetMotion {
+    graphics::Matrix4x4 prevWorld{};
+    bool hasPrevWorld = false;
+    std::uint64_t lastSeenFrame = 0;
+    std::uint64_t motionVertexVersion = 0;
+    MeshHandle motionMesh{};
+};
+
+MeshHandle UploadDynamicMotionMesh(const std::shared_ptr<const ModelReplayResource>& vertices,
+                                   const std::vector<float>& prevPositions,
+                                   const std::shared_ptr<const ModelReplayResource>& indices,
+                                   rhi::VertexLayout layout, std::uint32_t firstIndex,
+                                   std::uint32_t indexCount, std::string& reason) {
+    if (!vertices || vertices->bytes.empty() || !indexCount)
+        return {};
+    const std::size_t stride = 32u + AdditionalVertexUvs(layout) * 16u;
+    if (stride < 32u || (vertices->bytes.size() % stride) != 0u)
+        return {};
+    const std::size_t vcount = vertices->bytes.size() / stride;
+    if (prevPositions.size() != vcount * 3u)
+        return {};
+    const bool indexed = indices && !indices->bytes.empty();
+    const std::size_t elemSize =
+        indexed && indices->indexFormat == rhi::IndexFormat::UInt32 ? 4u : 2u;
+    const std::size_t available = indexed ? (indices->bytes.size() / elemSize) : vcount;
+    if (firstIndex > available || indexCount > available - firstIndex)
+        return {};
+
+    std::vector<float> packedVerts;
+    std::vector<std::uint32_t> packedIndices;
+    packedIndices.reserve(indexCount);
+
+    std::unordered_map<std::uint32_t, std::uint32_t> remap;
+    remap.reserve(indexCount);
+    for (std::uint32_t i = 0; i < indexCount; ++i) {
+        std::uint32_t srcIdx = firstIndex + i;
+        if (indexed) {
+            srcIdx = 0u;
+            std::memcpy(&srcIdx, indices->bytes.data() + std::size_t(firstIndex + i) * elemSize,
+                        elemSize);
+        }
+        if (srcIdx >= vcount)
+            return {};
+        auto [it, inserted] = remap.emplace(srcIdx, static_cast<std::uint32_t>(remap.size()));
+        if (inserted) {
+            const std::uint8_t* vp = vertices->bytes.data() + std::size_t(srcIdx) * stride;
+            float v[8]{};
+            std::memcpy(v, vp, 32u);
+            // Pack previous-frame local position into NORMAL for MotionVectorVS.
+            v[3] = prevPositions[std::size_t(srcIdx) * 3u + 0u];
+            v[4] = prevPositions[std::size_t(srcIdx) * 3u + 1u];
+            v[5] = prevPositions[std::size_t(srcIdx) * 3u + 2u];
+            packedVerts.insert(packedVerts.end(), v, v + 8);
+        }
+        packedIndices.push_back(it->second);
+    }
+
+    MeshDesc md;
+    md.layout = graphics::VertexLayout::PositionNormalUv;
+    md.indexFormat = graphics::IndexFormat::UInt32;
+    md.vertices = {packedVerts.data(), packedVerts.size() * sizeof(float)};
+    md.indices = {packedIndices.data(), packedIndices.size() * sizeof(std::uint32_t)};
+    return Graphics::CreateMesh(md, reason);
+}
+
 struct HybridBridgeRuntime {
     std::mutex mutex;
     std::unique_ptr<GraphicsHost> host;
@@ -279,14 +352,31 @@ struct HybridBridgeRuntime {
     std::uint32_t targetWidth = 0;
     std::uint32_t targetHeight = 0;
     std::uint32_t taaFrameIndex = 0;
+    std::uint64_t motionFrameNo = 0;
+    bool hasPrevCamera = false;
+    graphics::Matrix4x4 prevView{};
+    graphics::Matrix4x4 prevViewProj{};
     std::uint64_t cachedGeometryHash = 0;
     std::unordered_map<std::string, CachedDiskTexture> envCache;
     std::unordered_map<std::string, TextureHandle> tex2dCache;
     std::unordered_map<std::string, TextureHandle> iesCache;
     std::unordered_map<std::uint64_t, HybridReplayTexEntry> replayTexCache;
     std::unordered_map<HybridMeshKey, MeshHandle, HybridMeshKeyHash> meshCache;
+    std::unordered_map<std::uint64_t, HybridVertexHistory> motionVerts;
+    std::unordered_map<std::uint64_t, HybridSubsetMotion> motionSubsets;
     bool initialized = false;
     bool unavailable = false;
+
+    void ClearMotionLocked() {
+        for (auto& kv : motionSubsets) {
+            if (kv.second.motionMesh)
+                Graphics::Destroy(kv.second.motionMesh);
+        }
+        motionSubsets.clear();
+        motionVerts.clear();
+        hasPrevCamera = false;
+        motionFrameNo = 0;
+    }
 
     void ClearMeshesLocked() {
         for (auto& kv : meshCache) {
@@ -299,6 +389,7 @@ struct HybridBridgeRuntime {
     void ShutdownLocked() {
         if (host) {
             GraphicsHost::BindScope bind(*host);
+            ClearMotionLocked();
             ClearMeshesLocked();
             for (auto& kv : replayTexCache) {
                 if (kv.second.handle)
@@ -367,6 +458,11 @@ std::uint64_t ComputeSceneGeometryHash(const render::SceneRenderList& sceneList,
         if (item.indices) {
             mixBytes(&item.indices->key.id, sizeof(item.indices->key.id));
             mixBytes(&item.indices->key.version, sizeof(item.indices->key.version));
+        }
+        if (item.material.baseTexture) {
+            mixBytes(&item.material.baseTexture->key.id, sizeof(item.material.baseTexture->key.id));
+            mixBytes(&item.material.baseTexture->key.version,
+                     sizeof(item.material.baseTexture->key.version));
         }
         mixBytes(&item.firstIndex, sizeof(item.firstIndex));
         mixBytes(&item.indexCount, sizeof(item.indexCount));
@@ -671,7 +767,9 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
     };
 
     std::vector<RayPTMaterial> resolvedRtMaterials;
+    std::vector<const ModelReplayResource*> rtMaterialBaseTextures;
     RayPTMesh rtMesh;
+    const std::uint64_t curMotionFrame = ++rt.motionFrameNo;
 
     for (const auto& item : sceneList.draws) {
         if (!item.vertices || item.vertices->bytes.empty())
@@ -714,6 +812,65 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
         RayMeshDraw md;
         md.mesh = meshHandle;
         md.world = ToMat4(item.world);
+        {
+            const std::uint64_t vId = item.vertices->key.id;
+            const std::uint64_t vVer = item.vertices->key.version;
+            const std::size_t stride = 32u + AdditionalVertexUvs(item.vertexLayout) * 16u;
+            if (vId != 0ull && stride >= 32u && (item.vertices->bytes.size() % stride) == 0u) {
+                const std::size_t vcount = item.vertices->bytes.size() / stride;
+                auto& vh = rt.motionVerts[vId];
+                if (vh.lastSeenFrame != curMotionFrame) {
+                    if (vh.version != vVer || vh.currPositions.size() != vcount * 3u) {
+                        const bool sameCount =
+                            (vh.currPositions.size() == vcount * 3u) && (vh.lastSeenFrame != 0ull);
+                        if (sameCount) {
+                            vh.prevPositions.swap(vh.currPositions);
+                            vh.hasPrev = true;
+                        } else {
+                            vh.prevPositions.clear();
+                            vh.hasPrev = false;
+                        }
+                        vh.currPositions.resize(vcount * 3u);
+                        for (std::size_t vi = 0; vi < vcount; ++vi) {
+                            std::memcpy(vh.currPositions.data() + vi * 3u,
+                                        item.vertices->bytes.data() + vi * stride,
+                                        3u * sizeof(float));
+                        }
+                        vh.version = vVer;
+                    } else {
+                        vh.hasPrev = false;
+                    }
+                    vh.lastSeenFrame = curMotionFrame;
+                }
+
+                const std::uint64_t skey = (std::uint64_t(item.sceneObject) << 32u) |
+                                           static_cast<std::uint32_t>(item.sceneSubset);
+                auto& sm = rt.motionSubsets[skey];
+                md.hasPrevWorld = sm.hasPrevWorld;
+                md.prevWorld = sm.hasPrevWorld ? sm.prevWorld : md.world;
+                if (vh.hasPrev && !vh.prevPositions.empty()) {
+                    if (!sm.motionMesh || sm.motionVertexVersion != vVer) {
+                        if (sm.motionMesh) {
+                            Graphics::Destroy(sm.motionMesh);
+                            sm.motionMesh = {};
+                        }
+                        std::string mvErr;
+                        sm.motionMesh = UploadDynamicMotionMesh(
+                            item.vertices, vh.prevPositions, item.indices, item.vertexLayout,
+                            item.firstIndex, item.indexCount, mvErr);
+                        sm.motionVertexVersion = vVer;
+                    }
+                    md.motionMesh = sm.motionMesh;
+                } else if (sm.motionMesh) {
+                    Graphics::Destroy(sm.motionMesh);
+                    sm.motionMesh = {};
+                    sm.motionVertexVersion = 0u;
+                }
+                sm.prevWorld = md.world;
+                sm.hasPrevWorld = true;
+                sm.lastSeenFrame = curMotionFrame;
+            }
+        }
         if (!accessory && item.material.drawsOutline && item.outlineVertices &&
             !item.outlineVertices->bytes.empty()) {
             const HybridMeshKey okey{item.outlineVertices->key.id,
@@ -773,6 +930,7 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
         }
 
         const float emiLum = 0.299f * emi[0] + 0.587f * emi[1] + 0.114f * emi[2];
+        const float difLum = 0.299f * dif[0] + 0.587f * dif[1] + 0.114f * dif[2];
         if (md.transparent && !md.additive) {
             md.material.shadingModel = RayShadingModel::Default;
             if ((specLum > 0.35f && power >= 15.0f) || (accessory && alpha <= 0.6f)) {
@@ -780,10 +938,14 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
                 md.material.customDataA = 0.35f;
                 md.material.specularF0 = {0.06f, 0.06f, 0.06f};
             }
-        } else if (emiLum > 0.75f && specLum < 0.25f) {
+        } else if ((emiLum > 0.75f && specLum < 0.25f) ||
+                   (accessory && emiLum > 0.1f && difLum < 0.05f)) {
             md.material.shadingModel = RayShadingModel::Emissive;
-            md.material.emissiveIntensity = std::clamp(emiLum * 0.6f, 0.2f, 2.0f);
-            md.material.customDataB = {emi[0], emi[1], emi[2]};
+            const float emiMax = (std::max)({emi[0], emi[1], emi[2], 1.0f});
+            md.material.emissiveIntensity = (accessory && difLum < 0.05f)
+                                                ? std::clamp(emiLum * 2.5f, 0.5f, 4.0f)
+                                                : std::clamp(emiLum * 0.6f, 0.2f, 2.0f);
+            md.material.customDataB = {emi[0] / emiMax, emi[1] / emiMax, emi[2] / emiMax};
         } else if (!md.additive && dif[0] > dif[2] + 0.06f && dif[0] >= 0.75f && dif[1] >= 0.55f &&
                    dif[2] >= 0.40f && power <= 15.0f) {
             md.material.shadingModel = RayShadingModel::Skin;
@@ -845,18 +1007,23 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
             ptm.albedo = {srgbToLinear(md.material.albedo[0]), srgbToLinear(md.material.albedo[1]),
                           srgbToLinear(md.material.albedo[2])};
             if (md.material.shadingModel == RayShadingModel::Emissive) {
-                ptm.emission = {md.material.customDataB[0], md.material.customDataB[1],
-                                md.material.customDataB[2]};
-                ptm.emissionScale = md.material.emissiveIntensity;
+                ptm.emission = {emi[0], emi[1], emi[2]};
+                const float emiMax = (std::max)({emi[0], emi[1], emi[2], 1.0f});
+                ptm.emissionScale = md.material.emissiveIntensity / emiMax;
                 if (ptm.emission[0] + ptm.emission[1] + ptm.emission[2] <= 1e-4f) {
                     ptm.emission = ptm.albedo;
+                    ptm.emissionScale = md.material.emissiveIntensity;
                 }
-            } else {
+            } else if (accessory) {
+                // Only .x accessories carry true self-emission in `item.material.emissive`.
+                // PMD/PMX models store ambient color there and must not glow in SurfelGI/SSR-PT.
                 ptm.emission = {srgbToLinear(emi[0]), srgbToLinear(emi[1]), srgbToLinear(emi[2])};
             }
             ptm.opacity = alpha;
+            ptm.alphaCutout = (alpha < 0.99f);
             const std::uint32_t matIdx = static_cast<std::uint32_t>(resolvedRtMaterials.size());
             resolvedRtMaterials.push_back(ptm);
+            rtMaterialBaseTextures.push_back(item.material.baseTexture.get());
 
             render::SceneRenderList singleItemList;
             singleItemList.draws.push_back(item);
@@ -879,9 +1046,118 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
         scene.draws.push_back(std::move(md));
     }
 
+    for (auto it = rt.motionSubsets.begin(); it != rt.motionSubsets.end();) {
+        if (it->second.lastSeenFrame != curMotionFrame) {
+            if (it->second.motionMesh)
+                Graphics::Destroy(it->second.motionMesh);
+            it = rt.motionSubsets.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    for (auto it = rt.motionVerts.begin(); it != rt.motionVerts.end();) {
+        if (it->second.lastSeenFrame != curMotionFrame)
+            it = rt.motionVerts.erase(it);
+        else
+            ++it;
+    }
+
     if (rebuildGeometry) {
         if (rtMesh.indices.empty())
             return false;
+
+        // Pack unique base textures into a shared RGBA8 atlas (preserving real alpha for
+        // hair/eyelash cutout traversal + textured diffuse bounce & reflections).
+        struct PackedAtlasSlot {
+            std::array<float, 4> rect{0.0f, 0.0f, 1.0f, 1.0f};
+            bool hasAlphaCutout = false;
+            bool valid = false;
+        };
+        constexpr std::uint32_t kMaxTexDim = 256u;
+        constexpr std::uint32_t kAtlasDim = 2048u;
+        std::unordered_map<std::uint64_t, PackedAtlasSlot> packedSlots;
+        std::vector<const ModelReplayResource*> uniqueTextures;
+        for (const auto* tex : rtMaterialBaseTextures) {
+            if (!tex || !tex->key.id || tex->kind != ReplayResourceKind::Texture ||
+                tex->texture.levels.empty())
+                continue;
+            const auto& lvl = tex->texture.levels.front();
+            if (!lvl.width || !lvl.height ||
+                lvl.pixels.size() < std::size_t(lvl.width) * lvl.height * 4u)
+                continue;
+            if (packedSlots.emplace(tex->key.id, PackedAtlasSlot{}).second)
+                uniqueTextures.push_back(tex);
+        }
+        if (!uniqueTextures.empty()) {
+            std::vector<std::uint8_t> atlasRgba(std::size_t(kAtlasDim) * kAtlasDim * 4u, 255u);
+            std::uint32_t cursorX = 0u;
+            std::uint32_t cursorY = 0u;
+            std::uint32_t shelfH = 0u;
+            bool anyPacked = false;
+            for (const auto* tex : uniqueTextures) {
+                const auto& lvl = tex->texture.levels.front();
+                const std::uint32_t scale =
+                    (std::max)(1u, (std::max)(lvl.width, lvl.height) / kMaxTexDim);
+                const std::uint32_t tw = (std::max)(1u, lvl.width / scale);
+                const std::uint32_t th = (std::max)(1u, lvl.height / scale);
+                const std::uint32_t padW = tw + 2u;
+                const std::uint32_t padH = th + 2u;
+                if (cursorX + padW > kAtlasDim) {
+                    cursorX = 0u;
+                    cursorY += shelfH;
+                    shelfH = 0u;
+                }
+                if (cursorY + padH > kAtlasDim)
+                    continue;
+                bool hasTransparent = false;
+                for (std::uint32_t y = 0u; y < padH; ++y) {
+                    const std::uint32_t wy = (y + th - 1u) % th;
+                    const std::uint32_t sy = (std::min)(lvl.height - 1u, wy * scale);
+                    for (std::uint32_t x = 0u; x < padW; ++x) {
+                        const std::uint32_t wx = (x + tw - 1u) % tw;
+                        const std::uint32_t sx = (std::min)(lvl.width - 1u, wx * scale);
+                        const std::size_t src = (std::size_t(sy) * lvl.width + sx) * 4u;
+                        const std::size_t dst =
+                            (std::size_t(cursorY + y) * kAtlasDim + (cursorX + x)) * 4u;
+                        atlasRgba[dst + 0u] = lvl.pixels[src + 0u];
+                        atlasRgba[dst + 1u] = lvl.pixels[src + 1u];
+                        atlasRgba[dst + 2u] = lvl.pixels[src + 2u];
+                        atlasRgba[dst + 3u] = lvl.pixels[src + 3u];
+                        if (lvl.pixels[src + 3u] < 245u)
+                            hasTransparent = true;
+                    }
+                }
+                auto& slot = packedSlots[tex->key.id];
+                slot.rect = {float(cursorX + 1u) / float(kAtlasDim),
+                             float(cursorY + 1u) / float(kAtlasDim), float(tw) / float(kAtlasDim),
+                             float(th) / float(kAtlasDim)};
+                slot.hasAlphaCutout = hasTransparent;
+                slot.valid = true;
+                cursorX += padW;
+                shelfH = (std::max)(shelfH, padH);
+                anyPacked = true;
+            }
+            if (anyPacked) {
+                for (std::size_t mi = 0; mi < resolvedRtMaterials.size(); ++mi) {
+                    const auto* tex = rtMaterialBaseTextures[mi];
+                    if (!tex)
+                        continue;
+                    if (const auto it = packedSlots.find(tex->key.id);
+                        it != packedSlots.end() && it->second.valid) {
+                        resolvedRtMaterials[mi].atlas = true;
+                        resolvedRtMaterials[mi].atlasRect = it->second.rect;
+                        if (it->second.hasAlphaCutout)
+                            resolvedRtMaterials[mi].alphaCutout = true;
+                    }
+                }
+                rt.hybrid.SetAlbedoAtlas(std::move(atlasRgba), kAtlasDim, kAtlasDim);
+            } else {
+                rt.hybrid.ClearAlbedoAtlas();
+            }
+        } else {
+            rt.hybrid.ClearAlbedoAtlas();
+        }
+
         std::string geomErr;
         if (!rt.hybrid.BuildGeometry(rtMesh, geomErr, RayPTTraversal::Auto, &resolvedRtMaterials)) {
             return false;
@@ -894,6 +1170,10 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
         scene.taaJitterUv = jitterUv;
         scene.camera.proj = RayApplyProjectionJitter(scene.camera.proj, jitterUv);
     }
+    scene.hasPrevCamera = rt.hasPrevCamera;
+    scene.prevView = rt.hasPrevCamera ? rt.prevView : scene.camera.view;
+    scene.prevViewProj = rt.hasPrevCamera ? rt.prevViewProj
+                                          : RayMultiplyMatrix(scene.camera.view, scene.camera.proj);
 
     RenderGraphOptions graphOpts;
     graphOpts.allowPassCulling = true;
@@ -939,6 +1219,9 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
         return false;
     }
     rt.hybrid.CommitFrame();
+    rt.prevView = scene.camera.view;
+    rt.prevViewProj = RayMultiplyMatrix(scene.camera.view, scene.camera.proj);
+    rt.hasPrevCamera = true;
 
     RenderTargetReadback rb;
     if (!rt.host->ReadTarget(rt.finalTarget, rb, reason))
@@ -1376,6 +1659,7 @@ bool BuildRaySceneFrame(const render::SceneRenderList& sceneList, const RayConfi
         }
 
         const float emiLum = 0.299f * emi[0] + 0.587f * emi[1] + 0.114f * emi[2];
+        const float difLum = 0.299f * dif[0] + 0.587f * dif[1] + 0.114f * dif[2];
         if (md.transparent && !md.additive) {
             md.material.shadingModel = RayShadingModel::Default;
             if ((specLum > 0.35f && power >= 15.0f) || (accessory && alpha <= 0.6f)) {
@@ -1383,10 +1667,14 @@ bool BuildRaySceneFrame(const render::SceneRenderList& sceneList, const RayConfi
                 md.material.customDataA = 0.35f;
                 md.material.specularF0 = {0.06f, 0.06f, 0.06f};
             }
-        } else if (emiLum > 0.75f && specLum < 0.25f) {
+        } else if ((emiLum > 0.75f && specLum < 0.25f) ||
+                   (accessory && emiLum > 0.1f && difLum < 0.05f)) {
             md.material.shadingModel = RayShadingModel::Emissive;
-            md.material.emissiveIntensity = std::clamp(emiLum * 0.6f, 0.2f, 2.0f);
-            md.material.customDataB = {emi[0], emi[1], emi[2]};
+            const float emiMax = (std::max)({emi[0], emi[1], emi[2], 1.0f});
+            md.material.emissiveIntensity = (accessory && difLum < 0.05f)
+                                                ? std::clamp(emiLum * 2.5f, 0.5f, 4.0f)
+                                                : std::clamp(emiLum * 0.6f, 0.2f, 2.0f);
+            md.material.customDataB = {emi[0] / emiMax, emi[1] / emiMax, emi[2] / emiMax};
         } else if (!md.additive && dif[0] > dif[2] + 0.06f && dif[0] >= 0.75f && dif[1] >= 0.55f &&
                    dif[2] >= 0.40f && power <= 15.0f) {
             md.material.shadingModel = RayShadingModel::Skin;

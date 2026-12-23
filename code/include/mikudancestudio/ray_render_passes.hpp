@@ -94,7 +94,12 @@ struct RayMeshDraw {
     // When present the outline pass draws it verbatim in model space, so PMX
     // per-vertex edge scales survive the GPU path.
     graphics::MeshHandle outlineMesh{};
+    // Optional per-frame dynamic motion mesh (same index buffer as `mesh`) where
+    // POSITION holds current local position and NORMAL holds previous-frame local position.
+    graphics::MeshHandle motionMesh{};
     graphics::Matrix4x4 world{};
+    graphics::Matrix4x4 prevWorld{};
+    bool hasPrevWorld = false;
     graphics::TextureHandle albedoTexture{};    // Falls back to white texture when unset
     graphics::TextureHandle matcapTexture{};    // Falls back to checker texture when unset
     graphics::TextureHandle normalTexture{};    // Optional tangent-space normal map
@@ -127,6 +132,10 @@ struct RaySceneInputs {
     std::uint32_t width = 0;
     std::uint32_t height = 0;
     RayCameraParams camera{};
+    // Optional previous-frame camera matrices for rigid + skinned motion vectors.
+    bool hasPrevCamera = false;
+    graphics::Matrix4x4 prevView{};
+    graphics::Matrix4x4 prevViewProj{};
     RayConfig config{};
     std::vector<RayMeshDraw> draws;
     // Optional pre-computed 4-cascade light view/proj matrices. When
@@ -200,6 +209,9 @@ public:
     graphics::MaterialHandle MultiLightAlphaMat() const { return matMultiLightAlpha_; }
     graphics::MaterialHandle VolumetricFogMat() const { return matFog_; }
     graphics::MaterialHandle OutlineMat() const { return matOutline_; }
+    graphics::MaterialHandle MotionVectorMat(bool doubleSided = false) const {
+        return doubleSided ? matMotionVectorDouble_ : matMotionVector_;
+    }
 
     graphics::MaterialHandle SunShadowGenMat() const { return matSunShadowGen_; }
     graphics::MaterialHandle ShadowBlurMat() const { return matShadowBlur_; }
@@ -260,6 +272,8 @@ private:
     graphics::MaterialHandle matMultiLightAlpha_{};
     graphics::MaterialHandle matFog_{};
     graphics::MaterialHandle matOutline_{};
+    graphics::MaterialHandle matMotionVector_{};
+    graphics::MaterialHandle matMotionVectorDouble_{};
 
     graphics::MaterialHandle matSunShadowGen_{};
     graphics::MaterialHandle matShadowBlur_{};
@@ -312,6 +326,7 @@ struct RayGraphHandles {
     graphics::RenderGraphTextureHandle lightAlpha{};
     graphics::RenderGraphTextureHandle fogMap{};
     graphics::RenderGraphTextureHandle outlineMap{};
+    graphics::RenderGraphTextureHandle motionVectorMap{};
     graphics::RenderGraphTextureHandle shadowMap{};
     graphics::RenderGraphTextureHandle ssdoMap{};
     // Optional hybrid RT compute outputs (sampleable directly by deferred passes).
@@ -515,6 +530,20 @@ private:
     const RaySceneInputs& scene_;
     RayGraphHandles& handles_;
     graphics::RenderGraphTextureHandle outputTarget_{};
+};
+
+// Per-pixel rigid + skinned/morphed motion vectors (prevUv - currUv, prevViewZ, valid)
+class RayMotionVectorPass final : public graphics::RenderGraphPass {
+public:
+    RayMotionVectorPass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
+                        RayGraphHandles& handles);
+    void Setup(graphics::RenderGraphPassBuilder& builder) override;
+    void Execute(graphics::RenderGraphContext& context) override;
+
+private:
+    const RayProgramLibrary& lib_;
+    const RaySceneInputs& scene_;
+    RayGraphHandles& handles_;
 };
 
 // ============================================================================

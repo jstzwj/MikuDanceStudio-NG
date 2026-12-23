@@ -326,3 +326,18 @@ float4 VolumetricFogPS(FullscreenVSOut i) : SV_TARGET0 {
 float4 OutlinePS(MeshVSOut i) : SV_TARGET0 {
     return float4(Param0.rgb, saturate(Param1.x));
 }
+
+// Per-pixel rigid + skinned/morphed motion vectors for SVGF temporal reprojection.
+// Outputs (prevUv - currUv, prevViewZ, validFlag).
+float4 MotionVectorPS(MeshVSOut i) : SV_TARGET0 {
+    float alpha = Tex0.SampleLevel(SampLinearWrap, i.uv, 0).a * Param0.w;
+    clip(alpha - 0.999f);
+    float prevW = i.worldPos.z;
+    float prevViewZ = i.viewPos.x;
+    if (prevW <= 1e-4f || prevViewZ <= 1e-4f)
+        return float4(0.0f, 0.0f, 0.0f, 0.0f);
+    float2 currUv = i.pos.xy * ViewportParams.xy;
+    float2 prevNdc = i.worldPos.xy / prevW;
+    float2 prevUv = float2(prevNdc.x * 0.5f + 0.5f, 0.5f - prevNdc.y * 0.5f);
+    return float4(prevUv - currUv, prevViewZ, 1.0f);
+}

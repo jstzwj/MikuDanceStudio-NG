@@ -38,3 +38,25 @@ MeshVSOut OutlineVS(MeshVSIn i) {
     o.uv = i.uv;
     return o;
 }
+
+// Per-pixel motion vector vertex shader.
+// When Param5.z > 0.5 (dynamic/skinned/morphed mesh), the previous frame's
+// local-space position is packed into i.normal; otherwise i.pos is reused.
+// MatAux0 = prevWorld, MatAux1 = prevViewProj, MatAux2 = prevView.
+MeshVSOut MotionVectorVS(MeshVSIn i) {
+    MeshVSOut o;
+    float4 currWp = mul(float4(i.pos, 1.0f), MatWorld);
+    float4 currVp = mul(currWp, MatView);
+    o.pos = mul(currVp, MatProj);
+
+    float3 prevLocal = (Param5.z > 0.5f) ? i.normal : i.pos;
+    float4 prevWp = mul(float4(prevLocal, 1.0f), MatAux0);
+    float4 prevClip = mul(prevWp, MatAux1);
+    float prevViewZ = mul(prevWp, MatAux2).z;
+
+    o.worldPos = float3(prevClip.xy, prevClip.w);
+    o.viewPos = float3(prevViewZ, o.pos.w, 0.0f);
+    o.viewNormal = float3(0.0f, 0.0f, 1.0f);
+    o.uv = i.uv;
+    return o;
+}

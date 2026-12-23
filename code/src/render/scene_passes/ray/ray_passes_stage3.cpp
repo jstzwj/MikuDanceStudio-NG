@@ -565,6 +565,11 @@ bool BuildRayPipelineGraph(RenderGraph& graph, const RayProgramLibrary& lib,
     const bool useHybridRtao =
         hybridAvailable && scene.config.hybridRtao && scene.config.enableSSDO;
     const bool useHybridSurfelGi = hybridAvailable && scene.config.hybridSurfelGi;
+    const bool useHybridSsrPtPre =
+        hybridAvailable && scene.config.hybridSsrPtFallback && scene.config.enableSSR;
+    if (useHybridShadow || useHybridRtao || useHybridSurfelGi || useHybridSsrPtPre) {
+        graph.AddPass<RayMotionVectorPass>("RayMotionVectorPass", lib, scene, handles);
+    }
 
     if (scene.config.enableShadows && !useHybridShadow) {
         for (std::uint32_t c = 0; c < 4; ++c)

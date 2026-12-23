@@ -427,6 +427,111 @@ int RunBackend(GraphicsDeviceType deviceType, const char* label) {
         CHECK(label, underLuma < openLuma - 0.10f);
     }
 
+    // --- Test 5: Phase 2 alpha-cutout atlas traversal + motion vector pass ---
+    {
+        CpuMesh cutoutCanopyCpu;
+        cutoutCanopyCpu.vertices = {
+            {-2.4f, 1.8f, -1.5f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f},
+            {2.4f, 1.8f, -1.5f, 0.0f, 1.0f, 0.0f, 1.0f, 0.0f},
+            {2.4f, 1.8f, 1.5f, 0.0f, 1.0f, 0.0f, 1.0f, 1.0f},
+            {-2.4f, 1.8f, 1.5f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f},
+        };
+        cutoutCanopyCpu.indices = {0, 2, 1, 0, 3, 2};
+        const auto cutoutCanopyMesh = UploadMesh(cutoutCanopyCpu, reason);
+        CHECK(label, cutoutCanopyMesh);
+
+        // 4x4 RGBA8 atlas: left half (u < 0.5) transparent alpha=0, right half opaque alpha=255.
+        std::vector<std::uint8_t> atlas(4u * 4u * 4u, 255u);
+        for (std::uint32_t y = 0; y < 4u; ++y) {
+            for (std::uint32_t x = 0; x < 2u; ++x) {
+                const std::size_t off = (std::size_t(y) * 4u + x) * 4u;
+                atlas[off + 3u] = 0u;
+            }
+        }
+
+        RayPTMesh cutoutRtMesh;
+        std::vector<RayPTMaterial> cutoutMats(2);
+        cutoutMats[0].albedo = {0.8f, 0.8f, 0.8f};
+        cutoutMats[1].albedo = {0.8f, 0.8f, 0.8f};
+        cutoutMats[1].atlas = true;
+        cutoutMats[1].alphaCutout = true;
+        cutoutMats[1].atlasRect = {0.0f, 0.0f, 1.0f, 1.0f};
+        AppendMeshToRayPT(groundCpu, groundWorld, cutoutRtMesh);
+        const std::uint32_t baseV = static_cast<std::uint32_t>(cutoutRtMesh.positions.size() / 3u);
+        for (const auto& v : cutoutCanopyCpu.vertices) {
+            cutoutRtMesh.positions.insert(cutoutRtMesh.positions.end(), {v.px, v.py, v.pz});
+            cutoutRtMesh.normals.insert(cutoutRtMesh.normals.end(), {v.nx, v.ny, v.nz});
+            cutoutRtMesh.uvs.insert(cutoutRtMesh.uvs.end(), {v.u, v.v});
+        }
+        for (std::uint32_t idx : cutoutCanopyCpu.indices)
+            cutoutRtMesh.indices.push_back(baseV + idx);
+        cutoutRtMesh.triangleMaterial.push_back(1u);
+        cutoutRtMesh.triangleMaterial.push_back(1u);
+
+        RayHybridRtResources cutoutHybrid;
+        cutoutHybrid.SetAlbedoAtlas(std::move(atlas), 4u, 4u);
+        CHECK(label,
+              cutoutHybrid.Build(cutoutRtMesh, W, H, reason, RayPTTraversal::Auto, &cutoutMats));
+        CHECK(label, cutoutHybrid.HasAlbedoAtlas());
+        CHECK(label, cutoutHybrid.HasAlphaCutout());
+
+        // Dynamic motionMesh for ground: pack shifted previous-frame local positions in NORMAL.
+        CpuMesh groundMvCpu = groundCpu;
+        for (auto& v : groundMvCpu.vertices) {
+            v.nx = v.px + 0.35f;
+            v.ny = v.py;
+            v.nz = v.pz;
+        }
+        const auto groundMvMesh = UploadMesh(groundMvCpu, reason);
+        CHECK(label, groundMvMesh);
+
+        auto sc = scene;
+        sc.draws.clear();
+        RayMeshDraw gd;
+        gd.mesh = groundMesh;
+        gd.motionMesh = groundMvMesh;
+        gd.world = groundWorld;
+        gd.prevWorld = groundWorld;
+        gd.hasPrevWorld = true;
+        gd.material.albedo = {0.82f, 0.82f, 0.82f, 1.0f};
+        gd.material.smoothness = 0.25f;
+        gd.material.doubleSided = true;
+        sc.draws.push_back(gd);
+
+        sc.config.hybridRtEnabled = true;
+        sc.config.hybridRtShadows = true;
+        sc.config.hybridRtao = false;
+        sc.config.hybridSvgf = true;
+        sc.config.hybridSunAngularRadius = 0.0f;
+        sc.config.hybridShadowSamples = 1u;
+        sc.config.hybridSvgfAtrousIterations = 3u;
+
+        RenderGraphStats stats{};
+        std::vector<std::uint8_t> rgba;
+        CHECK(label, runFrame(sc, &cutoutHybrid, stats, rgba));
+        cutoutHybrid.CommitFrame();
+        sc.hasPrevCamera = true;
+        sc.prevView = sc.camera.view;
+        sc.prevViewProj = RayMultiplyMatrix(sc.camera.view, sc.camera.proj);
+        CHECK(label, runFrame(sc, &cutoutHybrid, stats, rgba));
+        cutoutHybrid.CommitFrame();
+        CHECK(label, stats.computePasses == 5u);
+
+        int holeX = 0, holeY = 0, solidX = 0, solidY = 0;
+        CHECK(label, ProjectWorldToPixel({-1.2f, 0.0f, 0.0f}, sc.camera, W, H, holeX, holeY));
+        CHECK(label, ProjectWorldToPixel({1.2f, 0.0f, 0.0f}, sc.camera, W, H, solidX, solidY));
+        std::vector<float> shadowOut;
+        CHECK(label, cutoutHybrid.ReadOutputShadow(shadowOut, reason));
+        for (float v : shadowOut)
+            CHECK(label, std::isfinite(v));
+        const float holeShadow = PatchMeanChannel(shadowOut, W, holeX, holeY, 1, 0);
+        const float solidShadow = PatchMeanChannel(shadowOut, W, solidX, solidY, 1, 0);
+        std::printf("ray_hybrid_rt[%s]: cutout+mv shadow(hole=%.3f, solid=%.3f)\n", label,
+                    holeShadow, solidShadow);
+        CHECK(label, holeShadow > 0.85f);
+        CHECK(label, solidShadow < 0.15f);
+    }
+
     std::printf("ray_hybrid_rt[%s]: PASS\n", label);
     return 0;
 }

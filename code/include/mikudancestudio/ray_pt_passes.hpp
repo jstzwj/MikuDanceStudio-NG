@@ -30,6 +30,7 @@ struct RayPTMaterial {
     float checkerColor[3] = {1.0f, 1.0f, 1.0f};
     float checkerScale = 1.0f;
     bool atlas = false;
+    bool alphaCutout = false;
     float opacity = 1.0f; // fractional surface coverage (stochastic alpha)
     // Normalized offset.xy and scale.zw, applied after wrapping interpolated UVs.
     std::array<float, 4> atlasRect{0.0f, 0.0f, 1.0f, 1.0f};

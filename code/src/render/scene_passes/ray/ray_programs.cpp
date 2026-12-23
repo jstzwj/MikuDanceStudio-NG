@@ -742,6 +742,19 @@ bool RayProgramLibrary::Initialize(std::string& reason) {
         rOut.alphaBlend = false;
         rOut.cull = CullMode::Clockwise;
         matOutline_ = makeMat(pOutline, rOut);
+
+        auto pMv = makeProgram("ray_motion_vector", "MotionVectorVS",
+                               MDS_RAY_SPIRV(ray_motion_vector_vs), true, "MotionVectorPS",
+                               MDS_RAY_SPIRV(ray_motion_vector_ps), kStageVSPS, {0}, {2}, 1);
+        RasterState rMv;
+        rMv.depthTest = true;
+        rMv.depthWrite = false;
+        rMv.depthCompare = CompareOp::LessEqual;
+        rMv.alphaBlend = false;
+        rMv.cull = CullMode::CounterClockwise;
+        matMotionVector_ = makeMat(pMv, rMv);
+        rMv.cull = CullMode::None;
+        matMotionVectorDouble_ = makeMat(pMv, rMv);
     }
 
     // === Stage 2 Programs & Materials ===
@@ -925,14 +938,14 @@ bool RayProgramLibrary::Initialize(std::string& reason) {
 
     if (!matForwardSky_ || !matGBufferOpaque_ || !matGBufferAlpha_ || !matPSSM_ || !matSSAOVis_ ||
         !matIBL_ || !matMultiLightOpaque_ || !matMultiLightAlpha_ || !matFog_ || !matOutline_ ||
-        !matSunShadowGen_ || !matShadowBlur_ || !matSSDO_ || !matSSDOBlur_ || !matDeferredOpaque_ ||
-        !matSSSSStencil_ || !matSSSSBlur_ || !matSSSSAlbedo_ || !matSSSSSpecAdd_ ||
-        !matDeferredTransparent_ || !matTransparentForward_ || !matTransparentComposite_ ||
-        !matOutlineComposite_ || !matSSRTrace_ || !matGaussianBlur_ || !matSSRCombine_ ||
-        !matBokehCoC_ || !matBokehHexBlur1_ || !matBokehHexGather_ || !matEyeLogLum_ ||
-        !matEyeAdapt_ || !matGlareDetect_ || !matStarStreak_ || !matGhostGlareComp_ ||
-        !matHDRTonemap_ || !matAA_ || !matSmaaEdge_ || !matSmaaWeight_ || !matSmaaBlend_ ||
-        !matCopy_) {
+        !matMotionVector_ || !matMotionVectorDouble_ || !matSunShadowGen_ || !matShadowBlur_ ||
+        !matSSDO_ || !matSSDOBlur_ || !matDeferredOpaque_ || !matSSSSStencil_ || !matSSSSBlur_ ||
+        !matSSSSAlbedo_ || !matSSSSSpecAdd_ || !matDeferredTransparent_ ||
+        !matTransparentForward_ || !matTransparentComposite_ || !matOutlineComposite_ ||
+        !matSSRTrace_ || !matGaussianBlur_ || !matSSRCombine_ || !matBokehCoC_ ||
+        !matBokehHexBlur1_ || !matBokehHexGather_ || !matEyeLogLum_ || !matEyeAdapt_ ||
+        !matGlareDetect_ || !matStarStreak_ || !matGhostGlareComp_ || !matHDRTonemap_ || !matAA_ ||
+        !matSmaaEdge_ || !matSmaaWeight_ || !matSmaaBlend_ || !matCopy_) {
         Shutdown();
         return false;
     }

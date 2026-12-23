@@ -584,4 +584,55 @@ void RayOutlinePass::Execute(RenderGraphContext& context) {
     }
 }
 
+// ============================================================================
+// RayMotionVectorPass (MotionVectorMap RGBA16F: prevUv-currUv, prevViewZ, valid)
+// ============================================================================
+
+RayMotionVectorPass::RayMotionVectorPass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
+                                         RayGraphHandles& handles)
+    : lib_(lib), scene_(scene), handles_(handles) {
+}
+
+void RayMotionVectorPass::Setup(RenderGraphPassBuilder& builder) {
+    builder.SetName("RayMotionVectorPass");
+    handles_.motionVectorMap = builder.CreateTransientTexture(
+        ColorDesc(scene_.width, scene_.height, GraphicsFormat::Rgba16Float));
+    builder.UseColorBuffer(handles_.motionVectorMap, 0, LoadOp::Clear, StoreOp::Store,
+                           Color{0, 0, 0, 0});
+    if (!handles_.depthMain) {
+        handles_.depthMain = builder.CreateTransientTexture(DepthDesc(scene_.width, scene_.height));
+        builder.UseDepthBuffer(handles_.depthMain, LoadOp::Clear, StoreOp::Store, 1.0f, 0);
+    } else {
+        builder.UseDepthBuffer(handles_.depthMain, LoadOp::Load, StoreOp::Store, 1.0f, 0);
+    }
+}
+
+void RayMotionVectorPass::Execute(RenderGraphContext& context) {
+    auto& cmd = context.Commands();
+    cmd.SetViewport(Viewport{0, 0, scene_.width, scene_.height, 0.0f, 1.0f});
+    const Matrix4x4 prevView = scene_.hasPrevCamera ? scene_.prevView : scene_.camera.view;
+    const Matrix4x4 prevViewProj = scene_.hasPrevCamera
+                                       ? scene_.prevViewProj
+                                       : RayMultiplyMatrix(scene_.camera.view, scene_.camera.proj);
+    for (const auto& draw : scene_.draws) {
+        if (!draw.cameraVisible || draw.transparent || !draw.mesh)
+            continue;
+        const bool useMotionMesh = scene_.hasPrevCamera && bool(draw.motionMesh);
+        RayPassConstants c{};
+        c.matWorld = draw.world;
+        c.matView = scene_.camera.view;
+        c.matProj = scene_.camera.proj;
+        c.matAux0 = (scene_.hasPrevCamera && draw.hasPrevWorld) ? draw.prevWorld : draw.world;
+        c.matAux1 = prevViewProj;
+        c.matAux2 = prevView;
+        SetViewportConstants(c, scene_.width, scene_.height);
+        SetVec4(c.param0, 0.0f, 0.0f, 0.0f, draw.material.albedo[3]);
+        SetVec4(c.param5, 0.0f, 0.0f, useMotionMesh ? 1.0f : 0.0f, 0.0f);
+        UploadConstants(cmd, c);
+        cmd.SetTexture(0, draw.albedoTexture ? draw.albedoTexture : lib_.WhiteTexture());
+        cmd.DrawMesh(useMotionMesh ? draw.motionMesh : draw.mesh, draw.world,
+                     lib_.MotionVectorMat(draw.material.doubleSided));
+    }
+}
+
 } // namespace mikudancestudio::ray

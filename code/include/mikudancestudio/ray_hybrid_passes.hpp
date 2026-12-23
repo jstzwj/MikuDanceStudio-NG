@@ -32,6 +32,12 @@ public:
     RayHybridRtResources(const RayHybridRtResources&) = delete;
     RayHybridRtResources& operator=(const RayHybridRtResources&) = delete;
 
+    // Optional RGBA8 sRGB albedo + linear alpha atlas for hit-point texture sampling
+    // and alpha-cutout traversal in Shadow/AO, SurfelGI, and SSR-PT passes.
+    // Call before BuildGeometry(); passing empty data clears the atlas.
+    void SetAlbedoAtlas(std::vector<std::uint8_t> rgba, std::uint32_t width, std::uint32_t height);
+    void ClearAlbedoAtlas();
+
     // Build acceleration structure and geometry/material buffers.
     bool BuildGeometry(const RayPTMesh& mesh, std::string& reason,
                        RayPTTraversal traversal = RayPTTraversal::Auto,
@@ -53,11 +59,11 @@ public:
 
     // Upload per-frame parameters before graph execution.
     bool UpdateParams(const RaySceneInputs& scene, bool traceShadows, bool traceAo,
-                      std::string& reason, bool allowHistory = true);
+                      std::string& reason, bool allowHistory = true, bool hasMotionVectors = false);
     bool UpdateSurfelGiParams(const RaySceneInputs& scene, std::string& reason,
-                              bool allowHistory = true);
+                              bool allowHistory = true, bool hasMotionVectors = false);
     bool UpdateSsrPtParams(const RaySceneInputs& scene, bool useSurfelGi, std::string& reason,
-                           bool allowHistory = true);
+                           bool allowHistory = true, bool hasMotionVectors = false);
 
     // Advance temporal ping-pong states and record previous camera matrices after Execute().
     void CommitFrame();
@@ -105,6 +111,10 @@ public:
     bool HasHistory() const { return hasHistory_; }
     bool HasGiHistory() const { return hasGiHistory_; }
     bool HasReflHistory() const { return hasReflHistory_; }
+    bool HasAlbedoAtlas() const { return atlasEnabled_; }
+    bool HasAlphaCutout() const { return hasAlphaCutout_; }
+    std::uint32_t AtlasWidth() const { return atlasWidth_; }
+    std::uint32_t AtlasHeight() const { return atlasHeight_; }
 
     // Shared geometry/accel accessors
     graphics::AccelerationStructureHandle Tlas() const { return tlas_; }
@@ -114,6 +124,8 @@ public:
     graphics::GraphicsBufferHandle IndicesBuffer() const { return indicesBuffer_; }
     graphics::GraphicsBufferHandle TriMaterialBuffer() const { return triMaterialBuffer_; }
     graphics::GraphicsBufferHandle MaterialsBuffer() const { return materialsBuffer_; }
+    graphics::TextureHandle AlbedoAtlasTexture() const { return albedoAtlasTex_; }
+    graphics::TextureHandle DummyWhiteTexture() const { return dummyWhiteTex_; }
 
     // M1 Shadow/AO + SVGF accessors
     graphics::GraphicsBufferHandle ShadowAoParamsBuffer() const { return shadowAoParams_; }
@@ -221,6 +233,13 @@ private:
 
     // Shared acceleration & geometry/material buffers
     bool usesRayQuery_ = false;
+    bool atlasEnabled_ = false;
+    bool hasAlphaCutout_ = false;
+    std::uint32_t atlasWidth_ = 1;
+    std::uint32_t atlasHeight_ = 1;
+    std::vector<std::uint8_t> stagedAtlasRgba_;
+    std::uint32_t stagedAtlasWidth_ = 0;
+    std::uint32_t stagedAtlasHeight_ = 0;
     std::uint32_t bvhNodeCount_ = 0;
     std::uint32_t bvhTriangleOffset_ = 0;
     std::uint32_t triangleCount_ = 0;
@@ -233,6 +252,8 @@ private:
     graphics::GraphicsBufferHandle indicesBuffer_{};
     graphics::GraphicsBufferHandle triMaterialBuffer_{};
     graphics::GraphicsBufferHandle materialsBuffer_{};
+    graphics::TextureHandle albedoAtlasTex_{};
+    graphics::TextureHandle dummyWhiteTex_{};
 
     // Shared camera temporal state
     std::uint32_t frameIndex_ = 0;
@@ -327,15 +348,16 @@ private:
 
 class RayHybridShadowAoPass final : public graphics::RenderGraphPass {
 public:
-    RayHybridShadowAoPass(const RayHybridRtResources& resources,
-                          graphics::RenderGraphTextureHandle gbufferNormal,
-                          graphics::RenderGraphTextureHandle gbufferDepth,
-                          graphics::RenderGraphBufferHandle paramsBuf,
-                          graphics::RenderGraphAccelerationStructureHandle tlas,
-                          graphics::RenderGraphBufferHandle bvhBuf,
-                          graphics::RenderGraphBufferHandle positionsBuf,
-                          graphics::RenderGraphBufferHandle indicesBuf,
-                          graphics::ComputeTextureHandle rawOutput);
+    RayHybridShadowAoPass(
+        const RayHybridRtResources& resources, graphics::RenderGraphTextureHandle gbufferNormal,
+        graphics::RenderGraphTextureHandle gbufferDepth,
+        graphics::RenderGraphBufferHandle paramsBuf,
+        graphics::RenderGraphAccelerationStructureHandle tlas,
+        graphics::RenderGraphBufferHandle bvhBuf, graphics::RenderGraphBufferHandle positionsBuf,
+        graphics::RenderGraphBufferHandle normalsBuf, graphics::RenderGraphBufferHandle indicesBuf,
+        graphics::RenderGraphBufferHandle triMaterialBuf,
+        graphics::RenderGraphBufferHandle materialsBuf, graphics::TextureHandle albedoAtlasTex,
+        graphics::ComputeTextureHandle rawOutput);
     void Setup(graphics::RenderGraphPassBuilder& builder) override;
     void Execute(graphics::RenderGraphContext& context) override;
 
@@ -347,7 +369,11 @@ private:
     graphics::RenderGraphAccelerationStructureHandle tlas_{};
     graphics::RenderGraphBufferHandle bvhBuf_{};
     graphics::RenderGraphBufferHandle positionsBuf_{};
+    graphics::RenderGraphBufferHandle normalsBuf_{};
     graphics::RenderGraphBufferHandle indicesBuf_{};
+    graphics::RenderGraphBufferHandle triMaterialBuf_{};
+    graphics::RenderGraphBufferHandle materialsBuf_{};
+    graphics::TextureHandle albedoAtlasTex_{};
     graphics::ComputeTextureHandle rawOutput_{};
 };
 
@@ -356,6 +382,7 @@ public:
     RayHybridSvgfTemporalPass(
         const RayHybridRtResources& resources, graphics::RenderGraphTextureHandle gbufferNormal,
         graphics::RenderGraphTextureHandle gbufferDepth,
+        graphics::RenderGraphTextureHandle motionVectors,
         graphics::RenderGraphBufferHandle paramsBuf, graphics::RenderGraphBufferHandle prevHistory,
         graphics::RenderGraphBufferHandle currHistory, graphics::ComputeTextureHandle rawShadowAo,
         graphics::ComputeTextureHandle atrousInit, graphics::ComputeTextureHandle bentNormalOut);
@@ -366,6 +393,7 @@ private:
     const RayHybridRtResources& resources_;
     graphics::RenderGraphTextureHandle gbufferNormal_{};
     graphics::RenderGraphTextureHandle gbufferDepth_{};
+    graphics::RenderGraphTextureHandle motionVectors_{};
     graphics::RenderGraphBufferHandle paramsBuf_{};
     graphics::RenderGraphBufferHandle prevHistory_{};
     graphics::RenderGraphBufferHandle currHistory_{};
@@ -435,7 +463,8 @@ public:
         graphics::RenderGraphBufferHandle bvhBuf, graphics::RenderGraphBufferHandle positionsBuf,
         graphics::RenderGraphBufferHandle normalsBuf, graphics::RenderGraphBufferHandle indicesBuf,
         graphics::RenderGraphBufferHandle triMaterialBuf,
-        graphics::RenderGraphBufferHandle materialsBuf);
+        graphics::RenderGraphBufferHandle materialsBuf, graphics::TextureHandle albedoAtlasTex,
+        graphics::TextureHandle skyboxTex);
     void Setup(graphics::RenderGraphPassBuilder& builder) override;
     void Execute(graphics::RenderGraphContext& context) override;
 
@@ -452,6 +481,8 @@ private:
     graphics::RenderGraphBufferHandle indicesBuf_{};
     graphics::RenderGraphBufferHandle triMaterialBuf_{};
     graphics::RenderGraphBufferHandle materialsBuf_{};
+    graphics::TextureHandle albedoAtlasTex_{};
+    graphics::TextureHandle skyboxTex_{};
 };
 
 class RayHybridSurfelSamplePass final : public graphics::RenderGraphPass {
@@ -481,6 +512,7 @@ public:
     RayHybridGiSvgfTemporalPass(const RayHybridRtResources& resources,
                                 graphics::RenderGraphTextureHandle gbufferNormal,
                                 graphics::RenderGraphTextureHandle gbufferDepth,
+                                graphics::RenderGraphTextureHandle motionVectors,
                                 graphics::RenderGraphBufferHandle paramsBuf,
                                 graphics::RenderGraphBufferHandle prevHistory,
                                 graphics::RenderGraphBufferHandle currHistory,
@@ -493,6 +525,7 @@ private:
     const RayHybridRtResources& resources_;
     graphics::RenderGraphTextureHandle gbufferNormal_{};
     graphics::RenderGraphTextureHandle gbufferDepth_{};
+    graphics::RenderGraphTextureHandle motionVectors_{};
     graphics::RenderGraphBufferHandle paramsBuf_{};
     graphics::RenderGraphBufferHandle prevHistory_{};
     graphics::RenderGraphBufferHandle currHistory_{};
@@ -543,8 +576,8 @@ public:
         graphics::RenderGraphBufferHandle triMaterialBuf,
         graphics::RenderGraphBufferHandle materialsBuf,
         graphics::RenderGraphBufferHandle surfelGridBuf,
-        graphics::RenderGraphBufferHandle surfelStampBuf,
-        graphics::ComputeTextureHandle rawReflOut);
+        graphics::RenderGraphBufferHandle surfelStampBuf, graphics::TextureHandle albedoAtlasTex,
+        graphics::TextureHandle skyboxTex, graphics::ComputeTextureHandle rawReflOut);
     void Setup(graphics::RenderGraphPassBuilder& builder) override;
     void Execute(graphics::RenderGraphContext& context) override;
 
@@ -564,6 +597,8 @@ private:
     graphics::RenderGraphBufferHandle materialsBuf_{};
     graphics::RenderGraphBufferHandle surfelGridBuf_{};
     graphics::RenderGraphBufferHandle surfelStampBuf_{};
+    graphics::TextureHandle albedoAtlasTex_{};
+    graphics::TextureHandle skyboxTex_{};
     graphics::ComputeTextureHandle rawReflOut_{};
 };
 
@@ -573,6 +608,7 @@ public:
                                   graphics::RenderGraphTextureHandle gbufferAlbedo,
                                   graphics::RenderGraphTextureHandle gbufferNormal,
                                   graphics::RenderGraphTextureHandle gbufferDepth,
+                                  graphics::RenderGraphTextureHandle motionVectors,
                                   graphics::RenderGraphBufferHandle paramsBuf,
                                   graphics::RenderGraphBufferHandle prevHistory,
                                   graphics::RenderGraphBufferHandle currHistory,
@@ -586,6 +622,7 @@ private:
     graphics::RenderGraphTextureHandle gbufferAlbedo_{};
     graphics::RenderGraphTextureHandle gbufferNormal_{};
     graphics::RenderGraphTextureHandle gbufferDepth_{};
+    graphics::RenderGraphTextureHandle motionVectors_{};
     graphics::RenderGraphBufferHandle paramsBuf_{};
     graphics::RenderGraphBufferHandle prevHistory_{};
     graphics::RenderGraphBufferHandle currHistory_{};

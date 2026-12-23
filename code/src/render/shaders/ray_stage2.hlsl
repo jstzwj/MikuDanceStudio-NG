@@ -745,8 +745,8 @@ float4 TransparentForwardPS(MeshVSOut i) : SV_TARGET0 {
 float4 TransparentCompositePS(FullscreenVSOut i) : SV_TARGET0 {
     float4 trans = Tex0.SampleLevel(SampPoint, i.uv, 0);
     float4 opaque = Tex1.SampleLevel(SampPoint, i.uv, 0);
-    float4 gb4 = Tex2.SampleLevel(SampPoint, i.uv, 0);
-    float4 gb3 = Tex3.SampleLevel(SampPoint, i.uv, 0);
+    float4 gb3 = Tex2.SampleLevel(SampPoint, i.uv, 0);
+    float4 gb4 = Tex3.SampleLevel(SampPoint, i.uv, 0);
     float3 scn = Tex4.SampleLevel(SampPoint, i.uv, 0).rgb;
 
     float3 background = (gb4.x > 0.0f) ? (opaque.rgb + scn) : scn;

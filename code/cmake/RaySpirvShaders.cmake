@@ -27,6 +27,7 @@ endfunction()
 mds_ray_spirv(ray_fullscreen_vs FullscreenVS vs_6_0 ray_vertex.hlsl)
 mds_ray_spirv(ray_mesh_vs MeshVS vs_6_0 ray_vertex.hlsl)
 mds_ray_spirv(ray_outline_vs OutlineVS vs_6_0 ray_vertex.hlsl)
+mds_ray_spirv(ray_motion_vector_vs MotionVectorVS vs_6_0 ray_vertex.hlsl)
 
 # Stage 1 Pixel Shaders
 mds_ray_spirv(ray_forward_sky_ps ForwardSkyPS ps_6_0 ray_stage1.hlsl)
@@ -40,6 +41,7 @@ mds_ray_spirv(ray_multi_light_opaque_ps MultiLightOpaquePS ps_6_0 ray_stage1.hls
 mds_ray_spirv(ray_multi_light_alpha_ps MultiLightAlphaPS ps_6_0 ray_stage1.hlsl)
 mds_ray_spirv(ray_volumetric_fog_ps VolumetricFogPS ps_6_0 ray_stage1.hlsl)
 mds_ray_spirv(ray_outline_ps OutlinePS ps_6_0 ray_stage1.hlsl)
+mds_ray_spirv(ray_motion_vector_ps MotionVectorPS ps_6_0 ray_stage1.hlsl)
 
 # Stage 2 Pixel Shaders
 mds_ray_spirv(ray_sun_shadow_gen_ps SunShadowGenPS ps_6_0 ray_stage2.hlsl)

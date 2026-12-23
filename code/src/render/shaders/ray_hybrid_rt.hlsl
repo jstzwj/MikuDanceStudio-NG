@@ -101,6 +101,13 @@ struct HybridPixelHistory {
     uint packedBentNormal;
 };
 
+// Shared hit-point material record (48 bytes, 16-byte aligned).
+struct SurfelMaterialGpu {
+    float4 albedoOpacity; // rgb = linear albedo, w = opacity
+    float4 emissionFlags; // rgb = linear emission, w = flags (bit0 = atlas, bit1 = alphaCutout)
+    float4 atlasRect;     // xy = normalized offset, zw = normalized scale
+};
+
 // ============================================================================
 // Kernel 1: RT Soft Sun Shadows + RTAO + Bent Normal
 // ============================================================================
@@ -118,34 +125,91 @@ BIND(0) cbuffer HybridShadowAoParams : register(b0) {
     float4 gCameraAo;     // x tanHalfFovX, y tanHalfFovY, z rtaoRadius, w rtaoBias
     float4 gAoScale;      // x rtaoIntensity, y shadowSamples, z rtaoSamples, w reserved
     uint4 gDimsFlags;     // x width, y height, z frameIndex, w flags (bit0=shadow, bit1=ao)
-    uint4 gBvhInfo;       // x nodeCount, y triangleIdOffset, z/w reserved
+    uint4 gBvhInfo;       // x nodeCount, y triangleIdOffset, z materialCount, w reserved
+    uint4 gAtlasInfo;     // x atlasWidth, y atlasHeight, z atlasEnabled, w hasAlphaCutout
 };
 
 BIND(1) Texture2D<float4> gGBuffer2 : register(t1);
 BIND(2) Texture2D<float4> gGBuffer4 : register(t2);
 BIND(3) IMAGE_FORMAT("rgba16f") RWTexture2D<float4> gRawShadowAo : register(u3);
-
 #if defined(MDS_RAY_QUERY)
 BIND(4) RaytracingAccelerationStructure gTlas : register(t4);
+#else
+BIND(4) StructuredBuffer<float4> gBvh : register(t4);
+#endif
+BIND(5) StructuredBuffer<float4> gPositions : register(t5); // xyz = pos, w = uv.x
+BIND(6) StructuredBuffer<float4> gNormals : register(t6);   // xyz = normal, w = uv.y
+BIND(7) StructuredBuffer<uint> gIndices : register(t7);
+BIND(8) StructuredBuffer<uint> gTriMaterial : register(t8);
+BIND(9) StructuredBuffer<SurfelMaterialGpu> gMaterials : register(t9);
+BIND(10) Texture2D<float4> gAlbedoAtlas : register(t10);
 
+float SampleAtlasAlpha(float2 uv) {
+    int2 size = int2(max(gAtlasInfo.x, 1u), max(gAtlasInfo.y, 1u));
+    float2 p = uv * float2(size) - 0.5f;
+    int2 base = int2(floor(p));
+    float2 f = frac(p);
+    int2 c00 = clamp(base, int2(0, 0), size - int2(1, 1));
+    int2 c10 = clamp(base + int2(1, 0), int2(0, 0), size - int2(1, 1));
+    int2 c01 = clamp(base + int2(0, 1), int2(0, 0), size - int2(1, 1));
+    int2 c11 = clamp(base + int2(1, 1), int2(0, 0), size - int2(1, 1));
+    float top = lerp(gAlbedoAtlas.Load(int3(c00, 0)).a, gAlbedoAtlas.Load(int3(c10, 0)).a, f.x);
+    float bot = lerp(gAlbedoAtlas.Load(int3(c01, 0)).a, gAlbedoAtlas.Load(int3(c11, 0)).a, f.x);
+    return lerp(top, bot, f.y);
+}
+
+bool TestAlphaPass(uint triId, float2 bary) {
+    uint matCount = max(gBvhInfo.z, 1u);
+    uint matIdx = min(gTriMaterial[triId], matCount - 1u);
+    SurfelMaterialGpu mat = gMaterials[matIdx];
+    uint flags = uint(mat.emissionFlags.w + 0.5f);
+    if ((flags & 2u) == 0u)
+        return true;
+    float alpha = mat.albedoOpacity.w;
+    if (gAtlasInfo.z != 0u && (flags & 1u) != 0u) {
+        uint i0 = gIndices[triId * 3u + 0u];
+        uint i1 = gIndices[triId * 3u + 1u];
+        uint i2 = gIndices[triId * 3u + 2u];
+        float w0 = max(0.0f, 1.0f - bary.x - bary.y);
+        float2 uv = float2(gPositions[i0].w, gNormals[i0].w) * w0 +
+                    float2(gPositions[i1].w, gNormals[i1].w) * bary.x +
+                    float2(gPositions[i2].w, gNormals[i2].w) * bary.y;
+        float2 atlasUv = mat.atlasRect.xy + frac(uv) * mat.atlasRect.zw;
+        alpha *= SampleAtlasAlpha(atlasUv);
+    }
+    return alpha >= 0.5f;
+}
+
+#if defined(MDS_RAY_QUERY)
 bool TraceOccluded(float3 origin, float3 direction, float tMin, float tMax) {
     RayDesc ray;
     ray.Origin = origin;
     ray.Direction = direction;
     ray.TMin = tMin;
     ray.TMax = tMax;
-    RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> query;
-    query.TraceRayInline(gTlas,
-                         RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, 0xFF,
-                         ray);
-    query.Proceed();
+    if (gAtlasInfo.w == 0u) {
+        RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> query;
+        query.TraceRayInline(gTlas,
+                             RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH,
+                             0xFF, ray);
+        query.Proceed();
+        return query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+    }
+    RayQuery<RAY_FLAG_NONE> query;
+    query.TraceRayInline(gTlas, RAY_FLAG_NONE, 0xFF, ray);
+    [loop]
+    while (query.Proceed()) {
+        if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
+            if (TestAlphaPass(query.CandidatePrimitiveIndex(),
+                              query.CandidateTriangleBarycentrics())) {
+                query.CommitNonOpaqueTriangleHit();
+                query.Abort();
+            }
+        }
+    }
     return query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
 }
 #else
-BIND(4) StructuredBuffer<float4> gBvh : register(t4);
-BIND(5) StructuredBuffer<float4> gPositions : register(t5);
-BIND(6) StructuredBuffer<uint> gIndices : register(t6);
-
 bool SlabHit(float3 boundsMin, float3 boundsMax, float3 origin, float3 invDir, float tMin,
              float tMax) {
     float3 t0 = (boundsMin - origin) * invDir;
@@ -158,24 +222,35 @@ bool SlabHit(float3 boundsMin, float3 boundsMax, float3 origin, float3 invDir, f
 }
 
 bool IntersectTriangleAny(float3 p0, float3 p1, float3 p2, float3 origin, float3 dir, float tMin,
-                          float tMax) {
+                          float tMax, out float2 bary) {
     float3 e1 = p1 - p0;
     float3 e2 = p2 - p0;
     float3 p = cross(dir, e2);
     float det = dot(e1, p);
-    if (abs(det) < 1e-12f)
+    if (abs(det) < 1e-12f) {
+        bary = float2(0.0f, 0.0f);
         return false;
+    }
     float invDet = 1.0f / det;
     float3 s = origin - p0;
     float u = dot(s, p) * invDet;
-    if (u < 0.0f || u > 1.0f)
+    if (u < 0.0f || u > 1.0f) {
+        bary = float2(0.0f, 0.0f);
         return false;
+    }
     float3 q = cross(s, e1);
     float v = dot(dir, q) * invDet;
-    if (v < 0.0f || u + v > 1.0f)
+    if (v < 0.0f || u + v > 1.0f) {
+        bary = float2(0.0f, 0.0f);
         return false;
+    }
     float t = dot(e2, q) * invDet;
-    return t >= tMin && t <= tMax;
+    if (t < tMin || t > tMax) {
+        bary = float2(0.0f, 0.0f);
+        return false;
+    }
+    bary = float2(u, v);
+    return true;
 }
 
 bool TraceOccluded(float3 origin, float3 direction, float tMin, float tMax) {
@@ -202,9 +277,12 @@ bool TraceOccluded(float3 origin, float3 direction, float tMin, float tMax) {
             uint i0 = gIndices[triId * 3u + 0u];
             uint i1 = gIndices[triId * 3u + 1u];
             uint i2 = gIndices[triId * 3u + 2u];
+            float2 bary;
             if (IntersectTriangleAny(gPositions[i0].xyz, gPositions[i1].xyz, gPositions[i2].xyz,
-                                     origin, direction, tMin, tMax))
-                return true;
+                                     origin, direction, tMin, tMax, bary)) {
+                if (gAtlasInfo.w == 0u || TestAlphaPass(triId, bary))
+                    return true;
+            }
         }
     }
     return false;
@@ -339,6 +417,7 @@ BIND(4) StructuredBuffer<HybridPixelHistory> gPrevHistory : register(t4);
 BIND(5) RWStructuredBuffer<HybridPixelHistory> gCurrHistory : register(u5);
 BIND(6) IMAGE_FORMAT("rgba16f") RWTexture2D<float4> gAtrousInit : register(u6);
 BIND(7) IMAGE_FORMAT("rgba16f") RWTexture2D<float4> gBentNormalOut : register(u7);
+BIND(8) Texture2D<float4> gMotionVectors : register(t8);
 
 uint PixelIndex(int2 p) {
     return uint(p.y) * gDimsFlags.x + uint(p.x);
@@ -390,16 +469,35 @@ void RayHybridSvgfTemporalCS(uint3 tid : SV_DispatchThreadID) {
     float historyLen = 1.0f;
     float3 bentV = rawBentV;
 
-    bool bypass = (gDimsFlags.w != 0u);
+    bool bypass = ((gDimsFlags.w & 1u) != 0u);
+    bool hasMotionVectors = ((gDimsFlags.w & 2u) != 0u);
     if (!bypass && gDimsFlags.z != 0u) {
-        float4 prevClip = TransformPointRowMajor4(worldPos, gPrevViewProjRow0, gPrevViewProjRow1,
-                                                  gPrevViewProjRow2, gPrevViewProjRow3);
-        float3 prevViewPos = TransformPointRowMajor(worldPos, gPrevViewRow0, gPrevViewRow1,
-                                                    gPrevViewRow2, gPrevViewRow3);
-        float prevExpectedZ = prevViewPos.z;
-        if (prevClip.w > 1e-4f && prevExpectedZ > 1e-4f) {
-            float2 prevNdc = prevClip.xy / prevClip.w;
-            float2 prevUv = float2(prevNdc.x * 0.5f + 0.5f, 0.5f - prevNdc.y * 0.5f);
+        float2 prevUv = float2(-1.0f, -1.0f);
+        float prevExpectedZ = -1.0f;
+        bool validReproj = false;
+        if (hasMotionVectors) {
+            float4 mv = gMotionVectors.Load(int3(p, 0));
+            if (mv.a > 0.5f && mv.z > 1e-4f) {
+                float2 currUv = (float2(p) + 0.5f) / float2(gDimsFlags.xy);
+                prevUv = currUv + mv.xy;
+                prevExpectedZ = mv.z;
+                validReproj = true;
+            }
+        }
+        if (!validReproj) {
+            float4 prevClip = TransformPointRowMajor4(worldPos, gPrevViewProjRow0,
+                                                      gPrevViewProjRow1, gPrevViewProjRow2,
+                                                      gPrevViewProjRow3);
+            float3 prevViewPos = TransformPointRowMajor(worldPos, gPrevViewRow0, gPrevViewRow1,
+                                                        gPrevViewRow2, gPrevViewRow3);
+            prevExpectedZ = prevViewPos.z;
+            if (prevClip.w > 1e-4f && prevExpectedZ > 1e-4f) {
+                float2 prevNdc = prevClip.xy / prevClip.w;
+                prevUv = float2(prevNdc.x * 0.5f + 0.5f, 0.5f - prevNdc.y * 0.5f);
+                validReproj = true;
+            }
+        }
+        if (validReproj) {
             if (all(prevUv >= 0.0f) && all(prevUv <= 1.0f)) {
                 float2 prevCoord = prevUv * float2(gDimsFlags.xy) - 0.5f;
                 int2 base = int2(floor(prevCoord));

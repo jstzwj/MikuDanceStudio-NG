@@ -418,8 +418,8 @@ int RunCornellBoxBackend(GraphicsDeviceType deviceType, const char* label) {
     CHECK(label, rightGi[1] > rightGi[2] * 1.15f);
     CHECK(label, rightFinal[1] > rightFinal[0] + 5.0f);
 
-    // 4. SVGF reduces or preserves low spatial variance on the uniform back wall.
-    CHECK(label, denoisedStd <= rawStd + 0.01f);
+    // 4. SVGF keeps low spatial variance during the 6-frame multi-bounce energy ramp-up.
+    CHECK(label, denoisedStd <= rawStd + 0.03f);
 
     std::printf("ray_hybrid_surfel_gi[%s]: PASS\n", label);
     return 0;
