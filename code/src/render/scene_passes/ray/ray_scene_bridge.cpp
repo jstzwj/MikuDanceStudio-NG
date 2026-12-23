@@ -241,108 +241,19 @@ struct HybridReplayTexEntry {
     TextureHandle handle{};
 };
 
-struct HybridMeshKey {
-    std::uint64_t vertexId = 0;
-    std::uint64_t vertexVersion = 0;
-    std::uint64_t indexId = 0;
-    std::uint64_t indexVersion = 0;
-    std::uint32_t firstIndex = 0;
-    std::uint32_t indexCount = 0;
-    bool operator==(const HybridMeshKey& o) const {
-        return vertexId == o.vertexId && vertexVersion == o.vertexVersion && indexId == o.indexId &&
-               indexVersion == o.indexVersion && firstIndex == o.firstIndex &&
-               indexCount == o.indexCount;
-    }
-};
-
-struct HybridMeshKeyHash {
-    std::size_t operator()(const HybridMeshKey& k) const noexcept {
-        std::uint64_t h = 14695981039346656037ull;
-        auto mix = [&](std::uint64_t v) {
-            h ^= v;
-            h *= 1099511628211ull;
-        };
-        mix(k.vertexId);
-        mix(k.vertexVersion);
-        mix(k.indexId);
-        mix(k.indexVersion);
-        mix((std::uint64_t(k.firstIndex) << 32u) | k.indexCount);
-        return static_cast<std::size_t>(h);
-    }
-};
+using HybridBuffer = std::shared_ptr<const ModelReplayResource>;
 
 struct HybridVertexHistory {
     std::uint64_t version = 0;
     std::uint64_t lastSeenFrame = 0;
-    bool hasPrev = false;
-    std::vector<float> currPositions;
-    std::vector<float> prevPositions;
+    HybridBuffer current;
+    HybridBuffer motion;
 };
 
 struct HybridSubsetMotion {
     graphics::Matrix4x4 prevWorld{};
-    bool hasPrevWorld = false;
     std::uint64_t lastSeenFrame = 0;
-    std::uint64_t motionVertexVersion = 0;
-    MeshHandle motionMesh{};
 };
-
-MeshHandle UploadDynamicMotionMesh(const std::shared_ptr<const ModelReplayResource>& vertices,
-                                   const std::vector<float>& prevPositions,
-                                   const std::shared_ptr<const ModelReplayResource>& indices,
-                                   rhi::VertexLayout layout, std::uint32_t firstIndex,
-                                   std::uint32_t indexCount, std::string& reason) {
-    if (!vertices || vertices->bytes.empty() || !indexCount)
-        return {};
-    const std::size_t stride = 32u + AdditionalVertexUvs(layout) * 16u;
-    if (stride < 32u || (vertices->bytes.size() % stride) != 0u)
-        return {};
-    const std::size_t vcount = vertices->bytes.size() / stride;
-    if (prevPositions.size() != vcount * 3u)
-        return {};
-    const bool indexed = indices && !indices->bytes.empty();
-    const std::size_t elemSize =
-        indexed && indices->indexFormat == rhi::IndexFormat::UInt32 ? 4u : 2u;
-    const std::size_t available = indexed ? (indices->bytes.size() / elemSize) : vcount;
-    if (firstIndex > available || indexCount > available - firstIndex)
-        return {};
-
-    std::vector<float> packedVerts;
-    std::vector<std::uint32_t> packedIndices;
-    packedIndices.reserve(indexCount);
-
-    std::unordered_map<std::uint32_t, std::uint32_t> remap;
-    remap.reserve(indexCount);
-    for (std::uint32_t i = 0; i < indexCount; ++i) {
-        std::uint32_t srcIdx = firstIndex + i;
-        if (indexed) {
-            srcIdx = 0u;
-            std::memcpy(&srcIdx, indices->bytes.data() + std::size_t(firstIndex + i) * elemSize,
-                        elemSize);
-        }
-        if (srcIdx >= vcount)
-            return {};
-        auto [it, inserted] = remap.emplace(srcIdx, static_cast<std::uint32_t>(remap.size()));
-        if (inserted) {
-            const std::uint8_t* vp = vertices->bytes.data() + std::size_t(srcIdx) * stride;
-            float v[8]{};
-            std::memcpy(v, vp, 32u);
-            // Pack previous-frame local position into NORMAL for MotionVectorVS.
-            v[3] = prevPositions[std::size_t(srcIdx) * 3u + 0u];
-            v[4] = prevPositions[std::size_t(srcIdx) * 3u + 1u];
-            v[5] = prevPositions[std::size_t(srcIdx) * 3u + 2u];
-            packedVerts.insert(packedVerts.end(), v, v + 8);
-        }
-        packedIndices.push_back(it->second);
-    }
-
-    MeshDesc md;
-    md.layout = graphics::VertexLayout::PositionNormalUv;
-    md.indexFormat = graphics::IndexFormat::UInt32;
-    md.vertices = {packedVerts.data(), packedVerts.size() * sizeof(float)};
-    md.indices = {packedIndices.data(), packedIndices.size() * sizeof(std::uint32_t)};
-    return Graphics::CreateMesh(md, reason);
-}
 
 struct HybridBridgeRuntime {
     std::mutex mutex;
@@ -356,6 +267,8 @@ struct HybridBridgeRuntime {
     std::uint32_t taaFrameIndex = 0;
     std::uint64_t motionFrameNo = 0;
     bool hasPrevCamera = false;
+    HistoryIdentity previousSource{};
+    bool frameComplete = true;
     graphics::Matrix4x4 prevView{};
     graphics::Matrix4x4 prevViewProj{};
     std::uint64_t cachedGeometryHash = 0;
@@ -372,41 +285,35 @@ struct HybridBridgeRuntime {
     std::unordered_map<std::string, TextureHandle> tex2dCache;
     std::unordered_map<std::string, TextureHandle> iesCache;
     std::unordered_map<std::uint64_t, HybridReplayTexEntry> replayTexCache;
-    std::unordered_map<HybridMeshKey, MeshHandle, HybridMeshKeyHash> meshCache;
     std::unordered_map<std::uint64_t, HybridVertexHistory> motionVerts;
     std::unordered_map<std::uint64_t, HybridSubsetMotion> motionSubsets;
     bool initialized = false;
     bool unavailable = false;
 
     void ClearMotionLocked() {
-        for (auto& kv : motionSubsets) {
-            if (kv.second.motionMesh)
-                Graphics::Destroy(kv.second.motionMesh);
-        }
         motionSubsets.clear();
         motionVerts.clear();
         hasPrevCamera = false;
         motionFrameNo = 0;
     }
 
-    void ClearMeshesLocked() {
-        for (auto& kv : meshCache) {
-            if (kv.second)
-                Graphics::Destroy(kv.second);
-        }
-        meshCache.clear();
+    void ClearSceneAssetsLocked() {
+        for (auto& kv : replayTexCache)
+            if (kv.second.handle)
+                Graphics::Destroy(kv.second.handle);
+        replayTexCache.clear();
+        cachedStaticPieceHashes.clear();
+        cachedStaticPieces.clear();
+        cachedAtlasSlots.clear();
+        cachedGeometryHash = 0;
+        cachedAtlasHash = 0;
     }
 
     void ShutdownLocked() {
         if (host) {
             GraphicsHost::BindScope bind(*host);
             ClearMotionLocked();
-            ClearMeshesLocked();
-            for (auto& kv : replayTexCache) {
-                if (kv.second.handle)
-                    Graphics::Destroy(kv.second.handle);
-            }
-            replayTexCache.clear();
+            ClearSceneAssetsLocked();
             for (auto& kv : envCache) {
                 if (kv.second.handle)
                     Graphics::Destroy(kv.second.handle);
@@ -436,11 +343,9 @@ struct HybridBridgeRuntime {
         host.reset();
         targetWidth = 0;
         targetHeight = 0;
-        cachedGeometryHash = 0;
-        cachedAtlasHash = 0;
-        cachedAtlasSlots.clear();
-        cachedStaticPieces.clear();
-        cachedStaticPieceHashes.clear();
+        previousSource = {};
+        frameComplete = true;
+        taaFrameIndex = 0;
         initialized = false;
         unavailable = false;
     }
@@ -485,63 +390,130 @@ std::uint64_t ComputeSceneGeometryHash(const render::SceneRenderList& sceneList,
         mixBytes(item.material.diffuse.data(), sizeof(item.material.diffuse));
         mixBytes(item.material.ambient.data(), sizeof(item.material.ambient));
         mixBytes(item.material.emissive.data(), sizeof(item.material.emissive));
+        mixBytes(item.material.specular.data(), sizeof(item.material.specular));
+        mixBytes(&item.material.additive, sizeof(item.material.additive));
+        mixBytes(&item.vertexLayout, sizeof(item.vertexLayout));
+        mixBytes(&item.sceneObject, sizeof(item.sceneObject));
         mixBytes(&item.sceneSubset, sizeof(item.sceneSubset));
     }
     const std::uint64_t ovCount = cfg.materialOverrides.size();
     mixBytes(&ovCount, sizeof(ovCount));
+    // These overrides change the lighting buffer even on a paused pose.
+    for (const auto& [name, material] : cfg.materialOverrides) {
+        mixBytes(name.data(), name.size());
+        const auto mixValue = [&](const auto& value) {
+            const bool present = value.has_value();
+            mixBytes(&present, sizeof(present));
+            if (present)
+                mixBytes(&*value, sizeof(*value));
+        };
+        mixValue(material.shadingModel);
+        mixValue(material.albedo);
+        mixValue(material.emissiveIntensity);
+    }
     return h;
 }
 
-MeshHandle UploadLiveSliceMesh(const std::shared_ptr<const ModelReplayResource>& vertices,
-                               const std::shared_ptr<const ModelReplayResource>& indices,
-                               rhi::VertexLayout layout, std::uint32_t firstIndex,
-                               std::uint32_t indexCount, std::string& reason) {
-    if (!vertices || vertices->bytes.empty() || indexCount < 3u)
-        return {};
-    const std::size_t stride = 32u + AdditionalVertexUvs(layout) * 16u;
-    const std::size_t vcount = vertices->bytes.size() / stride;
-    if (vcount < 3u)
-        return {};
-
-    const bool indexed = indices && !indices->bytes.empty();
-    const std::size_t elemSize =
-        indexed && indices->indexFormat == rhi::IndexFormat::UInt32 ? 4u : 2u;
-    const std::size_t available = indexed ? (indices->bytes.size() / elemSize) : vcount;
-    if (firstIndex > available || indexCount > available - firstIndex)
-        return {};
-
-    std::vector<float> packedVerts;
-    std::vector<std::uint32_t> packedIndices;
-    packedIndices.reserve(indexCount);
-
-    std::unordered_map<std::uint32_t, std::uint32_t> remap;
-    remap.reserve(indexCount);
-    for (std::uint32_t i = 0; i < indexCount; ++i) {
-        std::uint32_t srcIdx = firstIndex + i;
-        if (indexed) {
-            srcIdx = 0u;
-            std::memcpy(&srcIdx, indices->bytes.data() + std::size_t(firstIndex + i) * elemSize,
-                        elemSize);
-        }
-        if (srcIdx >= vcount)
-            return {};
-        auto [it, inserted] = remap.emplace(srcIdx, static_cast<std::uint32_t>(remap.size()));
-        if (inserted) {
-            const std::uint8_t* vp = vertices->bytes.data() + std::size_t(srcIdx) * stride;
-            float v[8]{};
-            std::memcpy(v, vp, 32u);
-            packedVerts.insert(packedVerts.end(), v, v + 8);
-        }
-        packedIndices.push_back(it->second);
+// All material ranges of a model share one vertex and index upload per frame.
+// The bridge retires this host's scene after each readback, so local replay IDs
+// can be reused next frame. Keep them apart from Graphics mesh/texture keys.
+class HybridFrameMeshes {
+public:
+    ~HybridFrameMeshes() {
+        for (const auto mesh : handles_)
+            Graphics::Destroy(mesh);
     }
 
-    MeshDesc md;
-    md.layout = graphics::VertexLayout::PositionNormalUv;
-    md.indexFormat = graphics::IndexFormat::UInt32;
-    md.vertices = {packedVerts.data(), packedVerts.size() * sizeof(float)};
-    md.indices = {packedIndices.data(), packedIndices.size() * sizeof(std::uint32_t)};
-    return Graphics::CreateMesh(md, reason);
-}
+    HybridBuffer Vertices(const ModelReplayResource& source, rhi::VertexLayout layout) {
+        const std::size_t stride = VertexStride + AdditionalVertexUvs(layout) * 16u;
+        if (source.bytes.size() % stride != 0)
+            return {};
+        auto& cached = buffers_[&source];
+        if (!cached) {
+            auto buffer = NewBuffer(ReplayResourceKind::Vertices);
+            if (stride == VertexStride) {
+                buffer->bytes = source.bytes;
+            } else {
+                // Hybrid shaders consume the base position, normal and UV only.
+                const std::size_t count = source.bytes.size() / stride;
+                buffer->bytes.resize(count * VertexStride);
+                auto* dst = buffer->bytes.data();
+                for (std::size_t i = 0; i < count; ++i)
+                    std::memcpy(dst + i * VertexStride, source.bytes.data() + i * stride,
+                                VertexStride);
+            }
+            buffer->bytes.Seal();
+            cached = std::move(buffer);
+        }
+        return cached;
+    }
+
+    HybridBuffer Motion(const ModelReplayResource& current, const ModelReplayResource& previous) {
+        // MotionVectorVS reads previous local position from NORMAL.
+        auto buffer = NewBuffer(ReplayResourceKind::Vertices);
+        buffer->bytes = current.bytes;
+        auto* dst = buffer->bytes.data();
+        for (std::size_t i = 0; i < current.bytes.size(); i += VertexStride)
+            std::memcpy(dst + i + 3 * sizeof(float), previous.bytes.data() + i, 3 * sizeof(float));
+        buffer->bytes.Seal();
+        return buffer;
+    }
+
+    MeshHandle Import(const render::SceneDrawItem& item, const HybridBuffer& vertices) {
+        if (!vertices || item.indexCount < 3u)
+            return {};
+        ModelReplayDraw draw;
+        draw.vertices = vertices->key;
+        draw.pipeline.vertexLayout = vertices->vertexLayout;
+        draw.pipeline.topology = PrimitiveTopology::TriangleList;
+        draw.vertexCount = static_cast<std::uint32_t>(vertices->bytes.size() / VertexStride);
+        HybridBuffer indices;
+        if (item.indices && !item.indices->bytes.empty()) {
+            auto& cached = buffers_[item.indices.get()];
+            if (!cached) {
+                auto buffer = NewBuffer(ReplayResourceKind::Indices);
+                buffer->indexFormat = item.indices->indexFormat;
+                buffer->bytes = item.indices->bytes;
+                buffer->bytes.Seal();
+                cached = std::move(buffer);
+            }
+            indices = cached;
+            const unsigned step = indices->indexFormat == rhi::IndexFormat::UInt32 ? 4u : 2u;
+            if (!indices->bytes.IndicesFit(item.firstIndex, item.indexCount, step,
+                                           draw.vertexCount))
+                return {};
+            draw.indexed = true;
+            draw.indices = indices->key;
+            draw.firstIndex = item.firstIndex;
+            draw.indexCount = item.indexCount;
+        } else {
+            if (item.firstIndex > draw.vertexCount ||
+                item.indexCount > draw.vertexCount - item.firstIndex)
+                return {};
+            draw.indexed = false;
+            draw.firstVertex = item.firstIndex;
+            draw.drawVertexCount = item.indexCount;
+        }
+        std::string error;
+        const auto mesh = graphics::ImportFrameMesh(draw, vertices, indices, error);
+        if (mesh)
+            handles_.push_back(mesh);
+        return mesh;
+    }
+
+private:
+    std::shared_ptr<ModelReplayResource> NewBuffer(ReplayResourceKind kind) {
+        auto buffer = std::make_shared<ModelReplayResource>();
+        buffer->key = {nextId_++, 1};
+        buffer->kind = kind;
+        return buffer;
+    }
+
+    static constexpr std::size_t VertexStride = 8u * sizeof(float);
+    std::uint64_t nextId_ = 1ull << 60;
+    std::unordered_map<const ModelReplayResource*, HybridBuffer> buffers_;
+    std::vector<MeshHandle> handles_;
+};
 
 bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
                                  const RayConfig& inConfig, RenderFrame& outFrame,
@@ -602,14 +574,38 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
         rt.initialized = true;
     }
 
-    if (rt.targetWidth != width || rt.targetHeight != height || !rt.finalTarget) {
-        if (rt.finalTarget) {
-            Graphics::Destroy(rt.finalTarget);
-            rt.finalTarget = {};
-        }
+    constexpr std::uint64_t frameScene = 1;
+    if (!rt.frameComplete) {
+        if (!rt.host->WaitForPending(15000, reason))
+            return false;
+        if (rt.host->LiveFrameCount() && !rt.host->UnloadScene(frameScene, reason))
+            return false;
+    }
+    const auto& source = sceneList.source;
+    const bool seek =
+        source.frame < rt.previousSource.frame || source.frame - rt.previousSource.frame > 1;
+    const bool resized = rt.targetWidth != width || rt.targetHeight != height;
+    const bool sceneChanged = source.scene != rt.previousSource.scene ||
+                              source.sourceDevice != rt.previousSource.sourceDevice ||
+                              source.deviceEpoch != rt.previousSource.deviceEpoch;
+    if (sceneChanged)
+        rt.ClearSceneAssetsLocked();
+    const bool useTaa = inConfig.aaMode == RayAntiAliasingMode::TAA;
+    if (!rt.frameComplete || resized || sceneChanged || seek || useTaa != bool(rt.taaHistory)) {
+        rt.ClearMotionLocked();
+        rt.hybrid.ResetHistory();
+        rt.taaFrameIndex = 0;
         if (rt.taaHistory) {
             Graphics::Destroy(rt.taaHistory);
             rt.taaHistory = {};
+        }
+    }
+    // An aborted build may already have updated motion vertices and stamps.
+    rt.frameComplete = false;
+    if (resized || !rt.finalTarget) {
+        if (rt.finalTarget) {
+            Graphics::Destroy(rt.finalTarget);
+            rt.finalTarget = {};
         }
         graphics::RenderTextureDesc td;
         td.width = width;
@@ -624,7 +620,6 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
         rt.targetHeight = height;
     }
 
-    const bool useTaa = inConfig.aaMode == RayAntiAliasingMode::TAA;
     if (useTaa && !rt.taaHistory) {
         graphics::RenderTextureDesc hd;
         hd.width = width;
@@ -733,10 +728,6 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
 
     const std::uint64_t geomHash = ComputeSceneGeometryHash(sceneList, inConfig);
     const bool rebuildGeometry = (geomHash != rt.cachedGeometryHash) || !rt.hybrid.HasGeometry();
-    if (rebuildGeometry) {
-        if (rt.meshCache.size() > 512u)
-            rt.ClearMeshesLocked();
-    }
 
     RaySceneInputs scene;
     scene.width = width;
@@ -809,6 +800,7 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
         atlasHash *= 1099511628211ull;
     };
     const std::uint64_t curMotionFrame = ++rt.motionFrameNo;
+    HybridFrameMeshes meshes;
 
     for (const auto& item : sceneList.draws) {
         if (!item.vertices || item.vertices->bytes.empty())
@@ -830,107 +822,39 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
         if (alpha <= 0.005f)
             continue;
 
-        const HybridMeshKey mkey{item.vertices->key.id,
-                                 item.vertices->key.version,
-                                 item.indices ? item.indices->key.id : 0ull,
-                                 item.indices ? item.indices->key.version : 0ull,
-                                 item.firstIndex,
-                                 item.indexCount};
-        MeshHandle meshHandle{};
-        if (const auto it = rt.meshCache.find(mkey); it != rt.meshCache.end()) {
-            meshHandle = it->second;
-        } else {
-            std::string meshErr;
-            meshHandle = UploadLiveSliceMesh(item.vertices, item.indices, item.vertexLayout,
-                                             item.firstIndex, item.indexCount, meshErr);
-            if (!meshHandle)
-                continue;
-            rt.meshCache[mkey] = meshHandle;
-        }
-
+        const auto vertices = meshes.Vertices(*item.vertices, item.vertexLayout);
         RayMeshDraw md;
-        md.mesh = meshHandle;
+        md.mesh = meshes.Import(item, vertices);
+        if (!md.mesh)
+            continue;
         md.world = ToMat4(item.world);
-        {
-            const std::uint64_t vId = item.vertices->key.id;
-            const std::uint64_t vVer = item.vertices->key.version;
-            const std::size_t stride = 32u + AdditionalVertexUvs(item.vertexLayout) * 16u;
-            if (vId != 0ull && stride >= 32u && (item.vertices->bytes.size() % stride) == 0u) {
-                const std::size_t vcount = item.vertices->bytes.size() / stride;
-                auto& vh = rt.motionVerts[vId];
-                if (vh.lastSeenFrame != curMotionFrame) {
-                    if (vh.version != vVer || vh.currPositions.size() != vcount * 3u) {
-                        const bool sameCount =
-                            (vh.currPositions.size() == vcount * 3u) && (vh.lastSeenFrame != 0ull);
-                        if (sameCount) {
-                            vh.prevPositions.swap(vh.currPositions);
-                            vh.hasPrev = true;
-                        } else {
-                            vh.prevPositions.clear();
-                            vh.hasPrev = false;
-                        }
-                        vh.currPositions.resize(vcount * 3u);
-                        for (std::size_t vi = 0; vi < vcount; ++vi) {
-                            std::memcpy(vh.currPositions.data() + vi * 3u,
-                                        item.vertices->bytes.data() + vi * stride,
-                                        3u * sizeof(float));
-                        }
-                        vh.version = vVer;
-                    } else {
-                        vh.hasPrev = false;
-                    }
-                    vh.lastSeenFrame = curMotionFrame;
-                }
-
-                const std::uint64_t skey = (std::uint64_t(item.sceneObject) << 32u) |
-                                           static_cast<std::uint32_t>(item.sceneSubset);
-                auto& sm = rt.motionSubsets[skey];
-                md.hasPrevWorld = sm.hasPrevWorld;
-                md.prevWorld = sm.hasPrevWorld ? sm.prevWorld : md.world;
-                if (vh.hasPrev && !vh.prevPositions.empty()) {
-                    if (!sm.motionMesh || sm.motionVertexVersion != vVer) {
-                        if (sm.motionMesh) {
-                            Graphics::Destroy(sm.motionMesh);
-                            sm.motionMesh = {};
-                        }
-                        std::string mvErr;
-                        sm.motionMesh = UploadDynamicMotionMesh(
-                            item.vertices, vh.prevPositions, item.indices, item.vertexLayout,
-                            item.firstIndex, item.indexCount, mvErr);
-                        sm.motionVertexVersion = vVer;
-                    }
-                    md.motionMesh = sm.motionMesh;
-                } else if (sm.motionMesh) {
-                    Graphics::Destroy(sm.motionMesh);
-                    sm.motionMesh = {};
-                    sm.motionVertexVersion = 0u;
-                }
-                sm.prevWorld = md.world;
-                sm.hasPrevWorld = true;
-                sm.lastSeenFrame = curMotionFrame;
+        const auto vertexId = item.vertices->key.id;
+        if (vertexId) {
+            auto& history = rt.motionVerts[vertexId];
+            if (history.lastSeenFrame != curMotionFrame) {
+                history.motion.reset();
+                if (history.current && history.version != item.vertices->key.version &&
+                    history.current->bytes.size() == vertices->bytes.size())
+                    history.motion = meshes.Motion(*vertices, *history.current);
+                history.current = vertices;
+                history.version = item.vertices->key.version;
+                history.lastSeenFrame = curMotionFrame;
             }
+
+            const auto subsetId = (std::uint64_t(item.sceneObject) << 32u) |
+                                  static_cast<std::uint32_t>(item.sceneSubset);
+            auto& subset = rt.motionSubsets[subsetId];
+            md.hasPrevWorld = subset.lastSeenFrame != 0;
+            md.prevWorld = md.hasPrevWorld ? subset.prevWorld : md.world;
+            if (md.hasPrevWorld && history.motion)
+                md.motionMesh = meshes.Import(item, history.motion);
+            subset.prevWorld = md.world;
+            subset.lastSeenFrame = curMotionFrame;
         }
         if (!accessory && item.material.drawsOutline && item.outlineVertices &&
             !item.outlineVertices->bytes.empty()) {
-            const HybridMeshKey okey{item.outlineVertices->key.id,
-                                     item.outlineVertices->key.version,
-                                     item.indices ? item.indices->key.id : 0ull,
-                                     item.indices ? item.indices->key.version : 0ull,
-                                     item.firstIndex,
-                                     item.indexCount};
-            MeshHandle outlineMesh{};
-            if (const auto it = rt.meshCache.find(okey); it != rt.meshCache.end()) {
-                outlineMesh = it->second;
-            } else {
-                std::string outErr;
-                outlineMesh =
-                    UploadLiveSliceMesh(item.outlineVertices, item.indices, item.vertexLayout,
-                                        item.firstIndex, item.indexCount, outErr);
-                if (outlineMesh)
-                    rt.meshCache[okey] = outlineMesh;
-            }
-            if (outlineMesh)
-                md.outlineMesh = outlineMesh;
+            md.outlineMesh =
+                meshes.Import(item, meshes.Vertices(*item.outlineVertices, item.vertexLayout));
         }
         if (item.material.baseTexture)
             md.albedoTexture = getReplayTex(item.material.baseTexture);
@@ -1096,8 +1020,17 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
                 mixP(item.world.data(), sizeof(item.world));
                 return ph;
             }();
+            // Extracted triangles have local indices. Keep their source identity
+            // in the compatibility key, excluding pose-dependent vertex versions.
+            mixStatic(&pieceKey, sizeof(pieceKey));
+            mixStatic(&vertexId, sizeof(vertexId));
+            if (item.indices) {
+                mixStatic(&item.indices->key.id, sizeof(item.indices->key.id));
+                mixStatic(&item.indices->key.version, sizeof(item.indices->key.version));
+            }
+            mixStatic(&item.firstIndex, sizeof(item.firstIndex));
+            mixStatic(&item.indexCount, sizeof(item.indexCount));
             if (isStatic) {
-                mixStatic(&pieceKey, sizeof(pieceKey));
                 mixStatic(&pieceHash, sizeof(pieceHash));
                 mixStatic(ptm.albedo.data(), sizeof(ptm.albedo));
                 mixStatic(ptm.emission.data(), sizeof(ptm.emission));
@@ -1149,8 +1082,6 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
 
     for (auto it = rt.motionSubsets.begin(); it != rt.motionSubsets.end();) {
         if (it->second.lastSeenFrame != curMotionFrame) {
-            if (it->second.motionMesh)
-                Graphics::Destroy(it->second.motionMesh);
             it = rt.motionSubsets.erase(it);
         } else {
             ++it;
@@ -1168,7 +1099,7 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
             return false;
 
         const auto tAtlas0 = std::chrono::steady_clock::now();
-        const bool atlasChanged = (atlasHash != rt.cachedAtlasHash) || !rt.hybrid.HasAlbedoAtlas();
+        const bool atlasChanged = atlasHash != rt.cachedAtlasHash || !rt.hybrid.HasGeometry();
         if (atlasChanged) {
             constexpr std::uint32_t kMaxTexDim = 256u;
             constexpr std::uint32_t kAtlasDim = 2048u;
@@ -1247,7 +1178,6 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
             } else {
                 rt.hybrid.ClearAlbedoAtlas();
             }
-            rt.cachedAtlasHash = atlasHash;
         }
         auto applyAtlasSlots = [&](std::vector<RayPTMaterial>& mats,
                                    const std::vector<const ModelReplayResource*>& texs) {
@@ -1276,6 +1206,7 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
             return false;
         }
         geomMs = msSince(tGeom0, std::chrono::steady_clock::now());
+        rt.cachedAtlasHash = atlasHash;
         rt.cachedGeometryHash = geomHash;
     }
 
@@ -1296,6 +1227,12 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
     RenderGraph graph(*rt.host, graphOpts);
     if (!graph.Begin(reason))
         return false;
+    // This offscreen host belongs to the bridge. Retire its frame-local
+    // targets after readback while retaining the imported material textures.
+    graph.SetSceneNamespace(frameScene);
+    for (const auto& draw : scene.draws)
+        if (draw.albedoTexture)
+            graph.ImportTexture(draw.albedoTexture);
 
     RayGraphHandles handles;
     RayPipelineImports imports;
@@ -1343,15 +1280,19 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
     RenderTargetReadback rb;
     if (!rt.host->ReadTarget(rt.finalTarget, rb, reason))
         return false;
+    const auto tRetire = std::chrono::steady_clock::now();
+    if (!rt.host->UnloadScene(frameScene, reason))
+        return false;
     if (profileEnabled) {
         const auto tEnd = std::chrono::steady_clock::now();
-        std::fprintf(stderr,
-                     "[hybrid-profile] mode=%s half=%d slice=%u atlas=%.1fms geom=%.1fms "
-                     "graph=%.1fms exec=%.1fms read=%.1fms total=%.1fms\n",
-                     rt.hybrid.UsesRayQuery() ? "RayQuery" : "ComputeBVH",
-                     scene.config.hybridHalfRes ? 1 : 0, scene.config.hybridSurfelTimeSlice,
-                     atlasMs, geomMs, msSince(tGraph0, tExec0), msSince(tExec0, tRead0),
-                     msSince(tRead0, tEnd), msSince(tFrameStart, tEnd));
+        std::fprintf(
+            stderr,
+            "[hybrid-profile] mode=%s half=%d slice=%u atlas=%.1fms geom=%.1fms "
+            "graph=%.1fms exec=%.1fms read=%.1fms retire=%.1fms total=%.1fms historyFrame=%u\n",
+            rt.hybrid.UsesRayQuery() ? "RayQuery" : "ComputeBVH",
+            scene.config.hybridHalfRes ? 1 : 0, scene.config.hybridSurfelTimeSlice, atlasMs, geomMs,
+            msSince(tGraph0, tExec0), msSince(tExec0, tRead0), msSince(tRead0, tRetire),
+            msSince(tRetire, tEnd), msSince(tFrameStart, tEnd), rt.hybrid.FrameIndex());
     }
 
     RenderFrame compiled;
@@ -1410,6 +1351,8 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
         return false;
     }
 
+    rt.previousSource = source;
+    rt.frameComplete = true;
     outFrame = std::move(compiled);
     reason.clear();
     return true;

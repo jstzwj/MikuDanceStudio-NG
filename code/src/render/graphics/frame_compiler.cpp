@@ -122,6 +122,7 @@ struct BoundTexture {
 struct CompileState {
     rhi::RenderFrame frame;
     const NativeComputeTextureResolver* resolveComputeTexture = nullptr;
+    const SampledTextureResolver* resolveSampledTexture = nullptr;
     const std::vector<rhi::ModelReplayResource>* lastProgramResources = nullptr;
     std::string reason;
     std::optional<std::size_t> pass;
@@ -503,6 +504,18 @@ bool ApplyShaderDraw(CompileState& state, const RecordedCommand& command,
                         return false;
                     shader.textures.push_back({binding.slot, texture->externalTexture->key, {}});
                 } else {
+                    if (state.resolveSampledTexture && *state.resolveSampledTexture &&
+                        texture->levels.size() == 1 &&
+                        texture->description.format == GraphicsFormat::Rgba8Unorm) {
+                        const auto native = (*state.resolveSampledTexture)(found->second.texture);
+                        if (native) {
+                            rhi::ReplayShaderTextureBinding resident;
+                            resident.slot = binding.slot;
+                            resident.residentTexture = native;
+                            shader.textures.push_back(std::move(resident));
+                            continue;
+                        }
+                    }
                     rhi::ModelReplayResource resource;
                     resource.key = {found->second.texture.value | kTextureResourceBit, 1};
                     resource.kind = rhi::ReplayResourceKind::Texture;
@@ -512,7 +525,7 @@ bool ApplyShaderDraw(CompileState& state, const RecordedCommand& command,
                         rhi::RgbaImage image;
                         image.width = levelWidth;
                         image.height = levelHeight;
-                        image.pixels = rhi::SnapshotBytes::CopySealed(level.data(), level.size());
+                        image.pixels = level;
                         resource.texture.levels.push_back(std::move(image));
                         levelWidth = (std::max)(1u, levelWidth / 2);
                         levelHeight = (std::max)(1u, levelHeight / 2);
@@ -574,8 +587,7 @@ bool ApplyShaderDraw(CompileState& state, const RecordedCommand& command,
         vertices.key = {command.mesh.value, 1};
         vertices.kind = rhi::ReplayResourceKind::Vertices;
         vertices.vertexLayout = layout;
-        vertices.bytes =
-            rhi::SnapshotBytes::CopySealed(mesh->vertices.data(), mesh->vertices.size());
+        vertices.bytes = mesh->vertices;
         if (!AddResource(state.frame, std::move(vertices), state.reason))
             return false;
         if (indexCount) {
@@ -584,8 +596,7 @@ bool ApplyShaderDraw(CompileState& state, const RecordedCommand& command,
             indices.kind = rhi::ReplayResourceKind::Indices;
             indices.vertexLayout = layout;
             indices.indexFormat = MapIndexFormat(mesh->indexFormat);
-            indices.bytes =
-                rhi::SnapshotBytes::CopySealed(mesh->indices.data(), mesh->indices.size());
+            indices.bytes = mesh->indices;
             if (!AddResource(state.frame, std::move(indices), state.reason))
                 return false;
         }
@@ -717,7 +728,7 @@ bool ApplyDraw(CompileState& state, const RecordedCommand& command,
     vertices.key = {command.mesh.value, 1};
     vertices.kind = rhi::ReplayResourceKind::Vertices;
     vertices.vertexLayout = layout;
-    vertices.bytes = rhi::SnapshotBytes::CopySealed(mesh->vertices.data(), mesh->vertices.size());
+    vertices.bytes = mesh->vertices;
     if (!AddResource(state.frame, std::move(vertices), state.reason))
         return false;
 
@@ -727,7 +738,7 @@ bool ApplyDraw(CompileState& state, const RecordedCommand& command,
         indices.kind = rhi::ReplayResourceKind::Indices;
         indices.vertexLayout = layout;
         indices.indexFormat = MapIndexFormat(mesh->indexFormat);
-        indices.bytes = rhi::SnapshotBytes::CopySealed(mesh->indices.data(), mesh->indices.size());
+        indices.bytes = mesh->indices;
         if (!AddResource(state.frame, std::move(indices), state.reason))
             return false;
     }
@@ -797,7 +808,7 @@ bool ApplyDraw(CompileState& state, const RecordedCommand& command,
             rhi::RgbaImage image;
             image.width = levelWidth;
             image.height = levelHeight;
-            image.pixels = rhi::SnapshotBytes::CopySealed(level.data(), level.size());
+            image.pixels = level;
             textureResource.texture.levels.push_back(std::move(image));
             levelWidth = std::max(1u, levelWidth / 2);
             levelHeight = std::max(1u, levelHeight / 2);
@@ -863,7 +874,7 @@ bool ApplyCopy(CompileState& state, const RecordedCommand& command,
         rhi::RgbaImage image;
         image.width = width;
         image.height = height;
-        image.pixels = rhi::SnapshotBytes::CopySealed(level.data(), level.size());
+        image.pixels = level;
         resource.texture.levels.push_back(std::move(image));
         width = std::max(1u, width / 2);
         height = std::max(1u, height / 2);
@@ -898,12 +909,14 @@ bool ApplyGenerateMips(CompileState& state, const RecordedCommand& command,
 
 bool CompileFrame(const FrameCommandStream& stream, const ResourceRegistry& registry,
                   CompiledFrame& compiled, std::string& reason,
-                  const NativeComputeTextureResolver& resolveComputeTexture) {
+                  const NativeComputeTextureResolver& resolveComputeTexture,
+                  const SampledTextureResolver& resolveSampledTexture) {
     // Shadow-only streams intentionally have no RGBA8 final color.
     compiled = {};
     reason.clear();
     CompileState state;
     state.resolveComputeTexture = &resolveComputeTexture;
+    state.resolveSampledTexture = &resolveSampledTexture;
     state.frame.shadowOnly = stream.shadowOnly;
 
     // Temporary targets are declared before use; keep their descriptions even

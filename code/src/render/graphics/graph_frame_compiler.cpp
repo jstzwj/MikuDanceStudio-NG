@@ -6,6 +6,19 @@
 
 namespace mikudancestudio::graphics {
 
+MeshHandle ImportFrameMesh(const rhi::ModelReplayDraw& draw,
+                           std::shared_ptr<const rhi::ModelReplayResource> vertices,
+                           std::shared_ptr<const rhi::ModelReplayResource> indices,
+                           std::string& reason) {
+    auto* runtime = detail::ActiveRuntime();
+    if (!runtime || !runtime->context) {
+        reason = "graphics_not_initialized";
+        return {};
+    }
+    return runtime->context->ImportExternalMesh(draw, std::move(vertices), std::move(indices),
+                                                reason);
+}
+
 struct OfflineRenderGraphCompiler::Impl {
     std::shared_ptr<detail::GraphicsRuntime> runtime;
     rhi::FrameGraphScheduleCache cache;

@@ -6114,6 +6114,57 @@
       "template": ""
     },
     {
+      "call": "auto result = ImportFrameMesh(draw, vertices, indices, reason);",
+      "cat": "function",
+      "declaration": "MeshHandle ImportFrameMesh(const rhi::ModelReplayDraw& draw, std::shared_ptr<const rhi::ModelReplayResource> vertices, std::shared_ptr<const rhi::ModelReplayResource> indices, std::string& reason)",
+      "diagnostic": false,
+      "doc": "Register a draw range on the bound GraphicsHost. Ranges sharing replay keys must reference the same buffers. Release the handle with Graphics::Destroy.",
+      "examples": [],
+      "group": "graphics",
+      "header": "code/include/mikudancestudio/graphics_frame_compiler.hpp",
+      "headerName": "graphics_frame_compiler.hpp",
+      "id": "graphics::ImportFrameMesh",
+      "key": "graphics::ImportFrameMesh",
+      "kind": "function",
+      "kindLabel": "函数",
+      "line": 64,
+      "name": "ImportFrameMesh",
+      "namespace": "mikudancestudio::graphics",
+      "notes": [
+        "在 GraphicsHost::BindScope 内调用。绘制描述中的资源键必须与传入的快照一致，同一资源键和版本始终对应相同数据。",
+        "提交完成后，在该上下文中调用 Graphics::Destroy 释放返回的网格句柄。"
+      ],
+      "params": [
+        {
+          "default": "",
+          "name": "draw",
+          "type": "const rhi::ModelReplayDraw&"
+        },
+        {
+          "default": "",
+          "name": "vertices",
+          "type": "std::shared_ptr<const rhi::ModelReplayResource>"
+        },
+        {
+          "default": "",
+          "name": "indices",
+          "type": "std::shared_ptr<const rhi::ModelReplayResource>"
+        },
+        {
+          "default": "",
+          "name": "reason",
+          "type": "std::string&"
+        }
+      ],
+      "returnType": "MeshHandle",
+      "seeAlso": [],
+      "signature": "MeshHandle ImportFrameMesh(const rhi::ModelReplayDraw& draw, std::shared_ptr<const rhi::ModelReplayResource> vertices, std::shared_ptr<const rhi::ModelReplayResource> indices, std::string& reason)",
+      "slug": "fn-graphics-importframemesh",
+      "sourceUrl": "https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/include/mikudancestudio/graphics_frame_compiler.hpp#L64",
+      "summary": "在当前绑定的 GraphicsHost 上注册一段顶点或索引绘制范围。同一模型的多个材质分段可以共享不可变的顶点与索引缓冲。",
+      "template": ""
+    },
+    {
       "call": "auto result = ImportRayPTPreviewDenoiseResources(graph, resources);",
       "cat": "function",
       "declaration": "RayPTPreviewDenoiseGraphHandles ImportRayPTPreviewDenoiseResources(graphics::RenderGraph& graph, const RayPTPreviewDenoiseResources& resources)",
@@ -6782,6 +6833,7 @@
       "english": "Graphics API",
       "functions": [
         "ray::AddRayPTPreviewSvgfPasses",
+        "graphics::ImportFrameMesh",
         "ray::ImportRayPTPreviewDenoiseResources",
         "graphics::operator|",
         "graphics::operator|#1"
@@ -7026,7 +7078,7 @@
   "stats": {
     "constants": 2,
     "enumValues": 393,
-    "functions": 157,
+    "functions": 158,
     "headers": 51,
     "members": 1638,
     "nestedTypes": 7,
@@ -18768,7 +18820,7 @@
           "call": "auto result = renderGraph.ImportTexture(texture);",
           "callable": true,
           "default": "",
-          "doc": "Import an existing sampled texture for a graph compute pass.",
+          "doc": "Keep sampled textures alive through compute and interleaved raster execution.",
           "explicit": false,
           "kind": "method",
           "line": 279,

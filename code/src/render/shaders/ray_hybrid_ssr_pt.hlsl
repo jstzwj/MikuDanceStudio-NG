@@ -427,6 +427,13 @@ uint HashSurfelCell(int3 coord, uint cascade) {
     return PcgHash(h) & (SURFEL_HASH_CELLS - 1u);
 }
 
+// A hash bucket can represent several neighbors. The stored radius encodes
+// the allocation cascade, and the center identifies the owning cell.
+bool OwnsSurfel(SurfelData s, int3 cell, float cellSize) {
+    return abs(s.posRadius.w - 0.95f * cellSize) < 0.001f * cellSize &&
+           all(int3(floor(s.posRadius.xyz / cellSize)) == cell);
+}
+
 float SurfelWeight(float3 queryPos, float3 queryNormal, SurfelData s) {
     float radius = s.posRadius.w;
     if (radius <= 0.0f)
@@ -463,7 +470,8 @@ float3 LookupSurfelGi(float3 worldPos, float3 worldN, uint frameStamp) {
         for (int oy = -1; oy <= 1; ++oy) {
             [loop]
             for (int ox = -1; ox <= 1; ++ox) {
-                uint cellIdx = HashSurfelCell(baseCell + int3(ox, oy, oz), cascade);
+                int3 cell = baseCell + int3(ox, oy, oz);
+                uint cellIdx = HashSurfelCell(cell, cascade);
                 uint baseSlot = cellIdx * SURFEL_SLOTS_PER_CELL;
                 [unroll]
                 for (uint s = 0u; s < SURFEL_SLOTS_PER_CELL; ++s) {
@@ -472,7 +480,7 @@ float3 LookupSurfelGi(float3 worldPos, float3 worldN, uint frameStamp) {
                     if (stamp == 0u || (frameStamp - stamp) > SURFEL_MAX_AGE)
                         continue;
                     SurfelData sd = gSurfelGrid[slot];
-                    if (sd.normalWeight.w <= 0.5f)
+                    if (sd.normalWeight.w <= 0.5f || !OwnsSurfel(sd, cell, cellSize))
                         continue;
                     float w = SurfelWeight(worldPos, worldN, sd);
                     if (w > 0.0f) {

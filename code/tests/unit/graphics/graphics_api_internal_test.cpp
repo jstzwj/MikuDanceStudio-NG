@@ -33,8 +33,7 @@ int main() {
     CHECK(snapshot.deviceType == GraphicsDeviceType::Null);
     CHECK(snapshot.adapterName == "Null");
     CHECK(snapshot.limits.maxColorAttachments == device->ShaderFeatures().maxColorAttachments);
-    CHECK(snapshot.limits.constantBufferAlignment ==
-          device->ShaderFeatures().constantAlignment);
+    CHECK(snapshot.limits.constantBufferAlignment == device->ShaderFeatures().constantAlignment);
     CHECK(snapshot.maxDrawsPerFrame == device->ModelFeatures().maxDraws);
     CHECK(snapshot.features.compute == device->Features().compute);
     CHECK(snapshot.usesLoadStoreActions);
@@ -77,6 +76,15 @@ int main() {
     CHECK(texture && texture->levels.size() == 2 && texture->levels[1].size() == 4);
     CHECK(texture->levels[1][0] >= 185 && texture->levels[1][0] <= 190);
     CHECK(texture->levels[1][3] == 255);
+
+    ResourceRegistry segment;
+    segment.CopyAssetsFrom(registry);
+    const auto* copied = segment.FindTexture(TextureHandle{900});
+    CHECK(copied && copied->levels.size() == texture->levels.size());
+    for (std::size_t i = 0; i < copied->levels.size(); ++i) {
+        CHECK(copied->levels[i].Sealed());
+        CHECK(copied->levels[i].data() == texture->levels[i].data());
+    }
 
     std::printf("graphics_api_internal passed\n");
     return 0;

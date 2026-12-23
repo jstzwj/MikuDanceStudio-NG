@@ -28,6 +28,8 @@ std::filesystem::path HomePath(const char* relative) {
 int main() {
     const char* assets = std::getenv("MDS_TEST_ASSETS");
     auto model = HomePath("Public/mmd_resource/sour-miku/miku/miku.pmx");
+    if (const char* configured = std::getenv("MDS_TEST_MODEL"))
+        model = configured;
     if (!assets || model.empty() || !std::filesystem::exists(model) ||
         !std::filesystem::exists(assets)) {
         std::printf("graphics_api_inflight skipped: inputs not found\n");

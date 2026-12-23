@@ -4137,7 +4137,7 @@ auto result = renderGraph.ImportSceneFrame(frame, reason);
 
 <details><summary><code>TextureHandle ImportTexture(TextureHandle texture)</code></summary>
 
-Import an existing sampled texture for a graph compute pass.
+Keep sampled textures alive through compute and interleaved raster execution.
 
 | 参数 | 类型 | 默认值 |
 | --- | --- | --- |
@@ -6592,6 +6592,31 @@ auto result = AddRayPTPreviewSvgfPasses(graph, resources, linear, guidePosition,
 ```
 
 来源：[`code/include/mikudancestudio/ray_pt_preview_svgf.hpp:63`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/include/mikudancestudio/ray_pt_preview_svgf.hpp#L63)
+
+---
+
+#### `ImportFrameMesh`
+
+在当前绑定的 GraphicsHost 上注册一段顶点或索引绘制范围。同一模型的多个材质分段可以共享不可变的顶点与索引缓冲。
+
+```cpp
+MeshHandle ImportFrameMesh(const rhi::ModelReplayDraw& draw, std::shared_ptr<const rhi::ModelReplayResource> vertices, std::shared_ptr<const rhi::ModelReplayResource> indices, std::string& reason)
+```
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `draw` | `const rhi::ModelReplayDraw&` | - |
+| `vertices` | `std::shared_ptr<const rhi::ModelReplayResource>` | - |
+| `indices` | `std::shared_ptr<const rhi::ModelReplayResource>` | - |
+| `reason` | `std::string&` | - |
+
+返回：`MeshHandle`
+
+```cpp
+auto result = ImportFrameMesh(draw, vertices, indices, reason);
+```
+
+来源：[`code/include/mikudancestudio/graphics_frame_compiler.hpp:64`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/include/mikudancestudio/graphics_frame_compiler.hpp#L64)
 
 ---
 

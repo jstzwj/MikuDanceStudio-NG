@@ -22,8 +22,9 @@ struct RenderTextureRecord {
 struct MeshRecord {
     VertexLayout layout = VertexLayout::PositionColor;
     IndexFormat indexFormat = IndexFormat::UInt16;
-    std::vector<std::uint8_t> vertices;
-    std::vector<std::uint8_t> indices;
+    // Published once, shared by graph segments and submitted frames.
+    rhi::SnapshotBytes vertices;
+    rhi::SnapshotBytes indices;
     // Optional zero-copy external replay geometry (used when bridging live
     // scene frames through RenderGraph without duplicating skinned vertices).
     bool externalReplay = false;
@@ -34,8 +35,7 @@ struct MeshRecord {
 
 struct TextureRecord {
     TextureDesc description;
-    std::vector<std::uint8_t> pixels;
-    std::vector<std::vector<std::uint8_t>> levels;
+    std::vector<rhi::SnapshotBytes> levels;
     bool srgb = false;
     // Optional zero-copy external replay texture resource.
     bool externalReplay = false;

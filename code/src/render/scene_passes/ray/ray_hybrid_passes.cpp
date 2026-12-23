@@ -849,6 +849,36 @@ graphics::ComputeProgramHandle CreateReflSvgfAtrousProgram(std::string& reason) 
     return graphics::Graphics::CreateComputeProgram(desc, reason);
 }
 
+void PackVertices(const RayPTMesh& mesh, std::vector<float>& pos4, std::vector<float>& norm4) {
+    const auto vertexCount = mesh.positions.size() / 3;
+    // Pack vertex UVs into the unused .w components of positions (uv.x) and normals (uv.y)
+    // so Shadow/AO, SurfelGI, and SSR-PT can sample textures without an extra SRV binding.
+    pos4.assign(vertexCount * 4u, 0.0f);
+    norm4.assign(vertexCount * 4u, 0.0f);
+    const bool hasNormals = (mesh.normals.size() == vertexCount * 3u);
+    const bool hasUvs = (mesh.uvs.size() == vertexCount * 2u);
+    for (std::size_t v = 0; v < vertexCount; ++v) {
+        pos4[v * 4u + 0u] = mesh.positions[v * 3u + 0u];
+        pos4[v * 4u + 1u] = mesh.positions[v * 3u + 1u];
+        pos4[v * 4u + 2u] = mesh.positions[v * 3u + 2u];
+        pos4[v * 4u + 3u] = hasUvs ? mesh.uvs[v * 2u + 0u] : 0.0f;
+        if (hasNormals) {
+            norm4[v * 4u + 0u] = mesh.normals[v * 3u + 0u];
+            norm4[v * 4u + 1u] = mesh.normals[v * 3u + 1u];
+            norm4[v * 4u + 2u] = mesh.normals[v * 3u + 2u];
+        } else {
+            norm4[v * 4u + 1u] = 1.0f;
+        }
+        norm4[v * 4u + 3u] = hasUvs ? mesh.uvs[v * 2u + 1u] : 0.0f;
+    }
+}
+
+bool SameLightingMaterial(const RayPTMaterial& a, const RayPTMaterial& b) {
+    return a.albedo == b.albedo && a.opacity == b.opacity && a.emission == b.emission &&
+           a.emissionScale == b.emissionScale && a.atlas == b.atlas &&
+           a.alphaCutout == b.alphaCutout && a.atlasRect == b.atlasRect;
+}
+
 } // namespace
 
 bool ExtractRayPTMeshFromSceneRenderList(const render::SceneRenderList& sceneList,
@@ -919,50 +949,64 @@ bool ExtractRayPTMeshFromSceneRenderList(const render::SceneRenderList& sceneLis
             return idx;
         };
 
+        // Transform shared corners only once per draw. Number vertices by
+        // first index use so animated poses retain the same connectivity.
+        std::vector<std::uint32_t> remap(vcount, UINT32_MAX);
+        const auto vertexPtr = [&](std::uint32_t index) {
+            return vbytes.data() + std::size_t(index) * stride;
+        };
+        const auto valid = [&](std::uint32_t index) {
+            if (index >= vcount)
+                return false;
+            if (remap[index] != UINT32_MAX)
+                return true;
+            std::array<float, 3> position;
+            std::memcpy(position.data(), vertexPtr(index), 12u);
+            return std::isfinite(position[0]) && std::isfinite(position[1]) &&
+                   std::isfinite(position[2]);
+        };
         for (std::size_t t = 0; t + 2u < item.indexCount; t += 3u) {
-            const std::uint32_t i0 = fetchIndex(t + 0u);
-            const std::uint32_t i1 = fetchIndex(t + 1u);
-            const std::uint32_t i2 = fetchIndex(t + 2u);
-            if (i0 >= vcount || i1 >= vcount || i2 >= vcount)
+            const std::uint32_t triangle[] = {fetchIndex(t), fetchIndex(t + 1), fetchIndex(t + 2)};
+            if (!valid(triangle[0]) || !valid(triangle[1]) || !valid(triangle[2]))
                 continue;
-
-            const std::uint32_t base = static_cast<std::uint32_t>(outMesh.positions.size() / 3u);
-            bool finite = true;
-            std::array<std::array<float, 3>, 3> triPos{};
-            std::array<std::array<float, 3>, 3> triNorm{};
-            std::array<std::array<float, 2>, 3> triUv{};
-            const std::uint32_t triIdx[3] = {i0, i1, i2};
-            for (int c = 0; c < 3; ++c) {
-                const std::uint8_t* ptr = vbytes.data() + std::size_t(triIdx[c]) * stride;
-                std::array<float, 3> p{}, n{};
-                std::array<float, 2> uv{};
-                std::memcpy(p.data(), ptr, 12u);
-                std::memcpy(n.data(), ptr + 12u, 12u);
-                std::memcpy(uv.data(), ptr + 24u, 8u);
-                if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2])) {
-                    finite = false;
-                    break;
+            for (auto index : triangle) {
+                auto& local = remap[index];
+                if (local == UINT32_MAX) {
+                    local = static_cast<std::uint32_t>(outMesh.positions.size() / 3u);
+                    const auto* ptr = vertexPtr(index);
+                    std::array<float, 3> pos, normal;
+                    std::array<float, 2> uv;
+                    std::memcpy(pos.data(), ptr, 12u);
+                    std::memcpy(normal.data(), ptr + 12u, 12u);
+                    std::memcpy(uv.data(), ptr + 24u, 8u);
+                    pos = RayTransformPoint(pos, world);
+                    normal = RayNormalize3(RayTransformDir(normal, world));
+                    outMesh.positions.insert(outMesh.positions.end(), pos.begin(), pos.end());
+                    outMesh.normals.insert(outMesh.normals.end(), normal.begin(), normal.end());
+                    outMesh.uvs.insert(outMesh.uvs.end(), uv.begin(), uv.end());
                 }
-                triPos[c] = RayTransformPoint(p, world);
-                triNorm[c] = RayNormalize3(RayTransformDir(n, world));
-                triUv[c] = uv;
+                outMesh.indices.push_back(local);
             }
-            if (!finite)
-                continue;
-            for (int c = 0; c < 3; ++c) {
-                outMesh.positions.insert(outMesh.positions.end(), triPos[c].begin(),
-                                         triPos[c].end());
-                outMesh.normals.insert(outMesh.normals.end(), triNorm[c].begin(), triNorm[c].end());
-                outMesh.uvs.insert(outMesh.uvs.end(), triUv[c].begin(), triUv[c].end());
-            }
-            outMesh.indices.push_back(base + 0u);
-            outMesh.indices.push_back(base + 1u);
-            outMesh.indices.push_back(base + 2u);
             outMesh.triangleMaterial.push_back(materialIdx);
         }
     }
     return !outMesh.indices.empty();
 }
+
+// Only the split, animated entry point may carry samples across geometry updates.
+// Compare topology exactly: equal counts alone cannot identify a compatible pose.
+struct RayHybridRtResources::GeometryCache {
+    std::uint64_t stageKey = 0;
+    std::size_t staticVertices = 0;
+    std::size_t dynamicVertices = 0;
+    std::vector<std::uint32_t> indices;
+    std::vector<std::uint32_t> triangleMaterials;
+    std::vector<RayPTMaterial> materials;
+    SceneBvh bvh;
+    std::vector<float> positions, normals;
+};
+
+RayHybridRtResources::RayHybridRtResources() = default;
 
 RayHybridRtResources::~RayHybridRtResources() {
     Release();
@@ -986,6 +1030,7 @@ void RayHybridRtResources::ClearAlbedoAtlas() {
 }
 
 void RayHybridRtResources::ReleaseGeometry(bool keepStaticBlas, bool keepAtlas) {
+    geometryCache_.reset();
     if (tlas_) {
         graphics::Graphics::Destroy(tlas_);
         tlas_ = {};
@@ -1187,7 +1232,17 @@ void RayHybridRtResources::ResetHistory() {
 bool RayHybridRtResources::BuildGeometry(const RayPTMesh& mesh, std::string& reason,
                                          RayPTTraversal traversal,
                                          const std::vector<RayPTMaterial>* materials) {
-    ReleaseGeometry();
+    const bool built = BuildMergedGeometry(mesh, reason, traversal, materials, false);
+    // Standalone builds never refit the CPU tree.
+    geometryCache_.reset();
+    return built;
+}
+
+bool RayHybridRtResources::BuildMergedGeometry(const RayPTMesh& mesh, std::string& reason,
+                                               RayPTTraversal traversal,
+                                               const std::vector<RayPTMaterial>* materials,
+                                               bool continuing) {
+    ReleaseGeometry(false, continuing);
     const std::size_t vertexCount = mesh.positions.size() / 3u;
     const std::size_t triCount = mesh.indices.size() / 3u;
     if (vertexCount < 3u || triCount == 0u) {
@@ -1229,29 +1284,31 @@ bool RayHybridRtResources::BuildGeometry(const RayPTMesh& mesh, std::string& rea
         ReleaseGeometry();
         return false;
     }
-    if (!stagedAtlasRgba_.empty() && stagedAtlasWidth_ > 0u && stagedAtlasHeight_ > 0u) {
-        albedoAtlasTex_ = graphics::Graphics::CreateTexture(
-            graphics::TextureDesc{stagedAtlasWidth_, stagedAtlasHeight_,
-                                  graphics::GraphicsFormat::Rgba8Unorm},
-            graphics::ByteView{stagedAtlasRgba_.data(), stagedAtlasRgba_.size()}, reason);
-        if (!albedoAtlasTex_) {
-            ReleaseGeometry();
-            return false;
+    if (!continuing) {
+        if (!stagedAtlasRgba_.empty() && stagedAtlasWidth_ > 0u && stagedAtlasHeight_ > 0u) {
+            albedoAtlasTex_ = graphics::Graphics::CreateTexture(
+                graphics::TextureDesc{stagedAtlasWidth_, stagedAtlasHeight_,
+                                      graphics::GraphicsFormat::Rgba8Unorm},
+                graphics::ByteView{stagedAtlasRgba_.data(), stagedAtlasRgba_.size()}, reason);
+            if (!albedoAtlasTex_) {
+                ReleaseGeometry();
+                return false;
+            }
+            atlasEnabled_ = true;
+            atlasWidth_ = stagedAtlasWidth_;
+            atlasHeight_ = stagedAtlasHeight_;
+        } else {
+            albedoAtlasTex_ = graphics::Graphics::CreateTexture(
+                graphics::TextureDesc{1u, 1u, graphics::GraphicsFormat::Rgba8Unorm},
+                graphics::ByteView{whitePixel, sizeof(whitePixel)}, reason);
+            if (!albedoAtlasTex_) {
+                ReleaseGeometry();
+                return false;
+            }
+            atlasEnabled_ = false;
+            atlasWidth_ = 1u;
+            atlasHeight_ = 1u;
         }
-        atlasEnabled_ = true;
-        atlasWidth_ = stagedAtlasWidth_;
-        atlasHeight_ = stagedAtlasHeight_;
-    } else {
-        albedoAtlasTex_ = graphics::Graphics::CreateTexture(
-            graphics::TextureDesc{1u, 1u, graphics::GraphicsFormat::Rgba8Unorm},
-            graphics::ByteView{whitePixel, sizeof(whitePixel)}, reason);
-        if (!albedoAtlasTex_) {
-            ReleaseGeometry();
-            return false;
-        }
-        atlasEnabled_ = false;
-        atlasWidth_ = 1u;
-        atlasHeight_ = 1u;
     }
 
     std::vector<SurfelMaterialGpu> gpuMaterials;
@@ -1305,7 +1362,7 @@ bool RayHybridRtResources::BuildGeometry(const RayPTMesh& mesh, std::string& rea
             return false;
         }
     } else {
-        const SceneBvh bvh = BuildSceneBvh(mesh.positions, mesh.indices);
+        SceneBvh bvh = BuildSceneBvh(mesh.positions, mesh.indices);
         if (bvh.data.empty() || bvh.nodeCount == 0u) {
             reason = "hybrid_rt_bvh_build_failed";
             ReleaseGeometry();
@@ -1323,28 +1380,12 @@ bool RayHybridRtResources::BuildGeometry(const RayPTMesh& mesh, std::string& rea
             ReleaseGeometry();
             return false;
         }
+        geometryCache_ = std::make_unique<GeometryCache>();
+        geometryCache_->bvh = std::move(bvh);
     }
 
-    // Pack vertex UVs into the unused .w components of positions (uv.x) and normals (uv.y)
-    // so Shadow/AO, SurfelGI, and SSR-PT can sample textures without an extra SRV binding.
-    std::vector<float> pos4(vertexCount * 4u, 0.0f);
-    std::vector<float> norm4(vertexCount * 4u, 0.0f);
-    const bool hasNormals = (mesh.normals.size() == vertexCount * 3u);
-    const bool hasUvs = (mesh.uvs.size() == vertexCount * 2u);
-    for (std::size_t v = 0; v < vertexCount; ++v) {
-        pos4[v * 4u + 0u] = mesh.positions[v * 3u + 0u];
-        pos4[v * 4u + 1u] = mesh.positions[v * 3u + 1u];
-        pos4[v * 4u + 2u] = mesh.positions[v * 3u + 2u];
-        pos4[v * 4u + 3u] = hasUvs ? mesh.uvs[v * 2u + 0u] : 0.0f;
-        if (hasNormals) {
-            norm4[v * 4u + 0u] = mesh.normals[v * 3u + 0u];
-            norm4[v * 4u + 1u] = mesh.normals[v * 3u + 1u];
-            norm4[v * 4u + 2u] = mesh.normals[v * 3u + 2u];
-        } else {
-            norm4[v * 4u + 1u] = 1.0f;
-        }
-        norm4[v * 4u + 3u] = hasUvs ? mesh.uvs[v * 2u + 1u] : 0.0f;
-    }
+    std::vector<float> pos4, norm4;
+    PackVertices(mesh, pos4, norm4);
 
     graphics::BufferDesc posDesc{graphics::BufferUsage::Structured, pos4.size() * sizeof(float),
                                  false};
@@ -1421,7 +1462,8 @@ bool RayHybridRtResources::BuildGeometry(const RayPTMesh& mesh, std::string& rea
     if (reflWidth_ > 0 && reflHeight_ > 0 && !EnsureSsrPtPrograms(reason))
         return false;
 
-    ResetHistory();
+    if (!continuing)
+        ResetHistory();
     reason.clear();
     return true;
 }
@@ -1436,7 +1478,13 @@ bool RayHybridRtResources::BuildGeometrySplit(const RayPTMesh& staticMesh,
     const std::size_t staticTris = staticMesh.indices.size() / 3u;
     const std::size_t dynVerts = dynamicMesh.positions.size() / 3u;
     const std::size_t dynTris = dynamicMesh.indices.size() / 3u;
-    if ((staticVerts < 3u || staticTris == 0u) && (dynVerts < 3u || dynTris == 0u)) {
+    const auto validPart = [](const RayPTMesh& mesh, std::size_t vertices) {
+        return mesh.positions.size() % 3u == 0 && mesh.indices.size() % 3u == 0 &&
+               std::all_of(mesh.indices.begin(), mesh.indices.end(),
+                           [vertices](std::uint32_t index) { return index < vertices; });
+    };
+    if ((!staticTris && !dynTris) || !validPart(staticMesh, staticVerts) ||
+        !validPart(dynamicMesh, dynVerts)) {
         reason = "invalid_hybrid_rt_split_mesh";
         return false;
     }
@@ -1491,10 +1539,50 @@ bool RayHybridRtResources::BuildGeometrySplit(const RayPTMesh& staticMesh,
     appendPart(staticMesh, staticMaterials);
     appendPart(dynamicMesh, dynamicMaterials);
 
+    const auto* previous = geometryCache_.get();
+    const bool continuing =
+        previous && HasGeometry() && wantRayQuery == usesRayQuery_ && !atlasChanged &&
+        staticKey == previous->stageKey && staticVerts == previous->staticVertices &&
+        dynVerts == previous->dynamicVertices && merged.indices == previous->indices &&
+        merged.triangleMaterial == previous->triangleMaterials &&
+        std::equal(mergedMats.begin(), mergedMats.end(), previous->materials.begin(),
+                   previous->materials.end(), SameLightingMaterial);
+    if (continuing && !wantRayQuery) {
+        auto& cache = *geometryCache_;
+        RefitSceneBvh(cache.bvh, merged.positions, merged.indices);
+        PackVertices(merged, cache.positions, cache.normals);
+        const auto upload = [&](graphics::GraphicsBufferHandle handle,
+                                const std::vector<float>& data) {
+            return graphics::Graphics::WriteBuffer(
+                handle, {data.data(), data.size() * sizeof(float)}, reason);
+        };
+        if (upload(bvhBuffer_, cache.bvh.data) && upload(positionsBuffer_, cache.positions) &&
+            upload(normalsBuffer_, cache.normals))
+            return true;
+        // A partial upload cannot be used for the next frame.
+        ReleaseGeometry();
+        ResetHistory();
+        return false;
+    }
+    const auto rememberGeometry = [&] {
+        if (!geometryCache_)
+            geometryCache_ = std::make_unique<GeometryCache>();
+        auto& cache = *geometryCache_;
+        cache.stageKey = staticKey;
+        cache.staticVertices = staticVerts;
+        cache.dynamicVertices = dynVerts;
+        cache.indices = std::move(merged.indices);
+        cache.triangleMaterials = std::move(merged.triangleMaterial);
+        cache.materials = std::move(mergedMats);
+    };
     if (!wantRayQuery || staticTris == 0u || dynTris == 0u) {
-        return BuildGeometry(merged, reason,
-                             wantRayQuery ? RayPTTraversal::RayQuery : RayPTTraversal::ComputeBvh,
-                             &mergedMats);
+        if (!BuildMergedGeometry(merged, reason,
+                                 wantRayQuery ? RayPTTraversal::RayQuery
+                                              : RayPTTraversal::ComputeBvh,
+                                 &mergedMats, continuing))
+            return false;
+        rememberGeometry();
+        return true;
     }
 
     auto hasCutout = [](const std::vector<RayPTMaterial>& mats) {
@@ -1505,7 +1593,7 @@ bool RayHybridRtResources::BuildGeometrySplit(const RayPTMesh& staticMesh,
         return false;
     };
     const bool curStaticCutout = hasCutout(staticMaterials);
-    const bool reuseStaticBlas = staticKey != 0ull && staticKey == cachedStaticKey_ &&
+    const bool reuseStaticBlas = continuing && staticKey != 0ull && staticKey == cachedStaticKey_ &&
                                  bool(staticBlas_) && (curStaticCutout == staticHasAlphaCutout_);
     const bool keepAtlas = !atlasChanged && bool(albedoAtlasTex_);
     ReleaseGeometry(reuseStaticBlas, keepAtlas);
@@ -1613,18 +1701,8 @@ bool RayHybridRtResources::BuildGeometrySplit(const RayPTMesh& staticMesh,
         gpuMaterials.push_back(SurfelMaterialGpu{});
     materialCount_ = static_cast<std::uint32_t>(gpuMaterials.size());
 
-    std::vector<float> pos4(totalVerts * 4u, 0.0f);
-    std::vector<float> norm4(totalVerts * 4u, 0.0f);
-    for (std::size_t v = 0; v < totalVerts; ++v) {
-        pos4[v * 4u + 0u] = merged.positions[v * 3u + 0u];
-        pos4[v * 4u + 1u] = merged.positions[v * 3u + 1u];
-        pos4[v * 4u + 2u] = merged.positions[v * 3u + 2u];
-        pos4[v * 4u + 3u] = merged.uvs[v * 2u + 0u];
-        norm4[v * 4u + 0u] = merged.normals[v * 3u + 0u];
-        norm4[v * 4u + 1u] = merged.normals[v * 3u + 1u];
-        norm4[v * 4u + 2u] = merged.normals[v * 3u + 2u];
-        norm4[v * 4u + 3u] = merged.uvs[v * 2u + 1u];
-    }
+    std::vector<float> pos4, norm4;
+    PackVertices(merged, pos4, norm4);
     graphics::BufferDesc posDesc{graphics::BufferUsage::Structured, pos4.size() * sizeof(float),
                                  false};
     posDesc.stride = 16u;
@@ -1677,7 +1755,8 @@ bool RayHybridRtResources::BuildGeometrySplit(const RayPTMesh& staticMesh,
     if (reflWidth_ > 0 && reflHeight_ > 0 && !EnsureSsrPtPrograms(reason))
         return false;
 
-    if (!reuseStaticBlas)
+    rememberGeometry();
+    if (!continuing)
         ResetHistory();
     reason.clear();
     return true;

@@ -1421,6 +1421,14 @@ bool RenderGraph::CompileImpl(CommandBuffer& commands, RenderTextureHandle& fina
         const auto resolveComputeTexture = [&](ComputeTextureHandle h) {
             return runtime->context->NativeComputeTexture(h);
         };
+        // Explicitly imported inputs live through execution. Share their GPU
+        // allocation across compute and raster segments, including later frames.
+        const auto resolveSampledTexture = [&](TextureHandle texture) {
+            if (!impl_->graphSampledTextures.count(texture.value))
+                return rhi::Handle{};
+            std::string ignored;
+            return runtime->context->EnsureTexture(texture, ignored);
+        };
         for (std::size_t runIdx = 0; runIdx < runs.size(); ++runIdx) {
             const auto& run = runs[runIdx];
             if (run.isCompute) {
@@ -1615,7 +1623,7 @@ bool RenderGraph::CompileImpl(CommandBuffer& commands, RenderTextureHandle& fina
 
             detail::CompiledFrame segCompiled;
             if (!detail::CompileFrame(segStream, segRegistry, segCompiled, reason,
-                                      resolveComputeTexture))
+                                      resolveComputeTexture, resolveSampledTexture))
                 return false;
 
             // Keep previously initialized persistent targets that later

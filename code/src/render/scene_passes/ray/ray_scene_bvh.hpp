@@ -152,4 +152,42 @@ inline SceneBvh BuildSceneBvh(const std::vector<float>& positions,
     return result;
 }
 
+// The triangle order and escape indices stay fixed while vertices deform.
+// Reverse preorder visits both children before their parent. The first child's
+// escape index (or its immediate successor for a leaf) locates its sibling.
+inline void RefitSceneBvh(SceneBvh& tree, const std::vector<float>& positions,
+                          const std::vector<std::uint32_t>& indices) {
+    const auto readUint = [](const float& word) {
+        std::uint32_t value;
+        std::memcpy(&value, &word, sizeof(value));
+        return value;
+    };
+    const detail::BvhBuildState mesh{positions, indices, {}, {}, {}};
+    const float* triangleIds = tree.data.data() + tree.triangleIdOffset * 4u;
+    for (std::uint32_t i = tree.nodeCount; i > 0; --i) {
+        float* node = tree.data.data() + (i - 1u) * 8u;
+        const auto count = readUint(node[7]);
+        if (count) {
+            const auto first = readUint(node[3]);
+            mesh.TriangleBounds(readUint(triangleIds[first * 4u]), node, node + 4);
+            for (std::uint32_t t = 1; t < count; ++t) {
+                float lo[3], hi[3];
+                mesh.TriangleBounds(readUint(triangleIds[(first + t) * 4u]), lo, hi);
+                for (int axis = 0; axis < 3; ++axis) {
+                    node[axis] = std::min(node[axis], lo[axis]);
+                    node[4 + axis] = std::max(node[4 + axis], hi[axis]);
+                }
+            }
+        } else {
+            const float* left = node + 8;
+            const float* right =
+                readUint(left[7]) ? left + 8 : tree.data.data() + readUint(left[3]) * 8u;
+            for (int axis = 0; axis < 3; ++axis) {
+                node[axis] = std::min(left[axis], right[axis]);
+                node[4 + axis] = std::max(left[4 + axis], right[4 + axis]);
+            }
+        }
+    }
+}
+
 } // namespace mikudancestudio::ray

@@ -8,6 +8,7 @@
 namespace mikudancestudio::graphics::detail {
 
 using NativeComputeTextureResolver = std::function<rhi::Handle(ComputeTextureHandle)>;
+using SampledTextureResolver = std::function<rhi::Handle(TextureHandle)>;
 
 struct OfflineGraphOutput {
     rhi::FrameGraphScheduleCache& cache;
@@ -24,6 +25,7 @@ struct CompiledFrame {
 // producing a partial frame.
 bool CompileFrame(const FrameCommandStream& stream, const ResourceRegistry& registry,
                   CompiledFrame& compiled, std::string& reason,
-                  const NativeComputeTextureResolver& resolveComputeTexture = {});
+                  const NativeComputeTextureResolver& resolveComputeTexture = {},
+                  const SampledTextureResolver& resolveSampledTexture = {});
 
 } // namespace mikudancestudio::graphics::detail

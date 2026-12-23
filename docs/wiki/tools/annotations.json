@@ -1873,6 +1873,18 @@
     "rhi::ValidateSpirvProgram": {
       "summary": "不创建设备、不调用原生 API，校验已编译 SPIR-V 程序的常量布局与 VS/PS 链接。"
     },
+    "graphics::ImportFrameMesh": {
+      "summary": "在当前绑定的 GraphicsHost 上注册一段顶点或索引绘制范围。同一模型的多个材质分段可以共享不可变的顶点与索引缓冲。",
+      "notes": [
+        "在 GraphicsHost::BindScope 内调用。绘制描述中的资源键必须与传入的快照一致，同一资源键和版本始终对应相同数据。",
+        "提交完成后，在该上下文中调用 Graphics::Destroy 释放返回的网格句柄。"
+      ],
+      "related": [
+        "graphics::MeshHandle",
+        "rhi::ModelReplayDraw",
+        "rhi::ModelReplayResource"
+      ]
+    },
     "graphics::operator|": {
       "summary": "合并 TextureAccess 访问位，生成 RenderTextureDesc::access 的位掩码。"
     },

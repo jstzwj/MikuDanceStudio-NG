@@ -275,7 +275,7 @@ public:
     // Register all targets of a compiled SceneFrame and import its final
     // target. Used by SceneRenderGraph's full-scene bridge.
     RenderGraphTextureHandle ImportSceneFrame(const SceneFrame& frame, std::string& reason);
-    // Import an existing sampled texture for a graph compute pass.
+    // Keep sampled textures alive through compute and interleaved raster execution.
     TextureHandle ImportTexture(TextureHandle texture);
     RenderGraphBufferHandle ImportBuffer(GraphicsBufferHandle buffer);
     // Import an existing compute (sampled or storage) texture. Ownership stays

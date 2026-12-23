@@ -8,6 +8,7 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -27,7 +28,7 @@ bool ExtractRayPTMeshFromSceneRenderList(const render::SceneRenderList& sceneLis
 // - M3: Selective SSR hit-miss PT fallback + roughness-aware Reflection SVGF buffers
 class RayHybridRtResources {
 public:
-    RayHybridRtResources() = default;
+    RayHybridRtResources();
     ~RayHybridRtResources();
     RayHybridRtResources(const RayHybridRtResources&) = delete;
     RayHybridRtResources& operator=(const RayHybridRtResources&) = delete;
@@ -43,8 +44,8 @@ public:
                        RayPTTraversal traversal = RayPTTraversal::Auto,
                        const std::vector<RayPTMaterial>* materials = nullptr);
 
-    // Split static stage vs dynamic character geometry so RayQuery (D3D12/Vulkan)
-    // reuses staticBlas_ across animated frames and skips redundant atlas uploads.
+    // Preserve temporal samples for compatible poses. ComputeBVH refits the
+    // existing tree, while RayQuery can retain the static stage BLAS.
     bool BuildGeometrySplit(const RayPTMesh& staticMesh,
                             const std::vector<RayPTMaterial>& staticMaterials,
                             std::uint64_t staticKey, const RayPTMesh& dynamicMesh,
@@ -246,12 +247,16 @@ private:
     bool EnsurePrograms(std::string& reason);
     bool EnsureSurfelGiPrograms(std::string& reason);
     bool EnsureSsrPtPrograms(std::string& reason);
+    bool BuildMergedGeometry(const RayPTMesh& mesh, std::string& reason, RayPTTraversal traversal,
+                             const std::vector<RayPTMaterial>* materials, bool continuing);
     void ReleaseGeometry(bool keepStaticBlas = false, bool keepAtlas = false);
     void ReleaseRenderTargets();
     void ReleaseSurfelGiResources();
     void ReleaseSsrPtResources();
 
     // Shared acceleration & geometry/material buffers
+    struct GeometryCache;
+    std::unique_ptr<GeometryCache> geometryCache_;
     bool usesRayQuery_ = false;
     bool atlasEnabled_ = false;
     bool hasAlphaCutout_ = false;

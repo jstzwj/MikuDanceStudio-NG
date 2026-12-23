@@ -187,7 +187,7 @@ void CheckMotion(GraphicsHost& host, const std::string& prefix) {
     library.Shutdown();
 }
 
-Image CheckShadow(RayHybridRtResources& rt, const std::string& prefix) {
+Image TraceShadow(RayHybridRtResources& rt) {
     FlatGraph g;
     g.graph.AddPass<RayHybridShadowAoPass>(
         "shadow", rt, g.normal, g.depth, g.Buffer(rt.ShadowAoParamsBuffer()),
@@ -196,7 +196,11 @@ Image CheckShadow(RayHybridRtResources& rt, const std::string& prefix) {
         g.Buffer(rt.TriMaterialBuffer()), g.Buffer(rt.MaterialsBuffer()),
         g.graph.ImportTexture(rt.AlbedoAtlasTexture()), g.Texture(rt.RawShadowAoTexture()));
     g.Run();
-    const auto actual = ReadTexture(rt.RawShadowAoTexture());
+    return ReadTexture(rt.RawShadowAoTexture());
+}
+
+Image CheckShadow(RayHybridRtResources& rt, const std::string& prefix) {
+    const auto actual = TraceShadow(rt);
     Image expected(Pixels);
     for (int i = 0; i < Pixels; ++i) {
         expected[i] = {float(i % Size >= Size / 2), 0.75f, 0, 0};
@@ -206,22 +210,26 @@ Image CheckShadow(RayHybridRtResources& rt, const std::string& prefix) {
     return actual;
 }
 
+Image TraceReflection(RayHybridRtResources& rt, bool hit) {
+    FlatGraph g;
+    auto material = g.Clear("mirror", {0, 0, 0, 1});
+    auto ssr = g.Clear("SSR", {0.25f, 0.75f, 0.5f, hit ? 1.f : 0.f});
+    g.graph.AddPass<RayHybridSsrPtFallbackPass>(
+        "reflection", rt, material, g.normal, g.depth, ssr, g.Buffer(rt.SsrPtParamsBuffer()),
+        RenderGraphAccelerationStructureHandle{}, g.Buffer(rt.BvhBuffer()),
+        g.Buffer(rt.PositionsBuffer()), g.Buffer(rt.NormalsBuffer()), g.Buffer(rt.IndicesBuffer()),
+        g.Buffer(rt.TriMaterialBuffer()), g.Buffer(rt.MaterialsBuffer()),
+        g.Buffer(rt.DummySurfelPoolBuffer()), g.Buffer(rt.DummySurfelStampBuffer()),
+        g.graph.ImportTexture(rt.AlbedoAtlasTexture()),
+        g.graph.ImportTexture(rt.DummyWhiteTexture()), g.Texture(rt.RawReflectionTexture()));
+    g.Run();
+    return ReadTexture(rt.RawReflectionTexture());
+}
+
 Image CheckReflection(RayHybridRtResources& rt, const std::string& prefix) {
     Image actual;
     for (bool hit : {true, false}) {
-        FlatGraph g;
-        auto material = g.Clear("mirror", {0, 0, 0, 1});
-        auto ssr = g.Clear("SSR", {0.25f, 0.75f, 0.5f, hit ? 1.f : 0.f});
-        g.graph.AddPass<RayHybridSsrPtFallbackPass>(
-            "reflection", rt, material, g.normal, g.depth, ssr, g.Buffer(rt.SsrPtParamsBuffer()),
-            RenderGraphAccelerationStructureHandle{}, g.Buffer(rt.BvhBuffer()),
-            g.Buffer(rt.PositionsBuffer()), g.Buffer(rt.NormalsBuffer()),
-            g.Buffer(rt.IndicesBuffer()), g.Buffer(rt.TriMaterialBuffer()),
-            g.Buffer(rt.MaterialsBuffer()), g.Buffer(rt.DummySurfelPoolBuffer()),
-            g.Buffer(rt.DummySurfelStampBuffer()), g.graph.ImportTexture(rt.AlbedoAtlasTexture()),
-            g.graph.ImportTexture(rt.DummyWhiteTexture()), g.Texture(rt.RawReflectionTexture()));
-        g.Run();
-        actual = ReadTexture(rt.RawReflectionTexture());
+        actual = TraceReflection(rt, hit);
         Image expected(Pixels);
         for (int i = 0; i < Pixels; ++i) {
             const bool left = i % Size < Size / 2;
@@ -267,26 +275,17 @@ void TraceSurfels(RayHybridRtResources& rt) {
     g.Run();
 }
 
-// On this plane depth and normal weights are one. Count bucket visits
-// separately: opposite signed cells can hash to the same bucket.
+// Each live surfel contributes once, even when multiple cells share a bucket.
 Image Gather(const std::vector<Surfel>& active) {
     Image expected(Pixels);
     for (int i = 0; i < Pixels; ++i) {
         const float x = 2.f * (i % Size + 0.5f) / Size - 1;
         const float y = 1 - 2.f * (i / Size + 0.5f) / Size;
-        std::array<unsigned, 27> buckets{};
-        int cursor = 0;
-        for (int dz = -1; dz <= 1; ++dz)
-            for (int dy = -1; dy <= 1; ++dy)
-                for (int dx = -1; dx <= 1; ++dx)
-                    buckets[cursor++] =
-                        PlaneCell({x + dx * CellSize, y + dy * CellSize, 2 + dz * CellSize, 0});
         float total = 0;
         for (const auto& s : active) {
             const auto& p = s.positionRadius;
             const float u = (std::max)(0.f, 1.f - std::hypot(x - p[0], y - p[1]) / p[3]);
-            const auto visits = std::count(buckets.begin(), buckets.end(), PlaneCell(p));
-            const float weight = u * u * (3 - 2 * u) * float(visits);
+            const float weight = u * u * (3 - 2 * u);
             total += weight;
             for (int c = 0; c < 3; ++c)
                 expected[i][c] += weight * s.radianceAge[c];
@@ -308,6 +307,18 @@ void AllocateSurfels(RayHybridRtResources& rt) {
         "allocate", rt, g.normal, g.depth, g.Buffer(rt.SurfelAllocateParamsBuffer()),
         g.Buffer(rt.SurfelPoolInBuffer()), g.Buffer(rt.SurfelStampBuffer()));
     g.Run();
+}
+
+Image SampleGi(RayHybridRtResources& rt) {
+    {
+        FlatGraph g;
+        g.graph.AddPass<RayHybridSurfelSamplePass>(
+            "sample", rt, g.normal, g.depth, g.Buffer(rt.SurfelSampleParamsBuffer()),
+            g.Buffer(rt.SurfelPoolOutBuffer()), g.Buffer(rt.SurfelStampBuffer()),
+            g.Texture(rt.RawSurfelGiTexture()));
+        g.Run();
+    }
+    return ReadTexture(rt.RawSurfelGiTexture());
 }
 
 Image CheckSurfels(RayHybridRtResources& rt, const std::string& prefix) {
@@ -366,15 +377,7 @@ Image CheckSurfels(RayHybridRtResources& rt, const std::string& prefix) {
     }
     Require(Compare(prefix + "surfel_trace", Size, predicted, measured, 0.22f, 0.025, 3),
             "surfel trace");
-    {
-        FlatGraph g;
-        g.graph.AddPass<RayHybridSurfelSamplePass>(
-            "sample", rt, g.normal, g.depth, g.Buffer(rt.SurfelSampleParamsBuffer()),
-            g.Buffer(rt.SurfelPoolOutBuffer()), g.Buffer(rt.SurfelStampBuffer()),
-            g.Texture(rt.RawSurfelGiTexture()));
-        g.Run();
-    }
-    const auto raw = ReadTexture(rt.RawSurfelGiTexture());
+    const auto raw = SampleGi(rt);
     Require(Compare(prefix + "surfel_sample", Size, Gather(active), raw, 0.002f, 0.0006),
             "surfel gather");
     return raw;
@@ -412,6 +415,37 @@ void CheckExpiry(RayHybridRtResources& rt, const RaySceneInputs& scene) {
     std::printf("[PASS] expired surfels invalidated and %u slots recycled\n", recycled);
 }
 
+// (-1,-1,4) and (1,1,4) share a bucket. Seed both and a distinct center
+// sample so a duplicate visit changes the normalized color deterministically.
+void CheckHashCollision(RayHybridRtResources& rt, const std::string& prefix) {
+    const std::vector<Surfel> active = {
+        {{-0.0625f, -0.0625f, 2, 0.475f}, {0, 0, -1, 1}, {1, 0, 0, 1}},
+        {{0.5625f, 0.5625f, 2, 0.475f}, {0, 0, -1, 1}, {0, 1, 0, 1}},
+        {{0.1875f, 0.1875f, 2, 0.475f}, {0, 0, -1, 1}, {0, 0, 1, 1}}};
+    Require(PlaneCell(active[0].positionRadius) == PlaneCell(active[1].positionRadius),
+            "collision fixture no longer shares a bucket");
+    auto stamps = ReadBuffer<unsigned>(rt.SurfelStampBuffer(), Slots);
+    const auto stamp = *std::max_element(stamps.begin(), stamps.end());
+    std::fill(stamps.begin(), stamps.end(), 0u);
+    std::vector<Surfel> pool(Slots);
+    for (unsigned i = 0; i < active.size(); ++i) {
+        const auto slot =
+            PlaneCell(active[i].positionRadius) * RayHybridRtResources::kSurfelSlotsPerCell + i;
+        pool[slot] = active[i];
+        stamps[slot] = stamp;
+    }
+    std::string reason;
+    Require(Graphics::WriteBuffer(rt.SurfelPoolOutBuffer(),
+                                  {pool.data(), pool.size() * sizeof(Surfel)}, reason),
+            reason);
+    Require(Graphics::WriteBuffer(rt.SurfelStampBuffer(),
+                                  {stamps.data(), stamps.size() * sizeof(unsigned)}, reason),
+            reason);
+    Require(
+        Compare(prefix + "surfel_collision", Size, Gather(active), SampleGi(rt), 0.002f, 0.0006),
+        "surfel collision changed weights");
+}
+
 enum class Signal {
     ShadowAo,
     Gi,
@@ -434,9 +468,9 @@ struct Chain {
     GraphicsBufferHandle history;
 };
 
-void Temporal(RayHybridRtResources& rt, const Chain& chain, int frame) {
+std::vector<History> RunTemporal(RayHybridRtResources& rt, const Chain& chain, Color motion) {
     FlatGraph g;
-    const auto mv = g.Clear("prev UV delta", {1.f / Size, 0, frame == 2 ? 4.f : 2.f, 1});
+    const auto mv = g.Clear("prev UV delta", motion);
     const auto history = g.Buffer(chain.history);
     const auto dest = g.Texture(chain.ping[0]);
     switch (chain.signal) {
@@ -459,7 +493,11 @@ void Temporal(RayHybridRtResources& rt, const Chain& chain, int frame) {
         break;
     }
     g.Run();
-    const auto records = ReadBuffer<History>(chain.history, Pixels);
+    return ReadBuffer<History>(chain.history, Pixels);
+}
+
+void Temporal(RayHybridRtResources& rt, const Chain& chain, int frame) {
+    const auto records = RunTemporal(rt, chain, {1.f / Size, 0, frame == 2 ? 4.f : 2.f, 1});
     Image expected(Pixels), actual(Pixels);
     const auto covered = [&](int i) {
         return chain.signal != Signal::Gi || chain.raw[i][3] > 0.01f;
@@ -474,6 +512,102 @@ void Temporal(RayHybridRtResources& rt, const Chain& chain, int frame) {
     Require(Compare(chain.name + "_history_" + std::to_string(frame), Size, expected, actual,
                     0.001f, 0.0001),
             "history reprojection/depth rejection");
+}
+
+// Deform a six-triangle occluder across the receiver. The moving edge
+// leaves its original BVH bounds while the receiver and camera stay fixed.
+void CheckAnimation(const std::string& prefix) {
+    RayHybridRtResources rt;
+    auto scene = Plane();
+    scene.config.hybridSurfelTimeSlice = 2;
+    RayPTMesh mesh;
+    for (unsigned row = 0; row <= 3; ++row) {
+        const float y = float(row) - 1.5f;
+        mesh.positions.insert(mesh.positions.end(), {-2, y, 1, 0, y, 1});
+        mesh.normals.insert(mesh.normals.end(), {0, 0, 1, 0, 0, 1});
+        if (row < 3) {
+            const unsigned v = 2 * row;
+            mesh.indices.insert(mesh.indices.end(), {v, v + 1, v + 3, v, v + 3, v + 2});
+        }
+    }
+    std::vector<RayPTMaterial> materials(1);
+    std::string reason;
+    const auto update = [&](bool atlasChanged) {
+        Require(rt.BuildGeometrySplit({}, {}, 17, mesh, materials, atlasChanged, reason,
+                                      RayPTTraversal::ComputeBvh),
+                reason);
+    };
+    for (unsigned frame = 0; frame < 6; ++frame) {
+        const int edge = Size / 2 - 4 + 2 * int(frame);
+        for (unsigned row = 0; row <= 3; ++row)
+            mesh.positions[6 * row + 3] = 2.f * edge / Size - 1.f;
+        update(frame == 0);
+        Require(rt.EnsureRenderTargets(Size, Size, reason), reason);
+        Require(rt.EnsureSurfelGiResources(Size, Size, reason), reason);
+        Require(rt.EnsureSsrPtResources(Size, Size, reason), reason);
+        Require(rt.FrameIndex() == frame, "deformation restarted the sampling sequence");
+        Prepare(rt, scene);
+        const auto shadow = TraceShadow(rt);
+        Image expected(Pixels);
+        for (int i = 0; i < Pixels; ++i)
+            expected[i][0] = float(i % Size >= edge);
+        Require(Compare(prefix + "moving_shadow_" + std::to_string(frame), Size, expected, shadow,
+                        0.001f, 0.0005, 1),
+                "deformed BVH bounds");
+        const auto reflection = TraceReflection(rt, false);
+        AllocateSurfels(rt);
+        TraceSurfels(rt);
+        const auto gi = SampleGi(rt);
+        const Chain chains[] = {
+            {Signal::ShadowAo, "shadow", shadow, {rt.AtrousTexture(0)}, rt.CurrHistoryBuffer()},
+            {Signal::Gi, "gi", gi, {rt.GiAtrousTexture(0)}, rt.CurrGiHistoryBuffer()},
+            {Signal::Reflection,
+             "reflection",
+             reflection,
+             {rt.ReflAtrousTexture(0)},
+             rt.CurrReflHistoryBuffer()}};
+        for (const auto& chain : chains) {
+            const auto history = RunTemporal(rt, chain, {0, 0, 2, 1});
+            const auto accumulated =
+                std::count_if(history.begin(), history.end(),
+                              [&](const History& h) { return h.length == float(frame + 1); });
+            Require(accumulated > Pixels / 2, chain.name + " lost stable receiver history");
+            if (chain.signal == Signal::ShadowAo) {
+                const auto filtered = ReadTexture(chain.ping[0]);
+                for (int i = 0; i < Pixels; ++i) {
+                    const int x = i % Size;
+                    // The 3x3 clamp permits a penumbra at the current edge only.
+                    if (x == edge - 1 || x == edge)
+                        continue;
+                    const bool stable = x < Size / 2 - 5 || x > Size / 2 + 6;
+                    const float error = std::abs(filtered[i][0] - expected[i][0]);
+                    Require(error <= (stable ? 0.001f : 0.081f),
+                            "temporal shadow flicker or trail outside moving edge");
+                }
+            }
+        }
+        rt.CommitFrame();
+    }
+    const auto pool = ReadBuffer<Surfel>(rt.SurfelPoolInBuffer(), Slots);
+    Require(std::any_of(pool.begin(), pool.end(),
+                        [](const Surfel& s) { return s.normalWeight[3] >= 3; }),
+            "animation discarded surfel history");
+    // An index change with identical counts must invalidate the old hit mapping.
+    std::swap(mesh.indices[0], mesh.indices[1]);
+    update(false);
+    Require(!rt.HasHistory() && !rt.HasGiHistory() && !rt.HasReflHistory() && rt.FrameIndex() == 0,
+            "incompatible topology kept history");
+    Prepare(rt, scene);
+    rt.CommitFrame();
+    materials[0].opacity = 0.5f;
+    update(false);
+    Require(rt.FrameIndex() == 0, "opacity change kept history");
+    Prepare(rt, scene);
+    rt.CommitFrame();
+    update(true);
+    Require(rt.FrameIndex() == 0, "atlas change kept history");
+    std::printf("[PASS] %sanimated geometry, temporal stability and invalidation\n",
+                prefix.c_str());
 }
 
 Image Atrous(RayHybridRtResources& rt, const Chain& chain, unsigned iteration) {
@@ -651,6 +785,7 @@ int main(int argc, char** argv) {
         }
         const auto prefix = backend + "/";
         CheckMotion(*host, prefix);
+        CheckAnimation(prefix);
         RayHybridRtResources rt;
         const auto scene = Plane();
         Build(rt, scene);
@@ -683,6 +818,7 @@ int main(int argc, char** argv) {
             rt.CommitFrame();
         }
         CheckExpiry(rt, scene);
+        CheckHashCollision(rt, prefix);
     } catch (const std::exception& e) {
         std::fprintf(stderr, "[FAIL] %s: %s\n", backend.c_str(), e.what());
         return 1;

@@ -104,6 +104,7 @@ public:
     std::size_t PendingCount() const { return pending_.size(); }
     const rhi::CompletionToken& PendingToken() const { return pendingToken_; }
     bool IsComplete(const rhi::CompletionToken& token) const;
+    rhi::Handle EnsureTexture(TextureHandle handle, std::string& reason);
 
 private:
     GraphicsContext() = default;
@@ -137,7 +138,6 @@ private:
                             NativeComputeBindings& native,
                             const rhi::ComputeProgramDesc*& description, std::string& reason,
                             const std::vector<rhi::ComputeTextureBinding>& extraTextures = {});
-    rhi::Handle EnsureTexture(TextureHandle handle, std::string& reason);
     SystemInfoSnapshot info_;
     std::uint64_t nextHandle_ = 1;
     struct PendingFrame {

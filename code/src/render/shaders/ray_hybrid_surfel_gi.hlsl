@@ -152,6 +152,13 @@ uint HashSurfelCell(int3 coord, uint cascade) {
     return PcgHash(h) & (SURFEL_HASH_CELLS - 1u);
 }
 
+// A hash bucket can represent several neighbors. The stored radius encodes
+// the allocation cascade, and the center identifies the owning cell.
+bool OwnsSurfel(SurfelData s, int3 cell, float cellSize) {
+    return abs(s.posRadius.w - 0.95f * cellSize) < 0.001f * cellSize &&
+           all(int3(floor(s.posRadius.xyz / cellSize)) == cell);
+}
+
 float SurfelWeight(float3 queryPos, float3 queryNormal, SurfelData s) {
     float radius = s.posRadius.w;
     if (radius <= 0.0f)
@@ -199,8 +206,8 @@ BIND(2) Texture2D<float4> gGBuffer4 : register(t2);
 BIND(3) RWStructuredBuffer<SurfelData> gSurfelPool : register(u3);
 BIND(4) RWStructuredBuffer<uint> gSurfelStamp : register(u4);
 
-float EvaluateLocalCoverage(float3 worldPos, float3 worldN, uint cellIdx, uint frameStamp,
-                            out uint matchedSlot) {
+float EvaluateLocalCoverage(float3 worldPos, float3 worldN, uint cellIdx, int3 cell,
+                            float cellSize, uint frameStamp, out uint matchedSlot) {
     matchedSlot = 0xFFFFFFFFu;
     float bestCov = 0.0f;
     float covSum = 0.0f;
@@ -212,6 +219,8 @@ float EvaluateLocalCoverage(float3 worldPos, float3 worldN, uint cellIdx, uint f
         if (stamp == 0u || (frameStamp - stamp) > SURFEL_MAX_AGE)
             continue;
         SurfelData sd = gSurfelPool[slot];
+        if (!OwnsSurfel(sd, cell, cellSize))
+            continue;
         float w = SurfelWeight(worldPos, worldN, sd);
         if (w > 0.0f) {
             covSum += w;
@@ -268,7 +277,8 @@ void RayHybridSurfelAllocateCS(uint3 tid : SV_DispatchThreadID) {
         uint cellIdx = HashSurfelCell(cellCoord, cascade);
 
         uint matchedSlot = 0xFFFFFFFFu;
-        float cov = EvaluateLocalCoverage(worldPos, worldN, cellIdx, frameStamp, matchedSlot);
+        float cov = EvaluateLocalCoverage(worldPos, worldN, cellIdx, cellCoord, cellSize,
+                                          frameStamp, matchedSlot);
         if (matchedSlot != 0xFFFFFFFFu) {
             uint ignored;
             InterlockedMax(gSurfelStamp[matchedSlot], frameStamp, ignored);
@@ -685,7 +695,8 @@ float3 LookupSurfelMultiBounce(float3 worldPos, float3 worldN, uint frameStamp) 
         for (int oy = -1; oy <= 1; ++oy) {
             [loop]
             for (int ox = -1; ox <= 1; ++ox) {
-                uint cellIdx = HashSurfelCell(baseCell + int3(ox, oy, oz), cascade);
+                int3 cell = baseCell + int3(ox, oy, oz);
+                uint cellIdx = HashSurfelCell(cell, cascade);
                 uint baseSlot = cellIdx * SURFEL_SLOTS_PER_CELL;
                 [unroll]
                 for (uint s = 0u; s < SURFEL_SLOTS_PER_CELL; ++s) {
@@ -694,7 +705,7 @@ float3 LookupSurfelMultiBounce(float3 worldPos, float3 worldN, uint frameStamp) 
                     if (stamp == 0u || (frameStamp - stamp) > SURFEL_MAX_AGE)
                         continue;
                     SurfelData sd = gSurfelIn[slot];
-                    if (sd.normalWeight.w <= 0.5f)
+                    if (sd.normalWeight.w <= 0.5f || !OwnsSurfel(sd, cell, cellSize))
                         continue;
                     float w = SurfelWeight(worldPos, worldN, sd);
                     if (w > 0.0f) {
@@ -867,7 +878,8 @@ void AccumulateCascade(float3 worldPos, float3 worldN, uint cascade, float baseC
         for (int oy = -1; oy <= 1; ++oy) {
             [loop]
             for (int ox = -1; ox <= 1; ++ox) {
-                uint cellIdx = HashSurfelCell(baseCell + int3(ox, oy, oz), cascade);
+                int3 cell = baseCell + int3(ox, oy, oz);
+                uint cellIdx = HashSurfelCell(cell, cascade);
                 uint baseSlot = cellIdx * SURFEL_SLOTS_PER_CELL;
                 [unroll]
                 for (uint s = 0u; s < SURFEL_SLOTS_PER_CELL; ++s) {
@@ -876,7 +888,7 @@ void AccumulateCascade(float3 worldPos, float3 worldN, uint cascade, float baseC
                     if (stamp == 0u || (frameStamp - stamp) > SURFEL_MAX_AGE)
                         continue;
                     SurfelData sd = gSurfelIn[slot];
-                    if (sd.normalWeight.w <= 0.5f)
+                    if (sd.normalWeight.w <= 0.5f || !OwnsSurfel(sd, cell, cellSize))
                         continue;
                     float w = SurfelWeight(worldPos, worldN, sd);
                     if (w > 0.0f) {

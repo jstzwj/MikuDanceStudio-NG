@@ -143,11 +143,11 @@ bool ResourceRegistry::AddMesh(MeshHandle handle, const MeshDesc& description,
     MeshRecord record;
     record.layout = description.layout;
     record.indexFormat = description.indexFormat;
-    const auto* vertexBytes = static_cast<const std::uint8_t*>(description.vertices.data);
-    record.vertices.assign(vertexBytes, vertexBytes + description.vertices.size);
+    record.vertices =
+        rhi::SnapshotBytes::CopySealed(description.vertices.data, description.vertices.size);
     if (description.indices.size) {
-        const auto* indexBytesPtr = static_cast<const std::uint8_t*>(description.indices.data);
-        record.indices.assign(indexBytesPtr, indexBytesPtr + description.indices.size);
+        record.indices =
+            rhi::SnapshotBytes::CopySealed(description.indices.data, description.indices.size);
     }
     meshes_.emplace(handle.value, std::move(record));
     reason.clear();
@@ -214,9 +214,7 @@ bool ResourceRegistry::AddTexture(TextureHandle handle, const TextureDesc& descr
     TextureRecord record;
     record.description = description;
     record.srgb = description.format == GraphicsFormat::Rgba8Srgb;
-    const auto* bytes = static_cast<const std::uint8_t*>(pixels.data);
-    record.pixels.assign(bytes, bytes + pixels.size);
-    record.levels.push_back(record.pixels);
+    record.levels.push_back(rhi::SnapshotBytes::CopySealed(pixels.data, pixels.size));
     const auto decode = [](std::uint8_t value) {
         const double c = value / 255.0;
         return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
@@ -232,6 +230,7 @@ bool ResourceRegistry::AddTexture(TextureHandle handle, const TextureDesc& descr
             const std::uint32_t nextWidth = std::max(1u, width / 2);
             const std::uint32_t nextHeight = std::max(1u, height / 2);
             std::vector<std::uint8_t> level(std::size_t(nextWidth) * nextHeight * 4);
+            const auto& previous = record.levels.back();
             for (std::uint32_t y = 0; y < nextHeight; ++y) {
                 for (std::uint32_t x = 0; x < nextWidth; ++x) {
                     unsigned sum[4]{};
@@ -239,7 +238,7 @@ bool ResourceRegistry::AddTexture(TextureHandle handle, const TextureDesc& descr
                     for (std::uint32_t sy = 0; sy < 2 && y * 2 + sy < height; ++sy) {
                         for (std::uint32_t sx = 0; sx < 2 && x * 2 + sx < width; ++sx) {
                             const auto* source =
-                                record.levels.back().data() +
+                                previous.data() +
                                 (std::size_t(y * 2 + sy) * width + (x * 2 + sx)) * 4;
                             for (int c = 0; c < 4; ++c) {
                                 if (record.srgb && c < 3)
@@ -259,7 +258,7 @@ bool ResourceRegistry::AddTexture(TextureHandle handle, const TextureDesc& descr
                     }
                 }
             }
-            record.levels.push_back(std::move(level));
+            record.levels.push_back(rhi::SnapshotBytes::CopySealed(level.data(), level.size()));
             width = nextWidth;
             height = nextHeight;
         }

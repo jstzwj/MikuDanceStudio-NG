@@ -59,4 +59,11 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
+// Register a draw range on the bound GraphicsHost. Ranges sharing replay
+// keys must reference the same buffers. Release the handle with Graphics::Destroy.
+MeshHandle ImportFrameMesh(const rhi::ModelReplayDraw& draw,
+                           std::shared_ptr<const rhi::ModelReplayResource> vertices,
+                           std::shared_ptr<const rhi::ModelReplayResource> indices,
+                           std::string& reason);
+
 } // namespace mikudancestudio::graphics
