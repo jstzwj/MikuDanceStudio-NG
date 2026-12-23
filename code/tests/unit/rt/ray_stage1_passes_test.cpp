@@ -12,6 +12,7 @@
 //   8. RayOutlinePass          (outline.bin)
 // Plus RayConfig plain-text (.txt) parser / serializer unit tests.
 
+#include "ray_stage_oracle.hpp"
 #include "mikudancestudio/graphics/graphics.hpp"
 #include "mikudancestudio/graphics/render_graph.hpp"
 #include "mikudancestudio/graphics_host.hpp"
@@ -126,103 +127,6 @@ RenderTextureDesc TargetDesc(std::uint32_t w, std::uint32_t h, GraphicsFormat fm
     d.format = fmt;
     d.access = TextureAccess::ColorAttachment | TextureAccess::Sampled | TextureAccess::CopySource;
     return d;
-}
-
-float HalfToFloat(std::uint16_t h) {
-    const std::uint32_t sign = (h & 0x8000u) << 16u;
-    const std::uint32_t exp = (h >> 10u) & 0x1Fu;
-    const std::uint32_t mant = h & 0x3FFu;
-    std::uint32_t f = 0;
-    if (exp == 0) {
-        if (mant == 0) {
-            f = sign;
-        } else {
-            float v = std::ldexp(static_cast<float>(mant), -24);
-            return sign ? -v : v;
-        }
-    } else if (exp == 31) {
-        f = sign | 0x7F800000u | (mant << 13u);
-    } else {
-        f = sign | ((exp + 112u) << 23u) | (mant << 13u);
-    }
-    float out = 0.0f;
-    std::memcpy(&out, &f, sizeof(out));
-    return out;
-}
-
-bool LoadFileBytes(const std::filesystem::path& p, std::vector<std::uint8_t>& out) {
-    std::ifstream f(p, std::ios::binary);
-    if (!f)
-        return false;
-    out.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
-    return true;
-}
-
-struct CompareMetrics {
-    double rmse = 0.0;
-    double maxDiff = 0.0;
-    std::size_t count = 0;
-    bool allFinite = true;
-};
-
-CompareMetrics CompareRGBA8(const std::vector<std::uint8_t>& a,
-                            const std::vector<std::uint8_t>& b) {
-    CompareMetrics m{};
-    m.count = (std::min)(a.size(), b.size());
-    double sumSq = 0.0;
-    for (std::size_t i = 0; i < m.count; ++i) {
-        const double d = std::abs(double(a[i]) - double(b[i])) / 255.0;
-        sumSq += d * d;
-        if (d > m.maxDiff)
-            m.maxDiff = d;
-    }
-    m.rmse = m.count ? std::sqrt(sumSq / double(m.count)) : 0.0;
-    return m;
-}
-
-CompareMetrics CompareR32F(const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& b) {
-    CompareMetrics m{};
-    m.count = (std::min)(a.size(), b.size()) / 4;
-    double sumSq = 0.0;
-    for (std::size_t i = 0; i < m.count; ++i) {
-        float va = 0.0f, vb = 0.0f;
-        std::memcpy(&va, a.data() + i * 4, 4);
-        std::memcpy(&vb, b.data() + i * 4, 4);
-        if (!std::isfinite(va) || !std::isfinite(vb)) {
-            m.allFinite = false;
-            continue;
-        }
-        const double d = std::abs(double(va) - double(vb));
-        sumSq += d * d;
-        if (d > m.maxDiff)
-            m.maxDiff = d;
-    }
-    m.rmse = m.count ? std::sqrt(sumSq / double(m.count)) : 0.0;
-    return m;
-}
-
-CompareMetrics CompareRGBA16F(const std::vector<std::uint8_t>& a,
-                              const std::vector<std::uint8_t>& b) {
-    CompareMetrics m{};
-    m.count = (std::min)(a.size(), b.size()) / 2;
-    double sumSq = 0.0;
-    for (std::size_t i = 0; i < m.count; ++i) {
-        std::uint16_t ha = 0, hb = 0;
-        std::memcpy(&ha, a.data() + i * 2, 2);
-        std::memcpy(&hb, b.data() + i * 2, 2);
-        const float va = HalfToFloat(ha);
-        const float vb = HalfToFloat(hb);
-        if (!std::isfinite(va) || !std::isfinite(vb)) {
-            m.allFinite = false;
-            continue;
-        }
-        const double d = std::abs(double(va) - double(vb));
-        sumSq += d * d;
-        if (d > m.maxDiff)
-            m.maxDiff = d;
-    }
-    m.rmse = m.count ? std::sqrt(sumSq / double(m.count)) : 0.0;
-    return m;
 }
 
 // Build the exact shared deterministic 3D test scene matching MikuDanceStudio/tests/ray_dx9_ab_oracle.cpp
@@ -411,7 +315,7 @@ int TestRayConfigTxt() {
     return 0;
 }
 
-int RunStage1UnitAndABTests() {
+int RunStage1UnitAndABTests(const std::string& mode) {
     if (int rc = TestRayConfigTxt())
         return rc;
 
@@ -602,20 +506,9 @@ int RunStage1UnitAndABTests() {
     CHECK(runStage1Graph(runA));
 
     // A/B comparison against MikuDanceStudio DX9 Wine Oracle
-    const std::filesystem::path oracleDir =
-        std::filesystem::path(MDS_TEST_SOURCE_DIR) / "out" / "evidence" / "ray-dx9-oracle";
-    if (!std::filesystem::is_directory(oracleDir)) {
-        std::printf("  [WARN] DX9 oracle directory not found at %s; skipping A/B diff\n",
-                    oracleDir.string().c_str());
-    } else {
-        struct ABCheck {
-            const char* name;
-            const char* file;
-            RenderTextureHandle rt;
-            GraphicsFormat fmt;
-            double maxRmse;
-        };
-        const ABCheck checks[] = {
+    CHECK(visual::CheckStage(
+        host, "stage1", mode,
+        {
             {"Pass1:RayForwardBasePass", "forward_base.bin", rtScn, GraphicsFormat::Rgba16Float,
              0.02},
             {"Pass2:RayGBuffer1(Albedo+Smooth)", "gbuffer1.bin", rtGb1, GraphicsFormat::Rgba8Unorm,
@@ -641,51 +534,8 @@ int RunStage1UnitAndABTests() {
             {"Pass7:RayVolumetricFogPass", "volumetric_fog.bin", rtFog, GraphicsFormat::Rgba16Float,
              0.02},
             {"Pass8:RayOutlinePass", "outline.bin", rtOutline, GraphicsFormat::Rgba8Unorm, 0.05},
-        };
-        bool anyFail = false;
-        for (const auto& c : checks) {
-            RenderTargetReadback rb;
-            if (!host.ReadTarget(c.rt, rb, reason)) {
-                std::printf("ReadTarget failed for %s: %s\n", c.name, reason.c_str());
-                return 1;
-            }
-            std::vector<std::uint8_t> ref;
-            CHECK(LoadFileBytes(oracleDir / c.file, ref));
-            CHECK(rb.bytes.size() == ref.size());
-            CompareMetrics m{};
-            if (c.fmt == GraphicsFormat::Rgba8Unorm || c.fmt == GraphicsFormat::R8Unorm)
-                m = CompareRGBA8(rb.bytes, ref);
-            else if (c.fmt == GraphicsFormat::R32Float)
-                m = CompareR32F(rb.bytes, ref);
-            else
-                m = CompareRGBA16F(rb.bytes, ref);
-            std::printf("  [A/B] %-34s rmse=%.5f maxDiff=%.5f finite=%s", c.name, m.rmse, m.maxDiff,
-                        m.allFinite ? "true" : "false");
-            if (c.fmt == GraphicsFormat::Rgba16Float && rb.bytes.size() >= 16 && ref.size() >= 16) {
-                std::uint16_t ha[4], hb[4];
-                std::memcpy(ha, rb.bytes.data(), 8);
-                std::memcpy(hb, ref.data(), 8);
-                std::printf(" ng0=(%.3f,%.3f,%.3f,%.3f) ref0=(%.3f,%.3f,%.3f,%.3f)",
-                            HalfToFloat(ha[0]), HalfToFloat(ha[1]), HalfToFloat(ha[2]),
-                            HalfToFloat(ha[3]), HalfToFloat(hb[0]), HalfToFloat(hb[1]),
-                            HalfToFloat(hb[2]), HalfToFloat(hb[3]));
-            } else if (c.fmt == GraphicsFormat::Rgba8Unorm && rb.bytes.size() >= 4 &&
-                       ref.size() >= 4) {
-                std::printf(" ng0=(%u,%u,%u,%u) ref0=(%u,%u,%u,%u)", rb.bytes[0], rb.bytes[1],
-                            rb.bytes[2], rb.bytes[3], ref[0], ref[1], ref[2], ref[3]);
-            }
-            std::printf("\n");
-            if (!m.allFinite || m.rmse > c.maxRmse) {
-                std::printf("  [FAIL] %s exceeded threshold %.5f (got rmse=%.5f)\n", c.name,
-                            c.maxRmse, m.rmse);
-                anyFail = true;
-            }
-        }
-        if (anyFail)
-            return 1;
-    }
+        }));
 
-    // Cleanup
     for (auto rt : {rtScn, rtGb1, rtGb2, rtGb3, rtGb4, rtGb5, rtGb6, rtGb7, rtGb8, rtPssm1,
                     rtSsaoVis, rtIbl, rtMlDiff, rtMlSpec, rtFog, rtOutline, rtSink})
         Graphics::Destroy(rt);
@@ -700,6 +550,6 @@ int RunStage1UnitAndABTests() {
 
 } // namespace
 
-int main() {
-    return RunStage1UnitAndABTests();
+int main(int argc, char** argv) {
+    return visual::RunStage(argc, argv, RunStage1UnitAndABTests);
 }

@@ -49,7 +49,7 @@ add_executable(ray_stage1_passes_test code/tests/unit/rt/ray_stage1_passes_test.
 target_link_libraries(ray_stage1_passes_test PRIVATE mikudancestudio_ray_scene_passes)
 target_compile_definitions(ray_stage1_passes_test PRIVATE
     MDS_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
-add_test(NAME ray_stage1_passes COMMAND ray_stage1_passes_test)
+add_test(NAME ray_stage1_passes COMMAND ray_stage1_passes_test --visual)
 set_tests_properties(ray_stage1_passes PROPERTIES LABELS "graphics;gpu;ray;ab"
     SKIP_RETURN_CODE 77)
 add_executable(viewport_display_background_test
@@ -67,7 +67,7 @@ add_executable(ray_stage2_passes_test code/tests/unit/rt/ray_stage2_passes_test.
 target_link_libraries(ray_stage2_passes_test PRIVATE mikudancestudio_ray_scene_passes)
 target_compile_definitions(ray_stage2_passes_test PRIVATE
     MDS_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
-add_test(NAME ray_stage2_passes COMMAND ray_stage2_passes_test)
+add_test(NAME ray_stage2_passes COMMAND ray_stage2_passes_test --visual)
 set_tests_properties(ray_stage2_passes PROPERTIES LABELS "graphics;gpu;ray;ab"
     SKIP_RETURN_CODE 77)
 add_executable(ray_transparent_order_test code/tests/unit/rt/ray_transparent_order_test.cpp)
@@ -83,9 +83,43 @@ add_executable(ray_stage3_passes_test code/tests/unit/rt/ray_stage3_passes_test.
 target_link_libraries(ray_stage3_passes_test PRIVATE mikudancestudio_ray_scene_passes)
 target_compile_definitions(ray_stage3_passes_test PRIVATE
     MDS_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
-add_test(NAME ray_stage3_passes COMMAND ray_stage3_passes_test)
+add_test(NAME ray_stage3_passes COMMAND ray_stage3_passes_test --visual)
 set_tests_properties(ray_stage3_passes PROPERTIES LABELS "graphics;gpu;ray;ab"
     SKIP_RETURN_CODE 77)
+foreach(stage IN ITEMS 1 2 3)
+    set_property(TEST ray_stage${stage}_passes APPEND PROPERTY LABELS visual)
+    add_test(NAME ray_stage${stage}_dx9_oracle COMMAND ray_stage${stage}_passes_test --dx9)
+    set_tests_properties(ray_stage${stage}_dx9_oracle PROPERTIES
+        LABELS "graphics;gpu;ray;ab;oracle" SKIP_RETURN_CODE 77)
+endforeach()
+# Both entry points exercise the same HDR/IES scratch fixture.
+set_tests_properties(ray_stage3_passes ray_stage3_dx9_oracle PROPERTIES RESOURCE_LOCK ray_stage3_fixture)
+
+add_executable(ray_raster_subpasses_test code/tests/unit/rt/ray_raster_subpasses_test.cpp)
+target_link_libraries(ray_raster_subpasses_test PRIVATE mikudancestudio_ray_scene_passes)
+target_compile_definitions(ray_raster_subpasses_test PRIVATE MDS_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME ray_raster_subpasses COMMAND ray_raster_subpasses_test --visual)
+set_tests_properties(ray_raster_subpasses PROPERTIES LABELS "graphics;gpu;ray;visual" SKIP_RETURN_CODE 77)
+
+add_executable(ray_hybrid_pass_visual_test code/tests/unit/rt/ray_hybrid_pass_visual_test.cpp)
+target_link_libraries(ray_hybrid_pass_visual_test PRIVATE mikudancestudio_ray_scene_passes)
+set(ray_visual_backends vulkan)
+if(WIN32)
+    list(APPEND ray_visual_backends d3d11 d3d12)
+endif()
+foreach(backend IN LISTS ray_visual_backends)
+    add_test(NAME ray_hybrid_pass_visual_${backend} COMMAND ray_hybrid_pass_visual_test ${backend})
+    set_tests_properties(ray_hybrid_pass_visual_${backend} PROPERTIES
+        LABELS "graphics;gpu;ray;visual" SKIP_RETURN_CODE 77 TIMEOUT 120)
+endforeach()
+foreach(target IN ITEMS ray_stage1_passes_test ray_stage2_passes_test ray_stage3_passes_test
+                        ray_hybrid_pass_visual_test ray_raster_subpasses_test)
+    target_compile_definitions(${target} PRIVATE MDS_RAY_VISUAL_FAILURE_DIR="${CMAKE_CURRENT_BINARY_DIR}/ray-visual")
+    # The formats-only standalone build has no scene library.
+    target_link_libraries(${target} PRIVATE $<TARGET_NAME_IF_EXISTS:mikudancestudio_rt_scene>)
+    target_compile_definitions(${target} PRIVATE $<$<TARGET_EXISTS:mikudancestudio_rt_scene>:MDS_RAY_VISUAL_PNG>)
+endforeach()
+
 add_executable(ray_hybrid_rt_test code/tests/unit/rt/ray_hybrid_rt_test.cpp)
 target_link_libraries(ray_hybrid_rt_test PRIVATE mikudancestudio_ray_scene_passes)
 add_test(NAME ray_hybrid_rt COMMAND ray_hybrid_rt_test)

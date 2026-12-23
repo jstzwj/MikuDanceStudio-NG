@@ -9,7 +9,7 @@
 //   13. RayDeferredTransparentPass(deferred_transparent.bin)
 //   14. RaySSRPass                (ssr.bin)
 
-#include "ray_ab_test_common.hpp"
+#include "ray_stage_oracle.hpp"
 
 using namespace mikudancestudio::graphics;
 using namespace mikudancestudio::ray;
@@ -28,7 +28,7 @@ int Fail(int line, const char* what) {
             return Fail(__LINE__, #expr);                                                          \
     } while (false)
 
-int RunStage2Tests() {
+int RunStage2Tests(const std::string& mode) {
     std::string reason;
     auto hostPtr = GraphicsHost::CreateOffscreen(128, 96, GraphicsDeviceType::Vulkan, reason);
     if (!hostPtr) {
@@ -48,14 +48,22 @@ int RunStage2Tests() {
     constexpr std::uint32_t W = 128, H = 96;
     const auto scene = MakeOracleScene(W, H, sphere, ground, glass, lib);
 
-    const auto rtShadow = Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::R8Unorm), reason);
-    const auto rtSsdo = Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba8Unorm), reason);
-    const auto rtDefDiff = Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba16Float), reason);
-    const auto rtDefSpec = Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba16Float), reason);
-    const auto rtSsss = Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba16Float), reason);
-    const auto rtDefTr = Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba16Float), reason);
-    const auto rtSsr = Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba16Float), reason);
-    const auto rtSink = Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba8Unorm), reason);
+    const auto rtShadow =
+        Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::R8Unorm), reason);
+    const auto rtSsdo =
+        Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba8Unorm), reason);
+    const auto rtDefDiff =
+        Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba16Float), reason);
+    const auto rtDefSpec =
+        Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba16Float), reason);
+    const auto rtSsss =
+        Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba16Float), reason);
+    const auto rtDefTr =
+        Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba16Float), reason);
+    const auto rtSsr =
+        Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba16Float), reason);
+    const auto rtSink =
+        Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba8Unorm), reason);
     CHECK(rtShadow && rtSsdo && rtDefDiff && rtDefSpec && rtSsss && rtDefTr && rtSsr && rtSink);
 
     auto runStage2Graph = [&](const RaySceneInputs& sc, std::vector<std::uint8_t>& outSsr) -> bool {
@@ -90,7 +98,8 @@ int RunStage2Tests() {
         // Pass 10: SSDO
         AddRaySSDOPasses(graph, lib, sc, h, gSsdo);
         // Pass 11: Deferred Opaque
-        graph.AddPass<RayDeferredOpaquePass>("RayDeferredOpaquePass", lib, sc, h, gDefDiff, gDefSpec);
+        graph.AddPass<RayDeferredOpaquePass>("RayDeferredOpaquePass", lib, sc, h, gDefDiff,
+                                             gDefSpec);
         // Pass 12: SSSS (writes into gSsss so gDefDiff preserves pre-SSSS output!)
         if (sc.config.enableSSSS)
             AddRaySSSSPasses(graph, lib, sc, h, gSsss);
@@ -156,7 +165,8 @@ int RunStage2Tests() {
         graph.AddPass<RayForwardBasePass>("RayForwardBasePass", lib, oddScene, oh);
         AddRayGBufferPasses(graph, lib, oddScene, oh);
         for (std::uint32_t c = 0; c < 4; ++c)
-            graph.AddPass<RayPSSMCascadePass>("RayPSSMCascade" + std::to_string(c), lib, oddScene, oh, c);
+            graph.AddPass<RayPSSMCascadePass>("RayPSSMCascade" + std::to_string(c), lib, oddScene,
+                                              oh, c);
         graph.AddPass<RaySSAOVisibilityPass>("RaySSAOVisibilityPass", lib, oddScene, oh);
         graph.AddPass<RayIBLProbePass>("RayIBLProbePass", lib, oddScene, oh, false);
         graph.AddPass<RayIBLProbePass>("RayIBLProbeAlphaPass", lib, oddScene, oh, true);
@@ -172,7 +182,8 @@ int RunStage2Tests() {
         AddRaySSRPasses(graph, lib, oddScene, oh);
         auto oddSink = graph.AddPass("OddSink");
         oddSink.ReadTexture(oh.shadingAfterSSR);
-        auto oddOut = oddSink.CreateTransientTexture(TargetDesc(127, 95, GraphicsFormat::Rgba8Unorm));
+        auto oddOut =
+            oddSink.CreateTransientTexture(TargetDesc(127, 95, GraphicsFormat::Rgba8Unorm));
         oddSink.UseColorBuffer(oddOut, 0, LoadOp::Clear, StoreOp::Store, Color{0, 0, 0, 1});
         graph.SetFinalOutput(oddOut);
         CHECK(graph.End(reason));
@@ -184,44 +195,20 @@ int RunStage2Tests() {
     CHECK(runStage2Graph(scene, runA));
 
     // Cross-engine A/B verification vs MikuDanceStudio DX9 Wine oracle
-    const std::filesystem::path oracleDir =
-        std::filesystem::path(MDS_TEST_SOURCE_DIR) / "out" / "evidence" / "ray-dx9-oracle";
-    if (std::filesystem::is_directory(oracleDir)) {
-        struct ABCheck {
-            const char* name;
-            const char* file;
-            RenderTextureHandle rt;
-            GraphicsFormat fmt;
-            double maxRmse;
-        };
-        const ABCheck checks[] = {
+    CHECK(visual::CheckStage(
+        host, "stage2", mode,
+        {
             {"Pass9:RaySunShadowPass", "sun_shadow.bin", rtShadow, GraphicsFormat::R8Unorm, 0.05},
             {"Pass10:RaySSDOPass", "ssdo.bin", rtSsdo, GraphicsFormat::Rgba8Unorm, 0.03},
-            {"Pass11:RayDeferredOpaque(Diff)", "deferred_opaque_diff.bin", rtDefDiff, GraphicsFormat::Rgba16Float, 0.12},
-            {"Pass11:RayDeferredOpaque(Spec)", "deferred_opaque_spec.bin", rtDefSpec, GraphicsFormat::Rgba16Float, 0.08},
+            {"Pass11:RayDeferredOpaque(Diff)", "deferred_opaque_diff.bin", rtDefDiff,
+             GraphicsFormat::Rgba16Float, 0.12},
+            {"Pass11:RayDeferredOpaque(Spec)", "deferred_opaque_spec.bin", rtDefSpec,
+             GraphicsFormat::Rgba16Float, 0.08},
             {"Pass12:RaySSSSPass", "ssss.bin", rtSsss, GraphicsFormat::Rgba16Float, 0.12},
-            {"Pass13:RayDeferredTransparent", "deferred_transparent.bin", rtDefTr, GraphicsFormat::Rgba16Float, 0.15},
+            {"Pass13:RayDeferredTransparent", "deferred_transparent.bin", rtDefTr,
+             GraphicsFormat::Rgba16Float, 0.15},
             {"Pass14:RaySSRPass", "ssr.bin", rtSsr, GraphicsFormat::Rgba16Float, 0.15},
-        };
-        bool anyFail = false;
-        for (const auto& c : checks) {
-            RenderTargetReadback rb;
-            CHECK(host.ReadTarget(c.rt, rb, reason));
-            std::vector<std::uint8_t> ref;
-            CHECK(LoadFileBytes(oracleDir / c.file, ref));
-            CHECK(rb.bytes.size() == ref.size());
-            const auto m = CompareBytes(rb.bytes, ref, c.fmt);
-            std::printf("  [A/B] %-34s rmse=%.5f maxDiff=%.5f finite=%s\n", c.name, m.rmse,
-                        m.maxDiff, m.allFinite ? "true" : "false");
-            if (!m.allFinite || m.rmse > c.maxRmse) {
-                std::printf("  [FAIL] %s exceeded threshold %.5f (got rmse=%.5f)\n", c.name,
-                            c.maxRmse, m.rmse);
-                anyFail = true;
-            }
-        }
-        if (anyFail)
-            return 1;
-    }
+        }));
 
     for (auto rt : {rtShadow, rtSsdo, rtDefDiff, rtDefSpec, rtSsss, rtDefTr, rtSsr, rtSink})
         Graphics::Destroy(rt);
@@ -236,6 +223,6 @@ int RunStage2Tests() {
 
 } // namespace
 
-int main() {
-    return RunStage2Tests();
+int main(int argc, char** argv) {
+    return visual::RunStage(argc, argv, RunStage2Tests);
 }

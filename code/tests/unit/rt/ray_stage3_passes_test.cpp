@@ -8,7 +8,7 @@
 //   18. RayTonemapColorGradingPass (tonemap_grading.bin)
 //   19. RayAntiAliasingPass        (anti_aliasing.bin)
 
-#include "ray_ab_test_common.hpp"
+#include "ray_stage_oracle.hpp"
 #include "ray/ray_texture_io.hpp"
 
 using namespace mikudancestudio::graphics;
@@ -28,7 +28,7 @@ int Fail(int line, const char* what) {
             return Fail(__LINE__, #expr);                                                          \
     } while (false)
 
-int RunStage3Tests() {
+int RunStage3Tests(const std::string& mode) {
     std::string reason;
     auto hostPtr = GraphicsHost::CreateOffscreen(128, 96, GraphicsDeviceType::Vulkan, reason);
     if (!hostPtr) {
@@ -49,12 +49,18 @@ int RunStage3Tests() {
     constexpr std::uint32_t halfW = W / 2, halfH = H / 2;
     const auto scene = MakeOracleScene(W, H, sphere, ground, glass, lib);
 
-    const auto rtBokeh = Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba16Float), reason);
-    const auto rtEye = Graphics::CreateRenderTexture(TargetDesc(1, 1, GraphicsFormat::R32Float), reason);
-    const auto rtBloom = Graphics::CreateRenderTexture(TargetDesc(halfW, halfH, GraphicsFormat::Rgba16Float), reason);
-    const auto rtTonemap = Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba8Unorm), reason);
-    const auto rtFinal = Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba8Unorm), reason);
-    const auto rtSink = Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba8Unorm), reason);
+    const auto rtBokeh =
+        Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba16Float), reason);
+    const auto rtEye =
+        Graphics::CreateRenderTexture(TargetDesc(1, 1, GraphicsFormat::R32Float), reason);
+    const auto rtBloom = Graphics::CreateRenderTexture(
+        TargetDesc(halfW, halfH, GraphicsFormat::Rgba16Float), reason);
+    const auto rtTonemap =
+        Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba8Unorm), reason);
+    const auto rtFinal =
+        Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba8Unorm), reason);
+    const auto rtSink =
+        Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba8Unorm), reason);
     CHECK(rtBokeh && rtEye && rtBloom && rtTonemap && rtFinal && rtSink);
 
     auto runFullPipeline = [&](const RaySceneInputs& sc, bool captureAux,
@@ -193,11 +199,10 @@ int RunStage3Tests() {
                 for (int x = 0; x < 16; ++x) {
                     const bool top = (y < 4);
                     // RGBE: bright warm orange top (~4.0, 2.0, 0.5), deep blue bottom (~0.1, 0.2, 0.6)
-                    const std::uint8_t pix[4] = {
-                        top ? std::uint8_t{255} : std::uint8_t{42},
-                        top ? std::uint8_t{128} : std::uint8_t{85},
-                        top ? std::uint8_t{32} : std::uint8_t{240},
-                        top ? std::uint8_t{130} : std::uint8_t{128}};
+                    const std::uint8_t pix[4] = {top ? std::uint8_t{255} : std::uint8_t{42},
+                                                 top ? std::uint8_t{128} : std::uint8_t{85},
+                                                 top ? std::uint8_t{32} : std::uint8_t{240},
+                                                 top ? std::uint8_t{130} : std::uint8_t{128}};
                     hf.write(reinterpret_cast<const char*>(pix), 4);
                 }
             }
@@ -224,20 +229,19 @@ int RunStage3Tests() {
 
         // 5c. Per-material PBR maps (normal, roughness, metallic, AO, emissive, parallax) + .txt parse
         RayConfig matCfg;
-        const std::string matTxt =
-            "skybox_texture = test_env.hdr\n"
-            "dynamic_cascade_fit = true\n"
-            "light0_cast_shadow = true\n"
-            "light0_ies_profile = spot.ies\n"
-            "material.0.shading_model = clearcoat\n"
-            "material.0.normal_scale = 1.4\n"
-            "material.0.parallax_scale = 0.03\n"
-            "material.0.normal_map = n.png\n"
-            "material.0.roughness_map = r.png\n"
-            "material.0.metallic_map = m.png\n"
-            "material.0.ao_map = ao.png\n"
-            "material.0.emissive_map = em.png\n"
-            "material.0.height_map = h.png\n";
+        const std::string matTxt = "skybox_texture = test_env.hdr\n"
+                                   "dynamic_cascade_fit = true\n"
+                                   "light0_cast_shadow = true\n"
+                                   "light0_ies_profile = spot.ies\n"
+                                   "material.0.shading_model = clearcoat\n"
+                                   "material.0.normal_scale = 1.4\n"
+                                   "material.0.parallax_scale = 0.03\n"
+                                   "material.0.normal_map = n.png\n"
+                                   "material.0.roughness_map = r.png\n"
+                                   "material.0.metallic_map = m.png\n"
+                                   "material.0.ao_map = ao.png\n"
+                                   "material.0.emissive_map = em.png\n"
+                                   "material.0.height_map = h.png\n";
         CHECK(ParseRayConfigText(matTxt, matCfg));
         CHECK(matCfg.skyboxTexturePath == "test_env.hdr");
         CHECK(matCfg.lights[0].castShadow == true);
@@ -333,7 +337,8 @@ int RunStage3Tests() {
         CHECK(taaOut1 != taaOut0);
 
         std::filesystem::remove_all(scratchDir);
-        std::printf("  [PASS] Full feature-parity suite (4-PSSM, HDR IBL, PBR maps, SpotShadow+IES, 3-pass SMAA, Jittered TAA)\n");
+        std::printf(
+            "  [PASS] Full feature-parity suite (4-PSSM, HDR IBL, PBR maps, SpotShadow+IES, 3-pass SMAA, Jittered TAA)\n");
     }
 
     // Re-run 128x96 full pipeline with aux capture for cross-engine A/B verification.
@@ -345,42 +350,19 @@ int RunStage3Tests() {
     CHECK(runFullPipeline(oracleScene, true, runA));
 
     // Cross-engine A/B comparison vs MikuDanceStudio DX9 Wine oracle
-    const std::filesystem::path oracleDir =
-        std::filesystem::path(MDS_TEST_SOURCE_DIR) / "out" / "evidence" / "ray-dx9-oracle";
-    if (std::filesystem::is_directory(oracleDir)) {
-        struct ABCheck {
-            const char* name;
-            const char* file;
-            RenderTextureHandle rt;
-            GraphicsFormat fmt;
-            double maxRmse;
-        };
-        const ABCheck checks[] = {
+    CHECK(visual::CheckStage(
+        host, "stage3", mode,
+        {
             {"Pass15:RayBokehDOFPass", "bokeh_dof.bin", rtBokeh, GraphicsFormat::Rgba16Float, 0.08},
-            {"Pass16:RayEyeAdaptationPass", "eye_adaptation.bin", rtEye, GraphicsFormat::R32Float, 0.05},
-            {"Pass17:RayBloomGlarePass", "bloom_glare.bin", rtBloom, GraphicsFormat::Rgba16Float, 0.03},
-            {"Pass18:RayTonemapColorGrading", "tonemap_grading.bin", rtTonemap, GraphicsFormat::Rgba8Unorm, 0.03},
-            {"Pass19:RayAntiAliasingPass(Full)", "anti_aliasing.bin", rtFinal, GraphicsFormat::Rgba8Unorm, 0.03},
-        };
-        bool anyFail = false;
-        for (const auto& c : checks) {
-            RenderTargetReadback rb;
-            CHECK(host.ReadTarget(c.rt, rb, reason));
-            std::vector<std::uint8_t> ref;
-            CHECK(LoadFileBytes(oracleDir / c.file, ref));
-            CHECK(rb.bytes.size() == ref.size());
-            const auto m = CompareBytes(rb.bytes, ref, c.fmt);
-            std::printf("  [A/B] %-34s rmse=%.5f maxDiff=%.5f finite=%s\n", c.name, m.rmse,
-                        m.maxDiff, m.allFinite ? "true" : "false");
-            if (!m.allFinite || m.rmse > c.maxRmse) {
-                std::printf("  [FAIL] %s exceeded threshold %.5f (got rmse=%.5f)\n", c.name,
-                            c.maxRmse, m.rmse);
-                anyFail = true;
-            }
-        }
-        if (anyFail)
-            return 1;
-    }
+            {"Pass16:RayEyeAdaptationPass", "eye_adaptation.bin", rtEye, GraphicsFormat::R32Float,
+             0.05},
+            {"Pass17:RayBloomGlarePass", "bloom_glare.bin", rtBloom, GraphicsFormat::Rgba16Float,
+             0.03},
+            {"Pass18:RayTonemapColorGrading", "tonemap_grading.bin", rtTonemap,
+             GraphicsFormat::Rgba8Unorm, 0.03},
+            {"Pass19:RayAntiAliasingPass(Full)", "anti_aliasing.bin", rtFinal,
+             GraphicsFormat::Rgba8Unorm, 0.03},
+        }));
 
     for (auto rt : {rtBokeh, rtEye, rtBloom, rtTonemap, rtFinal, rtSink})
         Graphics::Destroy(rt);
@@ -395,6 +377,6 @@ int RunStage3Tests() {
 
 } // namespace
 
-int main() {
-    return RunStage3Tests();
+int main(int argc, char** argv) {
+    return visual::RunStage(argc, argv, RunStage3Tests);
 }
