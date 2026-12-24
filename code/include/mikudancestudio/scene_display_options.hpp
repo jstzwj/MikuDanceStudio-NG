@@ -16,20 +16,33 @@ enum class SceneRenderPath : std::uint8_t {
 constexpr bool IsRayTracing(SceneRenderPath path) {
     return path == SceneRenderPath::RayTracing || path == SceneRenderPath::RayTracingGpu;
 }
-// Live UI overrides for Ray-MMD hybrid real-time ray tracing.
-// When `overrideActive` is false, `.ray.txt` / RayConfig defaults govern.
+enum class HybridRtQuality : std::uint8_t {
+    Config = 0,
+    Balanced = 1,
+    Performance = 2
+};
+enum class AmbientOcclusionMode : std::uint8_t {
+    Inherit,
+    Off,
+    Gtao,
+    Rtao,
+    Cortao
+};
+
+// AO can override the sidecar independently of the other hybrid switches.
 struct HybridRtDisplayOptions {
     bool overrideActive = false;
     bool enabled = false;
     bool rtShadows = true;
-    bool rtao = true;
+    AmbientOcclusionMode ao = AmbientOcclusionMode::Inherit;
     bool surfelGi = true;
     bool ssrPtFallback = true;
     bool svgf = true;
+    HybridRtQuality quality = HybridRtQuality::Config;
     bool operator==(const HybridRtDisplayOptions& o) const {
         return overrideActive == o.overrideActive && enabled == o.enabled &&
-               rtShadows == o.rtShadows && rtao == o.rtao && surfelGi == o.surfelGi &&
-               ssrPtFallback == o.ssrPtFallback && svgf == o.svgf;
+               rtShadows == o.rtShadows && ao == o.ao && surfelGi == o.surfelGi &&
+               ssrPtFallback == o.ssrPtFallback && svgf == o.svgf && quality == o.quality;
     }
     bool operator!=(const HybridRtDisplayOptions& o) const { return !(*this == o); }
 };

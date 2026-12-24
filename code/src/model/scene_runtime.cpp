@@ -682,7 +682,11 @@ bool SceneRuntime::Tick(float delta, std::string& reason, CpuSimulationTimings* 
         return false;
     }
     impl_->simulation.remainingSeconds = delta;
-    return impl_->Frame(delta, reason, timings);
+    if (!impl_->Frame(delta, reason, timings))
+        return false;
+    if (!impl_->playing)
+        ++impl_->counters.idleFrames;
+    return true;
 }
 void SceneRuntime::SetPhysicsEditModel(std::uint8_t slot, bool active) {
     if (impl_) {

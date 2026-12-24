@@ -3,12 +3,14 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <future>
 #include <memory>
 #include <optional>
 #include <vector>
 
 namespace mikudancestudio::rhi {
 struct ComputeProgramDesc;
+struct ComputeDispatch;
 struct ComputeBinding;
 struct ComputeTextureBinding;
 struct ComputeStorageTextureBinding;
@@ -375,6 +377,8 @@ struct BufferDesc {
     // buffer; zero keeps a raw byte view. Structured compute bindings require
     // the stride the shader declares, so a backend must not guess it.
     std::uint32_t stride = 0;
+    // Storage used primarily by shaders. Upload/ReadBuffer may stage copies.
+    bool preferDeviceLocal = false;
 };
 struct TextureDesc {
     enum class Mips {
@@ -395,13 +399,14 @@ struct TexturePixels {
     std::size_t rowPitch = 0;
     std::size_t bytes = 0;
 };
-// An immutable, completed RGBA8 snapshot. Native memory is retained until
-// all frames referencing the snapshot have released it.
+// An immutable RGBA8 snapshot. A deferred producer supplies a completion
+// gate that must succeed before the consumer accesses the native memory.
 struct SharedRgbaBuffer {
     Backend backend = Backend::Null;
     unsigned width = 0, height = 0;
     std::shared_ptr<void> native;
     std::array<std::uint8_t, 16> deviceId{};
+    std::shared_future<bool> ready;
 };
 struct Handle {
     std::uint32_t index = 0, generation = 0;
@@ -588,6 +593,10 @@ public:
                                  std::size_t = 0) {
         return false;
     }
+    // Ordered synchronous dispatches. Optional output has one GPU duration per
+    // dispatch in nanoseconds, zero when the backend has no timestamp sample.
+    virtual bool DispatchComputeBatch(const ComputeDispatch*, std::size_t count,
+                                      std::uint64_t* gpuNanoseconds = nullptr);
     virtual bool ReadTexture(Handle, void*, std::size_t, std::size_t) { return false; }
     virtual ComputeToken DispatchComputeAsync(
         const ComputeProgramDesc&, const ComputeBinding*, std::size_t, const ComputeTextureBinding*,
@@ -619,7 +628,13 @@ public:
     // Exact RGBA8 level-zero copy from an immutable sampled texture to a
     // single-sample RGBA8 render target. Unsupported by default.
     virtual bool CopyTexture(Handle source, Handle destination) { return false; }
-    virtual std::shared_ptr<const SharedRgbaBuffer> ShareRgba(Handle, unsigned, unsigned) {
+    // Physical adapter identifier for compatible shared RGBA producers and
+    // consumers. An empty result requires the portable upload path.
+    virtual std::optional<std::array<std::uint8_t, 16>> SharedRgbaDeviceId() const {
+        return std::nullopt;
+    }
+    virtual std::shared_ptr<const SharedRgbaBuffer> ShareRgba(Handle, unsigned, unsigned,
+                                                              bool defer = false) {
         return {};
     }
     virtual bool CopySharedRgba(const SharedRgbaBuffer&, Handle) { return false; }

@@ -1,5 +1,5 @@
 // MikuDanceStudio-NG Portable Ray-MMD Stage 2 Pixel Shaders (HLSL SM6.0 / SPIR-V 1.3)
-// Passes 9 - 14: Sun Shadow Reconstruction & Bilateral Blur, SSDO & Blur,
+// Passes 9 - 14: Sun Shadow Reconstruction & Bilateral Blur, GTAO/CORTAO & Blur,
 // Deferred Opaque Shading, SSSS, Deferred Transparent & Outline Composite, SSR.
 
 #include "ray_common.hlsli"
@@ -107,55 +107,209 @@ float4 ShadowBilateralBlurPS(FullscreenVSOut i) : SV_TARGET0 {
     return float4(res, res, res, 1.0f);
 }
 
-// 10. SSDO Horizon Occlusion & Bent Normal + Blur (Shader/PostProcessOcclusion.fxsub)
-float4 SSDOPassPS(FullscreenVSOut i) : SV_TARGET0 {
-    float4 gb2 = Tex0.SampleLevel(SampPoint, i.uv, 0);
-    float4 gb4 = Tex1.SampleLevel(SampPoint, i.uv, 0);
-    float visMask = Tex2.SampleLevel(SampPoint, i.uv, 0).r;
-    if (gb4.x <= 0.0f)
-        return float4(0.5f, 0.5f, 0.0f, 1.0f);
-
-    float3 N = DecodeNormal(gb2.xyz);
-    float2 ndc = float2(i.uv.x * 2.0f - 1.0f, 1.0f - i.uv.y * 2.0f);
-    float3 P = float3(ndc.x * Param1.x, ndc.y * Param1.y, 1.0f) * gb4.x;
-
-    float radius = Param0.x / max(gb4.x, 1.0f);
-    float bias = Param0.y;
-    float aoScale = Param0.z;
-    float occ = 0.0f;
-    float3 bent = N;
-
-    float2 dirs[8] = {
-        float2(1, 0), float2(-1, 0), float2(0, 1), float2(0, -1),
-        float2(0.7071f, 0.7071f), float2(-0.7071f, 0.7071f),
-        float2(0.7071f, -0.7071f), float2(-0.7071f, -0.7071f)
-    };
-    [unroll]
-    for (int k = 0; k < 8; ++k) {
-        float scale = (0.35f + 0.65f * (fmod((float)k, 4.0f) + 1.0f) * 0.25f);
-        float2 suv = saturate(i.uv + dirs[k] * radius * scale);
-        float sd = Tex1.SampleLevel(SampPoint, suv, 0).x;
-        float valid = step(0.001f, sd);
-        float2 sNdc = float2(suv.x * 2.0f - 1.0f, 1.0f - suv.y * 2.0f);
-        float3 sP = float3(sNdc.x * Param1.x, sNdc.y * Param1.y, 1.0f) * max(sd, 0.001f);
-        float3 diff = sP - P;
-        float dist = length(diff);
-        float3 dir = diff / max(dist, 1e-4f);
-        float falloff = saturate(1.0f - dist / max(Param0.w, 0.1f));
-        float contrib = max(0.0f, dot(N, dir) - bias) * falloff * valid;
-        occ += contrib;
-        bent -= dir * contrib * 0.35f;
-    }
-    float ao = saturate(1.0f - (occ / 8.0f) * aoScale * visMask);
-    bent = normalize(bent);
-    return float4(bent * 0.5f + 0.5f, ao);
+// 10. GTAO. Integrate the cosine-weighted visible arc between the two
+// horizons in each view-aligned slice. Depth is linear view Z.
+float3 ScreenAOPosition(float2 uv, float depth) {
+    return float3((uv * float2(2, -2) + float2(-1, 1)) * Param1.xy, 1) * depth;
 }
 
-float4 SSDOBilateralBlurPS(FullscreenVSOut i) : SV_TARGET0 {
+float GTAOHorizon(float2 uv, float2 direction, float3 P, float3 V, float3 N, float jitter) {
+    float horizon = -1.0f;
+    // A sub-texel offset often re-samples the center on foreshortened slices.
+    float2 span = abs(direction) * ViewportParams.zw;
+    float firstTexel = rcp(max(1.0f, max(span.x, span.y)));
+    [unroll]
+    for (int probe = 0; probe < 2; ++probe) {
+        float t = (probe + jitter) * 0.5f;
+        float2 q = uv + direction * max(t * t, firstTexel);
+        if (any(q < 0) || any(q >= 1))
+            continue;
+        q = (floor(q * ViewportParams.zw) + 0.5f) * ViewportParams.xy;
+        float z = Tex1.SampleLevel(SampPoint, q, 0).x;
+        float3 delta = ScreenAOPosition(q, z) - P;
+        float d2 = dot(delta, delta);
+        // Reject the receiver plane before the horizon test. Rounding the
+        // sample to a texel changes the slice direction at grazing incidence.
+        // Keep the configured bias angular, with a depth-relative floor
+        // covering a half-precision G-buffer depth step.
+        float height = dot(N, delta);
+        if (z <= 0 || height <= max(Param0.y * sqrt(d2), P.z * 0.001f))
+            continue;
+        float cosine = dot(delta, V) * rsqrt(max(d2, 1e-7f));
+        float fade = saturate(2.0f * (1.0f - d2 / max(Param0.w * Param0.w, 1e-5f)));
+        horizon = max(horizon, lerp(-1.0f, cosine, fade));
+    }
+    return acos(clamp(horizon, -1.0f, 1.0f));
+}
+
+float4 GTAOHorizonPS(FullscreenVSOut i) : SV_TARGET0 {
+    float4 gb4 = Tex1.SampleLevel(SampPoint, i.uv, 0);
+    float z = gb4.x;
+    float3 N = DecodeNormal(Tex0.SampleLevel(SampPoint, i.uv, 0).xyz);
+    float normalChange = length(fwidth(N));
+    if (z <= 0.0f)
+        return float4(0.5f, 0.5f, 0.0f, 1.0f);
+    float3 P = ScreenAOPosition(i.uv, z);
+    float3 V = -normalize(P);
+    float2 radius = Param0.x / (2.0f * z * max(Param1.xy, 1e-5f));
+    // Keep two distinct probes possible for small radii and low resolutions.
+    float minSpan = saturate(4.0f / max(radius.y * ViewportParams.w, 1e-5f));
+    float noise = frac(52.982f * frac(dot(floor(i.pos.xy), float2(0.06711056f, 0.00583715f))));
+    float rotation = frac(noise + Param1.z * 0.618034f);
+    float visibility = 0;
+    float weight = 0;
+    float3 bent = N;
+    float highHorizon = 0.0f;
+    [unroll]
+    for (int slice = 0; slice < 4; ++slice) {
+        float phi = (slice + rotation) * (PI / 4);
+        float3 axis = float3(cos(phi), sin(phi), 0);
+        float3 T = normalize(axis - V * dot(axis, V));
+        float2 projected = float2(dot(N, V), dot(N, T));
+        float len = max(length(projected), 1e-5f);
+        float2 cs = projected / len;
+        float n = acos(clamp(cs.x, -1.0f, 1.0f)) * (cs.y < 0 ? -1 : 1);
+        // A fixed world-space radius projects to a shorter span when the
+        // surface recedes along the slice. Retain a minimum span for silhouettes.
+        float2 dir = axis.xy * float2(1, -1) * radius * max(abs(cs.x), max(0.35f, minSpan));
+        float jitter = 0.25f + 0.75f * frac(noise * 7.0f + slice * 0.37f + Param1.z * 0.414214f);
+        float2 h = float2(-GTAOHorizon(i.uv, -dir, P, V, N, jitter),
+                           GTAOHorizon(i.uv, dir, P, V, N, jitter));
+        highHorizon += 1.0f - smoothstep(0.6f, 1.25f, min(-h.x, h.y));
+        h = n + clamp(h - n, -PI * 0.5f, PI * 0.5f);
+        float2 integral = (cs.x + 2 * h * cs.y - cos(2 * h - n)) * 0.25f;
+        visibility += len * (integral.x + integral.y);
+        weight += len * (cs.x + n * cs.y);
+        bent += T * ((h.y + h.x) * 0.5f - n) * (len * 0.25f);
+    }
+    float mask = gb4.z;
+    float occ = saturate(1.0f - visibility / max(weight, 1e-5f));
+    // At grazing angles the front depth layer hides part of the horizon.
+    // Blend toward squared visibility, preserving the open and closed limits.
+    float grazing = 1.0f - saturate(dot(N, V));
+    // A rapidly changing normal makes this estimate less reliable at a
+    // silhouette. Scale the high-horizon correction with surface coherence.
+    float coherent = 1.0f - smoothstep(0.08f, 0.55f, normalChange);
+    grazing *= 1.0f - smoothstep(0.75f, 1.0f, grazing) * (1.0f - coherent);
+    occ += grazing * saturate(4.0f * occ) * occ * (1.0f - occ);
+    float recess = smoothstep(0.30f, 0.70f, occ) * saturate(highHorizon);
+    occ += recess * lerp(0.2f, grazing, coherent) * (1.0f - occ);
+    return float4(normalize(bent) * 0.5f + 0.5f, saturate(1 - occ * Param0.z * mask));
+}
+
+// Circular Occluder Ray-Traced AO. Adapted from Daniel Isheden's CORTAO
+// (res/licenses/CORTAO/LICENSE) to positive view Z and the existing G-buffer.
+// The sampling disc faces the camera. The ray hemisphere follows the receiver.
+void CortaoBasis(float3 n, float angle, out float3 t, out float3 b) {
+    float signZ = n.z < 0 ? -1.0f : 1.0f;
+    float a = -1.0f / (signZ + n.z);
+    float xy = n.x * n.y * a;
+    float3 x = float3(1 + signZ * n.x * n.x * a, signZ * xy, -signZ * n.x);
+    float3 y = float3(xy, signZ + n.y * n.y * a, -n.y);
+    float s, c;
+    sincos(angle, s, c);
+    t = c * x + s * y;
+    b = c * y - s * x;
+}
+
+uint CortaoMask(float3 localDir, float radius) {
+    if (localDir.z <= -0.99f)
+        return 0u;
+    float2 sphere = 0.5f + localDir.xy * rsqrt(8.0f * (localDir.z + 1.0f));
+    // Each layer of MakeCortaoTable is one 32x32 tile, stacked vertically.
+    float3 uvw = float3(sphere, radius * sqrt(0.5f));
+    int3 cell = int3(min(31.0f, saturate(uvw) * 32.0f));
+    uint4 bytes = uint4(round(Tex2.Load(int3(cell.x, cell.y + 32 * cell.z, 0)) * 255.0f));
+    return bytes.x | (bytes.y << 8u) | (bytes.z << 16u) | (bytes.w << 24u);
+}
+
+float4 CORTAOPS(FullscreenVSOut i) : SV_TARGET0 {
+    float4 gb4 = Tex1.SampleLevel(SampPoint, i.uv, 0);
+    float z = gb4.x;
+    if (z <= 0.0f)
+        return float4(0.5f, 0.5f, 0.0f, 1.0f);
+    float3 N = DecodeNormal(Tex0.SampleLevel(SampPoint, i.uv, 0).xyz);
+    float3 P = ScreenAOPosition(i.uv, z);
+    float3 V = -normalize(P);
+    // Limit the apparent radius to 20% of screen height near the camera.
+    float limit = 0.4f * Param1.y;
+    float radius = min(min(Param0.x, Param0.w), z * limit * rsqrt(1.0f + limit * limit));
+    if (radius <= 0.0f)
+        return float4(N * 0.5f + 0.5f, 1.0f);
+    float disc = radius * z * rsqrt(max(z * z - radius * radius, 1e-10f));
+    float pixelBias = sqrt(2.0f) * Param1.y * ViewportParams.y * z;
+    P += N * max(pixelBias, Param0.y);
+
+    float2 pixel = floor(i.pos.xy);
+    float noise = frac(52.982f * frac(dot(pixel, float2(0.06711056f, 0.00583715f))));
+    float3 jitter = frac(noise * float3(1, 7.31f, 13.73f) +
+                         Param1.z * float3(0.618034f, 0.414214f, 0.754878f));
+    float3 right, up, tangent, bitangent;
+    CortaoBasis(V, jitter.x * (2 * PI), right, up);
+    // Alternate spiral handedness to cancel directional bias.
+    right *= frac(noise * 17.0f + Param1.z * 0.5f) < 0.5f ? -1.0f : 1.0f;
+    CortaoBasis(N, jitter.z * (2 * PI), tangent, bitangent);
+
+    const float goldenAngle = 2.39996323f;
+    const int samples = 8;
+    uint blocked = 0u;
+    [unroll]
+    for (int k = 0; k < samples; ++k) {
+        float inner = pow(float(k) / samples, 1.75f);
+        float outer = pow(float(k + 1) / samples, 1.75f);
+        float angle = k * goldenAngle;
+        float3 offset = right * cos(angle) + up * sin(angle);
+        float3 probe = P + offset * (disc * lerp(inner, outer, jitter.y));
+        if (probe.z <= 0.0f)
+            continue;
+        float2 q = 0.5f + float2(0.5f, -0.5f) * probe.xy / (probe.z * Param1.xy);
+        if (any(q < 0) || any(q >= 1))
+            continue;
+        q = (floor(q * ViewportParams.zw) + 0.5f) * ViewportParams.xy;
+        float depth = Tex1.SampleLevel(SampPoint, q, 0).x;
+        float3 delta = ScreenAOPosition(q, depth) - P;
+        float d2 = dot(delta, delta);
+        if (depth <= 0 || d2 >= radius * radius || dot(delta, N) <= 0)
+            continue;
+
+        // A sample represents a circle with the area of its spiral annulus.
+        float3 surfaceN = DecodeNormal(Tex0.SampleLevel(SampPoint, q, 0).xyz);
+        float invDist = rsqrt(max(d2, 1e-10f));
+        float3 direction = delta * invDist;
+        float slope = rsqrt(max(dot(surfaceN, V), 0.25f));
+        float cap = radius * sqrt(outer * outer - inner * inner) * invDist * slope;
+        if (dot(surfaceN, direction) < 0.5f) {
+            float shift = cap / max(1.0f - 0.5f * cap * cap, 1e-6f);
+            direction = normalize(direction - surfaceN * shift);
+        }
+        float3 localDir = float3(dot(direction, tangent), dot(direction, bitangent),
+                                 dot(direction, N));
+        blocked |= CortaoMask(localDir, cap);
+    }
+
+    float3 bent = N;
+    if (blocked != 0u && blocked != 0xffffffffu) {
+        float3 visible = 0;
+        [unroll]
+        for (uint ray = 0; ray < 32; ++ray) {
+            float angle = ray * goldenAngle;
+            float r2 = (ray + 0.5f) / 32.0f;
+            float2 xy = float2(cos(angle), sin(angle)) * sqrt(r2);
+            if ((blocked & (1u << ray)) == 0u)
+                visible += float3(xy, sqrt(1.0f - r2));
+        }
+        bent = normalize(tangent * visible.x + bitangent * visible.y + N * visible.z);
+    }
+    float occlusion = countbits(blocked) * (1.0f / 32.0f);
+    return float4(bent * 0.5f + 0.5f, saturate(1.0f - occlusion * Param0.z * gb4.z));
+}
+
+float4 GTAOBilateralBlurPS(FullscreenVSOut i) : SV_TARGET0 {
     float4 center = Tex0.SampleLevel(SampPoint, i.uv, 0);
     float centerDepth = Tex1.SampleLevel(SampPoint, i.uv, 0).x;
     if (centerDepth <= 0.0f)
         return center;
+    float3 normal = DecodeNormal(Tex2.SampleLevel(SampPoint, i.uv, 0).xyz);
     float2 stepUv = Param0.xy;
     float weights[5] = {0.0625f, 0.25f, 0.375f, 0.25f, 0.0625f};
     float4 sum = 0.0f;
@@ -165,11 +319,87 @@ float4 SSDOBilateralBlurPS(FullscreenVSOut i) : SV_TARGET0 {
         float2 uv = saturate(i.uv + stepUv * (float)k);
         float4 s = Tex0.SampleLevel(SampPoint, uv, 0);
         float d = Tex1.SampleLevel(SampPoint, uv, 0).x;
-        float w = weights[k + 2] * exp(-abs(d - centerDepth) * Param0.z);
+        float3 neighbor = DecodeNormal(Tex2.SampleLevel(SampPoint, uv, 0).xyz);
+        float edge = pow(saturate(dot(normal, neighbor)), 8);
+        float w = d > 0 ? weights[k + 2] * edge * exp(-abs(d - centerDepth) * Param0.z) : 0;
         sum += s * w;
         wsum += w;
     }
     return sum / max(wsum, 1e-5f);
+}
+
+// Pack 6+6 bits of octahedral normal and 12 bits of log depth into RGB8.
+// Depth zero is reserved for invalid history. A stores visibility.
+float2 GTAOWorldNormal(float2 uv) {
+    float3 n = DecodeNormal(Tex2.SampleLevel(SampPoint, uv, 0).xyz);
+    n = mul(float4(n, 0), MatAux0).xyz;
+    n /= max(dot(abs(n), float3(1, 1, 1)), 1e-5f);
+    float2 signs = float2(n.x < 0 ? -1 : 1, n.y < 0 ? -1 : 1);
+    return (n.z < 0 ? (1 - abs(n.yx)) * signs : n.xy) * 0.5f + 0.5f;
+}
+
+float GTAOLogDepth(float z) {
+    return 1.0f + saturate((log2(max(z, 1e-4f)) + 8) / 24) * 4094.0f;
+}
+
+float4 GTAOHistoryStorePS(FullscreenVSOut i) : SV_TARGET0 {
+    float z = Tex1.SampleLevel(SampPoint, i.uv, 0).x;
+    if (z <= 0)
+        return 0;
+    uint depth = uint(round(GTAOLogDepth(z)));
+    uint2 normal = uint2(round(GTAOWorldNormal(i.uv) * 63.0f));
+    uint2 rg = normal * 4u + uint2(depth & 3u, (depth >> 2u) & 3u);
+    return float4(float3(rg, depth >> 4u) / 255.0f, Tex0.SampleLevel(SampPoint, i.uv, 0).a);
+}
+
+float4 GTAOTemporalPS(FullscreenVSOut i) : SV_TARGET0 {
+    float4 current = Tex0.SampleLevel(SampPoint, i.uv, 0);
+    float4 motion = Tex3.SampleLevel(SampPoint, i.uv, 0);
+    float2 uv = i.uv + motion.xy;
+    if (Param0.x == 0 || motion.w < 0.5f || motion.z <= 0 || any(uv < 0) || any(uv >= 1))
+        return current;
+    // Validate each texel before interpolating. An occluder moving across
+    // the footprint must not lend its history to the revealed surface.
+    float2 pixel = uv * ViewportParams.zw - 0.5f;
+    float2 normal = GTAOWorldNormal(i.uv);
+    float depth = GTAOLogDepth(motion.z);
+    float visibility = 0.0f, support = 0.0f;
+    [unroll]
+    for (int t = 0; t < 4; ++t) {
+        float2 offset = float2(t & 1, t >> 1);
+        float2 q = (floor(pixel) + offset + 0.5f) * ViewportParams.xy;
+        float4 prev = Tex1.SampleLevel(SampPoint, saturate(q), 0);
+        uint3 rgb = uint3(round(prev.rgb * 255.0f));
+        uint oldDepth = (rgb.b << 4u) | ((rgb.g & 3u) << 2u) | (rgb.r & 3u);
+        float2 dn = normal - float2(rgb.rg >> 2u) / 63.0f;
+        if (oldDepth == 0u || abs(float(oldDepth) - depth) > 2.5f || dot(dn, dn) > 0.0064f)
+            continue;
+        float2 w = 1.0f - abs(frac(pixel) - offset);
+        visibility += prev.a * w.x * w.y;
+        support += w.x * w.y;
+    }
+    if (support < 0.25f)
+        return current;
+
+    float lo = current.a, hi = current.a;
+    [unroll]
+    for (int y = -1; y <= 1; ++y) {
+        [unroll]
+        for (int x = -1; x <= 1; ++x) {
+            float2 q = saturate(i.uv + float2(x, y) * ViewportParams.xy);
+            float a = Tex0.SampleLevel(SampPoint, q, 0).a;
+            lo = min(lo, a);
+            hi = max(hi, a);
+        }
+    }
+    float history = clamp(visibility / support, lo - 0.025f, hi + 0.025f);
+    float contrast = abs(current.a - history);
+    float speed = length(motion.xy * ViewportParams.zw);
+    // Fast-moving high-contrast edges should settle on the current layer
+    // quickly. Subpixel motion still benefits from the full history.
+    float response = smoothstep(0.1f, 0.45f, contrast) * saturate(speed);
+    current.a = lerp(current.a, history, lerp(0.85f, 0.25f, response) * saturate(support * 1.5f));
+    return current;
 }
 
 void SampleIBLYcbcr(Texture2D envTex, float2 uv, float2 texelSize, out float3 diff, out float3 spec) {
@@ -217,7 +447,7 @@ DeferredOpaqueOut DeferredOpaquePS(FullscreenVSOut i) {
     float3 bentN = normalize(ssdoSample.xyz * 2.0f - 1.0f);
     float ssao = min(ssdoSample.w, m.visibility);
     float ssdoTerm = pow(saturate(1.0f - saturate(dot(bentN, L)) * 0.35f), max(Param2.z, 0.01f));
-    float sunShadow = (Param3.w > 0.5f) ? shadow : (shadow * ssdoTerm);
+    float sunShadow = (Param3.w > 0.5f || Param2.z <= 0) ? shadow : (shadow * ssdoTerm);
 
     float3 sunDiff, sunSpec;
     EvaluateSurfaceBRDF(m, m.normal, L, V, sunShadow, sunDiff, sunSpec);
@@ -364,6 +594,22 @@ float4 DeferredTransparentPS(FullscreenVSOut i) : SV_TARGET0 {
 
 float4 OutlineCompositePS(FullscreenVSOut i) : SV_TARGET0 {
     float4 shaded = Tex0.SampleLevel(SampPoint, i.uv, 0);
+    if (Param0.y > 0.5f) {
+        // Expanded PMD/PMX edges can be narrower than one pixel. Resolve
+        // their coverage before tone mapping without filtering the scene.
+        float4 coverage = 0.0f;
+        [unroll]
+        for (int y = -1; y <= 1; ++y) {
+            [unroll]
+            for (int x = -1; x <= 1; ++x) {
+                float2 uv = i.uv + float2(x, y) * ViewportParams.xy;
+                float4 tap = Tex1.SampleLevel(SampPoint, saturate(uv), 0);
+                float w = (x == 0 ? 0.5f : 0.25f) * (y == 0 ? 0.5f : 0.25f);
+                coverage += float4(tap.rgb, 1.0f) * (tap.a * w);
+            }
+        }
+        return float4(shaded.rgb * (1.0f - coverage.a) + coverage.rgb, shaded.a);
+    }
     float4 edge = Tex1.SampleLevel(SampPoint, i.uv, 0);
     return float4(lerp(shaded.rgb, edge.rgb, edge.a * Param0.x), shaded.a);
 }
@@ -638,6 +884,8 @@ void EvalForwardLight(MaterialParam m, float3 viewPos, float3 worldPos, float3 V
 
 float4 TransparentForwardPS(MeshVSOut i) : SV_TARGET0 {
     const SurfaceSample s = SampleSurface(i, true);
+    if (Param5.z > 0.5f && s.modelId == SHADINGMODELID_DEFAULT)
+        return float4(srgb2linear(s.albedoSrgb) * s.alpha, 0.0f);
 
     MaterialParam m;
     m.albedo = srgb2linear(s.albedoSrgb);

@@ -59,6 +59,13 @@ int main(int argc, char** argv) try {
         Check(file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit(),
               "write settings test fixture");
     };
+    write(R"({"version":1,"hybridRtOverride":true,"hybridRtao":true})");
+    Check(store.Load(diagnostic).aoMode == int(AmbientOcclusionMode::Rtao), "migrate enabled RTAO");
+    write(R"({"version":1,"hybridRtOverride":true,"hybridRtao":false})");
+    Check(store.Load(diagnostic).aoMode == int(AmbientOcclusionMode::Gtao), "migrate SSDO to GTAO");
+    write(R"({"version":1,"hybridRtOverride":false,"hybridRtao":true})");
+    Check(store.Load(diagnostic).aoMode == int(AmbientOcclusionMode::Inherit),
+          "honor legacy scene defaults");
     write("{invalid");
     Check(store.Load(diagnostic).language == "system" && diagnostic == "editor-settings-damaged",
           "damaged settings start with defaults");
@@ -312,23 +319,68 @@ int main(int argc, char** argv) try {
     auto* hybridMenu = window.findChild<QMenu*>("menu.hybridrt");
     auto* hybridEnable = window.findChild<QAction*>("render.hybridrt.enable");
     auto* hybridShadows = window.findChild<QAction*>("render.hybridrt.shadows");
+    auto* balanced = window.findChild<QAction*>("render.hybridrt.balanced");
+    auto* performance = window.findChild<QAction*>("render.hybridrt.performance");
     auto* hybridReset = window.findChild<QAction*>("render.hybridrt.reset");
-    Check(hybridMenu && hybridEnable && hybridShadows && hybridReset, "hybrid RT menu entries");
+    Check(hybridMenu && hybridEnable && hybridShadows && hybridReset && balanced && performance,
+          "hybrid RT menu entries");
     Check(!hybridEnable->isChecked() && !hybridShadows->isEnabled() && !hybridReset->isEnabled(),
           "hybrid RT menu starts in follow-config state");
     hybridEnable->trigger();
-    Check(session.DisplayOptions().hybridRt.overrideActive &&
+    Check(session.DisplayOptions().renderPath == SceneRenderPath::RayDefault &&
+              !rayTracing->isChecked() && session.DisplayOptions().hybridRt.overrideActive &&
               session.DisplayOptions().hybridRt.enabled && hybridEnable->isChecked() &&
               hybridShadows->isEnabled() && hybridReset->isEnabled(),
-          "enabling hybrid RT sets override and enables sub-toggles");
+          "enabling hybrid RT selects Ray-MMD and enables sub-toggles");
+    auto* ao = window.findChild<QMenu*>("menu.ao");
+    auto* off = window.findChild<QAction*>("render.ao.off");
+    auto* gtao = window.findChild<QAction*>("render.ao.gtao");
+    auto* rtao = window.findChild<QAction*>("render.ao.rtao");
+    auto* cortao = window.findChild<QAction*>("render.ao.cortao");
+    Check(ao && off && gtao && cortao && rtao && ao->isEnabled(), "AO menu entries");
+    off->trigger();
+    Check(off->isChecked() && session.DisplayOptions().hybridRt.ao == AmbientOcclusionMode::Off,
+          "disable AO");
+    rtao->trigger();
+    Check(!off->isChecked() && rtao->isChecked() &&
+              session.DisplayOptions().hybridRt.ao == AmbientOcclusionMode::Rtao,
+          "ray-traced AO");
+    gtao->trigger();
+    Check(gtao->isChecked() && !rtao->isChecked() &&
+              session.DisplayOptions().hybridRt.ao == AmbientOcclusionMode::Gtao,
+          "exclusive GTAO");
+    cortao->trigger();
+    Check(cortao->isChecked() && !gtao->isChecked() && !rtao->isChecked() && !off->isChecked() &&
+              session.DisplayOptions().hybridRt.ao == AmbientOcclusionMode::Cortao,
+          "exclusive CORTAO");
     hybridShadows->trigger();
     Check(!session.DisplayOptions().hybridRt.rtShadows && !hybridShadows->isChecked(),
           "toggling RT soft shadows updates display options");
+    balanced->trigger();
+    Check(balanced->isChecked() && !performance->isChecked() && !hybridShadows->isChecked(),
+          "balanced sampling keeps feature switches");
+    performance->trigger();
+    Check(!balanced->isChecked() && performance->isChecked() &&
+              session.DisplayOptions().hybridRt.quality == HybridRtQuality::Performance,
+          "performance replaces balanced sampling");
+    auto* gpuPreview = window.findChild<QAction*>("menu.renderpath.gpu");
+    Check(gpuPreview, "GPU reference render path entry");
+    gpuPreview->trigger();
+    Check(!ao->isEnabled() && gpuPreview->isChecked() && !hybridEnable->isChecked() &&
+              !performance->isEnabled(),
+          "GPU reference preview suspends hybrid RT");
+    hybridEnable->trigger();
+    Check(session.DisplayOptions().renderPath == SceneRenderPath::RayDefault &&
+              !gpuPreview->isChecked() && hybridEnable->isChecked() && performance->isEnabled() &&
+              performance->isChecked() && !hybridShadows->isChecked(),
+          "reactivating hybrid RT restores its preset and switches");
+    rayTracing->trigger();
     if (argc == 4) {
         auto saved = store.Load(diagnostic);
         Check(saved.language == "system" && saved.renderPath == int(SceneRenderPath::RayTracing) &&
                   saved.rayConfigPath.isEmpty() && saved.hybridRtOverride &&
-                  saved.hybridRtEnabled && !saved.hybridRtShadows,
+                  saved.hybridRtEnabled && !saved.hybridRtShadows &&
+                  saved.aoMode == int(AmbientOcclusionMode::Cortao),
               "menu rendering preferences persist");
         saved.language = "fr-CA";
         Check(store.Save(saved, diagnostic), "store regional preference");
@@ -338,11 +390,23 @@ int main(int argc, char** argv) try {
               "restart restores regional preference without showing window");
         Check(restarted.Session().DisplayOptions().renderPath == SceneRenderPath::RayTracing,
               "restart restores the render path chosen from the menu");
+        Check(!restarted.findChild<QAction*>("render.hybridrt.enable")->isChecked() &&
+                  !restarted.findChild<QAction*>("render.hybridrt.performance")->isEnabled(),
+              "a saved reference path keeps hybrid preferences inactive");
+        Check(restarted.Session().DisplayOptions().hybridRt.ao == AmbientOcclusionMode::Cortao,
+              "restart restores CORTAO");
         Check(restarted.Session().DisplayOptions().hybridRt.overrideActive &&
                   restarted.Session().DisplayOptions().hybridRt.enabled &&
+                  restarted.Session().DisplayOptions().hybridRt.quality ==
+                      HybridRtQuality::Performance &&
                   !restarted.Session().DisplayOptions().hybridRt.rtShadows,
               "restart restores hybrid RT overrides chosen from the menu");
     }
+    hybridEnable->trigger();
+    performance->trigger();
+    Check(session.DisplayOptions().hybridRt.quality == HybridRtQuality::Config &&
+              !session.DisplayOptions().hybridRt.rtShadows,
+          "clearing the preset follows file sampling and retains manual toggles");
     hybridReset->trigger();
     Check(!session.DisplayOptions().hybridRt.overrideActive &&
               !session.DisplayOptions().hybridRt.enabled && !hybridReset->isEnabled() &&

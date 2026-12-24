@@ -363,7 +363,7 @@ bool RayPTSceneResources::Build(const RayPTMesh& mesh, const std::vector<RayPTMa
         uvs[i * 4 + 0] = mesh.uvs[i * 2 + 0];
         uvs[i * 4 + 1] = mesh.uvs[i * 2 + 1];
     }
-    constexpr std::size_t materialFloats = 7 * 4; // kMaterialStride in ray_pt_passes.hlsl
+    constexpr std::size_t materialFloats = 12 * 4; // kMaterialStride in ray_pt_passes.hlsl
     std::vector<float> materialData(materials.size() * materialFloats, 0.0f);
     for (std::size_t i = 0; i < materials.size(); ++i) {
         const auto& m = materials[i];
@@ -393,6 +393,12 @@ bool RayPTSceneResources::Build(const RayPTMesh& mesh, const std::vector<RayPTMa
         row[22] = m.checkerColor[2];
         row[23] = m.checkerScale;
         std::copy(m.atlasRect.begin(), m.atlasRect.end(), row + 24);
+        std::copy(m.sphereRect.begin(), m.sphereRect.end(), row + 28);
+        std::copy(m.sphereMultiply.begin(), m.sphereMultiply.end(), row + 32);
+        std::copy(m.sphereAdd.begin(), m.sphereAdd.end(), row + 36);
+        std::copy(m.screenUv.begin(), m.screenUv.end(), row + 40);
+        row[44] = float(m.sphereMode);
+        row[45] = m.additive ? 1.f : 0.f;
     }
 
     const auto createStorage = [&](const void* data, std::size_t bytes, std::uint32_t stride,

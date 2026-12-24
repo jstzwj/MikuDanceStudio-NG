@@ -5,6 +5,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace mikudancestudio::render {
@@ -44,22 +45,24 @@ struct SceneMaterialSnapshot {
     float shininess = 5.0f;
     bool doubleSided = false;
     bool additive = false;
+    // UV scale and offset of screen.bmp in the captured frame. Zero disables capture.
+    std::array<float, 4> screenUv{};
     // MMD outline (edge) intent. PMX materials carry their own edge colour and
     // size; PMD materials share the document-wide outline colour. The expanded
     // positions live in SceneDrawItem::outlineVertices, so consumers draw the
     // same MMD geometry instead of re-deriving the extrusion.
     bool drawsOutline = false;
     std::array<float, 4> outlineColor{0.0f, 0.0f, 0.0f, 1.0f};
-    // The model defines MMD material morphs that change the texture / sphere /
-    // toon tint cascade. The Ray-default path does not consume that cascade
-    // yet, so a host that owns a Legacy producer can fall back instead of
-    // dropping it (and must do so for the whole sequence, not per frame).
+    // A bound base, toon or additional-UV texture needs the legacy tint cascade
+    // at some point in this motion. Independent of the evaluated morph weight.
     bool materialTintMorphs = false;
     std::shared_ptr<const rhi::ModelReplayResource> baseTexture;
     std::shared_ptr<const rhi::ModelReplayResource> sphereTexture;
     std::shared_ptr<const rhi::ModelReplayResource> toonTexture;
     // For accessories diffuse alpha includes this animated object opacity.
     float objectOpacity = 1.f;
+    std::uint8_t sphereMode = 0; // PMX sphere mapping: 1 multiply, 2 add
+    std::array<float, 4> sphereMultiply{1, 1, 1, 1}, sphereAdd{};
 };
 
 // Single posed mesh subset ready for consumption by Ray-MMD, Software RT, or
@@ -83,6 +86,10 @@ struct SceneDrawItem {
     std::uint32_t firstIndex = 0;
     std::uint32_t indexCount = 0;
     SceneMaterialSnapshot material;
+    // Exact accessory placement before MMD folds in the orbit. Recovering it
+    // by inverse multiplication introduces camera-dependent BVH cache misses.
+    std::optional<std::array<float, 16>> accessoryPlacement;
+    bool animatedPlacement = false;
 };
 
 // Optional MMD coordinate ground grid overlay lines.
@@ -98,6 +105,8 @@ struct SceneRenderList {
     std::vector<SceneDrawItem> draws;
     SceneGroundGridSnapshot groundGrid;
     rhi::HistoryIdentity source;
+    // A real-time playback tick may span several 30 Hz timeline frames.
+    bool playing = false;
 };
 
 } // namespace mikudancestudio::render

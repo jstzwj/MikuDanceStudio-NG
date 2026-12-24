@@ -347,7 +347,7 @@ int RunStage1UnitAndABTests(const std::string& mode) {
     CHECK(sphere && ground && glass);
 
     constexpr std::uint32_t W = 128, H = 96;
-    const auto scene = MakeOracleScene(W, H, sphere, ground, glass, lib);
+    auto scene = MakeOracleScene(W, H, sphere, ground, glass, lib);
 
     // Create imported targets so we can ReadTarget() every Stage 1 pass output
     const auto rtScn =
@@ -478,6 +478,35 @@ int RunStage1UnitAndABTests(const std::string& mode) {
         return 1;
     }
     CHECK(runA == runB);
+    // A PMX sphere map modulates albedo, independently of alpha coverage.
+    // A zero weight must reproduce the original pixels for both blend modes.
+    {
+        RenderTargetReadback original, tinted;
+        CHECK(host.ReadTarget(rtGb1, original, reason));
+        auto& draw = scene.draws.front();
+        const auto saved = draw;
+        draw.sphereTexture = lib.WhiteTexture();
+        for (const auto mode : {1, 2}) {
+            draw.material.sphereMode = static_cast<std::uint8_t>(mode);
+            draw.material.sphereMultiply = {.25f, .5f, .75f, 0.f};
+            CHECK(runStage1Graph(runB) && host.ReadTarget(rtGb1, tinted, reason));
+            CHECK(tinted.bytes == original.bytes);
+            draw.material.sphereMultiply[3] = 1.f;
+            CHECK(runStage1Graph(runB) && host.ReadTarget(rtGb1, tinted, reason));
+            CHECK(tinted.bytes.size() == original.bytes.size());
+            unsigned changed = 0;
+            for (std::size_t i = 0; i < original.bytes.size(); ++i) {
+                if (tinted.bytes[i] == original.bytes[i])
+                    continue;
+                CHECK(i % 4 != 3);
+                CHECK(mode == 1 ? tinted.bytes[i] < original.bytes[i]
+                                : tinted.bytes[i] > original.bytes[i]);
+                ++changed;
+            }
+            CHECK(changed > 0);
+        }
+        draw = saved;
+    }
     std::printf(
         "  [PASS] Stage 1 all 8 RenderGraphPass classes execute & are byte-deterministic\n");
 

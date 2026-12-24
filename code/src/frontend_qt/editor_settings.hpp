@@ -25,10 +25,11 @@ struct EditorSettings {
     bool hybridRtOverride = false;
     bool hybridRtEnabled = false;
     bool hybridRtShadows = true;
-    bool hybridRtao = true;
+    int aoMode = 0;
     bool hybridSurfelGi = true;
     bool hybridSsrPtFallback = true;
     bool hybridSvgf = true;
+    int hybridRtQuality = 0;
     bool separate = false, alwaysOnTop = false;
     QByteArray separateGeometry;
     QSize separateSize{800, 657};

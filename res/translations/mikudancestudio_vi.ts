@@ -3417,9 +3417,25 @@ Hãy thêm vật rắn trước.</translation>
             <source>RT Soft Shadows</source>
             <translation>Bóng mềm RT</translation>
         </message>
-        <message id="menu.hybridrt.rtao">
-            <source>RT Ambient Occlusion (RTAO)</source>
-            <translation>Che khuất môi trường RT (RTAO)</translation>
+        <message id="menu.ao">
+            <source>Ambient Occlusion</source>
+            <translation>Che khuất môi trường</translation>
+        </message>
+        <message id="menu.ao.off">
+            <source>Off</source>
+            <translation>Tắt</translation>
+        </message>
+        <message id="menu.ao.gtao">
+            <source>GTAO</source>
+            <translation>GTAO</translation>
+        </message>
+        <message id="menu.ao.cortao">
+            <source>CORTAO</source>
+            <translation>CORTAO</translation>
+        </message>
+        <message id="menu.ao.rtao">
+            <source>RTAO</source>
+            <translation>RTAO</translation>
         </message>
         <message id="menu.hybridrt.surfelgi">
             <source>SurfelGI Diffuse GI</source>
@@ -3428,6 +3444,14 @@ Hãy thêm vật rắn trước.</translation>
         <message id="menu.hybridrt.ssrpt">
             <source>SSR + Out-of-Screen PT Fallback</source>
             <translation>SSR + dự phòng phản xạ PT ngoài màn hình</translation>
+        </message>
+        <message id="menu.hybridrt.balanced">
+            <source>Balanced</source>
+            <translation>Cân bằng</translation>
+        </message>
+        <message id="menu.hybridrt.performance">
+            <source>Performance</source>
+            <translation>Hiệu năng</translation>
         </message>
         <message id="menu.hybridrt.svgf">
             <source>SVGF Denoising</source>

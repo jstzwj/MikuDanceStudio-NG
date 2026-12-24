@@ -66,4 +66,10 @@ MeshHandle ImportFrameMesh(const rhi::ModelReplayDraw& draw,
                            std::shared_ptr<const rhi::ModelReplayResource> indices,
                            std::string& reason);
 
+// Queue an immutable copy of a submitted RGBA8 target on a matching adapter.
+// A valid ready future must succeed before recycling the source or importing.
+std::shared_ptr<const rhi::SharedRgbaBuffer>
+ShareFrameTarget(RenderTextureHandle target, unsigned width, unsigned height,
+                 const std::array<std::uint8_t, 16>& destinationDevice);
+
 } // namespace mikudancestudio::graphics

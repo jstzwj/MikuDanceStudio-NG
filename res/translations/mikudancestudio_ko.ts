@@ -3417,9 +3417,25 @@ Please add body first.</source>
             <source>RT Soft Shadows</source>
             <translation>RT 소프트 그림자</translation>
         </message>
-        <message id="menu.hybridrt.rtao">
-            <source>RT Ambient Occlusion (RTAO)</source>
-            <translation>RT 앰비언트 오클루전 (RTAO)</translation>
+        <message id="menu.ao">
+            <source>Ambient Occlusion</source>
+            <translation>앰비언트 오클루전</translation>
+        </message>
+        <message id="menu.ao.off">
+            <source>Off</source>
+            <translation>끄기</translation>
+        </message>
+        <message id="menu.ao.gtao">
+            <source>GTAO</source>
+            <translation>GTAO</translation>
+        </message>
+        <message id="menu.ao.cortao">
+            <source>CORTAO</source>
+            <translation>CORTAO</translation>
+        </message>
+        <message id="menu.ao.rtao">
+            <source>RTAO</source>
+            <translation>RTAO</translation>
         </message>
         <message id="menu.hybridrt.surfelgi">
             <source>SurfelGI Diffuse GI</source>
@@ -3428,6 +3444,14 @@ Please add body first.</source>
         <message id="menu.hybridrt.ssrpt">
             <source>SSR + Out-of-Screen PT Fallback</source>
             <translation>SSR + 화면 밖 PT 반사 폴백</translation>
+        </message>
+        <message id="menu.hybridrt.balanced">
+            <source>Balanced</source>
+            <translation>균형</translation>
+        </message>
+        <message id="menu.hybridrt.performance">
+            <source>Performance</source>
+            <translation>성능 우선</translation>
         </message>
         <message id="menu.hybridrt.svgf">
             <source>SVGF Denoising</source>

@@ -83,12 +83,14 @@ struct Viewport::Pipeline {
         std::uint64_t submissions = 0;
         bool displayed = false;
 
-        bool Build(const ray::HiZDispatch& hiz) {
+        bool Build(const ray::HiZDispatch& hiz,
+                   std::optional<std::array<std::uint8_t, 16>> sharedDevice) {
             auto config = ray::ResolveRayConfig(display, project);
             if (!display.antialiasing)
                 config.aaMode = ray::RayAntiAliasingMode::Off;
             return ray::BuildRaySceneFrame(pose, config, commands, error, nullptr, hiz,
-                                           displayBackground ? &*displayBackground : nullptr) &&
+                                           displayBackground ? &*displayBackground : nullptr,
+                                           sharedDevice) &&
                    render::SceneEditorOverlay::Compose(commands, std::move(overlay), error);
         }
     };
@@ -100,14 +102,14 @@ struct Viewport::Pipeline {
     }
     void Enqueue() {
         Frame& frame = Next();
-        frame.translation = render.Post([this, &frame] {
+        frame.translation = render.Post([this, &frame, adapter = sharedDevice] {
             try {
                 const auto hiz = [this](const auto& rows, unsigned triangles, auto& hidden) {
                     return backend.Call([&] {
                         return rt::DispatchHiZ(controller->Options(), rows, triangles, hidden);
                     });
                 };
-                if (!frame.Build(hiz)) {
+                if (!frame.Build(hiz, adapter)) {
                     if (frame.error.empty())
                         frame.error = "scene_translation_failed";
                     return;
@@ -169,6 +171,7 @@ struct Viewport::Pipeline {
     std::uint64_t submissions = 0;
     unsigned samples = 1;
     bool raySupported = false;
+    std::optional<std::array<std::uint8_t, 16>> sharedDevice;
     QSize surfaceExtent;
 
     Pipeline() {
@@ -178,7 +181,7 @@ struct Viewport::Pipeline {
         while (count)
             Retire(true);
         // Drain render commands before releasing the device they submit to.
-        render.Call([] {});
+        render.Call([] { ray::ResetRayHybridBridge(); });
         trace.Call([] {});
         backend.Call([this] {
             residentPreview.reset();
@@ -204,6 +207,7 @@ struct Viewport::Pipeline {
             Retire(true);
         samples = 1;
         raySupported = false;
+        sharedDevice.reset();
         surfaceExtent = {};
         return Execute([this](auto& c) {
             residentPreview.reset();
@@ -220,6 +224,7 @@ struct Viewport::Pipeline {
             if (!c.Resize(width, height))
                 return false;
             const auto* device = c.GetDevice();
+            sharedDevice = device ? device->SharedRgbaDeviceId() : std::nullopt;
             samples = device ? SceneAntialiasSamples(*device) : 1;
             raySupported = device && device->BackendType() != rhi::Backend::Null &&
                            device->FormatFeatures(rhi::TextureFormat::Rgba16Float).render;
@@ -574,6 +579,7 @@ void Viewport::RecordDevice(rhi::ScenePreviewController& controller) {
     pipeline_->previewReadbacks.store(0, std::memory_order_relaxed);
     pipeline_->previewPresentations.store(0, std::memory_order_relaxed);
     if (auto* device = controller.GetDevice()) {
+        pipeline_->sharedDevice = device->SharedRgbaDeviceId();
         backendType_.store(int(device->BackendType()), std::memory_order_relaxed);
         rayQuery_.store(device->Features().rayQuery, std::memory_order_relaxed);
     }
@@ -616,12 +622,14 @@ bool Viewport::RenderImpl(std::string& reason, bool hiddenAcceptance, bool allow
     const auto w = unsigned(std::max(1, pixels.width()));
     const auto h = unsigned(std::max(1, pixels.height()));
     const auto& display = session_.DisplayOptions();
-    const bool queueReference = !hiddenAcceptance && (allowQueue || ready);
+    const bool queueReference = allowQueue || (!hiddenAcceptance && ready);
+    // The render worker owns monitor history. Queue the next immutable pose
+    // while the preceding film is being presented.
     allowQueue = allowQueue &&
                  ray::ResolveSceneRenderPath(display) == SceneRenderPath::RayDefault &&
                  !display.physicsBodies && !display.wireframe && !display.transparentModels &&
-                 !session_.Document().view.captureMode && session_.Effects().assignments.empty() &&
-                 !session_.Assets().picture && session_.Assets().videoPath.empty();
+                 session_.Effects().assignments.empty() && !session_.Assets().picture &&
+                 session_.Assets().videoPath.empty();
     const bool sameSurface = cachedWidth_ == w && cachedHeight_ == h;
     if (!RetireFrames(allowQueue && sameSurface ? 1u : 0u, true, reason))
         return false;
@@ -993,6 +1001,12 @@ bool Viewport::PrepareScene(unsigned w, unsigned h, std::string& reason,
     if (cachedVideo_ != settings.video)
         frameCached_ = false;
     cachedVideo_ = settings.video;
+    // PrepareFrame callers can replay a Hybrid RT frame on a different adapter.
+    if (!submitted && !cachedFrame_.passes.empty()) {
+        const auto& copy = cachedFrame_.passes.front().copy;
+        if (copy && copy->shared)
+            frameCached_ = false;
+    }
     const auto samples = settings.display.antialiasing ? pipeline_->samples : 1;
     const auto revision = session_.Revision(), updates = session_.Runtime().Counters().frames;
     const bool history = session_.Document().view.captureMode != 0;
@@ -1070,7 +1084,8 @@ bool Viewport::PrepareScene(unsigned w, unsigned h, std::string& reason,
                          if (!ray::BuildRaySceneFrame(
                                  sceneList, rayCfg, cachedFrame_, reason,
                                  profileFrame_ ? &cpuTimings_.reusedSchedule : nullptr, {},
-                                 stageDisplayBackground_ ? &*stageDisplayBackground_ : nullptr))
+                                 stageDisplayBackground_ ? &*stageDisplayBackground_ : nullptr,
+                                 submitted ? pipeline_->sharedDevice : std::nullopt))
                              return false;
                          rayBuilt = true;
                      }
@@ -1188,9 +1203,12 @@ static bool SameSceneGeometry(const render::SceneRenderList& a, const render::Sc
             return false;
         if (x.sceneSubset != y.sceneSubset)
             return false;
-        if (orbitChanged ? !NearlyEqualMatrix(cpu_math::Multiply(x.world, undoA),
-                                              cpu_math::Multiply(y.world, undoB))
-                         : x.world != y.world)
+        if (x.accessoryPlacement != y.accessoryPlacement)
+            return false;
+        if (!x.accessoryPlacement &&
+            (orbitChanged ? !NearlyEqualMatrix(cpu_math::Multiply(x.world, undoA),
+                                               cpu_math::Multiply(y.world, undoB))
+                          : x.world != y.world))
             return false;
         if (x.vertexLayout != y.vertexLayout)
             return false;
@@ -1217,6 +1235,12 @@ static bool SameSceneGeometry(const render::SceneRenderList& a, const render::Sc
         if (x.material.additive != y.material.additive)
             return false;
         if (x.material.materialTintMorphs != y.material.materialTintMorphs)
+            return false;
+        if (x.material.screenUv != y.material.screenUv ||
+            x.material.sphereTexture != y.material.sphereTexture ||
+            x.material.sphereMode != y.material.sphereMode ||
+            x.material.sphereMultiply != y.material.sphereMultiply ||
+            x.material.sphereAdd != y.material.sphereAdd)
             return false;
         if (x.material.baseTexture != y.material.baseTexture)
             return false;
@@ -1298,7 +1322,9 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
         ResetReference();
         frameCached_ = false;
     }
-    const bool allowTemporalDenoise = queueReference && !session_.Document().view.captureMode;
+    // An accessory monitor is resolved by camera rays in the reference film.
+    // It does not turn the interactive viewport into a synchronous capture.
+    const bool allowTemporalDenoise = queueReference;
     bool allowResident = false;
 #ifdef MIKUDANCESTUDIO_RHI_VULKAN
     allowResident = allowTemporalDenoise && path == SceneRenderPath::RayTracingGpu &&
@@ -1373,13 +1399,17 @@ bool Viewport::PrepareReference(const render::SceneRenderSettings& settings, std
             return true;
         }
     }
-    const auto updates = session_.Runtime().Counters().frames;
+    // Hold the captured pose for a paused progressive film. The editor continues
+    // to simulate hair and cloth at idle, but that drift must not throw away
+    // every sample batch. A seek (even to the same frame) still counts.
+    const auto& counters = runtime.Counters();
+    const auto updates = counters.frames - counters.idleFrames;
     const bool sameAppearance = referenceAppearance_ == session_.AppearanceRevision();
     bool restart = !compatible || !frameCached_ || !previewPose_ || !sameAppearance;
     bool cameraOnly = false;
     auto pose = previewPose_;
-    // A tick (including playback or a seek) can change the posed scene. The
-    // frame number itself is metadata and does not invalidate accumulated light.
+    // Compare actual poses on edits and timeline changes. Identical geometry
+    // can still accumulate across consecutive playback frames.
     if (restart || !current || referenceFrame_.source.frame != frameTime ||
         (!session_.Assets().models.empty() && previewPoseUpdates_ != updates)) {
         auto latest = std::make_shared<render::SceneRenderList>();

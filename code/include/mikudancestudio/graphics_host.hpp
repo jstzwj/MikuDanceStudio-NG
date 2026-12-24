@@ -64,6 +64,8 @@ struct GraphicsWindowDesc {
 struct GraphicsMemoryStats {
     std::uint64_t allocatedBytes = 0;
     std::uint64_t peakAllocatedBytes = 0;
+    std::uint64_t targetCreations = 0, targetReuses = 0, pooledTargetBytes = 0;
+    std::uint64_t replayUploads = 0, replayReuses = 0, pooledReplayBytes = 0;
 };
 
 class GraphicsHost {
@@ -104,7 +106,8 @@ public:
     // Wait for all submissions started by this host/runtime (including
     // non-blocking ExecuteCommandBufferAsync work) to complete.
     bool WaitForPending(std::uint32_t timeoutMs, std::string& reason);
-    bool UnloadScene(std::uint64_t scene, std::string& reason);
+    bool UnloadScene(std::uint64_t scene, std::string& reason, RenderTextureHandle keepTarget = {},
+                     RenderTextureHandle keepTarget2 = {});
     // Release one frame's render-scene resources; later frames of the same
     // logical scene remain readable.
     bool ReleaseFrame(const SceneFrame& frame, std::string& reason);
@@ -112,7 +115,13 @@ public:
     // submitted-but-not-yet-collected frames.
     std::size_t LiveFrameCount() const;
     std::size_t PendingFrameCount() const;
-    // Backend-owned device memory when available; zeros for non-Vulkan.
+    // Recycle completed frame-local targets up to this estimated idle byte
+    // budget. Disabled by default. Shrinking the budget retires excess images.
+    void SetTargetPoolBudget(std::size_t bytes);
+    void SetReplayPoolBudget(std::size_t bytes);
+    // Request per-dispatch GPU timestamps for synchronous render graph compute runs.
+    void SetComputeProfiling(bool enabled);
+    // Target cache counters plus backend memory totals where available.
     GraphicsMemoryStats MemoryStats() const;
     // Register a target produced by an external/SceneFrame path so a
     // RenderGraph can import and sample it. The target id must match the

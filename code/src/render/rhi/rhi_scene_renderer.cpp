@@ -68,6 +68,7 @@ struct SceneRenderer::Impl {
         Handle handle;
         CompletionToken lastUse;
         BufferDesc buffer;
+        bool reused = false;
     };
     struct Scene {
         std::uint64_t generation = 0;
@@ -81,6 +82,7 @@ struct SceneRenderer::Impl {
             std::optional<ClearColor> history;
             std::uint64_t historyEpoch = 0;
             bool initialized = false;
+            std::uint64_t poolEpoch = 0;
         };
         std::map<std::uint64_t, Target> targets;
     };
@@ -94,6 +96,20 @@ struct SceneRenderer::Impl {
         std::shared_ptr<const ResidentRgbaTexture> lease;
         CompletionToken completion;
     };
+    struct SpareTarget {
+        Handle handle;
+        RenderTextureDesc desc;
+        std::size_t bytes;
+    };
+    std::vector<SpareTarget> targetPool;
+    struct SpareReplay {
+        Entry entry;
+        std::size_t bytes;
+    };
+    std::vector<SpareReplay> replayPool;
+    std::size_t replayBudget = 0;
+    std::size_t targetBudget = 0;
+    std::uint64_t poolEpoch = 0;
     Device* device;
     const std::uint64_t owner = detail::NextDeviceIdentity();
     std::uint64_t generation = 0;
@@ -104,9 +120,95 @@ struct SceneRenderer::Impl {
     std::vector<ResidentCopyUse> residentCopies;
     SceneRendererStats stats;
     explicit Impl(Device& d) : device(&d) {}
+    void TrimTargets(std::size_t limit) {
+        while (stats.pooledTargetBytes > limit) {
+            const auto& oldest = targetPool.front();
+            stats.pooledTargetBytes -= oldest.bytes;
+            retired.push_back({oldest.handle, {}});
+            targetPool.erase(targetPool.begin());
+        }
+    }
+    void RetireTarget(const Scene::Target& target) {
+        if (!target.handle)
+            return;
+        // Do not block for a pool slot. Pending targets follow the normal
+        // retirement path, as do imported images and explicit history.
+        if (targetBudget && !unknownWork && target.poolEpoch && target.poolEpoch == poolEpoch &&
+            target.lastUse && device->PollCompletion(target.lastUse) == CompletionState::Complete) {
+            const auto& desc = target.desc;
+            std::size_t pixels = 0;
+            auto w = desc.width, h = desc.height;
+            for (unsigned level = 0; level < desc.mips; ++level) {
+                pixels += std::size_t(w) * h;
+                w = (std::max)(1u, w / 2);
+                h = (std::max)(1u, h / 2);
+            }
+            // Limit tiny images too, and account for D32+S8 depth storage.
+            const auto stride =
+                desc.format == TextureFormat::DepthStencil ? 8u : TexturePixelBytes(desc.format);
+            const auto bytes = (std::max)(std::size_t(65536), pixels * stride * desc.samples);
+            if (bytes <= targetBudget) {
+                TrimTargets(targetBudget - bytes);
+                targetPool.push_back({target.handle, desc, bytes});
+                stats.pooledTargetBytes += bytes;
+                return;
+            }
+        }
+        retired.push_back({target.handle, target.lastUse});
+    }
+    Handle AcquireTarget(const FrameTarget& target) {
+        if (!target.initialized && !target.history) {
+            const auto it =
+                std::find_if(targetPool.begin(), targetPool.end(), [&](const SpareTarget& spare) {
+                    return EqualRenderTextureDesc(spare.desc, target.description);
+                });
+            if (it != targetPool.end()) {
+                const auto handle = it->handle;
+                stats.pooledTargetBytes -= it->bytes;
+                targetPool.erase(it);
+                ++stats.targetReuses;
+                return handle;
+            }
+        }
+        auto handle = device->CreateRenderTexture(target.description);
+        if (handle)
+            ++stats.targetCreations;
+        return handle;
+    }
+    void TrimReplay(std::size_t limit) {
+        while (stats.pooledReplayBytes > limit) {
+            const auto& oldest = replayPool.front();
+            stats.pooledReplayBytes -= oldest.bytes;
+            retired.push_back({oldest.entry.handle, {}});
+            replayPool.erase(replayPool.begin());
+        }
+    }
     void Retire(Entry& e, std::uint64_t scene = 0) {
-        if (e.handle)
-            retired.push_back({e.handle, e.lastUse, scene, e.cpu.key.id, e.buffer});
+        if (!e.handle)
+            return;
+        if (replayBudget && !unknownWork && !e.buffer.dynamic && e.lastUse &&
+            device->PollCompletion(e.lastUse) == CompletionState::Complete) {
+            // Charge a minimum per allocation, including tiny material maps.
+            const auto bytes = (std::max)(std::uint64_t{65536}, Bytes(e.cpu));
+            if (bytes <= replayBudget) {
+                // A deforming mesh can reuse a local key on every frame.
+                // Keep only the latest payload, so it cannot evict the stage.
+                const auto old = std::find_if(
+                    replayPool.begin(), replayPool.end(),
+                    [&](const SpareReplay& item) { return item.entry.cpu.key.id == e.cpu.key.id; });
+                if (old != replayPool.end()) {
+                    stats.pooledReplayBytes -= old->bytes;
+                    retired.push_back({old->entry.handle, {}});
+                    replayPool.erase(old);
+                }
+                TrimReplay(replayBudget - std::size_t(bytes));
+                replayPool.push_back({std::move(e), std::size_t(bytes)});
+                stats.pooledReplayBytes += std::size_t(bytes);
+                e.handle = {};
+                return;
+            }
+        }
+        retired.push_back({e.handle, e.lastUse, scene, e.cpu.key.id, e.buffer});
         e.handle = {};
     }
     bool Wanted(const Retired& r) const {
@@ -119,6 +221,21 @@ struct SceneRenderer::Impl {
         return false;
     }
     Entry Upload(std::uint64_t scene, const ModelReplayResource& r, unsigned reserved) {
+        // IDs of frame-local meshes are recycled. A matching key alone
+        // cannot distinguish a deformed pose or a reloaded texture.
+        const auto match =
+            std::find_if(replayPool.begin(), replayPool.end(), [&](const SpareReplay& cached) {
+                const auto& cpu = cached.entry.cpu;
+                return cpu.key.id == r.key.id && cpu.key.version == r.key.version && Equal(cpu, r);
+            });
+        if (match != replayPool.end()) {
+            auto entry = std::move(match->entry);
+            stats.pooledReplayBytes -= match->bytes;
+            replayPool.erase(match);
+            entry.reused = true;
+            entry.lastUse = {};
+            return entry;
+        }
         Entry entry{r};
         if (r.kind == ReplayResourceKind::Texture) {
             entry.handle = device->CreateModelTexture(r.texture);
@@ -433,6 +550,10 @@ ModelReplayResult SceneRenderer::PrepareImpl(std::uint64_t id, const ModelReplay
         return {false, 0, 0, "target_prepare_failed"};
     if (d.Status().epoch != before.epoch)
         ++impl->stats.targetRebuilds;
+    if (impl->targetBudget && impl->poolEpoch != d.Status().epoch) {
+        impl->TrimTargets(0);
+        impl->poolEpoch = d.Status().epoch;
+    }
     // Allocate targets only after legacy output preparation, which can reset
     // the target epoch. New allocations are rolled back on partial failure.
     std::map<ReplayResourceKey, Handle> targetAllocations;
@@ -447,7 +568,14 @@ ModelReplayResult SceneRenderer::PrepareImpl(std::uint64_t id, const ModelReplay
                           !EqualHistory(old->second.history, t.history);
             }
             if (missing) {
-                const auto h = d.CreateRenderTexture(t.description);
+                auto h = impl->AcquireTarget(t);
+                if (!h && !impl->targetPool.empty()) {
+                    // A resize can need a different working set. Return idle
+                    // allocations to the device before retrying the miss.
+                    impl->TrimTargets(0);
+                    if (Collect())
+                        h = impl->AcquireTarget(t);
+                }
                 if (!h)
                     return {false, 0, 0, "render_target_allocation_failed"};
                 targetAllocations.emplace(ReplayResourceKey{t.id, 1}, h);
@@ -461,9 +589,10 @@ ModelReplayResult SceneRenderer::PrepareImpl(std::uint64_t id, const ModelReplay
             auto allocation = targetAllocations.find({t.id, 1});
             if (allocation != targetAllocations.end()) {
                 auto& old = scene.targets[t.id];
-                if (old.handle)
-                    impl->retired.push_back({old.handle, old.lastUse});
+                impl->RetireTarget(old);
                 old = {t.description, allocation->second, {}, t.history, 0, t.initialized};
+                if (!t.initialized && !t.history)
+                    old.poolEpoch = impl->poolEpoch;
                 targetAllocations.erase(allocation);
             }
         }
@@ -479,8 +608,7 @@ ModelReplayResult SceneRenderer::PrepareImpl(std::uint64_t id, const ModelReplay
     }
     for (auto i = scene.targets.begin(); i != scene.targets.end();)
         if (!wantedTargets.count(i->first)) {
-            if (i->second.handle)
-                impl->retired.push_back({i->second.handle, i->second.lastUse});
+            impl->RetireTarget(i->second);
             i = scene.targets.erase(i);
         } else
             ++i;
@@ -494,9 +622,13 @@ ModelReplayResult SceneRenderer::PrepareImpl(std::uint64_t id, const ModelReplay
         if (p != pending.end()) {
             found->second.handle = p->second.handle;
             found->second.buffer = p->second.buffer;
-            ++impl->stats.uploads;
-            impl->stats.uploadBytes += Bytes(r);
-            impl->stats.textureUploads += r.kind == ReplayResourceKind::Texture;
+            if (p->second.reused) {
+                ++impl->stats.replayReuses;
+            } else {
+                ++impl->stats.uploads;
+                impl->stats.uploadBytes += Bytes(r);
+                impl->stats.textureUploads += r.kind == ReplayResourceKind::Texture;
+            }
             pending.erase(p);
         }
         scene.versions[r.key.id] = (std::max)(scene.versions[r.key.id], r.key.version);
@@ -816,23 +948,47 @@ bool SceneRenderer::Collect() {
             ++i;
     return ok;
 }
-bool SceneRenderer::Unload(std::uint64_t id) {
+bool SceneRenderer::Unload(std::uint64_t id, std::uint64_t keepTarget, std::uint64_t keepTarget2) {
     auto s = impl->scenes.find(id);
-    if (s == impl->scenes.end())
+    if (s == impl->scenes.end() || (keepTarget && !s->second.targets.count(keepTarget)) ||
+        (keepTarget2 && !s->second.targets.count(keepTarget2)))
         return false;
-    for (auto& r : s->second.resources)
+    auto& scene = s->second;
+    for (auto& r : scene.resources)
         impl->Retire(r.second);
-    for (auto& t : s->second.targets)
-        if (t.second.handle)
-            impl->retired.push_back({t.second.handle, t.second.lastUse});
-    impl->scenes.erase(s);
+    for (auto& t : scene.targets)
+        if (t.first != keepTarget && t.first != keepTarget2)
+            impl->RetireTarget(t.second);
+    if (keepTarget || keepTarget2) {
+        auto first = scene.targets.extract(keepTarget);
+        auto second = scene.targets.extract(keepTarget2);
+        scene = {};
+        if (first)
+            scene.targets.insert(std::move(first));
+        if (second)
+            scene.targets.insert(std::move(second));
+        scene.generation = ++impl->generation;
+    } else {
+        impl->scenes.erase(s);
+    }
     return Collect();
+}
+void SceneRenderer::SetTargetPoolBudget(std::size_t bytes) {
+    impl->targetBudget = bytes;
+    impl->TrimTargets(bytes);
+}
+void SceneRenderer::SetReplayPoolBudget(std::size_t bytes) {
+    impl->replayBudget = bytes;
+    impl->TrimReplay(bytes);
 }
 bool SceneRenderer::Detach(std::uint32_t timeout) {
     if (!impl->device)
         return true;
     if (!impl->Drain(timeout))
         return false;
+    impl->TrimTargets(0);
+    impl->TrimReplay(0);
+    impl->poolEpoch = 0;
     impl->residentCopies.clear();
     bool released = true;
     for (auto& s : impl->scenes) {
@@ -905,6 +1061,7 @@ Handle SceneRenderer::TargetHandle(std::uint64_t scene, std::uint64_t target) co
 }
 SceneRendererStats SceneRenderer::Stats() const {
     auto out = impl->stats;
+    out.pooledTargets = impl->targetPool.size();
     for (const auto& s : impl->scenes) {
         for (const auto& t : s.second.targets)
             out.residentTargets += bool(t.second.handle);

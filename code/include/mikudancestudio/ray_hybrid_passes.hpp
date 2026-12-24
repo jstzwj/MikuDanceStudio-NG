@@ -183,6 +183,9 @@ public:
     graphics::GraphicsBufferHandle SurfelAllocateParamsBuffer() const {
         return surfelAllocateParams_;
     }
+    graphics::GraphicsBufferHandle SurfelResolveParamsBuffer() const {
+        return surfelResolveParams_;
+    }
     graphics::GraphicsBufferHandle SurfelTraceParamsBuffer() const { return surfelTraceParams_; }
     graphics::GraphicsBufferHandle SurfelSampleParamsBuffer() const { return surfelSampleParams_; }
     graphics::GraphicsBufferHandle GiSvgfTemporalParamsBuffer() const {
@@ -342,6 +345,7 @@ private:
     std::array<graphics::GraphicsBufferHandle, 2> surfelPool_{};
     graphics::GraphicsBufferHandle surfelStamp_{};
     graphics::GraphicsBufferHandle surfelAllocateParams_{};
+    graphics::GraphicsBufferHandle surfelResolveParams_{};
     graphics::GraphicsBufferHandle surfelTraceParams_{};
     graphics::GraphicsBufferHandle surfelSampleParams_{};
     graphics::GraphicsBufferHandle giSvgfTemporalParams_{};
@@ -482,7 +486,7 @@ public:
                                 graphics::RenderGraphTextureHandle gbufferDepth,
                                 graphics::RenderGraphBufferHandle paramsBuf,
                                 graphics::RenderGraphBufferHandle surfelPool,
-                                graphics::RenderGraphBufferHandle surfelStamp);
+                                graphics::RenderGraphBufferHandle surfelStamp, bool resolve);
     void Setup(graphics::RenderGraphPassBuilder& builder) override;
     void Execute(graphics::RenderGraphContext& context) override;
 
@@ -493,6 +497,7 @@ private:
     graphics::RenderGraphBufferHandle paramsBuf_{};
     graphics::RenderGraphBufferHandle surfelPool_{};
     graphics::RenderGraphBufferHandle surfelStamp_{};
+    bool resolve_;
 };
 
 class RayHybridSurfelTracePass final : public graphics::RenderGraphPass {

@@ -3417,9 +3417,25 @@ Añade uno primero.</translation>
             <source>RT Soft Shadows</source>
             <translation>Sombras suaves RT</translation>
         </message>
-        <message id="menu.hybridrt.rtao">
-            <source>RT Ambient Occlusion (RTAO)</source>
-            <translation>Oclusión ambiental RT (RTAO)</translation>
+        <message id="menu.ao">
+            <source>Ambient Occlusion</source>
+            <translation>Oclusión ambiental</translation>
+        </message>
+        <message id="menu.ao.off">
+            <source>Off</source>
+            <translation>Desactivada</translation>
+        </message>
+        <message id="menu.ao.gtao">
+            <source>GTAO</source>
+            <translation>GTAO</translation>
+        </message>
+        <message id="menu.ao.cortao">
+            <source>CORTAO</source>
+            <translation>CORTAO</translation>
+        </message>
+        <message id="menu.ao.rtao">
+            <source>RTAO</source>
+            <translation>RTAO</translation>
         </message>
         <message id="menu.hybridrt.surfelgi">
             <source>SurfelGI Diffuse GI</source>
@@ -3428,6 +3444,14 @@ Añade uno primero.</translation>
         <message id="menu.hybridrt.ssrpt">
             <source>SSR + Out-of-Screen PT Fallback</source>
             <translation>SSR + respaldo PT fuera de pantalla</translation>
+        </message>
+        <message id="menu.hybridrt.balanced">
+            <source>Balanced</source>
+            <translation>Equilibrado</translation>
+        </message>
+        <message id="menu.hybridrt.performance">
+            <source>Performance</source>
+            <translation>Rendimiento</translation>
         </message>
         <message id="menu.hybridrt.svgf">
             <source>SVGF Denoising</source>

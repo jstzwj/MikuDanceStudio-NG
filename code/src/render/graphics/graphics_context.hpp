@@ -62,6 +62,10 @@ public:
     GraphicsBufferHandle CreateBuffer(const BufferDesc& description, ByteView bytes,
                                       std::string& reason);
     bool WriteBuffer(GraphicsBufferHandle buffer, ByteView bytes, std::string& reason);
+    GraphicsResult DispatchComputeBatch(const CompiledGraphStep* steps, std::size_t count,
+                                        bool profile);
+    GraphicsResult ResolveComputeTextures(const CompiledComputeStep& compute,
+                                          std::vector<rhi::ComputeTextureBinding>& textures) const;
     GraphicsResult DispatchCompute(ComputeProgramHandle program,
                                    const ComputeBufferBinding* bindings, std::uint32_t bindingCount,
                                    std::uint32_t groupsX, std::uint32_t groupsY,
@@ -99,7 +103,9 @@ public:
     bool ReadPresentation(rhi::RgbaImage& image, std::string& reason);
     bool Resize(std::uint32_t width, std::uint32_t height, std::string& reason);
     bool Present(std::string& reason);
-    bool UnloadScene(std::uint64_t scene, std::string& reason);
+    bool UnloadScene(std::uint64_t scene, std::string& reason, std::uint64_t keepTarget = 0,
+                     std::uint64_t keepTarget2 = 0);
+    rhi::SceneRenderer* Renderer() { return renderer_.get(); }
     bool Pending() const { return !pending_.empty(); }
     std::size_t PendingCount() const { return pending_.size(); }
     const rhi::CompletionToken& PendingToken() const { return pendingToken_; }
@@ -127,15 +133,8 @@ private:
     std::unordered_map<std::uint64_t, rhi::Handle> textureHandles_;
     std::unordered_map<std::uint64_t, rhi::Handle> computeTextures_;
     std::unordered_map<std::uint64_t, rhi::Handle> accelerationStructures_;
-    struct NativeComputeBindings {
-        std::vector<rhi::ComputeBinding> buffers;
-        std::vector<rhi::ComputeTextureBinding> textures;
-        std::vector<rhi::ComputeStorageTextureBinding> storageTextures;
-        std::vector<rhi::ComputeSamplerBinding> samplers;
-        std::vector<rhi::ComputeAccelerationStructureBinding> accelerationStructures;
-    };
     bool MapComputeBindings(ComputeProgramHandle program, const ComputeBindings& values,
-                            NativeComputeBindings& native,
+                            rhi::ComputeDispatch& native,
                             const rhi::ComputeProgramDesc*& description, std::string& reason,
                             const std::vector<rhi::ComputeTextureBinding>& extraTextures = {});
     SystemInfoSnapshot info_;

@@ -3,7 +3,7 @@
 // Validates:
 //   1. RayConfig SurfelGI keys parse / clamp / serialize round-trip.
 //   2. Full BuildRayPipelineGraph execution with user-layer SurfelGI RenderGraphPasses
-//      (Allocate -> Trace -> Sample -> GI SVGF Temporal -> GI SVGF À-trous)
+//      (Allocate -> Resolve -> Trace -> Sample -> GI SVGF Temporal -> GI SVGF À-trous)
 //      feeding RayDeferredOpaquePass (Tex9) alongside RT Shadow & RTAO.
 //   3. Genuine Cornell-Box color bleeding: white back wall near red wall receives
 //      red-dominant GI irradiance & final RGBA8 tint; near green wall receives
@@ -360,8 +360,8 @@ int RunCornellBoxBackend(GraphicsDeviceType deviceType, const char* label) {
     RenderGraphStats stats{};
     std::vector<std::uint8_t> finalRgba;
     CHECK(label, runFrame(stats, finalRgba));
-    // 5 (Shadow/AO+SVGF) + 7 (SurfelAllocate + SurfelTrace + SurfelSample + GiTemp + 3xGiAtrous) = 12.
-    CHECK(label, stats.computePasses == 12u);
+    // 5 shadow/AO passes plus allocate, resolve, trace, sample, temporal and 3 wavelets.
+    CHECK(label, stats.computePasses == 13u);
 
     std::vector<float> frame0Gi;
     CHECK(label, hybrid.ReadOutputSurfelGi(frame0Gi, reason));
@@ -420,6 +420,19 @@ int RunCornellBoxBackend(GraphicsDeviceType deviceType, const char* label) {
 
     // 4. SVGF keeps low spatial variance during the 6-frame multi-bounce energy ramp-up.
     CHECK(label, denoisedStd <= rawStd + 0.03f);
+
+    // The editor's balanced preset gathers at half resolution. Raw readback
+    // must use the actual trace extent, while the resolved GI stays full size.
+    ApplyHybridQuality(scene.config, mikudancestudio::HybridRtQuality::Balanced);
+    CHECK(label, runFrame(stats, finalRgba));
+    CHECK(label, hybrid.ReadRawSurfelGi(rawGi, reason));
+    CHECK(label, rawGi.size() == ((W + 1) / 2) * ((H + 1) / 2) * 4);
+    // Two or more spatial scales must run before the final bilateral resolve.
+    CHECK(label, hybrid.ActiveGiAtrousIterations() >= 3u);
+    CHECK(label, hybrid.ReadOutputSurfelGi(denoisedGi, reason));
+    CHECK(label, denoisedGi.size() == W * H * 4);
+    CHECK(label, PatchMeanRgb(denoisedGi, W, centerX, centerY, 3)[0] > 0.0f);
+    hybrid.CommitFrame();
 
     std::printf("ray_hybrid_surfel_gi[%s]: PASS\n", label);
     return 0;

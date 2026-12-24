@@ -115,6 +115,15 @@ struct ComputeAccelerationStructureBinding {
     unsigned slot = 0;
     Handle accelerationStructure;
 };
+struct ComputeDispatch {
+    const ComputeProgramDesc* program = nullptr; // borrowed for the synchronous call
+    std::array<std::uint32_t, 3> groups{};
+    std::vector<ComputeBinding> buffers;
+    std::vector<ComputeTextureBinding> textures;
+    std::vector<ComputeStorageTextureBinding> storageTextures;
+    std::vector<ComputeSamplerBinding> samplers;
+    std::vector<ComputeAccelerationStructureBinding> accelerationStructures;
+};
 
 // Immutable CPU description. Native program caches belong to each Device;
 // replacement recompiles/recreates from this snapshot, never native pointers.

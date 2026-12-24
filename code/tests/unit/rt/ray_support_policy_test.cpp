@@ -63,9 +63,14 @@ int Run() {
     list.draws = {Draw(1u, true)};
     CHECK(!ray::SupportsRayDefault(list));
 
-    // Material tint morphs are still not consumed by the Ray path.
+    // A legacy-only tint cascade still requires fallback. Additive sphere
+    // mapping is a surface effect, independent of model blend mode.
     list.draws = {Draw(257u, false, true)};
     CHECK(!ray::SupportsRayDefault(list));
+    list.draws = {Draw(1u)};
+    list.draws.front().material.sphereMode = 2;
+    list.draws.front().material.sphereMultiply = {0.f, 0.f, 0.f, 0.f};
+    CHECK(ray::SupportsRayDefault(list));
 
     // A plain model draw is supported.
     list.draws = {Draw(1u)};
@@ -193,6 +198,38 @@ int Run() {
     CHECK(std::abs(plain.sunIntensity - 3.2f) < 1e-4f);
     CHECK(!plain.hybridRtEnabled);
 
+    {
+        ray::RayConfig cfg;
+        CHECK(ray::ParseRayConfigText("enable_ssdo = false\nhybrid_rtao = true", cfg));
+        CHECK(!cfg.enableSSDO);
+        CHECK(ray::ParseRayConfigText("enable_ssdo = true\nhybrid_rtao = false\nssdo_radius = 1.5",
+                                      cfg));
+        CHECK(cfg.enableSSDO && !cfg.hybridRtao && cfg.ssdoRadius == 1.5f);
+        CHECK(ray::ParseRayConfigText("ao_mode = rtao\nenable_ssdo = false\nhybrid_rtao = false",
+                                      cfg));
+        CHECK(cfg.enableSSDO && cfg.hybridRtao && cfg.hybridRtEnabled);
+        ray::RayConfig restored;
+        CHECK(ray::ParseRayConfigText(ray::SerializeRayConfigText(cfg), restored));
+        CHECK(restored.hybridRtEnabled && restored.hybridRtao && restored.enableSSDO);
+        CHECK(ray::ParseRayConfigText("ao_mode = off", cfg));
+        CHECK(!cfg.enableSSDO && !cfg.hybridRtao);
+        CHECK(ray::ParseRayConfigText("ao_mode = CORTAO\nhybrid_rtao = true\nenable_ssdo = false",
+                                      cfg));
+        CHECK(cfg.enableSSDO && !cfg.hybridRtao && cfg.useCortao);
+        CHECK(ray::ParseRayConfigText(ray::SerializeRayConfigText(cfg), restored));
+        CHECK(restored.AoMode() == AmbientOcclusionMode::Cortao);
+        // CLI overrides are parsed one at a time on top of the loaded sidecar.
+        CHECK(ray::ParseRayConfigText("hybrid_rtao = false", restored));
+        CHECK(restored.AoMode() == AmbientOcclusionMode::Cortao);
+        CHECK(ray::ParseRayConfigText("ao_mode = gtao", cfg));
+        CHECK(cfg.enableSSDO && !cfg.hybridRtao && !cfg.useCortao);
+        CHECK(ray::ParseRayConfigText("ao_mode = ssdo", restored));
+        CHECK(restored.AoMode() == AmbientOcclusionMode::Gtao);
+        auto screen = display;
+        screen.hybridRt.ao = AmbientOcclusionMode::Cortao;
+        auto resolved = ray::ResolveRayConfig(screen, directory / "missing.pmm");
+        CHECK(resolved.AoMode() == AmbientOcclusionMode::Cortao && !resolved.hybridRtEnabled);
+    }
     // HybridRtDisplayOptions override precedence:
     // 1) overrideActive == false preserves `.ray.txt` hybrid flags.
     const auto hybridScene = directory / "hybrid_scene.pmm";
@@ -228,7 +265,7 @@ int Run() {
         withOverride.hybridRt.overrideActive = true;
         withOverride.hybridRt.enabled = true;
         withOverride.hybridRt.rtShadows = false;
-        withOverride.hybridRt.rtao = true;
+        withOverride.hybridRt.ao = AmbientOcclusionMode::Rtao;
         withOverride.hybridRt.surfelGi = false;
         withOverride.hybridRt.ssrPtFallback = true;
         withOverride.hybridRt.svgf = false;
@@ -240,6 +277,22 @@ int Run() {
         CHECK(cfg.hybridSsrPtFallback);
         CHECK(cfg.enableSSR);
         CHECK(!cfg.hybridSvgf);
+        withOverride.hybridRt.quality = HybridRtQuality::Performance;
+        const auto fast = ray::ResolveRayConfig(withOverride, hybridScene);
+        CHECK(fast.hybridHalfRes && fast.hybridSurfelTimeSlice == 8 &&
+              fast.hybridSurfelRaysPerSurfel == 2 && fast.hybridSvgfAtrousIterations == 1);
+        CHECK(!fast.hybridRtShadows && fast.hybridRtao && !fast.hybridSurfelGi && !fast.hybridSvgf);
+    }
+    {
+        ray::RayConfig cfg;
+        std::string warning;
+        CHECK(ray::ParseRayConfigText("hybrid_quality = balanced\nhybrid_rtao_samples = 3\n", cfg,
+                                      &warning));
+        CHECK(warning.empty() && !cfg.hybridRtEnabled && cfg.hybridHalfRes &&
+              cfg.hybridRtaoSamples == 3 && cfg.hybridSurfelTimeSlice == 4 &&
+              cfg.hybridSurfelRaysPerSurfel == 4 && cfg.hybridSvgfAtrousIterations == 2);
+        ray::ParseRayConfigText("hybrid_quality = unknown", cfg, &warning);
+        CHECK(!warning.empty() && cfg.hybridRtaoSamples == 3);
     }
     // 3) overrideActive == true with enabled == false turns off `.ray.txt` hybrid RT.
     {

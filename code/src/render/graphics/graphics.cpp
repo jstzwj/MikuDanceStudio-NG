@@ -97,34 +97,18 @@ GraphicsResult Graphics::Submit(GraphicsFence* fence) {
         auto steps = std::move(runtime->stream.compiledSteps);
         runtime->stream.compiledSteps.clear();
         std::vector<ComputeFence> pendingCompute;
-        for (const auto& step : steps) {
+        for (std::size_t i = 0; i < steps.size(); ++i) {
+            const auto& step = steps[i];
             if (step.kind == detail::CompiledGraphStep::Kind::Compute) {
                 const auto& compute = step.compute;
-                if (compute.rayTracing && !runtime->context->Info().features.rayQuery) {
-                    ++runtime->stats.validationFailures;
-                    return {false, "ray_query_not_supported"};
-                }
-                std::vector<rhi::ComputeTextureBinding> extraTextures;
-                extraTextures.reserve(compute.renderTextures.size() +
-                                      compute.sampledComputeTextures.size());
-                for (const auto& rt : compute.renderTextures) {
-                    const auto native =
-                        runtime->context->NativeRenderTexture(rt.renderScene, rt.texture);
-                    if (!native) {
-                        ++runtime->stats.validationFailures;
-                        return {false, "unresolved_compute_render_texture"};
-                    }
-                    extraTextures.push_back({rt.slot, native});
-                }
-                for (const auto& ct : compute.sampledComputeTextures) {
-                    const auto native = runtime->context->NativeComputeTexture(ct.texture);
-                    if (!native) {
-                        ++runtime->stats.validationFailures;
-                        return {false, "unknown_compute_texture"};
-                    }
-                    extraTextures.push_back({ct.slot, native});
-                }
                 if (compute.asyncCompute) {
+                    std::vector<rhi::ComputeTextureBinding> extraTextures;
+                    const auto resolved =
+                        runtime->context->ResolveComputeTextures(compute, extraTextures);
+                    if (!resolved) {
+                        ++runtime->stats.validationFailures;
+                        return resolved;
+                    }
                     rhi::CompletionToken waitToken{};
                     if (hasGraphicsToken)
                         waitToken = token;
@@ -141,10 +125,15 @@ GraphicsResult Graphics::Submit(GraphicsFence* fence) {
                     runtime->computeFences.emplace(cf.value, asyncToken);
                     pendingCompute.push_back(cf);
                 } else {
-                    if (hasGraphicsToken) {
+                    // Vulkan records synchronous batches on the graphics queue.
+                    // Its transfer fence covers preceding graphics, so record
+                    // the batch while they run and collect after completion.
+                    const bool chainGraphics =
+                        hasGraphicsToken && runtime->context->BackendType() == rhi::Backend::Vulkan;
+                    const auto collectGraphics = [&] {
                         if (!runtime->context->WaitAndCollect(token, 15000, reason)) {
                             ++runtime->stats.validationFailures;
-                            return {false, reason.empty() ? "graphics_wait_failed" : reason};
+                            return false;
                         }
                         runtime->lastCompletedFence =
                             std::max(runtime->lastCompletedFence, token.value);
@@ -152,7 +141,10 @@ GraphicsResult Graphics::Submit(GraphicsFence* fence) {
                         runtime->pendingToken = {};
                         hasGraphicsToken = false;
                         token = {};
-                    }
+                        return true;
+                    };
+                    if (hasGraphicsToken && !chainGraphics && !collectGraphics())
+                        return {false, reason.empty() ? "graphics_wait_failed" : reason};
                     for (const auto& cf : pendingCompute) {
                         if (!cf.Wait(15000)) {
                             ++runtime->stats.validationFailures;
@@ -160,13 +152,19 @@ GraphicsResult Graphics::Submit(GraphicsFence* fence) {
                         }
                     }
                     pendingCompute.clear();
-                    const auto result = runtime->context->DispatchCompute(
-                        compute.program, compute.bindings, compute.groups[0], compute.groups[1],
-                        compute.groups[2], extraTextures);
+                    const auto first = i;
+                    while (i + 1 < steps.size() &&
+                           steps[i + 1].kind == detail::CompiledGraphStep::Kind::Compute &&
+                           !steps[i + 1].compute.asyncCompute)
+                        ++i;
+                    const auto result = runtime->context->DispatchComputeBatch(
+                        &steps[first], i - first + 1, runtime->profileCompute);
                     if (!result) {
                         ++runtime->stats.validationFailures;
                         return result;
                     }
+                    if (chainGraphics && !collectGraphics())
+                        return {false, reason.empty() ? "graphics_wait_failed" : reason};
                 }
                 continue;
             }

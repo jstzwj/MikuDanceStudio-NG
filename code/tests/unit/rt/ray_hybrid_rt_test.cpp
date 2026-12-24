@@ -97,6 +97,14 @@ hybrid_svgf_max_history = 24
     RayConfig reparsed;
     CHECK("config", ParseRayConfigText(serialized, reparsed, &warn));
     CHECK("config", warn.empty());
+    CHECK("config", reparsed.skyColorExplicit == parsed.skyColorExplicit);
+    CHECK("config", reparsed.iblExplicit == parsed.iblExplicit);
+    RayConfig light;
+    CHECK("config", ParseRayConfigText("rt_env_map = stage.hdr\nrt_env_intensity = 0.8\n"
+                                       "rt_emission_scale = 2.5\n",
+                                       light, &warn));
+    CHECK("config", light.skyboxTexturePath == "stage.hdr" && light.iblExplicit &&
+                        light.iblIntensity == .8f && light.emissionScale == 2.5f);
     CHECK("config", reparsed.hybridRtEnabled == parsed.hybridRtEnabled);
     CHECK("config", reparsed.hybridRtShadows == parsed.hybridRtShadows);
     CHECK("config", reparsed.hybridRtao == parsed.hybridRtao);

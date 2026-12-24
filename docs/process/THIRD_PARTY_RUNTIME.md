@@ -15,6 +15,9 @@ linked Qt remains replaceable by a compatible shared build.
   [License](https://creativecommons.org/licenses/by-sa/4.0/)
 * Bullet 2.75: zlib license, `Bullet/LICENSE.txt`; unmodified source is retained
   under this repository's `code/recipes/bullet275/bullet-src` directory.
+* CORTAO screen-space ambient occlusion, adapted from Daniel Isheden's MIT-licensed
+  reference implementation. See [upstream source](https://github.com/theagentd/CORTAO/tree/420b168d88dd6f9276077ba62f3711cac9d7b46c)
+  and `CORTAO/LICENSE`.
 * stb_image: MIT/public-domain alternatives, full notice in `stb_image.h`.
 * DXC, for runtime FX compilation and Vulkan/Metal: upstream res/licenses/notices in `DXC/`.
   Pinned binary source: https://github.com/microsoft/DirectXShaderCompiler/releases/tag/v1.8.2505.1

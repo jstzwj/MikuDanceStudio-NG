@@ -87,7 +87,9 @@ if(TARGET mikudancestudio_editor_core AND TARGET mikudancestudio_scene_render)
             mikudancestudio_scene_render mikudancestudio_ray_scene_passes
             mikudancestudio_rt_scene)
         add_test(NAME rt_raypt COMMAND rt_raypt_test)
-        set_tests_properties(rt_raypt PROPERTIES LABELS "gpu;rt;slow" TIMEOUT 600)
+        target_compile_definitions(rt_raypt_test PRIVATE MDS_RAY_VISUAL_PNG
+            MDS_RAY_VISUAL_FAILURE_DIR="${CMAKE_CURRENT_BINARY_DIR}/ray-visual")
+        set_tests_properties(rt_raypt PROPERTIES LABELS "gpu;rt;slow;visual" TIMEOUT 600)
         if(MIKUDANCESTUDIO_RHI_VULKAN AND NOT ANDROID)
             # Exercise the native traversal and force Compute BVH on software Vulkan.
             foreach(driver hardware software)

@@ -116,75 +116,100 @@ void AddRaySunShadowPasses(RenderGraph& graph, const RayProgramLibrary& lib,
 }
 
 // ============================================================================
-// Pass 10: RaySSDOPass (Horizon Occlusion + Bilateral Blur X/Y -> SSDOMap RGBA8)
+// Pass 10: GTAO or CORTAO (packed bent normal RGB + visibility A)
 // ============================================================================
 
-RaySSDOPass::RaySSDOPass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
+RayGTAOPass::RayGTAOPass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
                          RayGraphHandles& handles, SubStage stage,
                          RenderGraphTextureHandle inputTex, RenderGraphTextureHandle outputTarget)
     : lib_(lib), scene_(scene), handles_(handles), stage_(stage), inputTex_(inputTex),
       outputTarget_(outputTarget) {
 }
 
-void RaySSDOPass::Setup(RenderGraphPassBuilder& builder) {
-    if (stage_ == SubStage::Compute) {
-        builder.SetName("RaySSDOComputePass");
-        builder.ReadTexture(handles_.gbufferOpaque[1]);
+void RayGTAOPass::Setup(RenderGraphPassBuilder& builder) {
+    builder.ReadTexture(handles_.gbufferOpaque[1]);
+    if (stage_ != SubStage::Temporal)
         builder.ReadTexture(handles_.gbufferOpaque[3]);
-        builder.ReadTexture(handles_.ssaoVisibility);
-        handles_.ssdoMap = EnsureColor(builder, outputTarget_, scene_.width, scene_.height,
-                                       GraphicsFormat::Rgba8Unorm);
-        builder.UseColorBuffer(handles_.ssdoMap, 0, LoadOp::Clear, StoreOp::Store,
-                               Color{0.5f, 0.5f, 0.0f, 1.0f});
-    } else {
-        builder.SetName(stage_ == SubStage::BlurX ? "RaySSDOBlurXPass" : "RaySSDOBlurYPass");
+    if (stage_ != SubStage::Compute)
         builder.ReadTexture(inputTex_);
-        builder.ReadTexture(handles_.gbufferOpaque[3]);
-        handles_.ssdoMap = EnsureColor(builder, outputTarget_, scene_.width, scene_.height,
-                                       GraphicsFormat::Rgba8Unorm);
-        builder.UseColorBuffer(handles_.ssdoMap, 0, LoadOp::Clear, StoreOp::Store,
-                               Color{0.5f, 0.5f, 0.0f, 1.0f});
+    if (stage_ == SubStage::Temporal) {
+        builder.ReadTexture(handles_.motionVectorMap);
+        builder.ReadTexture(handles_.gtaoHistory);
     }
+    if (stage_ == SubStage::Store) {
+        builder.UseColorBuffer(handles_.gtaoHistory, 0, LoadOp::Clear, StoreOp::Store, Color{});
+        builder.AllowPassCulling(false);
+        return;
+    }
+    handles_.ssdoMap = EnsureColor(builder, outputTarget_, scene_.width, scene_.height,
+                                   GraphicsFormat::Rgba8Unorm);
+    builder.UseColorBuffer(handles_.ssdoMap, 0, LoadOp::Clear, StoreOp::Store,
+                           Color{0.5f, 0.5f, 0.0f, 1.0f});
 }
 
-void RaySSDOPass::Execute(RenderGraphContext& context) {
+void RayGTAOPass::Execute(RenderGraphContext& context) {
     auto& cmd = context.Commands();
     cmd.SetViewport(Viewport{0, 0, scene_.width, scene_.height, 0.0f, 1.0f});
     RayPassConstants c{};
     SetViewportConstants(c, scene_.width, scene_.height);
-
+    const auto normal = handles_.gbufferOpaque[1];
+    const auto depth = handles_.gbufferOpaque[3];
+    auto mat = lib_.GTAOMat();
     if (stage_ == SubStage::Compute) {
         SetVec4(c.param0, scene_.config.ssdoRadius, scene_.config.ssdoBias,
                 scene_.config.ssdoIntensity, scene_.config.ssdoMaxDistance);
-        SetVec4(c.param1, scene_.camera.tanHalfFovX, scene_.camera.tanHalfFovY, 0.0f, 0.0f);
-        UploadConstants(cmd, c);
-        cmd.SetTexture(0, context.ResolveSampled(handles_.gbufferOpaque[1]));
-        cmd.SetTexture(1, context.ResolveSampled(handles_.gbufferOpaque[3]));
-        cmd.SetTexture(2, context.ResolveSampled(handles_.ssaoVisibility));
-        cmd.DrawMesh(lib_.FullscreenMesh(), RayIdentityMatrix(), lib_.SSDOMat());
+        SetVec4(c.param1, scene_.camera.tanHalfFovX, scene_.camera.tanHalfFovY,
+                static_cast<float>(scene_.gtaoFrameIndex % 64), 0.0f);
+        cmd.SetTexture(0, context.ResolveSampled(normal));
+        cmd.SetTexture(1, context.ResolveSampled(depth));
+        if (scene_.config.useCortao) {
+            mat = lib_.CORTAOMat();
+            cmd.SetTexture(2, lib_.CortaoTable());
+        }
     } else {
-        const float dx =
-            (stage_ == SubStage::BlurX) ? (1.0f / static_cast<float>(scene_.width)) : 0.0f;
-        const float dy =
-            (stage_ == SubStage::BlurY) ? (1.0f / static_cast<float>(scene_.height)) : 0.0f;
-        SetVec4(c.param0, dx, dy, scene_.config.ssdoBlurDepthScale, 0.0f);
-        UploadConstants(cmd, c);
         cmd.SetTexture(0, context.ResolveSampled(inputTex_));
-        cmd.SetTexture(1, context.ResolveSampled(handles_.gbufferOpaque[3]));
-        cmd.DrawMesh(lib_.FullscreenMesh(), RayIdentityMatrix(), lib_.SSDOBlurMat());
+        cmd.SetTexture(2, context.ResolveSampled(normal));
+        if (stage_ == SubStage::Temporal) {
+            mat = lib_.GTAOTemporalMat();
+            c.matAux0 = scene_.camera.viewInverse;
+            c.param0[0] = scene_.hasPrevCamera && scene_.gtaoFrameIndex ? 1.0f : 0.0f;
+            cmd.SetTexture(1, context.ResolveSampled(handles_.gtaoHistory));
+            cmd.SetTexture(3, context.ResolveSampled(handles_.motionVectorMap));
+        } else {
+            cmd.SetTexture(1, context.ResolveSampled(depth));
+            if (stage_ == SubStage::Store) {
+                mat = lib_.GTAOHistoryMat();
+                c.matAux0 = scene_.camera.viewInverse;
+            } else {
+                mat = lib_.GTAOBlurMat();
+                SetVec4(c.param0, stage_ == SubStage::BlurX ? 1.0f / scene_.width : 0.0f,
+                        stage_ == SubStage::BlurY ? 1.0f / scene_.height : 0.0f,
+                        scene_.config.ssdoBlurDepthScale, 0.0f);
+            }
+        }
     }
+    UploadConstants(cmd, c);
+    cmd.DrawMesh(lib_.FullscreenMesh(), RayIdentityMatrix(), mat);
 }
 
-void AddRaySSDOPasses(RenderGraph& graph, const RayProgramLibrary& lib, const RaySceneInputs& scene,
-                      RayGraphHandles& handles, RenderGraphTextureHandle outputSSDO) {
-    graph.AddPass<RaySSDOPass>("RaySSDOComputePass", lib, scene, handles,
-                               RaySSDOPass::SubStage::Compute);
+void AddRayGTAOPasses(RenderGraph& graph, const RayProgramLibrary& lib, const RaySceneInputs& scene,
+                      RayGraphHandles& handles, RenderGraphTextureHandle outputAO) {
+    using Stage = RayGTAOPass::SubStage;
+    const bool cortao = scene.config.useCortao;
+    graph.AddPass<RayGTAOPass>(cortao ? "RayCORTAOMainPass" : "RayGTAOHorizonPass", lib, scene,
+                               handles, Stage::Compute);
     const auto raw = handles.ssdoMap;
-    graph.AddPass<RaySSDOPass>("RaySSDOBlurXPass", lib, scene, handles,
-                               RaySSDOPass::SubStage::BlurX, raw);
+    graph.AddPass<RayGTAOPass>(cortao ? "RayCORTAOBlurXPass" : "RayGTAOBlurXPass", lib, scene,
+                               handles, Stage::BlurX, raw);
     const auto blurX = handles.ssdoMap;
-    graph.AddPass<RaySSDOPass>("RaySSDOBlurYPass", lib, scene, handles,
-                               RaySSDOPass::SubStage::BlurY, blurX, outputSSDO);
+    graph.AddPass<RayGTAOPass>(cortao ? "RayCORTAOBlurYPass" : "RayGTAOBlurYPass", lib, scene,
+                               handles, Stage::BlurY, blurX,
+                               handles.gtaoHistory ? RenderGraphTextureHandle{} : outputAO);
+    if (handles.gtaoHistory) {
+        const auto filtered = handles.ssdoMap;
+        graph.AddPass<RayGTAOPass>(cortao ? "RayCORTAOTemporalPass" : "RayGTAOTemporalPass", lib,
+                                   scene, handles, Stage::Temporal, filtered, outputAO);
+    }
 }
 
 // ============================================================================
@@ -234,7 +259,8 @@ void RayDeferredOpaquePass::Execute(RenderGraphContext& context) {
     SetVec4(c.param1, scene_.config.sunColor[0], scene_.config.sunColor[1],
             scene_.config.sunColor[2], scene_.config.envShadowStrength);
     SetVec4(c.param2, scene_.camera.tanHalfFovX, scene_.camera.tanHalfFovY,
-            scene_.config.ssdoBouncePower, scene_.config.enableSSSS ? 1.0f : 0.0f);
+            scene_.config.enableSSDO ? scene_.config.ssdoBouncePower : 0.0f,
+            scene_.config.enableSSSS ? 1.0f : 0.0f);
     SetVec4(c.param3, scene_.config.shadowTint[0], scene_.config.shadowTint[1],
             scene_.config.shadowTint[2], handles_.hybridShadowTex ? 1.0f : 0.0f);
     SetVec4(c.param4, scene_.config.hybridSurfelGiIntensity, 0.0f,
@@ -443,7 +469,13 @@ void RayDeferredTransparentPass::Execute(RenderGraphContext& context) {
         cmd.SetTexture(11, context.ResolveSampled(handles_.fogMap));
         cmd.DrawMesh(lib_.FullscreenMesh(), RayIdentityMatrix(), lib_.DeferredTransparentMat());
     } else {
-        SetVec4(c.param0, scene_.config.enableOutline ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
+        const bool resolveCoverage =
+            scene_.config.aaMode != RayAntiAliasingMode::Off &&
+            std::any_of(scene_.draws.begin(), scene_.draws.end(), [](const auto& draw) {
+                return draw.material.drawOutline && draw.outlineMesh;
+            });
+        SetVec4(c.param0, scene_.config.enableOutline ? 1.0f : 0.0f, resolveCoverage ? 1.0f : 0.0f,
+                0.0f, 0.0f);
         UploadConstants(cmd, c);
         cmd.SetTexture(0, context.ResolveSampled(inputShading_));
         cmd.SetTexture(1, context.ResolveSampled(handles_.outlineMap));
@@ -768,6 +800,7 @@ void RayTransparentForwardPass::Execute(RenderGraphContext& context) {
         SetVec4(c.param5, draw.emissiveTexture ? 1.0f : 0.0f,
                 draw.heightTexture ? draw.material.parallaxScale : 0.0f,
                 draw.additive ? 1.0f : 0.0f, 0.0f);
+        BindSphereMap(cmd, c, draw, lib_.WhiteTexture());
         UploadConstants(cmd, c);
         cmd.SetTexture(0, draw.albedoTexture ? draw.albedoTexture : lib_.WhiteTexture());
         cmd.SetTexture(1, draw.normalTexture ? draw.normalTexture : lib_.FlatNormalTexture());

@@ -170,11 +170,26 @@ bool ParseLightType(std::string_view val, RayLightType& out) {
 
 } // namespace
 
+void ApplyHybridQuality(RayConfig& config, HybridRtQuality quality) {
+    if (quality == HybridRtQuality::Config)
+        return;
+    const bool fast = quality == HybridRtQuality::Performance;
+    config.hybridHalfRes = true;
+    config.hybridShadowSamples = 1;
+    config.hybridRtaoSamples = 1;
+    config.hybridSsrPtSamples = 1;
+    config.hybridSvgfAtrousIterations = fast ? 1 : 2;
+    config.hybridSurfelRaysPerSurfel = fast ? 2 : 4;
+    config.hybridSurfelTimeSlice = fast ? 8 : 4;
+}
+
 bool ParseRayConfigText(std::string_view text, RayConfig& out, std::string* warning) {
     std::istringstream stream{std::string(text)};
     std::string line;
     std::size_t lineNo = 0;
     std::ostringstream warns;
+    AmbientOcclusionMode ao = AmbientOcclusionMode::Inherit;
+    bool hybridSpecified = false;
 
     auto warn = [&](const std::string& key) {
         warns << "line " << lineNo << ": invalid value for '" << key << "'\n";
@@ -204,6 +219,20 @@ bool ParseRayConfigText(std::string_view text, RayConfig& out, std::string* warn
         const std::string val = Trim(std::string_view(trimmed).substr(eq + 1));
 
         bool ok = true;
+        if (key == "ao_mode") {
+            const auto mode = ToLower(val);
+            if (mode == "off")
+                ao = AmbientOcclusionMode::Off;
+            else if (mode == "gtao" || mode == "ssdo")
+                ao = AmbientOcclusionMode::Gtao;
+            else if (mode == "cortao")
+                ao = AmbientOcclusionMode::Cortao;
+            else if (mode == "rtao")
+                ao = AmbientOcclusionMode::Rtao;
+            else
+                warn(key);
+            continue;
+        }
         if (key.rfind("svgf_", 0) == 0) {
             if (key == "svgf_enabled") {
                 ok = ParseBool(val, out.svgfEnabled);
@@ -221,13 +250,24 @@ bool ParseRayConfigText(std::string_view text, RayConfig& out, std::string* warn
             continue;
         }
         if (key.rfind("hybrid_", 0) == 0) {
-            if (key == "hybrid_rt_enabled")
+            if (key == "hybrid_quality") {
+                const auto preset = ToLower(Trim(val));
+                if (preset == "balanced")
+                    ApplyHybridQuality(out, HybridRtQuality::Balanced);
+                else if (preset == "performance")
+                    ApplyHybridQuality(out, HybridRtQuality::Performance);
+                else
+                    ok = false;
+            } else if (key == "hybrid_rt_enabled") {
                 ok = ParseBool(val, out.hybridRtEnabled);
-            else if (key == "hybrid_rt_shadows")
+                hybridSpecified |= ok;
+            } else if (key == "hybrid_rt_shadows")
                 ok = ParseBool(val, out.hybridRtShadows);
-            else if (key == "hybrid_rtao")
+            else if (key == "hybrid_rtao") {
                 ok = ParseBool(val, out.hybridRtao);
-            else if (key == "hybrid_surfel_gi")
+                if (ok && out.hybridRtao)
+                    out.useCortao = false;
+            } else if (key == "hybrid_surfel_gi")
                 ok = ParseBool(val, out.hybridSurfelGi);
             else if (key == "hybrid_ssr_pt_fallback")
                 ok = ParseBool(val, out.hybridSsrPtFallback);
@@ -322,13 +362,18 @@ bool ParseRayConfigText(std::string_view text, RayConfig& out, std::string* warn
         } else if (key == "sky_ground_color") {
             ok = ParseFloatArray(val, out.skyGroundColor);
             out.skyColorExplicit |= ok;
-        } else if (key == "ibl_sky_color")
+        } else if (key == "ibl_sky_color") {
             ok = ParseFloatArray(val, out.iblSkyColor);
-        else if (key == "ibl_ground_color")
+            out.iblExplicit |= ok;
+        } else if (key == "ibl_ground_color") {
             ok = ParseFloatArray(val, out.iblGroundColor);
-        else if (key == "ibl_intensity")
+            out.iblExplicit |= ok;
+        } else if (key == "ibl_intensity" || key == "rt_env_intensity") {
             ok = ParseFloat(val, out.iblIntensity);
-        else if (key == "skybox_texture" || key == "skybox_hdr")
+            out.iblExplicit |= ok;
+        } else if (key == "rt_emission_scale") {
+            ok = ParseFloat(val, out.emissionScale);
+        } else if (key == "skybox_texture" || key == "skybox_hdr" || key == "rt_env_map")
             out.skyboxTexturePath = Trim(val);
         else if (key == "skybox_rotation")
             ok = ParseFloat(val, out.skyboxRotation);
@@ -592,6 +637,12 @@ bool ParseRayConfigText(std::string_view text, RayConfig& out, std::string* warn
     out.svgfAlphaMin = std::clamp(out.svgfAlphaMin, .01f, 1.f);
     out.hybridSunAngularRadius = std::clamp(out.hybridSunAngularRadius, 0.0f, 0.25f);
     out.hybridShadowSamples = std::clamp(out.hybridShadowSamples, 1u, 16u);
+    // Explicit mode wins over both legacy flags, independent of line order.
+    if (ao != AmbientOcclusionMode::Inherit) {
+        out.SetAoMode(ao);
+        if (out.hybridRtao && !hybridSpecified)
+            out.hybridRtEnabled = true;
+    }
     out.hybridRtaoRadius = std::clamp(out.hybridRtaoRadius, 0.05f, 100.0f);
     out.hybridRtaoBias = std::clamp(out.hybridRtaoBias, 0.0005f, 1.0f);
     out.hybridRtaoIntensity = std::clamp(out.hybridRtaoIntensity, 0.05f, 4.0f);
@@ -672,6 +723,12 @@ std::string SerializeRayConfigText(const RayConfig& c) {
     };
     o << "# MikuDanceStudio-NG Ray-MMD Configuration (plain text)\n";
     o << "enable_shadows = " << (c.enableShadows ? "true" : "false") << "\n";
+    const auto ao = c.AoMode();
+    const char* mode = ao == AmbientOcclusionMode::Off      ? "off"
+                       : ao == AmbientOcclusionMode::Rtao   ? "rtao"
+                       : ao == AmbientOcclusionMode::Cortao ? "cortao"
+                                                            : "gtao";
+    o << "ao_mode = " << mode << "\n";
     o << "enable_ssdo = " << (c.enableSSDO ? "true" : "false") << "\n";
     o << "enable_ssss = " << (c.enableSSSS ? "true" : "false") << "\n";
     o << "enable_ssr = " << (c.enableSSR ? "true" : "false") << "\n";
@@ -686,12 +743,21 @@ std::string SerializeRayConfigText(const RayConfig& c) {
     o << "sun_intensity = " << c.sunIntensity << "\n";
     vec3("shadow_tint", c.shadowTint);
     o << "env_shadow_strength = " << c.envShadowStrength << "\n";
-    vec3("sky_zenith_color", c.skyZenithColor);
-    vec3("sky_horizon_color", c.skyHorizonColor);
-    vec3("sky_ground_color", c.skyGroundColor);
-    vec3("ibl_sky_color", c.iblSkyColor);
-    vec3("ibl_ground_color", c.iblGroundColor);
-    o << "ibl_intensity = " << c.iblIntensity << "\n";
+    const RayConfig defaults;
+    if (c.skyColorExplicit || c.skyZenithColor != defaults.skyZenithColor ||
+        c.skyHorizonColor != defaults.skyHorizonColor ||
+        c.skyGroundColor != defaults.skyGroundColor) {
+        vec3("sky_zenith_color", c.skyZenithColor);
+        vec3("sky_horizon_color", c.skyHorizonColor);
+        vec3("sky_ground_color", c.skyGroundColor);
+    }
+    if (c.iblExplicit || c.iblSkyColor != defaults.iblSkyColor ||
+        c.iblGroundColor != defaults.iblGroundColor || c.iblIntensity != defaults.iblIntensity) {
+        vec3("ibl_sky_color", c.iblSkyColor);
+        vec3("ibl_ground_color", c.iblGroundColor);
+        o << "ibl_intensity = " << c.iblIntensity << "\n";
+    }
+    o << "rt_emission_scale = " << c.emissionScale << "\n";
     if (!c.skyboxTexturePath.empty())
         o << "skybox_texture = " << c.skyboxTexturePath << "\n";
     o << "skybox_rotation = " << c.skyboxRotation << "\n";

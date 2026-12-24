@@ -3417,9 +3417,25 @@ Najpierw dodaj bryłę.</translation>
             <source>RT Soft Shadows</source>
             <translation>Miękkie cienie RT</translation>
         </message>
-        <message id="menu.hybridrt.rtao">
-            <source>RT Ambient Occlusion (RTAO)</source>
-            <translation>Okluzja otoczenia RT (RTAO)</translation>
+        <message id="menu.ao">
+            <source>Ambient Occlusion</source>
+            <translation>Okluzja otoczenia</translation>
+        </message>
+        <message id="menu.ao.off">
+            <source>Off</source>
+            <translation>Wyłączona</translation>
+        </message>
+        <message id="menu.ao.gtao">
+            <source>GTAO</source>
+            <translation>GTAO</translation>
+        </message>
+        <message id="menu.ao.cortao">
+            <source>CORTAO</source>
+            <translation>CORTAO</translation>
+        </message>
+        <message id="menu.ao.rtao">
+            <source>RTAO</source>
+            <translation>RTAO</translation>
         </message>
         <message id="menu.hybridrt.surfelgi">
             <source>SurfelGI Diffuse GI</source>
@@ -3428,6 +3444,14 @@ Najpierw dodaj bryłę.</translation>
         <message id="menu.hybridrt.ssrpt">
             <source>SSR + Out-of-Screen PT Fallback</source>
             <translation>SSR + zapasowe odbicia PT poza ekranem</translation>
+        </message>
+        <message id="menu.hybridrt.balanced">
+            <source>Balanced</source>
+            <translation>Zrównoważony</translation>
+        </message>
+        <message id="menu.hybridrt.performance">
+            <source>Performance</source>
+            <translation>Wydajność</translation>
         </message>
         <message id="menu.hybridrt.svgf">
             <source>SVGF Denoising</source>

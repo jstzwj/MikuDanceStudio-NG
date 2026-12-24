@@ -4,7 +4,7 @@
 // Validates:
 //   1. RayConfig M3 SSR-PT keys parse / clamp / serialize round-trip.
 //   2. Full combined hybrid RenderGraph execution (RT Shadow + RTAO + SurfelGI + SSR/PT Fallback +
-//      SVGF = 17 compute passes in one graph).
+//      SVGF = 18 compute passes in one graph).
 //   3. Off-screen mirror reflection recovery: a bright red emissive panel strictly above the
 //      camera frustum (zero G-Buffer pixels) is invisible to raster-only SSR, while hybrid
 //      SSR + PT fallback recovers vivid red reflections on the mirror floor (both HDR
@@ -381,7 +381,7 @@ int RunBackend(GraphicsDeviceType devType, const char* label) {
 
     // 2. Full Hybrid Stack (RT Shadow + RTAO + SurfelGI + SSR + PT Fallback + Reflection SVGF).
     // First verify pure SSR+PT fallback vs raster SSR (without SurfelGI diffuse bounce confounding the floor),
-    // then verify the full 17-compute-pass combined stack (Shadow + RTAO + SurfelGI + SSR/PT + SVGF).
+    // then verify the full combined stack (Shadow + RTAO + SurfelGI + SSR/PT + SVGF).
     hybrid.ResetHistory();
     RenderGraphStats hybridStats{};
     std::vector<std::uint8_t> hybridRgba;
@@ -405,13 +405,13 @@ int RunBackend(GraphicsDeviceType devType, const char* label) {
     CHECK(label, ProjectWorldToPixel({-2.35f, 1.3f, 4.5f}, scene.camera, W, H, pilX, pilY));
     const auto pillarFinal = PatchMeanRgba8(hybridRgba, W, pilX, pilY, 2);
 
-    // Run full 17-compute-pass combined stack (Shadow + RTAO + SurfelGI + SSR/PT + SVGF).
+    // Run the full combined stack (Shadow + RTAO + SurfelGI + SSR/PT + SVGF).
     hybrid.ResetHistory();
     RenderGraphStats fullStats{};
     std::vector<std::uint8_t> fullRgba;
     CHECK(label, runFrame(scene, &hybrid, fullStats, fullRgba));
-    // 5 (Shadow/AO+SVGF) + 7 (SurfelGI+GISVGF) + 5 (SSRPT + ReflTemp + 3xReflAtrous) = 17.
-    CHECK(label, fullStats.computePasses == 17u);
+    // 5 shadow/AO, 8 SurfelGI (including candidate resolve) and 5 reflection passes.
+    CHECK(label, fullStats.computePasses == 18u);
     hybrid.CommitFrame();
 
     // 3. Glossy reflection SVGF denoising (smoothness = 0.72, 1-spp GGX PT fallback, 4 frames).
@@ -584,7 +584,42 @@ int TestLiveHybridBridge() {
                 floorRight[1], floorRight[2]);
     CHECK("bridge", floorRight[0] > floorRight[1] + 50.0f);
 
+    // Re-express exactly the same pose with the pivot folded into the
+    // object matrices as in MMD. Atmospheric density must stay in world space.
+    cfg.enableFog = true;
+    cfg.fogDensity = .02f;
+    cfg.fogHeightFalloff = .35f;
+    // Use an axis-aligned camera so that folding and undoing the pivot
+    // preserves the VP matrix exactly even at shadow boundaries.
+    const auto fogView = RayLookAtLH({0, 2, -5}, {0, 2, 2}, {0, 1, 0});
+    std::copy_n(fogView.m, 16, list.camera.view.begin());
+    cfg.hybridSurfelGi = cfg.hybridSsrPtFallback = cfg.hybridRtao = false;
+    cfg.enableSSR = false;
+    const auto firstFilm = [&]() -> std::vector<std::uint8_t> {
+        ResetRayHybridBridge();
+        if (!BuildRaySceneFrame(list, cfg, outFrame, reason) || outFrame.resources.empty() ||
+            outFrame.passes.front().name != "ray_hybrid_rt")
+            return {};
+        const auto& data = outFrame.resources.front().texture.levels.front().pixels;
+        return {data.begin(), data.end()};
+    };
+    const auto worldFilm = firstFilm();
+    CHECK("fog", !worldFilm.empty());
+    list.camera.world[13] = -12.f;
+    for (auto& draw : list.draws)
+        draw.world = list.camera.world;
+    auto undo = ident;
+    undo.m[13] = 12.f;
+    const auto folded = RayMultiplyMatrix(undo, fogView);
+    std::copy_n(folded.m, 16, list.camera.view.begin());
+    const auto foldedFilm = firstFilm();
     ResetRayHybridBridge();
+    CHECK("fog", foldedFilm.size() == worldFilm.size());
+    double error = 0;
+    for (std::size_t i = 0; i < worldFilm.size(); ++i)
+        error += std::abs(int(worldFilm[i]) - int(foldedFilm[i]));
+    std::printf("ray_hybrid_ssr_pt[fog]: pivot MAE %.4f\n", error / worldFilm.size());
+    CHECK("fog", error / worldFilm.size() < 1.0);
     std::printf("ray_hybrid_ssr_pt[bridge]: PASS\n");
     return 0;
 }

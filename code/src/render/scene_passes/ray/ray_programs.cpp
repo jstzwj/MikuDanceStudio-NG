@@ -37,6 +37,48 @@ template <std::size_t N> std::vector<std::uint8_t> WordsToBytes(const std::uint3
 #define MDS_RAY_SPIRV(name) std::vector<std::uint8_t>()
 #endif
 
+// CORTAO occluder lookup, adapted from Daniel Isheden's MIT reference
+// generator (res/licenses/CORTAO/LICENSE). Pack a 32^3 table in a 2D RGBA8
+// texture so every raster backend can fetch 32 direction bits in one load.
+constexpr unsigned kCortaoSize = 32;
+
+std::vector<std::uint8_t> MakeCortaoTable() {
+    constexpr unsigned plane = kCortaoSize * kCortaoSize;
+    std::vector<std::uint8_t> table(plane * kCortaoSize * 4u);
+    for (unsigned ray = 0; ray < 32; ++ray) {
+        // Cosine-weighted spiral shared with CORTAOPS.
+        const float angle = 2.39996323f * ray;
+        const float r = std::sqrt((ray + 0.5f) / 32.f);
+        const float dx = r * std::cos(angle);
+        const float dy = r * std::sin(angle);
+        const float dz = std::sqrt(1.f - r * r);
+        const auto bit = static_cast<std::uint8_t>(1u << (ray % 8));
+        unsigned closest = 0;
+        float best = -1.f;
+        for (unsigned cell = 0; cell < plane; ++cell) {
+            const float x = (cell % kCortaoSize + 0.5f) * (2.f / kCortaoSize) - 1.f;
+            const float y = (cell / kCortaoSize + 0.5f) * (2.f / kCortaoSize) - 1.f;
+            const float z = 1.f - x * x - y * y;
+            if (z <= 0.f)
+                continue;
+            const float cosine = 2.f * std::sqrt(z) * (x * dx + y * dy) + (2.f * z - 1.f) * dz;
+            if (cosine > best) {
+                best = cosine;
+                closest = cell;
+            }
+            for (unsigned layer = 0; layer < kCortaoSize; ++layer) {
+                const float radius = (layer + 0.5f) / kCortaoSize;
+                if (cosine > 1.f - radius * radius)
+                    table[(layer * plane + cell) * 4u + ray / 8u] |= bit;
+            }
+        }
+        // Keep the smallest circles representable after angular quantization.
+        for (unsigned layer = 0; layer < kCortaoSize; ++layer)
+            table[(layer * plane + closest) * 4u + ray / 8u] |= bit;
+    }
+    return table;
+}
+
 std::vector<ShaderVertexInput> FullscreenInputs() {
     return {
         {"POSITION", 0, 0, 0, ShaderVertexFormat::Float3},
@@ -119,14 +161,25 @@ enum class PixelSource {
 };
 
 PixelSource PixelSourceFor(const char* entry) {
-    static constexpr const char* kStage2[] = {"SunShadowGenPS",       "ShadowBilateralBlurPS",
-                                              "SSDOPassPS",           "SSDOBilateralBlurPS",
-                                              "DeferredOpaquePS",     "SSSSStencilTestPS",
-                                              "SSSSBlurPS",           "SSSSAlbedoModulatePS",
-                                              "SSSSSpecularAddPS",    "DeferredTransparentPS",
-                                              "TransparentForwardPS", "TransparentCompositePS",
-                                              "OutlineCompositePS",   "SSRConeTracePS",
-                                              "GaussianBlurPS",       "SSRCombinePS"};
+    static constexpr const char* kStage2[] = {"SunShadowGenPS",
+                                              "ShadowBilateralBlurPS",
+                                              "GTAOHorizonPS",
+                                              "CORTAOPS",
+                                              "GTAOBilateralBlurPS",
+                                              "GTAOTemporalPS",
+                                              "GTAOHistoryStorePS",
+                                              "DeferredOpaquePS",
+                                              "SSSSStencilTestPS",
+                                              "SSSSBlurPS",
+                                              "SSSSAlbedoModulatePS",
+                                              "SSSSSpecularAddPS",
+                                              "DeferredTransparentPS",
+                                              "TransparentForwardPS",
+                                              "TransparentCompositePS",
+                                              "OutlineCompositePS",
+                                              "SSRConeTracePS",
+                                              "GaussianBlurPS",
+                                              "SSRCombinePS"};
     static constexpr const char* kStage3[] = {"BokehCoCPS",
                                               "BokehHexBlur1PS",
                                               "BokehHexGatherPS",
@@ -469,6 +522,10 @@ void RayProgramLibrary::Shutdown() {
         Graphics::Destroy(flatNormalTex_);
         flatNormalTex_ = {};
     }
+    if (cortaoTable_) {
+        Graphics::Destroy(cortaoTable_);
+        cortaoTable_ = {};
+    }
     if (smaaAreaTex_) {
         Graphics::Destroy(smaaAreaTex_);
         smaaAreaTex_ = {};
@@ -605,6 +662,19 @@ bool RayProgramLibrary::Initialize(std::string& reason) {
         }
     }
 
+    {
+        static const auto table = MakeCortaoTable();
+        TextureDesc desc;
+        desc.width = kCortaoSize;
+        desc.height = kCortaoSize * kCortaoSize;
+        desc.format = GraphicsFormat::Rgba8Unorm;
+        cortaoTable_ = Graphics::CreateTexture(desc, {table.data(), table.size()}, reason);
+        if (!cortaoTable_) {
+            Shutdown();
+            return false;
+        }
+    }
+
     const auto fsVsBytes = MDS_RAY_SPIRV(ray_fullscreen_vs);
     const auto meshVsBytes = MDS_RAY_SPIRV(ray_mesh_vs);
     const auto outlineVsBytes = MDS_RAY_SPIRV(ray_outline_vs);
@@ -676,7 +746,7 @@ bool RayProgramLibrary::Initialize(std::string& reason) {
 
         auto pGbOp = makeProgram("ray_gbuffer_opaque", "MeshVS", meshVsBytes, true,
                                  "GBufferOpaquePS", MDS_RAY_SPIRV(ray_gbuffer_opaque_ps),
-                                 kStageVSPS, {0, 1, 2, 3, 4, 5, 6}, {2}, 4);
+                                 kStageVSPS, {0, 1, 2, 3, 4, 5, 6, 14}, {2}, 4);
         RasterState rGbOp;
         rGbOp.depthTest = true;
         rGbOp.depthWrite = true;
@@ -688,7 +758,7 @@ bool RayProgramLibrary::Initialize(std::string& reason) {
 
         auto pGbAl = makeProgram("ray_gbuffer_alpha", "MeshVS", meshVsBytes, true, "GBufferAlphaPS",
                                  MDS_RAY_SPIRV(ray_gbuffer_alpha_ps), kStageVSPS,
-                                 {0, 1, 2, 3, 4, 5, 6}, {2}, 4);
+                                 {0, 1, 2, 3, 4, 5, 6, 14}, {2}, 4);
         RasterState rGbAl;
         rGbAl.depthTest = true;
         rGbAl.depthWrite = false;
@@ -769,14 +839,24 @@ bool RayProgramLibrary::Initialize(std::string& reason) {
                                    kStagePS, {0, 1, 2}, {0}, 1);
         matShadowBlur_ = makeMat(pShBlur, FullscreenRaster());
 
-        auto pSsdo = makeProgram("ray_ssdo", "FullscreenVS", fsVsBytes, false, "SSDOPassPS",
-                                 MDS_RAY_SPIRV(ray_ssdo_ps), kStagePS, {0, 1, 2}, {0}, 1);
-        matSSDO_ = makeMat(pSsdo, FullscreenRaster());
-
-        auto pSsdoBlur =
-            makeProgram("ray_ssdo_blur", "FullscreenVS", fsVsBytes, false, "SSDOBilateralBlurPS",
-                        MDS_RAY_SPIRV(ray_ssdo_blur_ps), kStagePS, {0, 1}, {0}, 1);
-        matSSDOBlur_ = makeMat(pSsdoBlur, FullscreenRaster());
+        auto pHorizon = makeProgram("ray_gtao", "FullscreenVS", fsVsBytes, false, "GTAOHorizonPS",
+                                    MDS_RAY_SPIRV(ray_gtao_ps), kStagePS, {0, 1}, {0}, 1);
+        matGTAO_ = makeMat(pHorizon, FullscreenRaster());
+        auto pCortao = makeProgram("ray_cortao", "FullscreenVS", fsVsBytes, false, "CORTAOPS",
+                                   MDS_RAY_SPIRV(ray_cortao_ps), kStagePS, {0, 1, 2}, {0}, 1);
+        matCortao_ = makeMat(pCortao, FullscreenRaster());
+        auto pBilateralBlur =
+            makeProgram("ray_gtao_blur", "FullscreenVS", fsVsBytes, false, "GTAOBilateralBlurPS",
+                        MDS_RAY_SPIRV(ray_gtao_blur_ps), kStagePS, {0, 1, 2}, {0}, 1);
+        matGTAOBlur_ = makeMat(pBilateralBlur, FullscreenRaster());
+        auto pTemporal =
+            makeProgram("ray_gtao_temporal", "FullscreenVS", fsVsBytes, false, "GTAOTemporalPS",
+                        MDS_RAY_SPIRV(ray_gtao_temporal_ps), kStagePS, {0, 1, 2, 3}, {0}, 1);
+        matGtaoTemporal_ = makeMat(pTemporal, FullscreenRaster());
+        auto pHistoryStore =
+            makeProgram("ray_gtao_history", "FullscreenVS", fsVsBytes, false, "GTAOHistoryStorePS",
+                        MDS_RAY_SPIRV(ray_gtao_history_ps), kStagePS, {0, 1, 2}, {0}, 1);
+        matGtaoHistory_ = makeMat(pHistoryStore, FullscreenRaster());
 
         auto pDefOp = makeProgram("ray_deferred_opaque", "FullscreenVS", fsVsBytes, false,
                                   "DeferredOpaquePS", MDS_RAY_SPIRV(ray_deferred_opaque_ps),
@@ -830,7 +910,7 @@ bool RayProgramLibrary::Initialize(std::string& reason) {
         auto pTransparentFwd = makeProgram(
             "ray_transparent_forward", "MeshVS", meshVsBytes, true, "TransparentForwardPS",
             MDS_RAY_SPIRV(ray_transparent_forward_ps), kStageVSPS,
-            {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13}, {0, 1, 2}, 1, true, kStagePS);
+            {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14}, {0, 1, 2}, 1, true, kStagePS);
         RasterState rTransparent;
         rTransparent.depthTest = true;
         rTransparent.depthWrite = false;
@@ -939,13 +1019,14 @@ bool RayProgramLibrary::Initialize(std::string& reason) {
     if (!matForwardSky_ || !matGBufferOpaque_ || !matGBufferAlpha_ || !matPSSM_ || !matSSAOVis_ ||
         !matIBL_ || !matMultiLightOpaque_ || !matMultiLightAlpha_ || !matFog_ || !matOutline_ ||
         !matMotionVector_ || !matMotionVectorDouble_ || !matSunShadowGen_ || !matShadowBlur_ ||
-        !matSSDO_ || !matSSDOBlur_ || !matDeferredOpaque_ || !matSSSSStencil_ || !matSSSSBlur_ ||
-        !matSSSSAlbedo_ || !matSSSSSpecAdd_ || !matDeferredTransparent_ ||
-        !matTransparentForward_ || !matTransparentComposite_ || !matOutlineComposite_ ||
-        !matSSRTrace_ || !matGaussianBlur_ || !matSSRCombine_ || !matBokehCoC_ ||
-        !matBokehHexBlur1_ || !matBokehHexGather_ || !matEyeLogLum_ || !matEyeAdapt_ ||
-        !matGlareDetect_ || !matStarStreak_ || !matGhostGlareComp_ || !matHDRTonemap_ || !matAA_ ||
-        !matSmaaEdge_ || !matSmaaWeight_ || !matSmaaBlend_ || !matCopy_) {
+        !matGTAO_ || !matCortao_ || !matGTAOBlur_ || !matGtaoTemporal_ || !matGtaoHistory_ ||
+        !matDeferredOpaque_ || !matSSSSStencil_ || !matSSSSBlur_ || !matSSSSAlbedo_ ||
+        !matSSSSSpecAdd_ || !matDeferredTransparent_ || !matTransparentForward_ ||
+        !matTransparentComposite_ || !matOutlineComposite_ || !matSSRTrace_ || !matGaussianBlur_ ||
+        !matSSRCombine_ || !matBokehCoC_ || !matBokehHexBlur1_ || !matBokehHexGather_ ||
+        !matEyeLogLum_ || !matEyeAdapt_ || !matGlareDetect_ || !matStarStreak_ ||
+        !matGhostGlareComp_ || !matHDRTonemap_ || !matAA_ || !matSmaaEdge_ || !matSmaaWeight_ ||
+        !matSmaaBlend_ || !matCopy_) {
         Shutdown();
         return false;
     }

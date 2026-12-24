@@ -174,10 +174,13 @@ bool ModelResource::Create(const format::ModelDocument& source,
             if (v.bone[b] < -1 || v.bone[b] >= static_cast<std::int64_t>(model.bones.size()))
                 return Fail(reason, "invalid-skin-bone", n);
         if (v.weightType) {
+            // PMX BDEF2 stores a single coefficient. SkinPmxBdef2 evaluates
+            // (1 - w) * bone1 + w * bone0, including extrapolated weights.
+            const bool bdef2 = source.kind == format::ModelKind::Pmx && v.weightType == 1;
             const int weights = v.weightType == 2 ? 4 : 1;
             float sum = 0;
             for (int b = 0; b < weights; ++b) {
-                if (!std::isfinite(v.weight[b]) || v.weight[b] < 0 || v.weight[b] > 1)
+                if (!std::isfinite(v.weight[b]) || (!bdef2 && (v.weight[b] < 0 || v.weight[b] > 1)))
                     return Fail(reason, "invalid-skin-weight", n);
                 sum += v.weight[b];
             }

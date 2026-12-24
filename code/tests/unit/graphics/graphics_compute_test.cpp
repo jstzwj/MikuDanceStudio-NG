@@ -950,15 +950,18 @@ int main() {
     RenderGraphComputeBindings graphBindings;
     graphBindings.buffers.push_back({0, graphBufferHandle});
     compute.DispatchComputeAsync(program, graphBindings, 1, 1, 1);
-    const auto syncBuffer = Graphics::CreateBuffer(
-        BufferDesc{BufferUsage::Structured, Count * sizeof(std::uint32_t)},
-        ByteView{initial.data(), initial.size() * sizeof(std::uint32_t)}, reason);
-    CHECK(syncBuffer);
-    const auto syncBufferHandle = graph.ImportBuffer(syncBuffer);
-    auto syncPass = graph.AddPass("sync_compute");
-    RenderGraphComputeBindings syncBindings;
-    syncBindings.buffers.push_back({0, syncBufferHandle});
-    syncPass.DispatchCompute(program, syncBindings, 1, 1, 1);
+    // Cross the Vulkan batch boundary. A separate output per dispatch catches
+    // both skipped work and premature reuse of a descriptor set.
+    BufferDesc local{BufferUsage::Structured, Count * sizeof(std::uint32_t)};
+    local.preferDeviceLocal = true;
+    std::vector<GraphicsBufferHandle> syncBuffers(33);
+    for (auto& syncBuffer : syncBuffers) {
+        syncBuffer = Graphics::CreateBuffer(local, ByteView{initial.data(), local.size}, reason);
+        CHECK(syncBuffer);
+        RenderGraphComputeBindings syncBindings;
+        syncBindings.buffers.push_back({0, graph.ImportBuffer(syncBuffer)});
+        graph.AddPass("sync_compute").DispatchCompute(program, syncBindings, 1, 1, 1);
+    }
     auto clear = graph.AddPass("clear");
     clear.UseColorBuffer(targetHandle, 0, LoadOp::Clear, StoreOp::Store, Color{0, 1, 0, 1});
     graph.SetFinalOutput(targetHandle);
@@ -969,10 +972,12 @@ int main() {
         std::printf("graphics_compute graph compile failed: %s\n", reason.c_str());
         return 1;
     }
-    CHECK(graph.Stats().computePasses == 2);
+    CHECK(graph.Stats().computePasses == 1 + syncBuffers.size());
     CHECK(graph.Stats().asyncComputePasses == 1);
     GraphicsFence graphSubmitFence;
+    host->SetComputeProfiling(true);
     CHECK(host->SubmitCommandBuffer(commands, &graphSubmitFence, reason));
+    host->SetComputeProfiling(false);
     CHECK(graphSubmitFence.Wait(5000));
     std::vector<std::uint32_t> graphOutput(Count, 0);
     if (!Graphics::ReadBuffer(graphBuffer, graphOutput.data(),
@@ -987,11 +992,11 @@ int main() {
         }
     }
     std::vector<std::uint32_t> syncOutput(Count, 0);
-    CHECK(Graphics::ReadBuffer(syncBuffer, syncOutput.data(),
-                               syncOutput.size() * sizeof(std::uint32_t), reason));
-    for (std::uint32_t i = 0; i < Count; ++i)
-        CHECK(syncOutput[i] == i * 2 + 1);
-    Graphics::Destroy(syncBuffer);
+    for (auto syncBuffer : syncBuffers) {
+        CHECK(Graphics::ReadBuffer(syncBuffer, syncOutput.data(), local.size, reason));
+        CHECK(syncOutput == graphOutput);
+        Graphics::Destroy(syncBuffer);
+    }
     Graphics::Destroy(target);
     Graphics::Destroy(graphBuffer);
 

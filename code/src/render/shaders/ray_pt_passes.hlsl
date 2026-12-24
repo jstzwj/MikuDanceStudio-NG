@@ -28,7 +28,10 @@
 //   m4: opacity, atlas, one-sided emission, unused
 //   m5: checker colour.rgb, checker scale
 //   m6: atlas offset.xy, scale.zw
-static const uint kMaterialStride = 7u;
+//   m7-9: sphere atlas rect, tint, bias
+//   m10: screen capture UV scale and offset
+//   m11: sphere operation, additive camera layer, reserved
+static const uint kMaterialStride = 12u;
 
 // D3D compiles this file as plain HLSL (compute-BVH fallback), where the
 // Vulkan binding attribute is unknown; SPIR-V uses explicit bindings instead.
@@ -463,6 +466,16 @@ bool TraceOccluded(RaySpec ray) {
 // Transmission through glass for next-event estimation. Opaque blockers stop
 // the ray; each glass interface contributes its Fresnel transmission and a
 // short Beer segment (the legacy worker caps the estimated thickness).
+float Coverage(uint material, float2 uv) {
+    const uint base = material * kMaterialStride;
+    const float4 m = gMaterials[base + 4];
+    if (gAtlasInfo.z == 0u || m.y < 0.5)
+        return m.x;
+    const float4 rect = gMaterials[base + 6];
+    const float2 coord = (rect.xy + frac(uv) * rect.zw) * float2(gAtlasInfo.xy);
+    return m.x * gAlbedoAtlas.Load(int3(int2(coord), 0)).a;
+}
+
 float3 TraceShadowTransmission(RaySpec spec) {
     float3 transmittance = float3(1.0, 1.0, 1.0);
     float tmin = spec.TMin;
@@ -491,7 +504,18 @@ float3 TraceShadowTransmission(RaySpec spec) {
         // by the uncovered fraction and marching on is the deterministic
         // equivalent, and it stops transparent accessories/panes from casting
         // fully opaque shadows (they were 17% too dark on the opacity probe).
-        const float opacity = saturate(gMaterials[material * kMaterialStride + 4].x);
+        if (gMaterials[material * kMaterialStride + 11].y > 0.5) {
+            tmin = hit.t + 0.001;
+            continue;
+        }
+        float opacity = gMaterials[material * kMaterialStride + 4].x;
+        if (gMaterials[material * kMaterialStride + 4].y > 0.5) {
+            const uint first = hit.primitive * 3;
+            const float2 uv = gUvs[gIndices[first]].xy * (1.0 - hit.bary.x - hit.bary.y)
+                            + gUvs[gIndices[first + 1]].xy * hit.bary.x
+                            + gUvs[gIndices[first + 2]].xy * hit.bary.y;
+            opacity = Coverage(material, uv);
+        }
         if (opacity < 1.0) {
             transmittance *= 1.0 - opacity;
             if (all(transmittance <= 1e-4))
@@ -618,7 +642,9 @@ float3 SampleAtlas(float2 uv) {
     return lerp(top, bottom, f.y);
 }
 
-float3 MaterialAlbedo(uint material, float2 uv, uint primitive) {
+float3 MaterialAlbedo(Surface surface, uint primitive) {
+    const uint material = surface.material;
+    const float2 uv = surface.uv;
     const uint base = material * kMaterialStride;
     float3 albedo = gMaterials[base].rgb;
     if (gAtlasInfo.z != 0u && gMaterials[base + 4].y > 0.5) {
@@ -627,6 +653,17 @@ float3 MaterialAlbedo(uint material, float2 uv, uint primitive) {
         albedo *= SampleAtlas(rect.xy + frac(uv) * rect.zw);
     } else if (gBvhInfo.y != 0u && gAtlasInfo.z == 0u) {
         albedo = gTriangleAlbedo[primitive].rgb; // already tinted
+    }
+    const float sphereMode = gMaterials[base + 11].x;
+    if (gAtlasInfo.z != 0u && sphereMode > 0.5) {
+        const float4 rect = gMaterials[base + 7];
+        const float4 tint = gMaterials[base + 8], bias = gMaterials[base + 9];
+        const float2 n = float2(dot(surface.normal, gCamRightAspect.xyz),
+                                -dot(surface.normal, gCamUpWidth.xyz));
+        const float3 sphere = SampleAtlas(rect.xy + (0.5 + 0.5 * n) * rect.zw);
+        const float weight = tint.w + bias.w;
+        const float3 effect = (sphere * tint.rgb + bias.rgb) * weight;
+        albedo = saturate(sphereMode > 1.5 ? albedo + effect : albedo * (effect + 1.0 - weight));
     }
     if (gMaterials[base + 3].w > 0.5) {
         const float4 checker = gMaterials[base + 5];
@@ -723,7 +760,7 @@ RayPTMedium ContainingMedium(float3 origin, float3 direction, uint first) {
                 ++entered;
             } else if (entered == 0u) {
                 return InteriorMedium(
-                    surface, MaterialAlbedo(surface.material, surface.uv, hit.primitive), first);
+                    surface, MaterialAlbedo(surface, hit.primitive), first);
             } else {
                 --entered;
             }
@@ -751,7 +788,7 @@ RayPTMedium AcrossBoundary(RayPTMedia media, Surface surface, bool entering, flo
         return media.current;
     if (entering)
         return InteriorMedium(
-            surface, MaterialAlbedo(surface.material, surface.uv, primitive), first);
+            surface, MaterialAlbedo(surface, primitive), first);
     // Only a matching exit changes the active medium. Crossing a buried
     // boundary in overlapping volumes leaves the more recent medium active.
     if (media.current.materialId != surface.material)
@@ -821,6 +858,7 @@ float3 TracePath(RaySpec primaryRay, inout uint rng, uint first, uint lane,
     // sRGB below before it is applied to the throughput.
     RayPTMedia media = SensorMedia(ray.Origin, ray.Direction, first);
     bool primary = true;
+    uint screenDepth = 0;
     // Set after the glass endpoint estimator has already added the chosen
     // endpoint's emission; the next loop iteration must not add it again.
     bool emissionAccounted = false;
@@ -862,9 +900,32 @@ float3 TracePath(RaySpec primaryRay, inout uint rng, uint first, uint lane,
         float4 m1 = gMaterials[surface.material * kMaterialStride + 1];
         float4 m2 = gMaterials[surface.material * kMaterialStride + 2];
         float4 m3 = gMaterials[surface.material * kMaterialStride + 3];
-        const float materialOpacity = gMaterials[surface.material * kMaterialStride + 4].x;
-        float3 albedo = MaterialAlbedo(surface.material, surface.uv, hit.primitive);
+        const float materialOpacity = Coverage(surface.material, surface.uv);
+        const float4 screen = gMaterials[surface.material * kMaterialStride + 10];
+        float3 albedo = MaterialAlbedo(surface, hit.primitive);
         albedo = ToSpectrum(SrgbLinearToAcescg(albedo), first);
+        if (gMaterials[surface.material * kMaterialStride + 11].y > 0.5) {
+            // A beam card adds premultiplied colour without consuming a BSDF bounce.
+            if (primary)
+                radiance += throughput * albedo * materialOpacity;
+            ray.Origin = surface.position + ray.Direction * 0.002;
+            continue;
+        }
+        if (primary && screen.x > 0.0) {
+            // A still has no previous film. Trace the captured camera at this UV,
+            // bounding recursion where the monitor sees itself.
+            if (++screenDepth > 3)
+                break;
+            const float2 uv = frac(surface.uv) * screen.xy + screen.zw;
+            const float2 ndc = float2(2.0 * uv.x - 1.0, 1.0 - 2.0 * uv.y);
+            const float3 offset = gCamRightAspect.xyz * (ndc.x * gCamRightAspect.w)
+                                + gCamUpWidth.xyz * ndc.y;
+            ray.Origin = gCamEyeTan.xyz + offset * gCameraMisc.x;
+            ray.Direction = gCameraMisc.x > 0.0 ? gCamForwardHeight.xyz :
+                normalize(gCamForwardHeight.xyz + offset * gCamEyeTan.w);
+            throughput *= albedo;
+            continue;
+        }
 #ifdef MDS_RT_DEBUG_ALBEDO
         if (primary)
             return albedo;
@@ -874,7 +935,6 @@ float3 TracePath(RaySpec primaryRay, inout uint rng, uint first, uint lane,
         // without shading, matching the coverage model of the legacy worker.
         if (materialOpacity < 1.0 && Random01(rng) >= saturate(materialOpacity)) {
             ray.Origin = surface.position + ray.Direction * 0.002;
-            primary = false;
             continue;
         }
         const bool frontSide = dot(ray.Direction, surface.normal) <= 0.0;
@@ -1631,7 +1691,7 @@ void RayPTGuideCS(uint3 tid : SV_DispatchThreadID) {
         if (stable && all(abs(surface.position) <= 65504.0) &&
             normalLen2 >= 0.5 && normalLen2 <= 1.5) {
             // Use the film's tinted, wrapped albedo for material-edge detection.
-            const float3 albedo = MaterialAlbedo(surface.material, surface.uv, hit.primitive);
+            const float3 albedo = MaterialAlbedo(surface, hit.primitive);
             if (all(isfinite(albedo))) {
                 const uint3 color = uint3(round(sqrt(saturate(albedo)) * 31.0));
                 const uint signature = color.r | (color.g << 5u) | (color.b << 10u) |

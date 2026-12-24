@@ -108,6 +108,23 @@ int main() {
     CHECK(instance.Seek(100, reason) &&
           instance.Snapshot().vertices[0].position == captured.vertices[0].position);
     CHECK(!instance.Seek(0xffffffff, reason) && instance.Snapshot().frame == 100);
+    {
+        auto extrapolated = Model();
+        auto& v = extrapolated.pmx.vertices[1];
+        v.weight[0] = 1.05f;
+        std::shared_ptr<const ModelResource> pmx;
+        CHECK(ModelResource::Create(extrapolated, pmx, reason));
+        std::shared_ptr<const MotionClip> pose;
+        CHECK(MotionClip::Create(pmx, motion, pose, reason));
+        ModelInstance animated(pmx);
+        CHECK(animated.BindMotion(pose, reason) && animated.Seek(10, reason));
+        CHECK(Near(animated.Snapshot().vertices[1].position[0], 1.95f));
+        v.weight[0] = std::numeric_limits<float>::infinity();
+        CHECK(!ModelResource::Create(extrapolated, pmx, reason));
+        v.weightType = 3;
+        v.weight[0] = 1.05f;
+        CHECK(!ModelResource::Create(extrapolated, pmx, reason));
+    }
     auto invalid = Model();
     invalid.pmx.bones[1].fields.parent = 0;
     CHECK(!ModelResource::Create(invalid, resource, reason) && reason.find("cyclic-") == 0 &&

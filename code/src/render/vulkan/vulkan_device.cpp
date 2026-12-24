@@ -144,6 +144,12 @@ VulkanDevice::~VulkanDevice() {
         }
         if (vkDeviceWaitIdle)
             vkDeviceWaitIdle(native);
+#ifdef _WIN32
+        // Resolve any deferred wait while its timeline and loader are alive.
+        if (exportReady.valid())
+            exportReady.wait();
+        Release(exportBuffer);
+#endif
         ReleaseSurface();
         for (auto& r : resources)
             Release(r);
@@ -189,6 +195,8 @@ VulkanDevice::~VulkanDevice() {
             if (p.second.module)
                 vkDestroyShaderModule(native, p.second.module, nullptr);
         }
+        if (computeTiming)
+            vkDestroyQueryPool(native, computeTiming, nullptr);
         if (computePool)
             vkDestroyDescriptorPool(native, computePool, nullptr);
         if (asyncDescriptorPool)
@@ -278,7 +286,8 @@ void VulkanDevice::TrackAllocation(VkDeviceSize bytes, VkDeviceSize& allocationB
     stats.peakAllocatedBytes = (std::max)(stats.peakAllocatedBytes, stats.allocatedBytes);
 }
 
-bool VulkanDevice::AllocateBuffer(VkDeviceSize size, VkBufferUsageFlags usage, Buffer& out) {
+bool VulkanDevice::AllocateBuffer(VkDeviceSize size, VkBufferUsageFlags usage, Buffer& out,
+                                  bool deviceLocal) {
     VkBufferCreateInfo b{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     b.size = size;
     b.usage = usage;
@@ -290,9 +299,10 @@ bool VulkanDevice::AllocateBuffer(VkDeviceSize size, VkBufferUsageFlags usage, B
         return false;
     VkMemoryRequirements requirements;
     vkGetBufferMemoryRequirements(native, out.native, &requirements);
-    const auto type =
-        MemoryType(requirements.memoryTypeBits,
-                   VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    const auto type = MemoryType(requirements.memoryTypeBits,
+                                 deviceLocal ? VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT
+                                             : VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                                   VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
     if (type == UINT32_MAX) {
         Release(out);
         return false;
@@ -311,7 +321,8 @@ bool VulkanDevice::AllocateBuffer(VkDeviceSize size, VkBufferUsageFlags usage, B
     }
     TrackAllocation(requirements.size, out.allocationBytes);
     if (!Check(vkBindBufferMemory(native, out.native, out.memory, 0)) ||
-        !Check(vkMapMemory(native, out.memory, 0, VK_WHOLE_SIZE, 0, &out.mapped))) {
+        (!deviceLocal &&
+         !Check(vkMapMemory(native, out.memory, 0, VK_WHOLE_SIZE, 0, &out.mapped)))) {
         Release(out);
         return false;
     }

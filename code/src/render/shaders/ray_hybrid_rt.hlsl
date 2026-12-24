@@ -158,7 +158,7 @@ float SampleAtlasAlpha(float2 uv) {
     return lerp(top, bot, f.y);
 }
 
-bool TestAlphaPass(uint triId, float2 bary) {
+bool TestAlphaPass(uint triId, float2 bary, bool ambient) {
     uint matCount = max(gBvhInfo.z, 1u);
     uint matIdx = min(gTriMaterial[triId], matCount - 1u);
     SurfelMaterialGpu mat = gMaterials[matIdx];
@@ -166,6 +166,10 @@ bool TestAlphaPass(uint triId, float2 bary) {
     if ((flags & 2u) == 0u)
         return true;
     float alpha = mat.albedoOpacity.w;
+    // Forward-blended emissive sheets represent light, not opaque coverage
+    // for ambient rays. Opaque emitters still use their texture cutouts.
+    if (ambient && alpha < 0.99f && any(mat.emissionFlags.rgb > 0.0f))
+        return false;
     if (gAtlasInfo.z != 0u && (flags & 1u) != 0u) {
         uint i0 = gIndices[triId * 3u + 0u];
         uint i1 = gIndices[triId * 3u + 1u];
@@ -181,7 +185,7 @@ bool TestAlphaPass(uint triId, float2 bary) {
 }
 
 #if defined(MDS_RAY_QUERY)
-bool TraceOccluded(float3 origin, float3 direction, float tMin, float tMax) {
+bool TraceOccluded(float3 origin, float3 direction, float tMin, float tMax, bool ambient) {
     RayDesc ray;
     ray.Origin = origin;
     ray.Direction = direction;
@@ -201,7 +205,7 @@ bool TraceOccluded(float3 origin, float3 direction, float tMin, float tMax) {
     while (query.Proceed()) {
         if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
             if (TestAlphaPass(query.CandidateInstanceID() + query.CandidatePrimitiveIndex(),
-                              query.CandidateTriangleBarycentrics())) {
+                              query.CandidateTriangleBarycentrics(), ambient)) {
                 query.CommitNonOpaqueTriangleHit();
                 query.Abort();
             }
@@ -253,7 +257,7 @@ bool IntersectTriangleAny(float3 p0, float3 p1, float3 p2, float3 origin, float3
     return true;
 }
 
-bool TraceOccluded(float3 origin, float3 direction, float tMin, float tMax) {
+bool TraceOccluded(float3 origin, float3 direction, float tMin, float tMax, bool ambient) {
     float3 safeDir = float3(
         abs(direction.x) < 1e-8f ? (direction.x < 0.0f ? -1e-8f : 1e-8f) : direction.x,
         abs(direction.y) < 1e-8f ? (direction.y < 0.0f ? -1e-8f : 1e-8f) : direction.y,
@@ -273,14 +277,15 @@ bool TraceOccluded(float3 origin, float3 direction, float tMin, float tMax) {
             continue;
         }
         for (uint i = 0u; i < count; ++i) {
-            uint triId = asuint(gBvh[gBvhInfo.y + firstOrEnd + i].x);
-            uint i0 = gIndices[triId * 3u + 0u];
-            uint i1 = gIndices[triId * 3u + 1u];
-            uint i2 = gIndices[triId * 3u + 2u];
+            uint4 triangleRecord = asuint(gBvh[gBvhInfo.y + firstOrEnd + i]);
+            uint triId = triangleRecord.x;
+            uint i0 = triangleRecord.y;
+            uint i1 = triangleRecord.z;
+            uint i2 = triangleRecord.w;
             float2 bary;
             if (IntersectTriangleAny(gPositions[i0].xyz, gPositions[i1].xyz, gPositions[i2].xyz,
                                      origin, direction, tMin, tMax, bary)) {
-                if (gAtlasInfo.w == 0u || TestAlphaPass(triId, bary))
+                if (gAtlasInfo.w == 0u || TestAlphaPass(triId, bary, ambient))
                     return true;
             }
         }
@@ -322,7 +327,7 @@ void RayHybridShadowAoCS(uint3 tid : SV_DispatchThreadID) {
     uint gbH = gDimsFlags.y;
     gGBuffer4.GetDimensions(gbW, gbH);
     uint2 gbSize = uint2(max(gbW, 1u), max(gbH, 1u));
-    uint2 traceScale = max(uint2(1u, 1u), (gbSize + gDimsFlags.xy - uint2(1u, 1u)) / max(gDimsFlags.xy, uint2(1u, 1u)));
+    uint2 traceScale = 1u + uint2(gbSize > gDimsFlags.xy);
     int2 gbP = min(p * int2(traceScale), int2(gbSize) - int2(1, 1));
     float4 gb2 = gGBuffer2.Load(int3(gbP, 0));
     float4 gb4 = gGBuffer4.Load(int3(gbP, 0));
@@ -358,7 +363,7 @@ void RayHybridShadowAoCS(uint3 tid : SV_DispatchThreadID) {
                 float u1 = (float(s) + NextFloat01(seed)) / float(samples);
                 float u2 = NextFloat01(seed);
                 float3 rayDir = SampleConeDirection(sunDir, gSunDirRadius.w, u1, u2);
-                if (dot(worldN, rayDir) > 0.0f && !TraceOccluded(origin, rayDir, bias, 10000.0f))
+                if (dot(worldN, rayDir) > 0.0f && !TraceOccluded(origin, rayDir, bias, 10000.0f, false))
                     unoccluded += 1.0f;
             }
             shadow = unoccluded / float(samples);
@@ -373,12 +378,19 @@ void RayHybridShadowAoCS(uint3 tid : SV_DispatchThreadID) {
         float aoRadius = max(gCameraAo.z, 0.05f);
         float unoccluded = 0.0f;
         float3 bentW = float3(0.0f, 0.0f, 0.0f);
+        // A per-pixel shift of the two-dimensional R2 sequence keeps short
+        // one-ray histories stratified, independent of the shadow ray count.
+        uint aoSeed = PcgHash(tid.x + PcgHash(tid.y));
+        float shiftX = NextFloat01(aoSeed);
+        float shiftY = NextFloat01(aoSeed);
+        float2 phase = frac(float2(shiftX, shiftY) +
+                            float(gDimsFlags.z & 4095u) * float2(0.754877666f, 0.569840296f));
         [loop]
         for (uint s = 0u; s < samples; ++s) {
-            float u1 = (float(s) + NextFloat01(seed)) / float(samples);
-            float u2 = NextFloat01(seed);
+            float u1 = samples == 1u ? phase.x : (float(s) + NextFloat01(seed)) / float(samples);
+            float u2 = samples == 1u ? phase.y : NextFloat01(seed);
             float3 rayDir = SampleCosineHemisphere(worldN, u1, u2);
-            if (!TraceOccluded(origin, rayDir, bias, aoRadius)) {
+            if (!TraceOccluded(origin, rayDir, bias, aoRadius, true)) {
                 unoccluded += 1.0f;
                 bentW += rayDir;
             }
@@ -412,7 +424,7 @@ BIND(0) cbuffer HybridSvgfTemporalParams : register(b0) {
     float4 gPrevViewProjRow2;
     float4 gPrevViewProjRow3;
     float4 gCameraParams;   // x tanHalfFovX, y tanHalfFovY, z depthRel, w normalDot
-    float4 gTemporalParams; // x maxHistory, y alphaMin, z/w reserved
+    float4 gTemporalParams; // x maxHistory, y alphaMin, z AO sample count
     uint4 gDimsFlags;       // x width, y height, z reuseHistory, w bypassSvgf
 };
 
@@ -444,7 +456,7 @@ void RayHybridSvgfTemporalCS(uint3 tid : SV_DispatchThreadID) {
     uint gbH = gDimsFlags.y;
     gGBuffer4.GetDimensions(gbW, gbH);
     uint2 gbSize = uint2(max(gbW, 1u), max(gbH, 1u));
-    uint2 traceScale = max(uint2(1u, 1u), (gbSize + gDimsFlags.xy - uint2(1u, 1u)) / max(gDimsFlags.xy, uint2(1u, 1u)));
+    uint2 traceScale = 1u + uint2(gbSize > gDimsFlags.xy);
     int2 gbP = min(p * int2(traceScale), int2(gbSize) - int2(1, 1));
     float4 raw = gRawShadowAo.Load(int3(p, 0));
     float4 gb2 = gGBuffer2.Load(int3(gbP, 0));
@@ -495,8 +507,9 @@ void RayHybridSvgfTemporalCS(uint3 tid : SV_DispatchThreadID) {
                 prevExpectedZ = mv.z;
                 validReproj = true;
             }
-        }
-        if (!validReproj) {
+        } else {
+            // An invalid motion sample can be a surface behind the previous
+            // camera. Only a missing motion buffer permits rigid reprojection.
             float4 prevClip = TransformPointRowMajor4(worldPos, gPrevViewProjRow0,
                                                       gPrevViewProjRow1, gPrevViewProjRow2,
                                                       gPrevViewProjRow3);
@@ -511,7 +524,8 @@ void RayHybridSvgfTemporalCS(uint3 tid : SV_DispatchThreadID) {
         }
         if (validReproj) {
             if (all(prevUv >= 0.0f) && all(prevUv <= 1.0f)) {
-                float2 prevCoord = prevUv * float2(gDimsFlags.xy) - 0.5f;
+                // Trace texel p samples G-buffer pixel p * traceScale, even for odd extents.
+                float2 prevCoord = (prevUv * float2(gbSize) - 0.5f) / float2(traceScale);
                 int2 base = int2(floor(prevCoord));
                 float2 f = frac(prevCoord);
 
@@ -524,6 +538,8 @@ void RayHybridSvgfTemporalCS(uint3 tid : SV_DispatchThreadID) {
                 float3 oldBentV = float3(0.0f, 0.0f, 0.0f);
 
                 float depthTol = gCameraParams.z * max(prevExpectedZ, 0.1f);
+                float2 prevNdc = prevUv * float2(2, -2) + float2(-1, 1);
+                float3 expectedPos = float3(prevNdc * gCameraParams.xy, 1) * prevExpectedZ;
                 [unroll]
                 for (int dy = 0; dy < 2; ++dy) {
                     [unroll]
@@ -541,6 +557,14 @@ void RayHybridSvgfTemporalCS(uint3 tid : SV_DispatchThreadID) {
                             continue;
                         float3 prevWorldN = DecodeOctahedral(UnpackHalf2(h.packedWorldNormal));
                         if (dot(worldN, prevWorldN) < gCameraParams.w)
+                            continue;
+                        // Z alone admits nearby parallel strands. Test distance to the
+                        // previous tangent plane so sloped receivers still reproject.
+                        float3 tapN = TransformDirRowMajor(prevWorldN, gPrevViewRow0,
+                                                           gPrevViewRow1, gPrevViewRow2);
+                        float3 tapPos = ReconstructViewPos(tap * int2(traceScale), gbSize,
+                                                            h.linearDepth, gCameraParams.xy);
+                        if (abs(dot(tapN, tapPos - expectedPos)) > 0.003f * prevExpectedZ)
                             continue;
                         wSum += bw;
                         oldShadow += bw * h.shadow;
@@ -567,6 +591,7 @@ void RayHybridSvgfTemporalCS(uint3 tid : SV_DispatchThreadID) {
                     // suppresses ghosting during motion without destroying soft penumbrae.
                     float sMin = shadow, sMax = shadow;
                     float aMin = ao, aMax = ao;
+                    float support = 1.0f;
                     [unroll]
                     for (int ny = -1; ny <= 1; ++ny) {
                         [unroll]
@@ -588,12 +613,20 @@ void RayHybridSvgfTemporalCS(uint3 tid : SV_DispatchThreadID) {
                             sMax = max(sMax, qRaw.r);
                             aMin = min(aMin, qRaw.g);
                             aMax = max(aMax, qRaw.g);
+                            support += 1.0f;
                         }
                     }
                     const float slack = 0.08f;
                     oldShadow = clamp(oldShadow, saturate(sMin - slack), saturate(sMax + slack));
-                    oldAo = clamp(oldAo, saturate(aMin - slack), saturate(aMax + slack));
+                    // One-bit AO is a Bernoulli observation. With few compatible
+                    // neighbors a uniform patch gives a weak bound: (1-p)^N = .05.
+                    float aoSlack = gTemporalParams.z == 1.0f
+                        ? 1.0f - exp2(-4.321928f / support) : slack;
+                    oldAo = clamp(oldAo, saturate(aMin - aoSlack), saturate(aMax + aoSlack));
 
+                    // A small surviving part of the footprint should not carry
+                    // the confidence of a complete history through an edge.
+                    oldLen *= saturate(2.0f * wSum);
                     historyLen = min(oldLen + 1.0f, max(gTemporalParams.x, 1.0f));
                     float alpha = max(gTemporalParams.y, 1.0f / historyLen);
                     float oldSVar = max(0.0f, oldShadowM2 - oldShadow * oldShadow);
@@ -617,6 +650,7 @@ void RayHybridSvgfTemporalCS(uint3 tid : SV_DispatchThreadID) {
         float wSum = 1.0f;
         float sSum = shadow, s2Sum = shadow * shadow;
         float aSum = ao, a2Sum = ao * ao;
+        float aoWeight = 1.0f;
         float depthTol = gCameraParams.z * max(linearDepth, 0.1f);
         [unroll]
         for (int dy = -1; dy <= 1; ++dy) {
@@ -640,16 +674,25 @@ void RayHybridSvgfTemporalCS(uint3 tid : SV_DispatchThreadID) {
                     wSum += w;
                     sSum += w * qRaw.r;
                     s2Sum += w * qRaw.r * qRaw.r;
-                    aSum += w * qRaw.g;
-                    a2Sum += w * qRaw.g * qRaw.g;
+                    float wa = sqrt(wn) * exp(-abs(qDepth - linearDepth) / (linearDepth * 0.006f));
+                    aoWeight += wa;
+                    aSum += wa * qRaw.g;
+                    a2Sum += wa * qRaw.g * qRaw.g;
                 }
             }
         }
         float invW = 1.0f / max(wSum, 1e-4f);
         float sMean = sSum * invW;
-        float aMean = aSum * invW;
+        float aMean = aSum / aoWeight;
+        // On disocclusion a one-ray estimate is binary. Seed its two
+        // moments from the same layer in the current frame, counted as
+        // a single observation. No spatial feedback on subsequent frames.
+        if (gDimsFlags.z != 0u && gTemporalParams.z == 1.0f && historyLen == 1.0f) {
+            ao = aMean;
+            aoM2 = a2Sum / aoWeight;
+        }
         shadowVar = max(shadowVar, max(0.0f, s2Sum * invW - sMean * sMean));
-        aoVar = max(aoVar, max(0.0f, a2Sum * invW - aMean * aMean));
+        aoVar = max(aoVar, max(0.0f, a2Sum / aoWeight - aMean * aMean));
     }
 
     HybridPixelHistory outH;
@@ -703,13 +746,13 @@ void RayHybridSvgfAtrousCS(uint3 tid : SV_DispatchThreadID) {
             gOutputSsdo[p] = float4(0.5f, 0.5f, 1.0f, 1.0f);
             return;
         }
-        uint inW = 1u, inH = 1u;
-        gAtrousIn.GetDimensions(inW, inH);
-        int2 inSize = int2(max(inW, 1u), max(inH, 1u));
-        int2 fullSize = int2(max(gDimsStep.x, 1u), max(gDimsStep.y, 1u));
-        uint2 scaleU = max(uint2(1u, 1u), (uint2(fullSize) + uint2(inSize) - uint2(1u, 1u)) / uint2(inSize));
+        // The final resolve reads ceil(fullSize / 2), including odd extents.
+        int2 fullSize = int2(gDimsStep.xy);
+        int2 inSize = (fullSize + 1) >> 1;
         float3 centerN = DecodeGbufferNormal(gGBuffer2.Load(int3(p, 0)).xyz);
-        float2 tc = (float2(p) + 0.5f) * (float2(inSize) / float2(fullSize)) - 0.5f;
+        // Tap i was traced at full-resolution pixel 2*i. Center a symmetric tent
+        // there: weights 1:3:1 on sampled axes and 1:1 between two samples.
+        float2 tc = float2(p) * 0.5f;
         int2 base = int2(floor(tc));
         float2 fracT = frac(tc);
         float phiNormal = max(gPhiParams.y, 1.0f);
@@ -717,43 +760,57 @@ void RayHybridSvgfAtrousCS(uint3 tid : SV_DispatchThreadID) {
         float wSum = 0.0f;
         float sSum = 0.0f;
         float aSum = 0.0f;
+        float aoWeight = 0.0f;
         float3 bentSum = float3(0.0f, 0.0f, 0.0f);
         [unroll]
-        for (int dy = 0; dy < 2; ++dy) {
+        for (int dy = -1; dy <= 1; ++dy) {
             [unroll]
-            for (int dx = 0; dx < 2; ++dx) {
+            for (int dx = -1; dx <= 1; ++dx) {
+                float2 tent = 1.5f - abs(float2(dx, dy) - fracT);
+                float bw = tent.x * tent.y;
+                if (bw <= 0.0f)
+                    continue;
                 int2 tap = clamp(base + int2(dx, dy), int2(0, 0), inSize - int2(1, 1));
-                int2 gbTap = min(tap * int2(scaleU), fullSize - int2(1, 1));
+                int2 gbTap = tap * 2;
                 float qDepth = gGBuffer4.Load(int3(gbTap, 0)).x;
                 if (qDepth <= 0.0f)
                     continue;
                 float3 qN = DecodeGbufferNormal(gGBuffer2.Load(int3(gbTap, 0)).xyz);
-                float bw = (dx == 0 ? (1.0f - fracT.x) : fracT.x) * (dy == 0 ? (1.0f - fracT.y) : fracT.y);
-                float wn = pow(saturate(dot(centerN, qN)), phiNormal * 0.5f);
-                float wz = exp(-abs(centerDepth - qDepth) / depthScale);
-                float w = bw * wn * wz;
+                float alignment = saturate(dot(centerN, qN));
+                float dz = abs(centerDepth - qDepth) / depthScale;
+                // A quarter of the shadow normal exponent follows curved hair
+                // and folds. Tighten depth tolerance from 6% to 0.5% at defaults
+                // so a neighboring layer cannot flatten those details.
+                float aoNormal = pow(alignment, phiNormal * 0.125f);
+                float shadowNormal = aoNormal * aoNormal;
+                shadowNormal *= shadowNormal;
+                float w = bw * shadowNormal * exp(-dz);
+                float wa = bw * aoNormal * exp(-12.0f * dz);
+                float4 val = gAtrousIn.Load(int3(tap, 0));
                 if (w > 1e-5f) {
-                    float4 val = gAtrousIn.Load(int3(tap, 0));
-                    float4 bent = gBentNormalIn.Load(int3(tap, 0));
                     wSum += w;
                     sSum += w * val.r;
-                    aSum += w * val.g;
-                    bentSum += w * bent.xyz;
+                }
+                if (wa > 1e-5f) {
+                    aoWeight += wa;
+                    aSum += wa * val.g;
+                    bentSum += wa * gBentNormalIn.Load(int3(tap, 0)).xyz;
                 }
             }
         }
+        float s;
         if (wSum > 1e-5f) {
-            float s = saturate(sSum / wSum);
-            float a = saturate(aSum / wSum);
-            gOutputShadow[p] = float4(s, s, s, 1.0f);
-            gOutputSsdo[p] = float4(bentSum / wSum, a);
+            s = saturate(sSum / wSum);
         } else {
-            int2 nn = clamp(int2(floor(tc + 0.5f)), int2(0, 0), inSize - int2(1, 1));
-            float4 val = gAtrousIn.Load(int3(nn, 0));
-            float4 bent = gBentNormalIn.Load(int3(nn, 0));
-            gOutputShadow[p] = float4(saturate(val.r), saturate(val.r), saturate(val.r), 1.0f);
-            gOutputSsdo[p] = float4(bent.xyz, saturate(val.g));
+            int2 nearest = min(int2(floor(tc + 0.5f)), inSize - 1);
+            s = saturate(gAtrousIn.Load(int3(nearest, 0)).r);
         }
+        gOutputShadow[p] = float4(s, s, s, 1.0f);
+        // Thin silhouettes can be missed by every half-resolution tap.
+        // Never copy an unrelated surface's occlusion across that boundary.
+        float3 bent = aoWeight > 1e-5f ? bentSum / aoWeight : centerN * 0.5f + 0.5f;
+        float a = aoWeight > 1e-5f ? aSum / aoWeight : 1.0f;
+        gOutputSsdo[p] = float4(bent, saturate(a));
         return;
     }
 
@@ -761,7 +818,7 @@ void RayHybridSvgfAtrousCS(uint3 tid : SV_DispatchThreadID) {
     uint gbH = gDimsStep.y;
     gGBuffer4.GetDimensions(gbW, gbH);
     uint2 gbSize = uint2(max(gbW, 1u), max(gbH, 1u));
-    uint2 traceScale = max(uint2(1u, 1u), (gbSize + gDimsStep.xy - uint2(1u, 1u)) / max(gDimsStep.xy, uint2(1u, 1u)));
+    uint2 traceScale = 1u + uint2(gbSize > gDimsStep.xy);
     int2 gbP = min(p * int2(traceScale), int2(gbSize) - int2(1, 1));
     float4 center = gAtrousIn.Load(int3(p, 0));
     float4 bentIn = gBentNormalIn.Load(int3(p, 0));
@@ -839,7 +896,9 @@ void RayHybridSvgfAtrousCS(uint3 tid : SV_DispatchThreadID) {
             float wGeom = h * wn * wz;
 
             float ws = wGeom * exp(-abs(center.r - qVal.r) / sigmaS);
-            float wa = wGeom * exp(-abs(center.g - qVal.g) / sigmaA);
+            // Match the stricter layer separation of the AO resolve. The
+            // normal term is softer to retain support along curved strands.
+            float wa = h * sqrt(wn) * wz * wz * wz * exp(-abs(center.g - qVal.g) / sigmaA);
 
             sumS += ws * qVal.r;
             sumA += wa * qVal.g;

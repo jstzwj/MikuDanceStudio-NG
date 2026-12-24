@@ -25,7 +25,7 @@
 | [`ReplayShaderTextureBinding`](#replayshadertexturebinding) | 结构体 | 通用着色器纹理绑定：槽位、不可变纹理 key、帧内 target 引用或同设备常驻存储纹理句柄 |
 | [`ScenePreviewController`](#scenepreviewcontroller) | 类 | 窗口预览的单线程控制器：设备/交换链/场景生命周期、Resize、后端切换、Draw、Block/Resume 和 Close |
 | [`SceneRenderer`](#scenerenderer) | 类 | 场景层核心：把 `RenderFrame`/`ModelReplayStream` 校验并准备为 `PreparedModelFrame`，再提交、回收、回读和卸载；单所有者、渲染线程使用 |
-| [`SceneRendererStats`](#scenerendererstats) | 结构体 | 场景层统计：上传、目标重建、提交、缓冲池、常驻/退役资源和 CPU 资源计数 |
+| [`SceneRendererStats`](#scenerendererstats) | 结构体 | 场景层上传、目标重建、提交、缓冲池和资源生命周期统计 |
 | [`ScreenCaptureKind`](#screencapturekind) | 枚举 | PMM/MMD 原始屏幕捕获模式：`Disabled`、`FullFrame`、`CropFourByThree`、`BackgroundRefresh` |
 | [`ScreenCaptureRect`](#screencapturerect) | 结构体 | 屏幕捕获矩形（像素，左/上/右/下） |
 | [`ScreenTextureConsumer`](#screentextureconsumer) | 结构体 | 屏幕纹理消费者定位：pass 下标和 draw 下标 |
@@ -211,7 +211,7 @@ struct ModelReplayStream
 class PreparedModelFrame
 ```
 
-来源：[`code/src/render/rhi/include/mikudancestudio/rhi_scene_renderer.hpp:21`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi_scene_renderer.hpp#L21)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi_scene_renderer.hpp:25`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi_scene_renderer.hpp#L25)
 
 **方法**
 
@@ -691,7 +691,7 @@ auto result = scenePreviewController.Options();
 class SceneRenderer
 ```
 
-来源：[`code/src/render/rhi/include/mikudancestudio/rhi_scene_renderer.hpp:37`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi_scene_renderer.hpp#L37)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi_scene_renderer.hpp:41`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi_scene_renderer.hpp#L41)
 
 **Prepare → Submit → Collect**
 
@@ -718,6 +718,13 @@ if (!renderer.ReadTarget(1, 1, pixels)) // 诊断/验收
     return false;
 return renderer.Unload(1);
 ```
+
+**注意**
+
+- Unload 的 keepTarget 和 keepTarget2 参数可保留最多两个历史目标，同时清理当前帧的资源和版本记录。传入不存在的目标会失败并保留原场景。
+- SetReplayPoolBudget 启用已完成的静态顶点、索引和纹理上传缓存。按资源键、描述和全部内容匹配，动态缓冲和在途资源按原规则退役。默认预算为零，Detach 会释放缓存。
+- SetTargetPoolBudget 按估算字节数限制空闲渲染目标。默认预算为零。开启后，已完成的帧内目标可以跨场景卸载复用，显式历史与预初始化输入独立分配。
+- 目标规格必须完全匹配。设备代次变化会淘汰旧缓存，Detach 会释放整个池。调低预算后的多余资源进入退役队列，由 Collect 回收。
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -843,14 +850,46 @@ auto result = sceneRenderer.Collect();
 
 </details>
 
-<details><summary><code>bool Unload(std::uint64_t scene)</code></summary>
+<details><summary><code>bool Unload(std::uint64_t scene, std::uint64_t keepTarget = 0, std::uint64_t keepTarget2 = 0)</code></summary>
+
+Retire all frame resources and version stamps. Up to two named history targets can remain resident for the next submission under the same scene ID.
 
 | 参数 | 类型 | 默认值 |
 | --- | --- | --- |
 | `scene` | `std::uint64_t` | - |
+| `keepTarget` | `std::uint64_t` | `0` |
+| `keepTarget2` | `std::uint64_t` | `0` |
 
 ```cpp
-auto result = sceneRenderer.Unload(scene);
+auto result = sceneRenderer.Unload(scene, keepTarget, keepTarget2);
+```
+
+</details>
+
+<details><summary><code>void SetTargetPoolBudget(std::size_t bytes)</code></summary>
+
+Opt in to recycling completed, frame-local attachments across scene unloads. The budget covers estimated idle image bytes. Zero disables it.
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `bytes` | `std::size_t` | - |
+
+```cpp
+sceneRenderer.SetTargetPoolBudget(bytes);
+```
+
+</details>
+
+<details><summary><code>void SetReplayPoolBudget(std::size_t bytes)</code></summary>
+
+Optional cache of completed immutable uploads. Namespace/version validation still applies, and a hit requires identical descriptors and payload.
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `bytes` | `std::size_t` | - |
+
+```cpp
+sceneRenderer.SetReplayPoolBudget(bytes);
 ```
 
 </details>
@@ -898,7 +937,7 @@ auto result = sceneRenderer.Stats();
 
 *结构体*
 
-场景层统计：上传、目标重建、提交、缓冲池、常驻/退役资源和 CPU 资源计数。
+场景层上传、目标重建、提交、缓冲池和资源生命周期统计。targetCreations 与 targetReuses 分别累计新建与复用次数，pooledTargets 和 pooledTargetBytes 记录空闲目标数量与估算字节数。replayReuses 和 pooledReplayBytes 记录免上传复用次数与缓存估算字节数。
 
 > Scene namespaces must be nonzero and unique while loaded. Versions identify immutable content, not GPU handles. Explicit unload allows namespace reuse.
 
@@ -927,6 +966,12 @@ struct SceneRendererStats
 | `retiringResources` | `std::size_t` | `0` | - |
 | `cpuResources` | `std::size_t` | `0` | - |
 | `residentTargets` | `std::size_t` | `0` | - |
+| `targetCreations` | `std::uint64_t` | `0` | - |
+| `targetReuses` | `std::uint64_t` | `0` | - |
+| `pooledTargets` | `std::size_t` | `0` | - |
+| `pooledTargetBytes` | `std::size_t` | `0` | - |
+| `replayReuses` | `std::uint64_t` | `0` | - |
+| `pooledReplayBytes` | `std::size_t` | `0` | - |
 
 ---
 

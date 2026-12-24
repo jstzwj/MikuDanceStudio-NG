@@ -86,6 +86,8 @@ struct RayMaterialParams {
     float outlineOpacity = 0.85f;
     float normalScale = 1.0f;
     float parallaxScale = 0.0f;
+    std::uint8_t sphereMode = 0;
+    std::array<float, 4> sphereMultiply{1, 1, 1, 1}, sphereAdd{};
 };
 
 struct RayMeshDraw {
@@ -108,6 +110,7 @@ struct RayMeshDraw {
     graphics::TextureHandle aoTexture{};        // Optional ambient occlusion map
     graphics::TextureHandle emissiveTexture{};  // Optional emissive map
     graphics::TextureHandle heightTexture{};    // Optional parallax occlusion height map
+    graphics::TextureHandle sphereTexture{};    // PMX view-normal sphere map
     RayMaterialParams material{};
     // MMD additive ("Add"/加算) material. Additive draws are shaded in the
     // forward transparent pass and resolved as premultiplied light instead of
@@ -116,6 +119,7 @@ struct RayMeshDraw {
     bool transparent = false;
     // Camera mesh passes only. Shadows and expanded outlines have different coverage.
     bool cameraVisible = true;
+    std::array<float, 4> screenUv{};
 };
 
 struct RayCameraParams {
@@ -134,6 +138,7 @@ struct RaySceneInputs {
     RayCameraParams camera{};
     // Optional previous-frame camera matrices for rigid + skinned motion vectors.
     bool hasPrevCamera = false;
+    std::uint32_t gtaoFrameIndex = 0;
     graphics::Matrix4x4 prevView{};
     graphics::Matrix4x4 prevViewProj{};
     RayConfig config{};
@@ -188,6 +193,7 @@ public:
     graphics::TextureHandle WhiteTexture() const { return whiteTex_; }
     graphics::TextureHandle CheckerTexture() const { return checkerTex_; }
     graphics::TextureHandle FlatNormalTexture() const { return flatNormalTex_; }
+    graphics::TextureHandle CortaoTable() const { return cortaoTable_; }
     graphics::TextureHandle SmaaAreaTexture() const { return smaaAreaTex_; }
     graphics::TextureHandle SmaaSearchTexture() const { return smaaSearchTex_; }
 
@@ -215,8 +221,11 @@ public:
 
     graphics::MaterialHandle SunShadowGenMat() const { return matSunShadowGen_; }
     graphics::MaterialHandle ShadowBlurMat() const { return matShadowBlur_; }
-    graphics::MaterialHandle SSDOMat() const { return matSSDO_; }
-    graphics::MaterialHandle SSDOBlurMat() const { return matSSDOBlur_; }
+    graphics::MaterialHandle GTAOTemporalMat() const { return matGtaoTemporal_; }
+    graphics::MaterialHandle GTAOHistoryMat() const { return matGtaoHistory_; }
+    graphics::MaterialHandle CORTAOMat() const { return matCortao_; }
+    graphics::MaterialHandle GTAOMat() const { return matGTAO_; }
+    graphics::MaterialHandle GTAOBlurMat() const { return matGTAOBlur_; }
     graphics::MaterialHandle DeferredOpaqueMat() const { return matDeferredOpaque_; }
     graphics::MaterialHandle SSSSStencilMat() const { return matSSSSStencil_; }
     graphics::MaterialHandle SSSSBlurMat() const { return matSSSSBlur_; }
@@ -253,6 +262,7 @@ private:
     graphics::TextureHandle whiteTex_{};
     graphics::TextureHandle checkerTex_{};
     graphics::TextureHandle flatNormalTex_{};
+    graphics::TextureHandle cortaoTable_{};
     graphics::TextureHandle smaaAreaTex_{};
     graphics::TextureHandle smaaSearchTex_{};
     std::vector<graphics::ProgramHandle> programs_;
@@ -277,8 +287,11 @@ private:
 
     graphics::MaterialHandle matSunShadowGen_{};
     graphics::MaterialHandle matShadowBlur_{};
-    graphics::MaterialHandle matSSDO_{};
-    graphics::MaterialHandle matSSDOBlur_{};
+    graphics::MaterialHandle matGtaoTemporal_{};
+    graphics::MaterialHandle matGtaoHistory_{};
+    graphics::MaterialHandle matCortao_{};
+    graphics::MaterialHandle matGTAO_{};
+    graphics::MaterialHandle matGTAOBlur_{};
     graphics::MaterialHandle matDeferredOpaque_{};
     graphics::MaterialHandle matSSSSStencil_{};
     graphics::MaterialHandle matSSSSBlur_{};
@@ -349,6 +362,7 @@ struct RayGraphHandles {
     graphics::RenderGraphTextureHandle smaaWeights{};
     graphics::RenderGraphTextureHandle finalAa{};
     graphics::RenderGraphTextureHandle aaHistory{};
+    graphics::RenderGraphTextureHandle gtaoHistory{};
 };
 
 // Math helpers shared by Stage 1/2/3 passes and tests (row-major, LH).
@@ -578,15 +592,17 @@ void AddRaySunShadowPasses(graphics::RenderGraph& graph, const RayProgramLibrary
                            const RaySceneInputs& scene, RayGraphHandles& handles,
                            graphics::RenderGraphTextureHandle outputShadowMap = {});
 
-// Pass 10: SSDO Horizon Occlusion & Bent Normal + Bilateral Blur
-class RaySSDOPass final : public graphics::RenderGraphPass {
+// Pass 10: GTAO or CORTAO with shared bilateral filtering and temporal reuse
+class RayGTAOPass final : public graphics::RenderGraphPass {
 public:
     enum class SubStage {
         Compute,
         BlurX,
-        BlurY
+        BlurY,
+        Temporal,
+        Store
     };
-    RaySSDOPass(const RayProgramLibrary& lib, const RaySceneInputs& scene, RayGraphHandles& handles,
+    RayGTAOPass(const RayProgramLibrary& lib, const RaySceneInputs& scene, RayGraphHandles& handles,
                 SubStage stage, graphics::RenderGraphTextureHandle inputTex = {},
                 graphics::RenderGraphTextureHandle outputTarget = {});
     void Setup(graphics::RenderGraphPassBuilder& builder) override;
@@ -601,9 +617,9 @@ private:
     graphics::RenderGraphTextureHandle outputTarget_{};
 };
 
-void AddRaySSDOPasses(graphics::RenderGraph& graph, const RayProgramLibrary& lib,
+void AddRayGTAOPasses(graphics::RenderGraph& graph, const RayProgramLibrary& lib,
                       const RaySceneInputs& scene, RayGraphHandles& handles,
-                      graphics::RenderGraphTextureHandle outputSSDO = {});
+                      graphics::RenderGraphTextureHandle outputAO = {});
 
 // Pass 11: Deferred Opaque Multi-Model PBR Shading
 class RayDeferredOpaquePass final : public graphics::RenderGraphPass {
@@ -950,6 +966,7 @@ struct RayPipelineImports {
     graphics::RenderTextureHandle bloomComp{};
     graphics::RenderTextureHandle tonemapLdr{};
     graphics::RenderTextureHandle aaHistory{};
+    graphics::RenderTextureHandle gtaoHistory{};
     graphics::RenderTextureHandle finalOutput{};
     // Optional live GPU hybrid RT resources (RT Shadow / RTAO / SVGF / SurfelGI / SSR fallback).
     // When non-null and enabled in RayConfig, BuildRayPipelineGraph replaces the

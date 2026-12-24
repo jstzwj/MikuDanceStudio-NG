@@ -1,6 +1,7 @@
 #include "mikudancestudio/ray_render_passes.hpp"
 #include "ray_pass_internal.hpp"
 
+#include <algorithm>
 #include <string>
 
 namespace mikudancestudio::ray {
@@ -79,6 +80,9 @@ RayGBufferOpaquePass::RayGBufferOpaquePass(const RayProgramLibrary& lib,
 
 void RayGBufferOpaquePass::Setup(RenderGraphPassBuilder& builder) {
     builder.SetName("RayGBufferOpaquePass");
+    if (handles_.aaHistory && std::any_of(scene_.draws.begin(), scene_.draws.end(),
+                                          [](const auto& d) { return d.screenUv[0] > 0.f; }))
+        builder.ReadTexture(handles_.aaHistory);
     const GraphicsFormat fmts[4] = {
         GraphicsFormat::Rgba8Unorm,
         GraphicsFormat::Rgba8Unorm,
@@ -121,8 +125,14 @@ void RayGBufferOpaquePass::Execute(RenderGraphContext& context) {
                 draw.aoTexture ? 1.0f : 0.0f);
         SetVec4(c.param5, draw.emissiveTexture ? 1.0f : 0.0f,
                 draw.heightTexture ? draw.material.parallaxScale : 0.0f, 0.0f, 0.0f);
+        BindSphereMap(cmd, c, draw, lib_.WhiteTexture());
+        if (handles_.aaHistory && draw.screenUv[0] > 0.f) {
+            std::copy_n(draw.screenUv.data(), 4, c.matAux3.m);
+            cmd.SetTexture(0, context.ResolveSampled(handles_.aaHistory));
+        } else {
+            cmd.SetTexture(0, draw.albedoTexture ? draw.albedoTexture : lib_.WhiteTexture());
+        }
         UploadConstants(cmd, c);
-        cmd.SetTexture(0, draw.albedoTexture ? draw.albedoTexture : lib_.WhiteTexture());
         cmd.SetTexture(1, draw.normalTexture ? draw.normalTexture : lib_.FlatNormalTexture());
         cmd.SetTexture(2, draw.roughnessTexture ? draw.roughnessTexture : lib_.WhiteTexture());
         cmd.SetTexture(3, draw.metallicTexture ? draw.metallicTexture : lib_.WhiteTexture());
@@ -186,6 +196,7 @@ void RayGBufferAlphaPass::Execute(RenderGraphContext& context) {
                 draw.aoTexture ? 1.0f : 0.0f);
         SetVec4(c.param5, draw.emissiveTexture ? 1.0f : 0.0f,
                 draw.heightTexture ? draw.material.parallaxScale : 0.0f, 0.0f, 0.0f);
+        BindSphereMap(cmd, c, draw, lib_.WhiteTexture());
         UploadConstants(cmd, c);
         cmd.SetTexture(0, draw.albedoTexture ? draw.albedoTexture : lib_.WhiteTexture());
         cmd.SetTexture(1, draw.normalTexture ? draw.normalTexture : lib_.FlatNormalTexture());

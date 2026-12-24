@@ -167,23 +167,31 @@ int Run() {
     const std::filesystem::path srcRoot(MDS_TEST_SOURCE_DIR);
     const std::filesystem::path pmmPath =
         srcRoot / "out" / "evidence" / "ui-launch" / "miku-shot.pmm";
+    const auto* configuredModel = std::getenv("MDS_TEST_MODEL");
     const std::filesystem::path modelPath =
-        "/home/xiahan/Public/mmd_resource/sour-miku/miku/miku.pmx";
+        configuredModel
+            ? std::filesystem::u8path(configuredModel)
+            : std::filesystem::path("/home/xiahan/Public/mmd_resource/sour-miku/miku/miku.pmx");
     if (!std::filesystem::is_regular_file(modelPath)) {
+        CHECK(!configuredModel);
         std::printf("ray_default_scene_test skipped: Sour Miku model not present\n");
         return 77;
     }
 
     editor::EditorSession session;
     std::string reason;
-    if (std::filesystem::is_regular_file(pmmPath)) {
+    if (!configuredModel && std::filesystem::is_regular_file(pmmPath)) {
         if (!session.Open(pmmPath, reason)) {
             std::printf("Open(%s) failed: %s\n", pmmPath.string().c_str(), reason.c_str());
             return 1;
         }
     } else {
         CHECK(session.New(reason));
-        CHECK(session.ImportModel(modelPath, reason));
+        if (!session.ImportModel(modelPath, reason)) {
+            std::printf("ImportModel(%s) failed: %s\n", modelPath.u8string().c_str(),
+                        reason.c_str());
+            return 1;
+        }
         CHECK(session.Edit(
             "camera",
             [](auto& doc, std::string&) {
@@ -286,8 +294,10 @@ int Run() {
     CHECK(rayDefaultPixels != legacyPixels);
 
     // 3. Render Ray-MMD driven by plain-text `.txt` config (warm sunset + ACES + stronger bloom)
-    const std::filesystem::path customTxtPath =
-        srcRoot / "out" / "evidence" / "ui-launch" / "test-sunset.ray.txt";
+    auto outDir = srcRoot / "out" / "evidence" / "ui-launch";
+    if (configuredModel)
+        outDir /= "ray-model";
+    const auto customTxtPath = outDir / "test-sunset.ray.txt";
     {
         std::filesystem::create_directories(customTxtPath.parent_path());
         std::ofstream tf(customTxtPath);
@@ -316,7 +326,25 @@ int Run() {
     CHECK(rayCustomPixels != rayDefaultPixels);
 
     // Dump raw RGBA for PNG visual inspection in out/evidence/ui-launch/
-    const auto outDir = srcRoot / "out" / "evidence" / "ui-launch";
+    if (configuredModel) {
+        // The DX9 oracle below is specific to Sour Miku and its own framing.
+        CHECK(ray::SupportsRayDefault(sceneList));
+        auto hybridDisplay = defaultDisplay;
+        hybridDisplay.hybridRt.overrideActive = hybridDisplay.hybridRt.enabled = true;
+        hybridDisplay.hybridRt.quality = HybridRtQuality::Balanced;
+        rhi::RenderFrame hybrid;
+        CHECK(ray::BuildRaySceneFrame(sceneList, ray::ResolveRayConfig(hybridDisplay), hybrid,
+                                      reason));
+        CHECK(!hybrid.passes.empty() && hybrid.passes.front().name == "ray_hybrid_rt");
+        std::vector<std::uint8_t> hybridPixels;
+        CHECK(renderAndRead(hybrid, 4, hybridPixels));
+        CHECK(hybridPixels.size() == W * H * 4 && hybridPixels != legacyPixels);
+        CHECK(WriteRawRgba(outDir / "hybrid.rgba", hybridPixels));
+        CHECK(WriteRawRgba(outDir / "legacy.rgba", legacyPixels));
+        CHECK(WriteRawRgba(outDir / "ray-default.rgba", rayDefaultPixels));
+        CHECK(WriteRawRgba(outDir / "ray-sunset.rgba", rayCustomPixels));
+        return 0;
+    }
     WriteRawRgba(outDir / "miku-legacy-640x480.rgba", legacyPixels);
     WriteRawRgba(outDir / "miku-ray-default-640x480.rgba", rayDefaultPixels);
     WriteRawRgba(outDir / "miku-ray-sunset-txt-640x480.rgba", rayCustomPixels);

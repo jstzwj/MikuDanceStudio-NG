@@ -279,10 +279,21 @@ bool GraphicsHost::SubmitFrame(const SceneFrame& frame, GraphicsFence* fence, st
     return true;
 }
 
-bool GraphicsHost::UnloadScene(std::uint64_t scene, std::string& reason) {
+bool GraphicsHost::UnloadScene(std::uint64_t scene, std::string& reason,
+                               RenderTextureHandle keepTarget, RenderTextureHandle keepTarget2) {
     if (!impl_ || !impl_->runtime) {
         reason = "graphics_not_initialized";
         return false;
+    }
+    if (keepTarget || keepTarget2) {
+        const auto& groups = impl_->runtime->sceneFrames;
+        const auto found = groups.find(scene);
+        if (found == groups.end() || found->second.size() != 1) {
+            reason = "history_requires_one_render_scene";
+            return false;
+        }
+        return impl_->runtime->context->UnloadScene(*found->second.begin(), reason,
+                                                    keepTarget.value, keepTarget2.value);
     }
     return detail::UnloadSceneGroup(*impl_->runtime, scene, reason);
 }
@@ -385,16 +396,43 @@ bool GraphicsHost::RegisterFrameTargets(const SceneFrame& frame, std::string& re
     return true;
 }
 
+void GraphicsHost::SetTargetPoolBudget(std::size_t bytes) {
+    if (impl_ && impl_->runtime && impl_->runtime->context->Renderer())
+        impl_->runtime->context->Renderer()->SetTargetPoolBudget(bytes);
+}
+
+void GraphicsHost::SetReplayPoolBudget(std::size_t bytes) {
+    if (impl_ && impl_->runtime && impl_->runtime->context && impl_->runtime->context->Renderer())
+        impl_->runtime->context->Renderer()->SetReplayPoolBudget(bytes);
+}
+
+void GraphicsHost::SetComputeProfiling(bool enabled) {
+    if (impl_ && impl_->runtime)
+        impl_->runtime->profileCompute = enabled;
+}
+
 GraphicsMemoryStats GraphicsHost::MemoryStats() const {
-#ifdef MIKUDANCESTUDIO_RHI_VULKAN
+    GraphicsMemoryStats result;
     const auto runtime = impl_ ? impl_->runtime : std::shared_ptr<detail::GraphicsRuntime>{};
-    if (!runtime || impl_->deviceType != GraphicsDeviceType::Vulkan)
+    if (!runtime)
         return {};
-    const auto stats = rhi::QueryVulkanStats(runtime->context->Device());
-    return {stats.allocatedBytes, stats.peakAllocatedBytes};
-#else
-    return {};
+    if (const auto* renderer = runtime->context->Renderer()) {
+        const auto stats = renderer->Stats();
+        result.targetCreations = stats.targetCreations;
+        result.targetReuses = stats.targetReuses;
+        result.pooledTargetBytes = stats.pooledTargetBytes;
+        result.replayUploads = stats.uploads;
+        result.replayReuses = stats.replayReuses;
+        result.pooledReplayBytes = stats.pooledReplayBytes;
+    }
+#ifdef MIKUDANCESTUDIO_RHI_VULKAN
+    if (impl_->deviceType == GraphicsDeviceType::Vulkan) {
+        const auto stats = rhi::QueryVulkanStats(runtime->context->Device());
+        result.allocatedBytes = stats.allocatedBytes;
+        result.peakAllocatedBytes = stats.peakAllocatedBytes;
+    }
 #endif
+    return result;
 }
 
 bool GraphicsHost::ReadPresentation(RenderTargetReadback& readback, std::string& reason) {

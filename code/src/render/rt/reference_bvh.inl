@@ -120,7 +120,8 @@ public:
 
     bool Empty() const { return triangles_ == nullptr || triangles_->empty(); }
 
-    bool Intersect(const Ray& ray, Hit& hit, std::uint32_t seed = 0) const {
+    bool Intersect(const Ray& ray, Hit& hit, std::uint32_t seed = 0,
+                   bool cameraLayers = false) const {
         if (nodes_.empty())
             return false;
         float best = hit.t;
@@ -148,7 +149,7 @@ public:
                 const std::uint32_t index = order_[node.start + i];
                 float t = 0.0f, u = 0.0f, v = 0.0f;
                 if (TriangleIntersect(ray, (*triangles_)[index], t, u, v) && t > 1e-5f &&
-                    t < best && Covered(index, u, v, seed)) {
+                    t < best && Covered(index, u, v, seed, cameraLayers)) {
                     best = t;
                     hit.t = t;
                     hit.triangle = index;
@@ -185,7 +186,10 @@ public:
     }
 
 private:
-    bool Covered(std::uint32_t index, float u, float v, std::uint32_t seed) const {
+    bool Covered(std::uint32_t index, float u, float v, std::uint32_t seed,
+                 bool cameraLayers) const {
+        if (scene_->materials[(*triangles_)[index].material].additive)
+            return cameraLayers;
         const float coverage = Coverage(index, u, v);
         if (coverage >= 1.f)
             return true;

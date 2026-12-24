@@ -286,6 +286,8 @@ struct TraceContext {
     float area;
     const CausticCatalogue& catalogue;
     ParticleFilm* particles = nullptr;
+    CameraBasis camera;
+    bool cameraLayers = false;
 };
 bool InsideGlassBounds(const TraceContext& ctx, Float3 p) {
     for (unsigned k = 0; k < 3; ++k)
@@ -361,6 +363,17 @@ bool IntersectVertex(const TraceContext& ctx, Float3 origin, Float3 dir, uint& r
     v.shadingNormal = ShadingNormal(tri, hit.u, hit.v, v.geometricNormal);
     v.distance = hit.t;
     v.color = MaterialAlbedo(ctx.scene, m, tri, hit.u, hit.v);
+    if (m.sphereMode && m.sphereTexture >= 0) {
+        const float u = .5f + .5f * Dot(v.shadingNormal, ctx.camera.right);
+        const float vCoord = .5f - .5f * Dot(v.shadingNormal, ctx.camera.up);
+        const auto sphere = SampleTexture(ctx.scene, m.sphereTexture, u, vCoord);
+        const auto weight = m.sphereMultiply[3] + m.sphereAdd[3];
+        for (int c = 0; c < 3; ++c) {
+            const float effect = (sphere[c] * m.sphereMultiply[c] + m.sphereAdd[c]) * weight;
+            v.color[c] = Saturate(m.sphereMode == 2 ? v.color[c] + effect
+                                                    : v.color[c] * (effect + 1.f - weight));
+        }
+    }
     v.emission = m.oneSidedEmission && Dot(dir, windingNormal) >= 0
                      ? Float3{}
                      : Mul(m.emission, m.emissionScale);
@@ -402,6 +415,45 @@ PtSpot LoadSpot(const TraceContext& ctx, uint index) {
     return {s.position,     s.direction, s.intensity, s.innerConeCos,
             s.outerConeCos, s.range,     s.castShadow};
 }
+// Resolve primary camera effects before transport. Shadow and scattering rays
+// always pass through additive cards. The monitor recursively samples the same
+// pose, independent of the order in which film tiles are rendered.
+void ResolveCameraLayers(const TraceContext& ctx, Float3& origin, Float3& dir, uint seed,
+                         Float3& filter, Float3& light) {
+    unsigned screens = 0;
+    for (unsigned layer = 0; layer < 64; ++layer) {
+        Hit hit;
+        if (!ctx.bvh.Intersect({origin, dir}, hit, seed, true))
+            return;
+        const auto& tri = ctx.scene.triangles[hit.triangle];
+        const auto& m = ctx.scene.materials[tri.material];
+        if (m.additive) {
+            const auto color = MaterialAlbedo(ctx.scene, m, tri, hit.u, hit.v);
+            light += filter * color * ctx.bvh.Coverage(hit.triangle, hit.u, hit.v);
+            origin = origin + dir * (hit.t + .002f);
+            continue;
+        }
+        if (m.screenUv[0] == 0)
+            return;
+        if (++screens > 3) {
+            filter = {};
+            return;
+        }
+        const auto coord = [&](int c) {
+            const float uv =
+                tri.uv[0][c] * (1 - hit.u - hit.v) + tri.uv[1][c] * hit.u + tri.uv[2][c] * hit.v;
+            return (uv - std::floor(uv)) * m.screenUv[c] + m.screenUv[c + 2];
+        };
+        const auto& camera = ctx.camera;
+        const auto offset =
+            camera.right * ((2 * coord(0) - 1) * camera.aspect) + camera.up * (1 - 2 * coord(1));
+        const float ortho = ctx.scene.camera.orthographicHalfHeight;
+        origin = ctx.scene.camera.eye + offset * ortho;
+        dir = ortho > 0 ? camera.forward : Normalize(camera.forward + offset * camera.tanHalfFovY);
+        filter = filter * m.albedo;
+    }
+}
+
 #define PT_SCENE const TraceContext &ctx,
 #define PT_ARGS ctx,
 #define PT_LOOP
@@ -494,9 +546,18 @@ bool RenderBatch(const RtScene& scene, const PreparedScene& prepared,
     outRgba.assign(std::size_t(width) * height * 4u, 0);
 
     ParticleFilm particles{width, height};
-    TraceContext ctx{
-        scene,     prepared.bvh, prepared.emissiveLights, prepared.emissiveArea, prepared.catalogue,
-        &particles};
+    const CameraBasis basis = MakeCamera(scene.camera, width, height);
+    const bool cameraLayers =
+        std::any_of(scene.materials.begin(), scene.materials.end(),
+                    [](const auto& m) { return m.additive || m.screenUv[0] > 0.f; });
+    TraceContext ctx{scene,
+                     prepared.bvh,
+                     prepared.emissiveLights,
+                     prepared.emissiveArea,
+                     prepared.catalogue,
+                     &particles,
+                     basis,
+                     cameraLayers};
     const float sunHalfSine = std::sin(std::clamp(scene.sky.sunAngularRadius, 0.f, kPi) * 0.5f);
     PtLighting lights{Normalize(scene.sky.sunDirection),
                       Mul(scene.sky.sunColor, scene.sky.sunIntensity),
@@ -517,7 +578,6 @@ bool RenderBatch(const RtScene& scene, const PreparedScene& prepared,
                       unsigned(scene.spotLights.size())};
     if (linear)
         linear->resize(std::size_t(width) * height);
-    const CameraBasis basis = MakeCamera(scene.camera, width, height);
     constexpr std::uint32_t kTile = 16;
     const std::uint32_t tilesX = (width + kTile - 1) / kTile;
     const std::uint32_t tilesY = (height + kTile - 1) / kTile;

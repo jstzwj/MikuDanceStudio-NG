@@ -47,10 +47,23 @@ Handle VulkanDevice::CreateBuffer(BufferDesc d, const void* initial) {
                        : d.usage == BufferUsage::Storage
                            ? VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT
                            : VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
-    if (!AllocateBuffer(d.size, usage, r.buffer))
+    const bool local =
+        d.usage == BufferUsage::Storage && d.preferDeviceLocal &&
+        AllocateBuffer(d.size, usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT, r.buffer, true);
+    if (!local && !AllocateBuffer(d.size, usage, r.buffer))
         return {};
     if (initial) {
-        std::memcpy(r.buffer.mapped, initial, d.size);
+        if (local) {
+            if (!TransferStorage(r.buffer, 0, d.size, initial, nullptr)) {
+                if (pending)
+                    failedTransfers.push_back(r.buffer);
+                else
+                    Release(r.buffer);
+                return {};
+            }
+        } else {
+            std::memcpy(r.buffer.mapped, initial, d.size);
+        }
         r.uploaded = true;
     }
     if (d.usage == BufferUsage::Index) {
@@ -79,7 +92,10 @@ bool VulkanDevice::Upload(Handle h, std::size_t offset, const void* data, std::s
         ++stats.uploadBusyRejects;
         return false;
     }
-    std::memcpy(static_cast<char*>(r->buffer.mapped) + offset, data, size);
+    if (r->buffer.mapped)
+        std::memcpy(static_cast<char*>(r->buffer.mapped) + offset, data, size);
+    else if (!TransferStorage(r->buffer, offset, size, data, nullptr))
+        return false;
     if (!r->indices.empty())
         std::memcpy(r->indices.data() + offset, data, size);
     r->indices.Seal();
@@ -87,6 +103,47 @@ bool VulkanDevice::Upload(Handle h, std::size_t offset, const void* data, std::s
     ++stats.resourceUploads;
     stats.bufferUploadBytes += size;
     return true;
+}
+
+bool VulkanDevice::TransferStorage(Buffer& buffer, std::size_t offset, std::size_t size,
+                                   const void* upload, void* readback) {
+    Buffer staging;
+    const auto usage = upload ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    if (!AllocateBuffer(size, usage, staging))
+        return false;
+    if (upload)
+        std::memcpy(staging.mapped, upload, size);
+    bool ok = BeginTransfer();
+    if (ok) {
+        VkMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+        VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+        dependency.memoryBarrierCount = 1;
+        dependency.pMemoryBarriers = &barrier;
+        barrier.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        barrier.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
+        barrier.dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+        barrier.dstAccessMask =
+            upload ? VK_ACCESS_2_TRANSFER_WRITE_BIT : VK_ACCESS_2_TRANSFER_READ_BIT;
+        vkCmdPipelineBarrier2(transfer, &dependency);
+        const VkBufferCopy region{upload ? 0 : offset, upload ? offset : 0, size};
+        vkCmdCopyBuffer(transfer, upload ? staging.native : buffer.native,
+                        upload ? buffer.native : staging.native, 1, &region);
+        barrier.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+        barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        barrier.dstStageMask =
+            upload ? VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT : VK_PIPELINE_STAGE_2_HOST_BIT;
+        barrier.dstAccessMask = upload ? VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT
+                                       : VK_ACCESS_2_HOST_READ_BIT;
+        vkCmdPipelineBarrier2(transfer, &dependency);
+        ok = FinishTransfer({identity, asyncIssued});
+    }
+    if (ok && readback)
+        std::memcpy(readback, staging.mapped, size);
+    if (!ok && pending)
+        failedTransfers.push_back(staging);
+    else
+        Release(staging);
+    return ok;
 }
 
 bool VulkanDevice::UploadImage(Resource& r, const ModelTextureData& data) {

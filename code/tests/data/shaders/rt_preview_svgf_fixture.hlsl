@@ -50,6 +50,15 @@ void main(uint3 id : SV_DispatchThreadID) {
     // local range that clamping alone cannot remove stale temporal samples.
     const float rgb = fixtureFrame < 2u ? 0.25 : (((pixel.x ^ pixel.y) & 1u) ? 0.625 : 0.125);
     film[pixel] = float4(rgb, rgb, rgb, miss ? 0.0 : 1.0);
+    if (fixtureFrame == 3u) {
+        // Equal isolated peaks on a dark plane. The second is a distinct
+        // material, so it has no compatible neighbors to support clipping.
+        film[pixel] = float4(0.01, 0.01, 0.01, 1.0);
+        if (all(pixel == uint2(16, 16)) || all(pixel == uint2(40, 16)))
+            film[pixel] = float4(1.0, 0.02, 0.01, 1.0);
+        if (all(pixel == uint2(40, 16)))
+            n.w = 17.0;
+    }
     position[pixel] = p;
     normal[pixel] = n;
 }

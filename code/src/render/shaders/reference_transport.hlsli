@@ -977,6 +977,11 @@ PtFilmSample Integrate(PT_SCENE PtLighting lights, float3 origin, float3 dir, ui
     filmSample.solarCaustic = float3(0,0,0);
     filmSample.covered = false;
     float3 sum = float3(0,0,0), weight = float3(1,1,1);
+#ifdef __cplusplus
+    float3 cameraFilter = float3(1,1,1), cameraLight = float3(0,0,0);
+    if (ctx.cameraLayers)
+        ResolveCameraLayers(ctx,origin,dir,WangHash(rng),cameraFilter,cameraLight);
+#endif
     PtMedia media=SensorMedia(PT_ARGS origin,dir,first,rng^0xb0798b13u);
     float lastPdf = 0.f;
     float3 previous = origin;
@@ -1289,6 +1294,12 @@ PtFilmSample Integrate(PT_SCENE PtLighting lights, float3 origin, float3 dir, ui
         }
     }
     filmSample.rgb += ToFilm(sum,first);
+#ifdef __cplusplus
+    if (ctx.cameraLayers) {
+        filmSample.rgb = cameraLight + cameraFilter * filmSample.rgb;
+        filmSample.solarCaustic = cameraFilter * filmSample.solarCaustic;
+    }
+#endif
     return filmSample;
 }
 

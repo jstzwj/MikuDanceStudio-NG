@@ -556,6 +556,7 @@ int main(int argc, char** argv) {
             reason));
         idle.Refresh();
         const auto frames = s.Runtime().Counters().frames, revision = s.Revision();
+        const auto idleFrames = s.Runtime().Counters().idleFrames;
         const auto bodies = s.Runtime().Bodies(0);
         idle.Tick(0);
         for (const char* language : {"en", "ja", "zh_CN"})
@@ -564,6 +565,7 @@ int main(int argc, char** argv) {
         for (unsigned i = 0; i < 60; ++i)
             idle.Tick(1. / 60);
         CHECK(s.Runtime().Counters().frames == frames + 60);
+        CHECK(s.Runtime().Counters().idleFrames == idleFrames + 60);
         CHECK(s.Revision() == revision && s.CursorSeconds() == 0 && !s.Playing());
         const auto result = s.Runtime().Bodies(0);
         CHECK(mode == 1 || mode == 2 ? result[0][13] < bodies[0][13] - 5 : result == bodies);
@@ -571,12 +573,14 @@ int main(int argc, char** argv) {
         const auto playingFrames = s.Runtime().Counters().frames;
         idle.Tick(1. / 30);
         CHECK(s.Runtime().Counters().frames == playingFrames + 1);
+        CHECK(s.Runtime().Counters().idleFrames == idleFrames + 60);
         CHECK(s.CursorSeconds() == 1. / 30);
         s.Pause();
         idle.Refresh();
         const auto paused = s.CursorSeconds();
         idle.Tick(1. / 60);
         CHECK(s.Runtime().Counters().frames == playingFrames + 2 && s.CursorSeconds() == paused);
+        CHECK(s.Runtime().Counters().idleFrames == idleFrames + 61);
         CHECK(idle.LastError().isEmpty() && !idle.isVisible());
         CHECK(idle.RenderWindow()->Submissions() == 0);
     }

@@ -49,6 +49,11 @@ struct RtMaterial {
     float opacity = 1.f;           // Fractional surface coverage before BSDF evaluation.
     float abbeNumber = 0.f;        // Positive Vd enables dispersion around the authored d-line IOR.
     bool oneSidedEmission = false; // Emit on the outward geometric side only.
+    int sphereTexture = -1;
+    std::array<float, 4> sphereMultiply{1, 1, 1, 1}, sphereAdd{};
+    std::array<float, 4> screenUv{};
+    std::uint8_t sphereMode = 0;
+    bool additive = false;
 };
 
 struct RtTexture {

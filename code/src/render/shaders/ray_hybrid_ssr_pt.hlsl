@@ -150,7 +150,7 @@ BIND(0) cbuffer SsrPtParams : register(b0) {
     uint4 gDimsFrame;        // x width, y height, z frameIndex, w flags (bit0=useSurfelGi, bit1=sunShadow)
     uint4 gBvhMatInfo;       // x bvhNodeCount, y bvhTriOffset, z materialCount, w surfelFrameStamp
     uint4 gAtlasInfo;        // x atlasW, y atlasH, z atlasEnabled, w hasAlphaCutout
-    float4 gSkyboxInfo;      // x skyMaxRange (>0 enabled), y skyRotation, z skyExposure, w 0
+    float4 gSkyboxInfo;      // x skyMaxRange (>0 enabled), y skyRotation, z skyExposure, w surfel cascade start
     uint4 gLightMeta;        // x activeLightCount (0..4), y/z/w reserved
     float4 gLightPosRange[4];
     float4 gLightColorType[4];
@@ -377,10 +377,11 @@ TraceHit TraceBvh(float3 origin, float3 direction, float tMin, float tMax, bool 
             continue;
         }
         for (uint i = 0u; i < count; ++i) {
-            uint triId = asuint(gBvh[gBvhMatInfo.y + firstOrEnd + i].x);
-            uint i0 = gIndices[triId * 3u + 0u];
-            uint i1 = gIndices[triId * 3u + 1u];
-            uint i2 = gIndices[triId * 3u + 2u];
+            uint4 triangleRecord = asuint(gBvh[gBvhMatInfo.y + firstOrEnd + i]);
+            uint triId = triangleRecord.x;
+            uint i0 = triangleRecord.y;
+            uint i1 = triangleRecord.z;
+            uint i2 = triangleRecord.w;
             float candT = bestT;
             float2 bary;
             if (IntersectTriangle(gPositions[i0].xyz, gPositions[i1].xyz, gPositions[i2].xyz,
@@ -409,9 +410,9 @@ bool TraceAnyHit(float3 origin, float3 direction, float tMin, float tMax) {
 }
 #endif
 
-uint ComputeSurfelCascade(float3 worldPos, float3 camPos, float baseCellSize) {
+uint ComputeSurfelCascade(float3 worldPos, float3 camPos, float cascadeStart) {
     float dist = length(worldPos - camPos);
-    float ratio = dist / max(baseCellSize * 12.0f, 1.0f);
+    float ratio = dist / cascadeStart;
     if (ratio <= 1.0f)
         return 0u;
     return min(uint(floor(log2(ratio))), 4u);
@@ -451,15 +452,16 @@ float SurfelWeight(float3 queryPos, float3 queryNormal, SurfelData s) {
     float planeW = pu * pu * (3.0f - 2.0f * pu);
     if (planeW <= 1e-4f)
         return 0.0f;
-    float dist = sqrt(distSq);
-    float u = saturate(1.0f - dist / max(maxDist, 1e-3f));
+    // Squared distance gives nearby surfels comparable influence without
+    // extending support past the owning cell's 3x3x3 neighborhood.
+    float u = saturate(1.0f - distSq / (maxDist * maxDist));
     float spatialW = u * u * (3.0f - 2.0f * u);
     float normalW = pow(saturate(nDot), 3.0f);
     return spatialW * normalW * planeW;
 }
 
 float3 LookupSurfelGi(float3 worldPos, float3 worldN, uint frameStamp) {
-    uint cascade = ComputeSurfelCascade(worldPos, gCamPosCellSize.xyz, gCamPosCellSize.w);
+    uint cascade = ComputeSurfelCascade(worldPos, gCamPosCellSize.xyz, gSkyboxInfo.w);
     float cellSize = CascadeCellSize(gCamPosCellSize.w, cascade);
     int3 baseCell = int3(floor(worldPos / cellSize));
     float3 irradSum = float3(0.0f, 0.0f, 0.0f);
@@ -606,7 +608,7 @@ void RayHybridSsrPtFallbackCS(uint3 tid : SV_DispatchThreadID) {
     uint gbH = gDimsFrame.y;
     gGBuffer4.GetDimensions(gbW, gbH);
     uint2 gbSize = uint2(max(gbW, 1u), max(gbH, 1u));
-    uint2 traceScale = max(uint2(1u, 1u), (gbSize + gDimsFrame.xy - uint2(1u, 1u)) / max(gDimsFrame.xy, uint2(1u, 1u)));
+    uint2 traceScale = 1u + uint2(gbSize > gDimsFrame.xy);
     int2 gbP = min(p * int2(traceScale), int2(gbSize) - int2(1, 1));
     float4 gb1 = gGBuffer1.Load(int3(gbP, 0));
     float linearDepth = gGBuffer4.Load(int3(gbP, 0)).x;
@@ -794,7 +796,7 @@ void RayHybridReflSvgfTemporalCS(uint3 tid : SV_DispatchThreadID) {
     uint gbH = gDimsFlags.y;
     gGBuffer4.GetDimensions(gbW, gbH);
     uint2 gbSize = uint2(max(gbW, 1u), max(gbH, 1u));
-    uint2 traceScale = max(uint2(1u, 1u), (gbSize + gDimsFlags.xy - uint2(1u, 1u)) / max(gDimsFlags.xy, uint2(1u, 1u)));
+    uint2 traceScale = 1u + uint2(gbSize > gDimsFlags.xy);
     int2 gbP = min(p * int2(traceScale), int2(gbSize) - int2(1, 1));
     float4 raw = gRawReflIn.Load(int3(p, 0));
     float linearDepth = gGBuffer4.Load(int3(gbP, 0)).x;
@@ -880,7 +882,8 @@ void RayHybridReflSvgfTemporalCS(uint3 tid : SV_DispatchThreadID) {
         }
         if (validReproj) {
             if (all(prevUv >= 0.0f) && all(prevUv <= 1.0f)) {
-                float2 prevCoord = prevUv * float2(gDimsFlags.xy) - 0.5f;
+                // Match the G-buffer sample at trace pixel p * traceScale.
+                float2 prevCoord = (prevUv * float2(gbSize) - 0.5f) / float2(traceScale);
                 int2 base = int2(floor(prevCoord));
                 float2 f = frac(prevCoord);
 
@@ -1057,13 +1060,11 @@ void RayHybridReflSvgfAtrousCS(uint3 tid : SV_DispatchThreadID) {
             gOutputRefl[p] = float4(0.0f, 0.0f, 0.0f, 0.0f);
             return;
         }
-        uint inW = 1u, inH = 1u;
-        gReflAtrousIn.GetDimensions(inW, inH);
-        int2 inSize = int2(max(inW, 1u), max(inH, 1u));
-        int2 fullSize = int2(max(gDimsStep.x, 1u), max(gDimsStep.y, 1u));
-        uint2 scaleU = max(uint2(1u, 1u), (uint2(fullSize) + uint2(inSize) - uint2(1u, 1u)) / uint2(inSize));
+        // The final resolve reads ceil(fullSize / 2), including odd extents.
+        int2 fullSize = int2(gDimsStep.xy);
+        int2 inSize = (fullSize + 1) / 2;
         float3 centerN = DecodeGbufferNormal(gGBuffer2.Load(int3(p, 0)).xyz);
-        float2 tc = (float2(p) + 0.5f) * (float2(inSize) / float2(fullSize)) - 0.5f;
+        float2 tc = float2(p) * 0.5f;
         int2 base = int2(floor(tc));
         float2 fracT = frac(tc);
         float phiNormal = max(gPhiParams.y, 1.0f);
@@ -1078,7 +1079,7 @@ void RayHybridReflSvgfAtrousCS(uint3 tid : SV_DispatchThreadID) {
                 float4 val = gReflAtrousIn.Load(int3(tap, 0));
                 if (val.a < 0.0f)
                     continue;
-                int2 gbTap = min(tap * int2(scaleU), fullSize - int2(1, 1));
+                int2 gbTap = tap * 2;
                 float qDepth = gGBuffer4.Load(int3(gbTap, 0)).x;
                 if (qDepth <= 0.0f)
                     continue;
@@ -1109,7 +1110,7 @@ void RayHybridReflSvgfAtrousCS(uint3 tid : SV_DispatchThreadID) {
     uint gbH = gDimsStep.y;
     gGBuffer4.GetDimensions(gbW, gbH);
     uint2 gbSize = uint2(max(gbW, 1u), max(gbH, 1u));
-    uint2 traceScale = max(uint2(1u, 1u), (gbSize + gDimsStep.xy - uint2(1u, 1u)) / max(gDimsStep.xy, uint2(1u, 1u)));
+    uint2 traceScale = 1u + uint2(gbSize > gDimsStep.xy);
     int2 gbP = min(p * int2(traceScale), int2(gbSize) - int2(1, 1));
     float4 center = gReflAtrousIn.Load(int3(p, 0));
     float centerDepth = gGBuffer4.Load(int3(gbP, 0)).x;

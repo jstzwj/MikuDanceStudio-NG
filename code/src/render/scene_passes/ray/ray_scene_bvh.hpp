@@ -7,7 +7,8 @@
 //           [2*i + 1] = (max.xyz, triangle count as uint bits, zero for interiors)
 // Nodes are in preorder. The first child follows its parent; on a miss skip
 // directly to the first node after the subtree, without a per-ray stack.
-//   triangle ids follow the nodes, one id per float4 (low word).
+//   triangle records follow the nodes, packed as uint4(id, i0, i1, i2).
+//   RayPT reads the id. Hybrid traversal also uses the three vertex indices.
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
@@ -145,9 +146,8 @@ inline SceneBvh BuildSceneBvh(const std::vector<float>& positions,
     }
     for (std::uint32_t id : state.triangleIds) {
         writeUint(id);
-        result.data.push_back(0.0f);
-        result.data.push_back(0.0f);
-        result.data.push_back(0.0f);
+        for (std::size_t corner = 0; corner < 3; ++corner)
+            writeUint(indices[std::size_t(id) * 3 + corner]);
     }
     return result;
 }

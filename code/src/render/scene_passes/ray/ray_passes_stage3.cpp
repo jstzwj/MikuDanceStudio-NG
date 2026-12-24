@@ -537,6 +537,8 @@ bool BuildRayPipelineGraph(RenderGraph& graph, const RayProgramLibrary& lib,
         return h ? graph.ImportTexture(h) : RenderGraphTextureHandle{};
     };
 
+    // TAA and screen.bmp consume the same previous final colour.
+    handles.aaHistory = imp(imports.aaHistory);
     // === STAGE 1 (Passes 1 - 8) ===
     if (imports.mainDepth)
         handles.depthMain = imp(imports.mainDepth);
@@ -567,7 +569,10 @@ bool BuildRayPipelineGraph(RenderGraph& graph, const RayProgramLibrary& lib,
     const bool useHybridSurfelGi = hybridAvailable && scene.config.hybridSurfelGi;
     const bool useHybridSsrPtPre =
         hybridAvailable && scene.config.hybridSsrPtFallback && scene.config.enableSSR;
-    if (useHybridShadow || useHybridRtao || useHybridSurfelGi || useHybridSsrPtPre) {
+    if (scene.config.enableSSDO && !useHybridRtao)
+        handles.gtaoHistory = imp(imports.gtaoHistory);
+    if (useHybridShadow || useHybridRtao || useHybridSurfelGi || useHybridSsrPtPre ||
+        handles.gtaoHistory) {
         graph.AddPass<RayMotionVectorPass>("RayMotionVectorPass", lib, scene, handles);
     }
 
@@ -577,7 +582,9 @@ bool BuildRayPipelineGraph(RenderGraph& graph, const RayProgramLibrary& lib,
                                               handles, c, imp(imports.pssm[c]));
     }
 
-    if (scene.config.enableSSDO && !useHybridRtao) {
+    // Screen-space AO reads material visibility from GBuffer4. Only redraw the dedicated
+    // mask when a caller explicitly requests that diagnostic output.
+    if (imports.ssaoVisibility && scene.config.enableSSDO && !useHybridRtao) {
         graph.AddPass<RaySSAOVisibilityPass>("RaySSAOVisibilityPass", lib, scene, handles,
                                              imp(imports.ssaoVisibility));
     }
@@ -654,9 +661,9 @@ bool BuildRayPipelineGraph(RenderGraph& graph, const RayProgramLibrary& lib,
 
     if (!useHybridRtao) {
         if (scene.config.enableSSDO) {
-            AddRaySSDOPasses(graph, lib, scene, handles, imp(imports.ssdoMap));
+            AddRayGTAOPasses(graph, lib, scene, handles, imp(imports.ssdoMap));
         } else {
-            auto clr = graph.AddPass("RaySSDODefaultNeutral");
+            auto clr = graph.AddPass("RayAODefaultNeutral");
             handles.ssdoMap = clr.CreateTransientTexture(
                 ColorDesc(scene.width, scene.height, GraphicsFormat::Rgba8Unorm));
             clr.UseColorBuffer(handles.ssdoMap, 0, LoadOp::Clear, StoreOp::Store,
@@ -737,9 +744,15 @@ bool BuildRayPipelineGraph(RenderGraph& graph, const RayProgramLibrary& lib,
         AddRaySMAAPasses(graph, lib, scene, handles, imp(imports.finalOutput));
     } else {
         graph.AddPass<RayAntiAliasingPass>("RayAntiAliasingPass", lib, scene, handles,
-                                           imp(imports.aaHistory), imp(imports.finalOutput));
+                                           handles.aaHistory, imp(imports.finalOutput));
     }
 
+    if (handles.gtaoHistory) {
+        const char* name =
+            scene.config.useCortao ? "RayCORTAOHistoryStorePass" : "RayGTAOHistoryStorePass";
+        graph.AddPass<RayGTAOPass>(name, lib, scene, handles, RayGTAOPass::SubStage::Store,
+                                   handles.ssdoMap);
+    }
     graph.SetFinalOutput(handles.finalAa);
     return true;
 }

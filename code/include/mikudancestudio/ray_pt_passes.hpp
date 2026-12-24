@@ -9,7 +9,7 @@
 namespace mikudancestudio::ray {
 
 // Per-material shading data for the GPU path tracer. This mirrors the CPU
-// implementation in rt_scene.hpp; the shader consumes seven float4s per material.
+// implementation in rt_scene.hpp; the shader consumes twelve float4s per material.
 struct RayPTMaterial {
     std::array<float, 3> albedo{1.0f, 1.0f, 1.0f};
     std::array<float, 3> emission{0.0f, 0.0f, 0.0f};
@@ -31,6 +31,11 @@ struct RayPTMaterial {
     float checkerScale = 1.0f;
     bool atlas = false;
     bool alphaCutout = false;
+    std::array<float, 4> sphereRect{};
+    std::array<float, 4> sphereMultiply{1, 1, 1, 1}, sphereAdd{};
+    std::array<float, 4> screenUv{};
+    std::uint8_t sphereMode = 0;
+    bool additive = false;
     float opacity = 1.0f; // fractional surface coverage (stochastic alpha)
     // Normalized offset.xy and scale.zw, applied after wrapping interpolated UVs.
     std::array<float, 4> atlasRect{0.0f, 0.0f, 1.0f, 1.0f};

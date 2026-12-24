@@ -22,12 +22,12 @@ void Require(bool ok, const std::string& message) {
         throw std::runtime_error(message);
 }
 
-Image ReadTexture(ComputeTextureHandle handle) {
+Image ReadTexture(ComputeTextureHandle handle, unsigned width = Size, unsigned height = Size) {
     std::string reason;
-    RenderTargetReadback rb{Size, Size, GraphicsFormat::Rgba16Float, {}};
-    rb.bytes.resize(Pixels * 8);
+    RenderTargetReadback rb{width, height, GraphicsFormat::Rgba16Float, {}};
+    rb.bytes.resize(width * height * 8);
     Require(
-        Graphics::ReadComputeTexture(handle, rb.bytes.data(), Size * 8, rb.bytes.size(), reason),
+        Graphics::ReadComputeTexture(handle, rb.bytes.data(), width * 8, rb.bytes.size(), reason),
         reason);
     return Decode(rb);
 }
@@ -77,7 +77,7 @@ void Prepare(RayHybridRtResources& rt, const RaySceneInputs& scene) {
     Require(rt.UpdateSsrPtParams(scene, false, reason, true, true), reason);
 }
 
-void Build(RayHybridRtResources& rt, const RaySceneInputs& scene) {
+void Build(RayHybridRtResources& rt, const RaySceneInputs& scene, float opacity = 1.0f) {
     RayPTMesh mesh;
     mesh.positions = {-8, -8, 1, 0, -8, 1, 0, 8, 1, -8, 8, 1};
     mesh.normals = {0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1};
@@ -86,6 +86,7 @@ void Build(RayHybridRtResources& rt, const RaySceneInputs& scene) {
     std::vector<RayPTMaterial> materials(1);
     materials[0].albedo = {0, 0, 0};
     materials[0].emission = {Emitter[0], Emitter[1], Emitter[2]};
+    materials[0].opacity = opacity;
     std::string reason;
     Require(rt.Build(mesh, Size, Size, reason, RayPTTraversal::ComputeBvh, &materials), reason);
     Require(rt.EnsureSurfelGiResources(Size, Size, reason), reason);
@@ -107,7 +108,8 @@ void AddSink(RenderGraph& graph, RenderGraphTextureHandle input) {
 struct FlatGraph {
     RenderGraph graph;
     RenderGraphTextureHandle normal, depth;
-    FlatGraph() {
+    unsigned width, height;
+    FlatGraph(unsigned w = Size, unsigned h = Size) : width(w), height(h) {
         std::string reason;
         Require(graph.Begin(reason), reason);
         normal = Clear("normal", {0.5f, 0.5f, 0, 0});
@@ -118,7 +120,7 @@ struct FlatGraph {
     RenderGraphTextureHandle Clear(const char* label, Color color) {
         auto pass = graph.AddPass(label);
         auto handle =
-            pass.CreateTransientTexture(TargetDesc(Size, Size, GraphicsFormat::Rgba16Float));
+            pass.CreateTransientTexture(TargetDesc(width, height, GraphicsFormat::Rgba16Float));
         pass.UseColorBuffer(handle, 0, LoadOp::Clear, StoreOp::Store, color);
         return handle;
     }
@@ -128,9 +130,9 @@ struct FlatGraph {
     ComputeTextureHandle Texture(ComputeTextureHandle handle) {
         return graph.ImportComputeTexture(handle);
     }
-    void Run() {
+    void Run(unsigned expectedDispatches = 1) {
         Execute(graph);
-        Require(graph.Stats().computePasses == 1, "expected one isolated compute dispatch");
+        Require(graph.Stats().computePasses == expectedDispatches, "unexpected dispatch count");
     }
 };
 
@@ -188,7 +190,7 @@ void CheckMotion(GraphicsHost& host, const std::string& prefix) {
 }
 
 Image TraceShadow(RayHybridRtResources& rt) {
-    FlatGraph g;
+    FlatGraph g(rt.Width(), rt.Height());
     g.graph.AddPass<RayHybridShadowAoPass>(
         "shadow", rt, g.normal, g.depth, g.Buffer(rt.ShadowAoParamsBuffer()),
         RenderGraphAccelerationStructureHandle{}, g.Buffer(rt.BvhBuffer()),
@@ -196,7 +198,7 @@ Image TraceShadow(RayHybridRtResources& rt) {
         g.Buffer(rt.TriMaterialBuffer()), g.Buffer(rt.MaterialsBuffer()),
         g.graph.ImportTexture(rt.AlbedoAtlasTexture()), g.Texture(rt.RawShadowAoTexture()));
     g.Run();
-    return ReadTexture(rt.RawShadowAoTexture());
+    return ReadTexture(rt.RawShadowAoTexture(), rt.TraceWidth(), rt.TraceHeight());
 }
 
 Image CheckShadow(RayHybridRtResources& rt, const std::string& prefix) {
@@ -208,6 +210,26 @@ Image CheckShadow(RayHybridRtResources& rt, const std::string& prefix) {
     }
     Require(Compare(prefix + "shadow_ao", Size, expected, actual, 0.001f, 0.0002, 2), "shadow/ao");
     return actual;
+}
+
+// The legacy stage uses light sheets with opacity exactly at the cutout
+// threshold. Only opaque emitters should occlude the ambient hemisphere.
+void CheckEmitterCoverage() {
+    auto scene = Plane();
+    scene.config.hybridRtaoRadius = 2.0f;
+    scene.config.hybridRtaoSamples = 8;
+    for (float opacity : {0.5f, 1.0f}) {
+        RayHybridRtResources rt;
+        Build(rt, scene, opacity);
+        const auto raw = TraceShadow(rt);
+        float mean = 0.f;
+        for (const auto& sample : raw)
+            mean += sample[1] / Pixels;
+        if (opacity < 1.0f)
+            Require(std::abs(mean - 0.75f) < 0.001f, "blended emitter blocked ambient rays");
+        else
+            Require(mean < 0.65f, "opaque emitter lost ambient occlusion");
+    }
 }
 
 Image TraceReflection(RayHybridRtResources& rt, bool hit) {
@@ -284,7 +306,8 @@ Image Gather(const std::vector<Surfel>& active) {
         float total = 0;
         for (const auto& s : active) {
             const auto& p = s.positionRadius;
-            const float u = (std::max)(0.f, 1.f - std::hypot(x - p[0], y - p[1]) / p[3]);
+            const float distance = std::hypot(x - p[0], y - p[1]) / p[3];
+            const float u = (std::max)(0.f, 1.f - distance * distance);
             const float weight = u * u * (3 - 2 * u);
             total += weight;
             for (int c = 0; c < 3; ++c)
@@ -303,10 +326,15 @@ Image Gather(const std::vector<Surfel>& active) {
 
 void AllocateSurfels(RayHybridRtResources& rt) {
     FlatGraph g;
-    g.graph.AddPass<RayHybridSurfelAllocatePass>(
-        "allocate", rt, g.normal, g.depth, g.Buffer(rt.SurfelAllocateParamsBuffer()),
-        g.Buffer(rt.SurfelPoolInBuffer()), g.Buffer(rt.SurfelStampBuffer()));
-    g.Run();
+    const auto pool = g.Buffer(rt.SurfelPoolInBuffer());
+    const auto stamp = g.Buffer(rt.SurfelStampBuffer());
+    g.graph.AddPass<RayHybridSurfelAllocatePass>("allocate", rt, g.normal, g.depth,
+                                                 g.Buffer(rt.SurfelAllocateParamsBuffer()), pool,
+                                                 stamp, false);
+    g.graph.AddPass<RayHybridSurfelAllocatePass>("resolve", rt, g.normal, g.depth,
+                                                 g.Buffer(rt.SurfelResolveParamsBuffer()), pool,
+                                                 stamp, true);
+    g.Run(2);
 }
 
 Image SampleGi(RayHybridRtResources& rt) {
@@ -324,12 +352,22 @@ Image SampleGi(RayHybridRtResources& rt) {
 Image CheckSurfels(RayHybridRtResources& rt, const std::string& prefix) {
     AllocateSurfels(rt);
     auto allocated = ReadBuffer<Surfel>(rt.SurfelPoolInBuffer(), Slots);
-    auto stamps = ReadBuffer<unsigned>(rt.SurfelStampBuffer(), Slots);
+    const auto stamps = ReadBuffer<unsigned>(rt.SurfelStampBuffer(), 2 * Slots);
+    Require(std::all_of(stamps.begin() + Slots, stamps.end(), [](unsigned v) { return v == 0; }),
+            "surfel candidates survived resolve");
+    // Replay the same contended tiles against an independent, empty cache.
+    RayHybridRtResources replay;
+    Build(replay, Plane());
+    AllocateSurfels(replay);
+    const auto repeated = ReadBuffer<Surfel>(replay.SurfelPoolInBuffer(), Slots);
+    Require(stamps == ReadBuffer<unsigned>(replay.SurfelStampBuffer(), 2 * Slots),
+            "surfel allocation stamps changed on replay");
     std::vector<unsigned> slots;
     Image allocation(Pixels);
     for (unsigned slot = 0; slot < Slots; ++slot) {
         const auto& surfel = allocated[slot];
         const auto& p = surfel.positionRadius;
+        Require(p == repeated[slot].positionRadius, "surfel slot winner changed on replay");
         if (!stamps[slot]) {
             Require(p[3] == 0, "orphan surfel");
             continue;
@@ -367,7 +405,7 @@ Image CheckSurfels(RayHybridRtResources& rt, const std::string& prefix) {
         const int x = int((1 + p[0]) * Size / 2);
         const int y = int((1 - p[1]) * Size / 2);
         // Diffuse view factor of a parallel half-plane. Allow finite panel
-        // extent, ray bias and 16 Monte Carlo samples per surfel.
+        // extent, ray bias and finite sampling of the hemisphere.
         const float f = 0.5f * (1 - p[0] / std::hypot(p[0], 1.f));
         for (int c = 0; c < 3; ++c) {
             predicted[y * Size + x][c] = Sky[c] + f * (Emitter[c] - Sky[c]);
@@ -469,7 +507,7 @@ struct Chain {
 };
 
 std::vector<History> RunTemporal(RayHybridRtResources& rt, const Chain& chain, Color motion) {
-    FlatGraph g;
+    FlatGraph g(rt.Width(), rt.Height());
     const auto mv = g.Clear("prev UV delta", motion);
     const auto history = g.Buffer(chain.history);
     const auto dest = g.Texture(chain.ping[0]);
@@ -493,7 +531,89 @@ std::vector<History> RunTemporal(RayHybridRtResources& rt, const Chain& chain, C
         break;
     }
     g.Run();
-    return ReadBuffer<History>(chain.history, Pixels);
+    return ReadBuffer<History>(chain.history, chain.raw.size());
+}
+
+void CheckHalfResolution(unsigned width, unsigned height) {
+    RayHybridRtResources rt;
+    auto scene = Plane();
+    scene.width = width;
+    scene.height = height;
+    scene.config.hybridHalfRes = true;
+    scene.config.hybridRtaoSamples = 1;
+    scene.config.hybridSvgfAtrousIterations = 1;
+    std::string reason;
+    Build(rt, Plane());
+    Require(rt.EnsureRenderTargets(width, height, reason, true), reason);
+    Require(rt.UpdateParams(scene, true, true, reason, true, true), reason);
+    const auto raw = TraceShadow(rt);
+    Chain chain{
+        Signal::ShadowAo, "half resolution", raw, {rt.AtrousTexture(0)}, rt.CurrHistoryBuffer()};
+    auto seed = RunTemporal(rt, chain, {0, 0, 2, 1});
+    // Uniform ages would hide a fractional shift. Alternate both axes.
+    for (unsigned i = 0; i < seed.size(); ++i)
+        seed[i].length = 1.f + float((i % rt.TraceWidth() + i / rt.TraceWidth()) % 2);
+    Require(
+        Graphics::WriteBuffer(chain.history, {seed.data(), seed.size() * sizeof(History)}, reason),
+        reason);
+    rt.CommitFrame();
+    Require(rt.UpdateParams(scene, true, true, reason, true, true), reason);
+    chain.history = rt.CurrHistoryBuffer();
+    const auto stationary = RunTemporal(rt, chain, {0, 0, 2, 1});
+    for (unsigned i = 0; i < seed.size(); ++i)
+        Require(std::abs(stationary[i].length - seed[i].length - 1.f) < 0.001f,
+                "stationary half-resolution history shifted");
+
+    FlatGraph g(width, height);
+    g.graph.AddPass<RayHybridSvgfAtrousPass>(
+        "half resolution resolve", rt, g.normal, g.depth, g.Buffer(rt.SvgfAtrousParamsBuffer(0)),
+        g.Texture(rt.AtrousTexture(0)), g.Texture(rt.BentNormalTexture()),
+        g.Texture(rt.AtrousTexture(1)), g.Texture(rt.OutputShadowTexture()),
+        g.Texture(rt.OutputSsdoTexture()), true);
+    g.Run();
+    const auto shadow = ReadTexture(rt.OutputShadowTexture(), width, height);
+    const auto ao = ReadTexture(rt.OutputSsdoTexture(), width, height);
+    // Both widths put the occluder edge between traced columns 14 and 16.
+    for (unsigned y = 0; y < height; ++y)
+        Require(std::abs(shadow[y * width + 15][0] - 0.5f) < 0.001f, "asymmetric upsample");
+    float maxError = 0.f;
+    for (const auto& pixel : ao) {
+        Require(std::isfinite(pixel[3]), "non-finite AO");
+        maxError = (std::max)(maxError, std::abs(pixel[3] - 0.75f));
+    }
+    std::printf("half-res %ux%u max AO error %.6f\n", width, height, maxError);
+    Require(maxError < 0.001f, "flat AO changed during upsampling");
+
+    const auto moving = RunTemporal(rt, chain, {1.f / width, 0, 2, 1});
+    for (unsigned i = 0; i < seed.size(); ++i) {
+        if (i % rt.TraceWidth() + 1 < rt.TraceWidth())
+            Require(std::abs(moving[i].length - 2.5f) < 0.001f,
+                    "one full-resolution pixel should move half a history texel");
+    }
+
+    // A uniform frame of one-ray misses must retain evidence of partial
+    // coverage. Mean 0.5 over two frames plus one sample at 0.75 gives 7/12.
+    const float oldAo = 0.5f;
+    for (auto& record : seed) {
+        record.length = 2.f;
+        std::memcpy(&record.payload[1], &oldAo, sizeof(oldAo));
+    }
+    Require(Graphics::WriteBuffer(rt.PrevHistoryBuffer(),
+                                  {seed.data(), seed.size() * sizeof(History)}, reason),
+            reason);
+    RunTemporal(rt, chain, {0, 0, 2, 1});
+    for (auto pixel : ReadTexture(chain.ping[0], rt.TraceWidth(), rt.TraceHeight()))
+        Require(std::abs(pixel[1] - 7.f / 12.f) < 0.001f, "one-ray AO history over-clamped");
+
+    // A foreground strand and the uncovered surface can have the same normal
+    // and differ by just 2% in Z. Neither it nor invalid motion may reuse AO.
+    for (const Color motion : {Color{0, 0, 2.04f, 1}, Color{0, 0, 0, 0}}) {
+        const auto revealed = RunTemporal(rt, chain, motion);
+        for (const auto& record : revealed)
+            Require(record.length == 1.f, "disocclusion reused foreground history");
+        for (auto pixel : ReadTexture(chain.ping[0], rt.TraceWidth(), rt.TraceHeight()))
+            Require(std::abs(pixel[1] - 0.75f) < 0.001f, "stale AO on revealed surface");
+    }
 }
 
 void Temporal(RayHybridRtResources& rt, const Chain& chain, int frame) {
@@ -785,6 +905,9 @@ int main(int argc, char** argv) {
         }
         const auto prefix = backend + "/";
         CheckMotion(*host, prefix);
+        CheckEmitterCoverage();
+        CheckHalfResolution(Size, Size);
+        CheckHalfResolution(Size - 1, Size - 3);
         CheckAnimation(prefix);
         RayHybridRtResources rt;
         const auto scene = Plane();

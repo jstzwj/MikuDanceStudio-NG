@@ -214,10 +214,15 @@ EditorWindow::EditorWindow(std::filesystem::path assets, bool testing,
         hybridRt.overrideActive = saved.hybridRtOverride;
         hybridRt.enabled = saved.hybridRtEnabled;
         hybridRt.rtShadows = saved.hybridRtShadows;
-        hybridRt.rtao = saved.hybridRtao;
+        if (saved.aoMode >= int(AmbientOcclusionMode::Off) &&
+            saved.aoMode <= int(AmbientOcclusionMode::Cortao))
+            hybridRt.ao = static_cast<AmbientOcclusionMode>(saved.aoMode);
         hybridRt.surfelGi = saved.hybridSurfelGi;
         hybridRt.ssrPtFallback = saved.hybridSsrPtFallback;
         hybridRt.svgf = saved.hybridSvgf;
+        if (saved.hybridRtQuality == int(HybridRtQuality::Balanced) ||
+            saved.hybridRtQuality == int(HybridRtQuality::Performance))
+            hybridRt.quality = static_cast<HybridRtQuality>(saved.hybridRtQuality);
         session_.SetHybridRtOptions(hybridRt);
         fileHistory_.enabled = saved.rememberFolders;
         fileHistory_.Restore(saved.directories);
@@ -463,10 +468,11 @@ void EditorWindow::SaveSettings() {
     settings.hybridRtOverride = hybridRt.overrideActive;
     settings.hybridRtEnabled = hybridRt.enabled;
     settings.hybridRtShadows = hybridRt.rtShadows;
-    settings.hybridRtao = hybridRt.rtao;
+    settings.aoMode = int(hybridRt.ao);
     settings.hybridSurfelGi = hybridRt.surfelGi;
     settings.hybridSsrPtFallback = hybridRt.ssrPtFallback;
     settings.hybridSvgf = hybridRt.svgf;
+    settings.hybridRtQuality = int(hybridRt.quality);
     settings.firstRunSeen = firstRunSeen_;
     settings.recentProject = recentProject_.isEmpty() ? Path(session_.Path()) : recentProject_;
     settings.uiMode = storedUiMode_;
@@ -625,6 +631,11 @@ void EditorWindow::ApplyBackend(rhi::Backend backend) {
 }
 void EditorWindow::ApplyHybridRtOptions(const HybridRtDisplayOptions& options) {
     session_.SetHybridRtOptions(options);
+    if (options.overrideActive && options.enabled &&
+        session_.DisplayOptions().renderPath != SceneRenderPath::RayDefault) {
+        SelectRenderPath(SceneRenderPath::RayDefault);
+        return;
+    }
     SaveSettings();
     RefreshMenus();
     UpdateFrame();

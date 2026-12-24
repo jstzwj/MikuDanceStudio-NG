@@ -134,9 +134,9 @@ float3 SampleCosineHemisphere(float3 normal, float u1, float u2) {
     return normalize(t * x + b * y + normal * z);
 }
 
-uint ComputeSurfelCascade(float3 worldPos, float3 camPos, float baseCellSize) {
+uint ComputeSurfelCascade(float3 worldPos, float3 camPos, float cascadeStart) {
     float dist = length(worldPos - camPos);
-    float ratio = dist / max(baseCellSize * 12.0f, 1.0f);
+    float ratio = dist / cascadeStart;
     if (ratio <= 1.0f)
         return 0u;
     return min(uint(floor(log2(ratio))), 4u);
@@ -179,8 +179,9 @@ float SurfelWeight(float3 queryPos, float3 queryNormal, SurfelData s) {
         return 0.0f;
     // C1 smooth cubic window reaching exact zero at maxDist (< 1 cell size),
     // eliminating cell-boundary discontinuities with 3x3x3 neighbor lookup.
-    float dist = sqrt(distSq);
-    float u = saturate(1.0f - dist / max(maxDist, 1e-3f));
+    // Squared distance gives nearby surfels comparable influence without
+    // extending support past the owning cell's 3x3x3 neighborhood.
+    float u = saturate(1.0f - distSq / (maxDist * maxDist));
     float spatialW = u * u * (3.0f - 2.0f * u);
     float normalW = pow(saturate(nDot), 3.0f);
     return spatialW * normalW * planeW;
@@ -197,14 +198,48 @@ BIND(0) cbuffer SurfelAllocateParams : register(b0) {
     float4 gViewInvRow2;
     float4 gViewInvRow3;
     float4 gCamPosCellSize; // xyz = camera world pos, w = base cell size
-    float4 gCameraFov;      // x = tanHalfFovX, y = tanHalfFovY, z/w = reserved
-    uint4 gDimsFrame;       // x = width, y = height, z = frameStamp (>= 1), w = tileSize (4)
+    float4 gCameraFov;      // x = tanHalfFovX, y = tanHalfFovY, z = cascade start
+    uint4 gDimsFrame;       // x = width, y = height, z = frameStamp, w = tileSize (0 for resolve)
 };
 
 BIND(1) Texture2D<float4> gGBuffer2 : register(t1);
 BIND(2) Texture2D<float4> gGBuffer4 : register(t2);
 BIND(3) RWStructuredBuffer<SurfelData> gSurfelPool : register(u3);
 BIND(4) RWStructuredBuffer<uint> gSurfelStamp : register(u4);
+
+// The upper half of the stamp buffer holds one vote per slot. Refresh beats
+// replacement, and zero means no request. Tile scheduling cannot affect the winner.
+static const uint SURFEL_REFRESH = 0xFFFFFFFFu;
+
+void ReadSurfelSurface(int2 p, float depth, out float3 worldPos, out float3 worldN) {
+    float3 viewN = DecodeGbufferNormal(gGBuffer2.Load(int3(p, 0)).xyz);
+    float3 viewPos = ReconstructViewPos(p, gDimsFrame.xy, depth, gCameraFov.xy);
+    worldPos = TransformPointRowMajor(viewPos, gViewInvRow0, gViewInvRow1, gViewInvRow2,
+                                      gViewInvRow3);
+    worldN = normalize(TransformDirRowMajor(viewN, gViewInvRow0, gViewInvRow1, gViewInvRow2));
+}
+
+void ResolveSurfel(uint slot, uint frameStamp) {
+    if (slot >= SURFEL_TOTAL_SLOTS)
+        return;
+    uint vote = gSurfelStamp[SURFEL_TOTAL_SLOTS + slot];
+    if (vote == 0u)
+        return;
+    gSurfelStamp[SURFEL_TOTAL_SLOTS + slot] = 0u;
+    if (vote != SURFEL_REFRESH) {
+        uint pixel = reversebits(vote) - 1u;
+        int2 p = int2(pixel % gDimsFrame.x, pixel / gDimsFrame.x);
+        float3 worldPos, worldN;
+        ReadSurfelSurface(p, gGBuffer4.Load(int3(p, 0)).x, worldPos, worldN);
+        uint cascade = ComputeSurfelCascade(worldPos, gCamPosCellSize.xyz, gCameraFov.z);
+        SurfelData s;
+        s.posRadius = float4(worldPos, CascadeCellSize(gCamPosCellSize.w, cascade) * 0.95f);
+        s.normalWeight = float4(worldN, 0.0f);
+        s.radianceAge = float4(0.0f, 0.0f, 0.0f, float(frameStamp));
+        gSurfelPool[slot] = s;
+    }
+    gSurfelStamp[slot] = frameStamp;
+}
 
 float EvaluateLocalCoverage(float3 worldPos, float3 worldN, uint cellIdx, int3 cell,
                             float cellSize, uint frameStamp, out uint matchedSlot) {
@@ -235,22 +270,25 @@ float EvaluateLocalCoverage(float3 worldPos, float3 worldN, uint cellIdx, int3 c
 
 [numthreads(8, 8, 1)]
 void RayHybridSurfelAllocateCS(uint3 tid : SV_DispatchThreadID) {
-    uint tileSize = max(gDimsFrame.w, 1u);
+    uint frameStamp = max(gDimsFrame.z, 1u);
+    uint tileSize = gDimsFrame.w;
+    if (tileSize == 0u) {
+        // Resolve dispatch is one 8x8 group wide.
+        ResolveSurfel(tid.y * 8u + tid.x, frameStamp);
+        return;
+    }
     uint2 tileOrigin = tid.xy * tileSize;
     if (tileOrigin.x >= gDimsFrame.x || tileOrigin.y >= gDimsFrame.y)
         return;
 
-    uint frameStamp = max(gDimsFrame.z, 1u);
     uint seed = PcgHash(tid.x + PcgHash(tid.y + PcgHash(frameStamp * 3571u + 13u)));
 
     // Inspect 4 jittered candidate pixels inside this tile and pick the one with
     // the lowest surfel coverage so holes fill rapidly without over-allocating.
     bool foundCandidate = false;
     float lowestCov = 1e9f;
-    float3 bestWorldPos = float3(0.0f, 0.0f, 0.0f);
-    float3 bestWorldN = float3(0.0f, 1.0f, 0.0f);
+    uint bestPixel = 0u;
     uint bestCellIdx = 0u;
-    float bestCellSize = gCamPosCellSize.w;
 
     [unroll]
     for (uint c = 0u; c < 4u; ++c) {
@@ -264,14 +302,10 @@ void RayHybridSurfelAllocateCS(uint3 tid : SV_DispatchThreadID) {
         if (linearDepth <= 0.0f)
             continue;
 
-        float3 viewN = DecodeGbufferNormal(gGBuffer2.Load(int3(p, 0)).xyz);
-        float3 viewPos = ReconstructViewPos(p, gDimsFrame.xy, linearDepth, gCameraFov.xy);
-        float3 worldPos = TransformPointRowMajor(viewPos, gViewInvRow0, gViewInvRow1,
-                                                 gViewInvRow2, gViewInvRow3);
-        float3 worldN =
-            normalize(TransformDirRowMajor(viewN, gViewInvRow0, gViewInvRow1, gViewInvRow2));
+        float3 worldPos, worldN;
+        ReadSurfelSurface(p, linearDepth, worldPos, worldN);
 
-        uint cascade = ComputeSurfelCascade(worldPos, gCamPosCellSize.xyz, gCamPosCellSize.w);
+        uint cascade = ComputeSurfelCascade(worldPos, gCamPosCellSize.xyz, gCameraFov.z);
         float cellSize = CascadeCellSize(gCamPosCellSize.w, cascade);
         int3 cellCoord = int3(floor(worldPos / cellSize));
         uint cellIdx = HashSurfelCell(cellCoord, cascade);
@@ -280,15 +314,12 @@ void RayHybridSurfelAllocateCS(uint3 tid : SV_DispatchThreadID) {
         float cov = EvaluateLocalCoverage(worldPos, worldN, cellIdx, cellCoord, cellSize,
                                           frameStamp, matchedSlot);
         if (matchedSlot != 0xFFFFFFFFu) {
-            uint ignored;
-            InterlockedMax(gSurfelStamp[matchedSlot], frameStamp, ignored);
+            InterlockedMax(gSurfelStamp[SURFEL_TOTAL_SLOTS + matchedSlot], SURFEL_REFRESH);
         }
         if (cov < lowestCov) {
             lowestCov = cov;
-            bestWorldPos = worldPos;
-            bestWorldN = worldN;
+            bestPixel = uint(p.y) * gDimsFrame.x + uint(p.x);
             bestCellIdx = cellIdx;
-            bestCellSize = cellSize;
             foundCandidate = true;
         }
     }
@@ -297,40 +328,21 @@ void RayHybridSurfelAllocateCS(uint3 tid : SV_DispatchThreadID) {
         return;
 
     uint baseSlot = bestCellIdx * SURFEL_SLOTS_PER_CELL;
+    // Distribute equal-age candidates across the bucket. Older slots always win.
     uint victimSlot = 0xFFFFFFFFu;
-    uint victimStamp = 0xFFFFFFFFu;
+    uint victimStamp = frameStamp;
     [unroll]
     for (uint s = 0u; s < SURFEL_SLOTS_PER_CELL; ++s) {
-        uint slot = baseSlot + s;
+        uint slot = baseSlot + (seed + s) % SURFEL_SLOTS_PER_CELL;
         uint stamp = gSurfelStamp[slot];
-        if (stamp == 0u) {
-            victimSlot = slot;
-            victimStamp = 0u;
-            break;
-        }
-        if ((frameStamp - stamp) > SURFEL_MAX_AGE && stamp < victimStamp) {
+        if (stamp < victimStamp) {
             victimSlot = slot;
             victimStamp = stamp;
-        } else if (victimSlot == 0xFFFFFFFFu || stamp < victimStamp) {
-            // Only evict a live surfel from a strictly older frame.
-            if (stamp < frameStamp) {
-                victimSlot = slot;
-                victimStamp = stamp;
-            }
         }
     }
-    if (victimSlot == 0xFFFFFFFFu)
-        return;
-
-    uint origStamp = 0u;
-    InterlockedCompareExchange(gSurfelStamp[victimSlot], victimStamp, frameStamp, origStamp);
-    if (origStamp == victimStamp) {
-        SurfelData ns;
-        ns.posRadius = float4(bestWorldPos, bestCellSize * 0.95f);
-        ns.normalWeight = float4(bestWorldN, 0.0f);
-        ns.radianceAge = float4(0.0f, 0.0f, 0.0f, float(frameStamp));
-        gSurfelPool[victimSlot] = ns;
-    }
+    // Reversible priority avoids always favoring the bottom of the viewport.
+    if (victimSlot != 0xFFFFFFFFu)
+        InterlockedMax(gSurfelStamp[SURFEL_TOTAL_SLOTS + victimSlot], reversebits(bestPixel + 1u));
 }
 
 // ============================================================================
@@ -348,8 +360,8 @@ BIND(0) cbuffer SurfelTraceParams : register(b0) {
     uint4 gFrameRayCounts;   // x = frameStamp, y = raysPerSurfel, z = maxHistory, w = materialCount
     uint4 gBvhInfo;          // x = nodeCount, y = triangleIdOffset, z/w = reserved
     uint4 gAtlasInfo;        // x = atlasW, y = atlasH, z = atlasEnabled, w = hasAlphaCutout
-    float4 gSkyboxInfo;      // x = skyMaxRange (>0 enabled), y = skyRotation, z = skyExposure, w = 0
-    uint4 gLightMeta;        // x = activeLightCount (0..4), y/z/w = reserved
+    float4 gSkyboxInfo;      // x = skyMaxRange (>0 enabled), y = skyRotation, z = skyExposure, w = cascade start
+    uint4 gLightMeta;        // x = activeLightCount, y = time slices, z = warm cache
     float4 gLightPosRange[4];  // xyz = world pos, w = range
     float4 gLightColorType[4]; // rgb = color * intensity, w = type (0=Point,1=Spot,2=Sphere,3=Rect)
     float4 gLightDirOuter[4];  // xyz = unit world dir, w = outerConeCos
@@ -571,10 +583,11 @@ TraceHit TraceBvh(float3 origin, float3 direction, float tMin, float tMax, bool 
             continue;
         }
         for (uint i = 0u; i < count; ++i) {
-            uint triId = asuint(gBvh[gBvhInfo.y + firstOrEnd + i].x);
-            uint i0 = gIndices[triId * 3u + 0u];
-            uint i1 = gIndices[triId * 3u + 1u];
-            uint i2 = gIndices[triId * 3u + 2u];
+            uint4 triangleRecord = asuint(gBvh[gBvhInfo.y + firstOrEnd + i]);
+            uint triId = triangleRecord.x;
+            uint i0 = triangleRecord.y;
+            uint i1 = triangleRecord.z;
+            uint i2 = triangleRecord.w;
             float candT = bestT;
             float2 bary;
             if (IntersectTriangle(gPositions[i0].xyz, gPositions[i1].xyz, gPositions[i2].xyz,
@@ -683,8 +696,24 @@ float3 EvaluateAnalyticLightsAtHit(float3 hitPos, float3 hitN, float3 hitAlbedo,
     return accum;
 }
 
-float3 LookupSurfelMultiBounce(float3 worldPos, float3 worldN, uint frameStamp) {
-    uint cascade = ComputeSurfelCascade(worldPos, gCamPosCellSize.xyz, gCamPosCellSize.w);
+// The trace dispatch reads an immutable input pool. For cache filtering only,
+// exclude the center slot and widen support along the common tangent plane.
+// A bounce lookup still uses the compact reconstruction kernel.
+float CacheNeighborWeight(float3 pos, float3 normal, SurfelData neighbor, float cellSize) {
+    float3 delta = (pos - neighbor.posRadius.xyz) / cellSize;
+    float3 otherNormal = neighbor.normalWeight.xyz;
+    float plane = max(abs(dot(normal, delta)), abs(dot(otherNormal, delta)));
+    float normalW = smoothstep(0.90f, 0.99f, dot(normal, otherNormal));
+    float planeW = 1.0f - smoothstep(0.03f, 0.15f, plane);
+    float spatialW = saturate(1.0f - dot(delta, delta) * 0.25f);
+    return normalW * planeW * spatialW * spatialW;
+}
+
+float3 LookupSurfelGrid(float3 worldPos, float3 worldN, uint frameStamp, uint excludedSlot,
+                        out float confidence, out float variance) {
+    bool filterCache = excludedSlot < SURFEL_TOTAL_SLOTS;
+    float secondMoment = 0.0f;
+    uint cascade = ComputeSurfelCascade(worldPos, gCamPosCellSize.xyz, gSkyboxInfo.w);
     float cellSize = CascadeCellSize(gCamPosCellSize.w, cascade);
     int3 baseCell = int3(floor(worldPos / cellSize));
     float3 irradSum = float3(0.0f, 0.0f, 0.0f);
@@ -707,23 +736,39 @@ float3 LookupSurfelMultiBounce(float3 worldPos, float3 worldN, uint frameStamp) 
                     SurfelData sd = gSurfelIn[slot];
                     if (sd.normalWeight.w <= 0.5f || !OwnsSurfel(sd, cell, cellSize))
                         continue;
-                    float w = SurfelWeight(worldPos, worldN, sd);
+                    if (slot == excludedSlot)
+                        continue;
+                    float w = filterCache ? CacheNeighborWeight(worldPos, worldN, sd, cellSize)
+                                          : SurfelWeight(worldPos, worldN, sd);
                     if (w > 0.0f) {
                         irradSum += w * sd.radianceAge.rgb;
                         wSum += w;
+                        if (filterCache) {
+                            float luma = Luminance(sd.radianceAge.rgb);
+                            secondMoment += w * luma * luma;
+                        }
                     }
                 }
             }
         }
     }
-    return (wSum > 1e-4f) ? (irradSum / wSum) : float3(0.0f, 0.0f, 0.0f);
+    confidence = saturate(wSum * 0.5f);
+    float invWeight = (wSum > 1e-4f) ? rcp(wSum) : 0.0f;
+    float3 mean = irradSum * invWeight;
+    float meanLuma = Luminance(mean);
+    variance = max(0.0f, secondMoment * invWeight - meanLuma * meanLuma);
+    return mean;
 }
 
 [numthreads(64, 1, 1)]
 void RayHybridSurfelTraceCS(uint3 tid : SV_DispatchThreadID) {
-    uint surfelIdx = tid.x;
-    if (surfelIdx >= SURFEL_TOTAL_SLOTS)
+    if (tid.x >= SURFEL_TOTAL_SLOTS)
         return;
+    // Group equal slot numbers from adjacent hash cells. The first slot is
+    // usually occupied and a 2/4-way time slice now takes a uniform branch.
+    // Each slot keeps its original seed, stamp and output address.
+    uint surfelIdx = (tid.x % SURFEL_HASH_CELLS) * SURFEL_SLOTS_PER_CELL +
+                     tid.x / SURFEL_HASH_CELLS;
 
     uint frameStamp = max(gFrameRayCounts.x, 1u);
     uint stamp = gSurfelStamp[surfelIdx];
@@ -734,11 +779,13 @@ void RayHybridSurfelTraceCS(uint3 tid : SV_DispatchThreadID) {
         gSurfelOut[surfelIdx] = s;
         return;
     }
-    // Time-slicing: trace 1/N of already-seeded surfels per frame (gLightMeta.y = sliceCount).
-    // Newly allocated surfels (weight < 2) trace immediately so uncovered areas never lag dark.
+    // Newly allocated surfels trace immediately so uncovered areas never lag dark.
     uint sliceCount = max(gLightMeta.y, 1u);
+    // Keep a recently hidden surface available to secondary bounces, but
+    // spend its update budget on visible surfaces until it is refreshed.
+    bool stale = frameStamp - stamp > 3u;
     if (sliceCount > 1u && s.normalWeight.w >= 2.0f &&
-        (surfelIdx % sliceCount) != (frameStamp % sliceCount)) {
+        (stale || (surfelIdx % sliceCount) != (frameStamp % sliceCount))) {
         gSurfelOut[surfelIdx] = s;
         return;
     }
@@ -748,9 +795,31 @@ void RayHybridSurfelTraceCS(uint3 tid : SV_DispatchThreadID) {
     float bias = max(gSkyGroundBias.w, s.posRadius.w * 0.03f);
     float3 origin = pos + normal * bias;
 
+    float confidence, variance;
+    float3 neighbors = LookupSurfelGrid(pos, normal, frameStamp, surfelIdx, confidence, variance);
+    // Use the same input pool as the spatial filter. Compare both local variance
+    // and center residual to the local scale so a bright edge keeps its rays.
+    float mean = Luminance(neighbors);
+    float residual = Luminance(s.radianceAge.rgb) - mean;
+    float tolerance = 0.025f + 0.20f * mean;
+    bool bootstrap = s.normalWeight.w < 2.0f;
+    float error = variance + (bootstrap ? 0.0f : residual * residual);
+    // Invest extra rays while rebuilding the cache after a reset. Once warm,
+    // only halve the budget where compatible neighbors agree.
     uint rayCount = max(1u, gFrameRayCounts.y);
-    uint seed = PcgHash(surfelIdx + PcgHash(frameStamp * 9781u + 29u));
-    float2 cpShift = float2(NextFloat01(seed), NextFloat01(seed));
+    if (bootstrap && gLightMeta.z == 0u)
+        rayCount = min(32u, rayCount * 2u);
+    else if (confidence >= 0.5f && error < tolerance * tolerance)
+        rayCount = (rayCount + 1u) / 2u;
+
+    // Stratify the cosine disk and rotate a stable per-surfel pattern over
+    // time. A small emissive patch should not receive a cluster of rays
+    // from the same batch. Advance the low-discrepancy sequence per
+    // scheduled update, including when most slots skip a frame.
+    uint seed = PcgHash(surfelIdx);
+    float phase = bootstrap ? -1.0f - s.normalWeight.w : float((frameStamp / sliceCount) & 4095u);
+    float radialShift = frac(NextFloat01(seed) + phase * 0.75487767f);
+    float rotation = frac(NextFloat01(seed) + phase * 0.56984029f);
     float3 sunDir = normalize(gSunDirIntensity.xyz);
     float3 sunRad = gSunColorBounce.rgb * gSunDirIntensity.w;
     float bounceAtten = saturate(gSunColorBounce.w);
@@ -758,16 +827,16 @@ void RayHybridSurfelTraceCS(uint3 tid : SV_DispatchThreadID) {
     uint matCount = max(gFrameRayCounts.w, 1u);
 
     float3 irradAccum = float3(0.0f, 0.0f, 0.0f);
+    float3 peakEmission = 0;
+    float emissionSum = 0;
     [loop]
     for (uint r = 0u; r < rayCount; ++r) {
-        // Roberts R2 low-discrepancy sequence with per-surfel Cranley-Patterson rotation
-        // cuts hemisphere Monte Carlo variance significantly vs white noise at 6..8 rays.
-        uint seqIdx = (frameStamp & 63u) * rayCount + r + 1u;
-        float u1 = frac(cpShift.x + float(seqIdx) * 0.7548776662f);
-        float u2 = frac(cpShift.y + float(seqIdx) * 0.5698402910f);
+        float u1 = (float(r) + radialShift) / float(rayCount);
+        float u2 = frac(rotation + float(reversebits(r)) * (1.0f / 4294967296.0f));
         float3 dir = SampleCosineHemisphere(normal, u1, u2);
         TraceHit hit = TraceClosestHit(origin, dir, bias, 10000.0f);
         float3 li = float3(0.0f, 0.0f, 0.0f);
+        float3 emission = 0;
         if (!hit.hit) {
             li = EvaluateSkyRadiance(dir);
         } else {
@@ -801,7 +870,8 @@ void RayHybridSurfelTraceCS(uint3 tid : SV_DispatchThreadID) {
             float hitBias = max(gSkyGroundBias.w, hit.t * 0.002f);
 
             // 1) Emissive contribution
-            li += max(mat.emissionFlags.rgb, 0.0f);
+            emission = max(mat.emissionFlags.rgb, 0.0f);
+            li += emission;
 
             // 2) Direct sun bounce (1 shadow ray)
             float nl = dot(hitN, sunDir);
@@ -815,28 +885,40 @@ void RayHybridSurfelTraceCS(uint3 tid : SV_DispatchThreadID) {
 
             // 4) Recursive multi-bounce diffuse GI via previous-frame surfel grid lookup
             if (bounceAtten > 0.0f) {
-                float3 cachedBounce = LookupSurfelMultiBounce(hitPos, hitN, frameStamp);
+                float unusedConfidence, unusedVariance;
+                float3 cachedBounce = LookupSurfelGrid(hitPos, hitN, frameStamp,
+                                                      SURFEL_TOTAL_SLOTS, unusedConfidence,
+                                                      unusedVariance);
                 li += hitAlbedo * cachedBounce * bounceAtten;
             }
         }
         // Firefly clamp
         float lum = Luminance(li);
-        if (lum > maxRad)
-            li *= (maxRad / lum);
-        irradAccum += max(li, 0.0f);
+        float scale = min(1.0f, maxRad / max(lum, 1e-6f));
+        emission *= scale;
+        emissionSum += Luminance(emission);
+        if (Luminance(emission) > Luminance(peakEmission))
+            peakEmission = emission;
+        irradAccum += max(li * scale, 0.0f);
     }
 
-    float3 sampleIrrad = irradAccum / float(rayCount);
+    // Bound a lone emitter hit relative to the previous irradiance.
+    // Repeated hits, cold starts and non-emissive light retain full energy.
     float oldW = s.normalWeight.w;
-    // Early-frame co-planar surfel neighborhood sharing suppresses flat-wall splotches
-    // without bleeding across corners or thin walls (guarded by SurfelWeight).
-    if (oldW < 8.0f) {
-        float3 neighborIrrad = LookupSurfelMultiBounce(pos, normal, frameStamp);
-        if (Luminance(neighborIrrad) > 1e-4f) {
-            float shareW = 0.16f * saturate(1.0f - oldW / 8.0f);
-            sampleIrrad = lerp(sampleIrrad, neighborIrrad, shareW);
-        }
+    float peak = Luminance(peakEmission);
+    if (oldW >= 2.0f && rayCount > 1u && peak > 0.9f * emissionSum) {
+        float limit = float(rayCount) * max(0.2f, 3.0f * Luminance(s.radianceAge.rgb));
+        irradAccum -= peakEmission * saturate(1.0f - limit / max(peak, 1e-6f));
     }
+    float3 sampleIrrad = irradAccum / float(rayCount);
+    // Filter the new observation before the EMA, including valid black
+    // neighbors. Lean more on the cache when using a reduced ray count.
+    float shareW = lerp(0.70f, 0.45f, saturate(oldW / 8.0f)) * confidence;
+    if (rayCount < gFrameRayCounts.y)
+        shareW = lerp(shareW, 0.80f * confidence, 0.5f);
+    // Dense ray batches can resolve local color bleeding on their own.
+    float lowSampleWeight = saturate(4.0f / float(gFrameRayCounts.y));
+    sampleIrrad = lerp(sampleIrrad, neighbors, shareW * lowSampleWeight * lowSampleWeight);
     float maxHist = max(float(gFrameRayCounts.z), 1.0f);
     float newW = min(oldW + 1.0f, maxHist);
     float alpha = (oldW <= 0.5f) ? 1.0f : max(1.0f / newW, 0.08f);
@@ -858,7 +940,7 @@ BIND(0) cbuffer SurfelSampleParams : register(b0) {
     float4 gViewInvRow2;
     float4 gViewInvRow3;
     float4 gCamPosCellSize; // xyz = camera world pos, w = base cell size
-    float4 gCameraFov;      // x = tanHalfFovX, y = tanHalfFovY, z/w = reserved
+    float4 gCameraFov;      // x = tanHalfFovX, y = tanHalfFovY, z = cascade start
     uint4 gDimsFrame;       // x = width, y = height, z = frameStamp, w = reserved
 };
 
@@ -911,7 +993,7 @@ void RayHybridSurfelSampleCS(uint3 tid : SV_DispatchThreadID) {
     uint gbH = gDimsFrame.y;
     gGBuffer4.GetDimensions(gbW, gbH);
     uint2 gbSize = uint2(max(gbW, 1u), max(gbH, 1u));
-    uint2 traceScale = max(uint2(1u, 1u), (gbSize + gDimsFrame.xy - uint2(1u, 1u)) / max(gDimsFrame.xy, uint2(1u, 1u)));
+    uint2 traceScale = 1u + uint2(gbSize > gDimsFrame.xy);
     int2 gbP = min(p * int2(traceScale), int2(gbSize) - int2(1, 1));
     float linearDepth = gGBuffer4.Load(int3(gbP, 0)).x;
     if (linearDepth <= 0.0f) {
@@ -926,7 +1008,7 @@ void RayHybridSurfelSampleCS(uint3 tid : SV_DispatchThreadID) {
     float3 worldN = normalize(TransformDirRowMajor(viewN, gViewInvRow0, gViewInvRow1, gViewInvRow2));
 
     uint frameStamp = max(gDimsFrame.z, 1u);
-    uint cascade = ComputeSurfelCascade(worldPos, gCamPosCellSize.xyz, gCamPosCellSize.w);
+    uint cascade = ComputeSurfelCascade(worldPos, gCamPosCellSize.xyz, gCameraFov.z);
     float3 irradSum = float3(0.0f, 0.0f, 0.0f);
     float wSum = 0.0f;
     AccumulateCascade(worldPos, worldN, cascade, gCamPosCellSize.w, frameStamp, irradSum, wSum);
@@ -1001,7 +1083,7 @@ void RayHybridGiSvgfTemporalCS(uint3 tid : SV_DispatchThreadID) {
     uint gbH = gDimsFlags.y;
     gGBuffer4.GetDimensions(gbW, gbH);
     uint2 gbSize = uint2(max(gbW, 1u), max(gbH, 1u));
-    uint2 traceScale = max(uint2(1u, 1u), (gbSize + gDimsFlags.xy - uint2(1u, 1u)) / max(gDimsFlags.xy, uint2(1u, 1u)));
+    uint2 traceScale = 1u + uint2(gbSize > gDimsFlags.xy);
     int2 gbP = min(p * int2(traceScale), int2(gbSize) - int2(1, 1));
     float4 raw = gRawGiIn.Load(int3(p, 0));
     float linearDepth = gGBuffer4.Load(int3(gbP, 0)).x;
@@ -1064,7 +1146,8 @@ void RayHybridGiSvgfTemporalCS(uint3 tid : SV_DispatchThreadID) {
         }
         if (validReproj) {
             if (all(prevUv >= 0.0f) && all(prevUv <= 1.0f)) {
-                float2 prevCoord = prevUv * float2(gDimsFlags.xy) - 0.5f;
+                // Match the G-buffer sample at trace pixel p * traceScale.
+                float2 prevCoord = (prevUv * float2(gbSize) - 0.5f) / float2(traceScale);
                 int2 base = int2(floor(prevCoord));
                 float2 f = frac(prevCoord);
 
@@ -1142,19 +1225,23 @@ void RayHybridGiSvgfTemporalCS(uint3 tid : SV_DispatchThreadID) {
                         oldRgb = clamp(oldRgb, max(lo - slack, 0.0f), min(hi + slack, 65504.0f));
 
                         historyLen = min(oldLen + 1.0f, max(gTemporalParams.x, 1.0f));
-                        float alpha = max(gTemporalParams.y, 1.0f / historyLen);
+                        // Incomplete reprojection footprints and fading coverage
+                        // are weak evidence, particularly along moving silhouettes.
+                        float confidence = wSum * saturate(oldCov * 2.0f);
+                        float alpha = lerp(1.0f, max(gTemporalParams.y, 1.0f / historyLen), confidence);
                         float oldVar = max(0.0f, oldM2 - oldM1 * oldM1);
                         rgb = lerp(oldRgb, rgb, alpha);
-                        cov = max(cov, oldCov);
+                        cov = max(cov, oldCov * 0.75f * wSum);
                         float oldClampedL = Luminance(oldRgb);
                         m1 = lerp(oldClampedL, lum, alpha);
                         m2 = lerp(oldClampedL * oldClampedL + oldVar, lum * lum, alpha);
-                    } else {
+                    } else if (oldCov * wSum > 0.02f) {
+                        // Bridge brief coverage holes, then expire stale light.
                         rgb = oldRgb;
-                        cov = oldCov;
+                        cov = 0.5f * oldCov * wSum;
                         m1 = oldM1;
                         m2 = oldM2;
-                        historyLen = oldLen;
+                        historyLen = max(1.0f, oldLen * 0.5f);
                     }
                 }
             }
@@ -1248,19 +1335,19 @@ void RayHybridGiSvgfAtrousCS(uint3 tid : SV_DispatchThreadID) {
             gOutputGi[p] = float4(0.0f, 0.0f, 0.0f, 0.0f);
             return;
         }
-        uint inW = 1u, inH = 1u;
-        gGiAtrousIn.GetDimensions(inW, inH);
-        int2 inSize = int2(max(inW, 1u), max(inH, 1u));
-        int2 fullSize = int2(max(gDimsStep.x, 1u), max(gDimsStep.y, 1u));
-        uint2 scaleU = max(uint2(1u, 1u), (uint2(fullSize) + uint2(inSize) - uint2(1u, 1u)) / uint2(inSize));
+        // The final resolve reads ceil(fullSize / 2), including odd extents.
+        int2 fullSize = int2(gDimsStep.xy);
+        int2 inSize = (fullSize + 1) / 2;
         float3 centerN = DecodeGbufferNormal(gGBuffer2.Load(int3(p, 0)).xyz);
-        float2 tc = (float2(p) + 0.5f) * (float2(inSize) / float2(fullSize)) - 0.5f;
+        float2 tc = float2(p) * 0.5f;
         int2 base = int2(floor(tc));
         float2 fracT = frac(tc);
         float phiNormal = max(gPhiParams.y, 1.0f);
         float depthScale = max(gPhiParams.z, 0.05f) * max(centerDepth * 0.04f, 1e-3f) + 1e-4f;
         float wSum = 0.0f;
         float3 rgbSum = float3(0.0f, 0.0f, 0.0f);
+        float4 fallback = 0;
+        float bestScore = 0;
         [unroll]
         for (int dy = 0; dy < 2; ++dy) {
             [unroll]
@@ -1269,14 +1356,23 @@ void RayHybridGiSvgfAtrousCS(uint3 tid : SV_DispatchThreadID) {
                 float4 val = gGiAtrousIn.Load(int3(tap, 0));
                 if (val.a < 0.0f)
                     continue;
-                int2 gbTap = min(tap * int2(scaleU), fullSize - int2(1, 1));
+                int2 gbTap = tap * 2;
                 float qDepth = gGBuffer4.Load(int3(gbTap, 0)).x;
                 if (qDepth <= 0.0f)
                     continue;
                 float3 qN = DecodeGbufferNormal(gGBuffer2.Load(int3(gbTap, 0)).xyz);
                 float bw = (dx == 0 ? (1.0f - fracT.x) : fracT.x) * (dy == 0 ? (1.0f - fracT.y) : fracT.y);
-                float wn = pow(saturate(dot(centerN, qN)), phiNormal * 0.5f);
-                float wz = exp(-abs(centerDepth - qDepth) / depthScale);
+                float similarity = saturate(dot(centerN, qN));
+                float wn = pow(similarity, phiNormal * 0.5f);
+                float dz = abs(centerDepth - qDepth);
+                float wz = exp(-dz / depthScale);
+                // Keep a same-depth fallback for grazing or subpixel surfaces
+                // where all normal weights vanish. Never borrow the backdrop.
+                float score = wz * (0.1f + similarity) * (0.1f + bw);
+                if (score > bestScore && dz < 0.04f * centerDepth) {
+                    bestScore = score;
+                    fallback = float4(max(val.rgb, 0.0f), 1.0f);
+                }
                 float w = bw * wn * wz;
                 if (w > 1e-5f) {
                     wSum += w;
@@ -1287,9 +1383,7 @@ void RayHybridGiSvgfAtrousCS(uint3 tid : SV_DispatchThreadID) {
         if (wSum > 1e-5f) {
             gOutputGi[p] = float4(clamp(rgbSum / wSum, 0.0f, 65504.0f), 1.0f);
         } else {
-            int2 nn = clamp(int2(floor(tc + 0.5f)), int2(0, 0), inSize - int2(1, 1));
-            float4 val = gGiAtrousIn.Load(int3(nn, 0));
-            gOutputGi[p] = float4(max(val.rgb, 0.0f), val.a >= 0.0f ? 1.0f : 0.0f);
+            gOutputGi[p] = fallback;
         }
         return;
     }
@@ -1298,7 +1392,7 @@ void RayHybridGiSvgfAtrousCS(uint3 tid : SV_DispatchThreadID) {
     uint gbH = gDimsStep.y;
     gGBuffer4.GetDimensions(gbW, gbH);
     uint2 gbSize = uint2(max(gbW, 1u), max(gbH, 1u));
-    uint2 traceScale = max(uint2(1u, 1u), (gbSize + gDimsStep.xy - uint2(1u, 1u)) / max(gDimsStep.xy, uint2(1u, 1u)));
+    uint2 traceScale = 1u + uint2(gbSize > gDimsStep.xy);
     int2 gbP = min(p * int2(traceScale), int2(gbSize) - int2(1, 1));
     float4 center = gGiAtrousIn.Load(int3(p, 0));
     float centerDepth = gGBuffer4.Load(int3(gbP, 0)).x;

@@ -1,5 +1,5 @@
-#include "mikudancestudio/scene_display_options.hpp"
 #include "editor_settings.hpp"
+#include "mikudancestudio/scene_display_options.hpp"
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -156,10 +156,15 @@ EditorSettings EditorSettingsStore::Load(QString& diagnostic) const {
     s.hybridRtOverride = object["hybridRtOverride"].toBool(s.hybridRtOverride);
     s.hybridRtEnabled = object["hybridRtEnabled"].toBool(s.hybridRtEnabled);
     s.hybridRtShadows = object["hybridRtShadows"].toBool(s.hybridRtShadows);
-    s.hybridRtao = object["hybridRtao"].toBool(s.hybridRtao);
+    const auto aoMode = object.value("aoMode");
+    s.aoMode = aoMode.toInt();
+    if (aoMode.isUndefined() && s.hybridRtOverride && object["hybridRtao"].isBool())
+        s.aoMode = int(object["hybridRtao"].toBool() ? AmbientOcclusionMode::Rtao
+                                                     : AmbientOcclusionMode::Gtao);
     s.hybridSurfelGi = object["hybridSurfelGi"].toBool(s.hybridSurfelGi);
     s.hybridSsrPtFallback = object["hybridSsrPtFallback"].toBool(s.hybridSsrPtFallback);
     s.hybridSvgf = object["hybridSvgf"].toBool(s.hybridSvgf);
+    s.hybridRtQuality = object["hybridRtQuality"].toInt(s.hybridRtQuality);
     s.separate = object["separate"].toBool(s.separate);
     s.alwaysOnTop = object["alwaysOnTop"].toBool(s.alwaysOnTop);
     s.separateGeometry = QByteArray::fromBase64(object["geometry"].toString().toLatin1(),
@@ -213,10 +218,12 @@ bool EditorSettingsStore::Save(const EditorSettings& input, QString& diagnostic)
                                   {"hybridRtOverride", s.hybridRtOverride},
                                   {"hybridRtEnabled", s.hybridRtEnabled},
                                   {"hybridRtShadows", s.hybridRtShadows},
-                                  {"hybridRtao", s.hybridRtao},
+                                  {"aoMode", s.aoMode},
+                                  {"hybridRtao", s.aoMode == int(AmbientOcclusionMode::Rtao)},
                                   {"hybridSurfelGi", s.hybridSurfelGi},
                                   {"hybridSsrPtFallback", s.hybridSsrPtFallback},
                                   {"hybridSvgf", s.hybridSvgf},
+                                  {"hybridRtQuality", s.hybridRtQuality},
                                   {"separate", s.separate},
                                   {"alwaysOnTop", s.alwaysOnTop},
                                   {"geometry", QString::fromLatin1(s.separateGeometry.toBase64())},

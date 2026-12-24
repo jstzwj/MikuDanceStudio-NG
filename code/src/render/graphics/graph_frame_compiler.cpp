@@ -6,6 +6,20 @@
 
 namespace mikudancestudio::graphics {
 
+std::shared_ptr<const rhi::SharedRgbaBuffer>
+ShareFrameTarget(RenderTextureHandle target, unsigned width, unsigned height,
+                 const std::array<std::uint8_t, 16>& destinationDevice) {
+    auto* runtime = detail::ActiveRuntime();
+    if (!runtime || !runtime->context || !runtime->context->Renderer() || !runtime->lastScene)
+        return {};
+    auto& context = *runtime->context;
+    auto& device = context.Device();
+    if (device.SharedRgbaDeviceId() != destinationDevice)
+        return {};
+    const auto source = context.NativeRenderTexture(runtime->lastScene, target);
+    return source ? device.ShareRgba(source, width, height, context.Pending()) : nullptr;
+}
+
 MeshHandle ImportFrameMesh(const rhi::ModelReplayDraw& draw,
                            std::shared_ptr<const rhi::ModelReplayResource> vertices,
                            std::shared_ptr<const rhi::ModelReplayResource> indices,

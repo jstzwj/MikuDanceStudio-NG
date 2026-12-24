@@ -9,9 +9,17 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
 
 namespace mikudancestudio::ray {
+
+struct RayMaterialParams;
+// Resolve the shared MMD inputs before the raster and reference renderers
+// specialize their lighting and transport.
+void ApplySceneLight(const render::SceneLightSnapshot& light, RayConfig& config);
+RayMaterialParams ResolveSceneMaterial(const render::SceneDrawItem& item, const RayConfig& config);
+std::array<float, 3> LinearAlbedo(const RayMaterialParams& material);
 
 // Rows contain a pixel guard, three projected vertices per occluder, then
 // two rows per candidate (NDC rectangle and nearest depth).
@@ -29,7 +37,8 @@ RayConfig ResolveRayConfig(const SceneDisplayOptions& display,
 
 // False when the list carries MMD material state the Ray-default path does
 // not express yet: additive ("Add") material blending on model materials,
-// which needs the native normal + additive two-pass, and material tint morphs.
+// which needs the native normal + additive two-pass, and unsupported tint
+// cascades. PMX multiply/add sphere maps use evaluated per-subset tints.
 // Additive accessories are supported (premultiplied additive forward layers).
 // Hosts that can build the Legacy path should fall back rather than drop those
 // pixels; the predicate is stable across a sequence, so the chosen renderer
@@ -60,11 +69,13 @@ std::string RayDefaultUnavailableReason(const render::SceneRenderList& sceneList
 
 // Primary entry point: compile a renderer-agnostic SceneRenderList directly
 // into the 19-pass Ray-MMD PBR RenderFrame, without building or scraping a
-// legacy fixed-function RenderFrame.
+// legacy fixed-function RenderFrame. A compatible preview adapter can consume
+// the completed hybrid image through FrameCopy::shared instead of a CPU upload.
 bool BuildRaySceneFrame(const render::SceneRenderList& sceneList, const RayConfig& config,
                         rhi::RenderFrame& outFrame, std::string& reason,
                         bool* reusedSchedule = nullptr, const HiZDispatch& hiz = {},
-                        const ViewportDisplayBackground* display = nullptr);
+                        const ViewportDisplayBackground* display = nullptr,
+                        std::optional<std::array<std::uint8_t, 16>> sharedDevice = std::nullopt);
 
 // Compatibility bridge: extracts a SceneRenderList from an already-built legacy
 // RenderFrame and delegates to the primary SceneRenderList overload.
@@ -72,7 +83,7 @@ bool BuildRaySceneFrame(const rhi::RenderFrame& legacyFrame, const RayConfig& co
                         std::uint32_t width, std::uint32_t height, rhi::RenderFrame& outFrame,
                         std::string& reason);
 
-// Releases cached GPU resources held by the live hybrid Ray-MMD execution bridge.
+// Release the calling render worker's cached Hybrid RT resources.
 void ResetRayHybridBridge();
 
 } // namespace mikudancestudio::ray

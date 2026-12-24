@@ -33,8 +33,8 @@ function(mds_add_editor_core)
             target_link_libraries(ray_default_scene_test PRIVATE mikudancestudio_editor_core
                 mikudancestudio_scene_render mikudancestudio_ray_scene_passes)
             target_compile_definitions(ray_default_scene_test PRIVATE
-                MDS_TEST_SOURCE_DIR="${root}"
-                MDS_TEST_ASSETS_DIR="${CMAKE_BINARY_DIR}/assets")
+                MDS_TEST_SOURCE_DIR="${root}/.."
+                MDS_TEST_ASSETS_DIR="${root}/../res/assets")
             add_test(NAME ray_default_scene COMMAND ray_default_scene_test)
             add_test(NAME ray_camera_visibility COMMAND ray_default_scene_test --visibility)
             set_tests_properties(ray_default_scene PROPERTIES LABELS "graphics;gpu;ray"

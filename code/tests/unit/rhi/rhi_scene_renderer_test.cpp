@@ -311,6 +311,63 @@ int VerifySimultaneousVersions() {
     CHECK(renderer.Collect() && gpu.handles.empty());
     return 0;
 }
+int VerifyTargetPool() {
+    DelayedDevice gpu;
+    SceneRenderer renderer(gpu);
+    renderer.SetTargetPoolBudget(65536);
+    PreparedModelFrame prepared;
+    CompletionToken token;
+    RenderFrame frame;
+    frame.targets = {{1, {4, 2, TextureFormat::Rgba8, unsigned(TextureAccess::ColorAttachment)}}};
+    auto source = gpu.CreateTexture({4, 2});
+    frame.targets[0].description.access |= unsigned(TextureAccess::Sampled);
+    frame.passes.emplace_back().copy = FrameCopy{{}, 1};
+    frame.passes.front().copy->resident =
+        std::make_shared<ResidentRgbaTexture>(ResidentRgbaTexture{source, 4, 2});
+
+    // A submitted target remains in flight even after the scene is unloaded.
+    CHECK(renderer.Prepare(1, frame, prepared) && renderer.Submit(prepared, token));
+    auto first = renderer.TargetHandle(1, 1);
+    CHECK(renderer.Unload(1) && !renderer.Stats().pooledTargets);
+    CHECK(renderer.Prepare(2, frame, prepared) && renderer.Submit(prepared, token));
+    auto second = renderer.TargetHandle(2, 1);
+    CHECK(first.index != second.index && gpu.handles.count(first.index));
+    gpu.completed = token.value;
+    CHECK(renderer.Unload(2) && renderer.Stats().pooledTargets == 1);
+    CHECK(!renderer.TargetHandle(2, 1));
+    CHECK(renderer.Prepare(3, frame, prepared) && renderer.Submit(prepared, token));
+    CHECK(renderer.TargetHandle(3, 1).index == second.index);
+    CHECK(renderer.Stats().targetReuses == 1 && renderer.Stats().targetCreations == 2);
+    gpu.completed = token.value;
+    CHECK(renderer.Unload(3));
+
+    // Neither history nor a different usage may take a cached allocation.
+    frame.targets[0].history = ClearColor{};
+    CHECK(renderer.Prepare(4, frame, prepared));
+    CHECK(renderer.TargetHandle(4, 1).index != second.index && renderer.Unload(4));
+    frame.targets[0].history.reset();
+    frame.targets[0].description.access |= unsigned(TextureAccess::CopySource);
+    CHECK(renderer.Prepare(5, frame, prepared) && renderer.Submit(prepared, token));
+    CHECK(renderer.TargetHandle(5, 1).index != second.index);
+    gpu.completed = token.value;
+    CHECK(renderer.Unload(5) && !gpu.handles.count(second.index));
+    CHECK(renderer.Stats().pooledTargetBytes == 65536);
+    ++gpu.epoch;
+    CHECK(renderer.Prepare(6, frame, prepared) && renderer.Submit(prepared, token));
+    CHECK(renderer.Stats().targetReuses == 1);
+    gpu.completed = token.value;
+    const auto retained = renderer.TargetHandle(6, 1);
+    CHECK(!renderer.Unload(6, 999) && renderer.TargetHandle(6, 1).index == retained.index);
+    CHECK(renderer.Unload(6, 1) && renderer.TargetHandle(6, 1).index == retained.index);
+    CHECK(renderer.Prepare(6, frame, prepared) && renderer.Submit(prepared, token));
+    CHECK(renderer.TargetHandle(6, 1).index == retained.index);
+    gpu.completed = token.value;
+    CHECK(renderer.Unload(6));
+    renderer.SetTargetPoolBudget(0);
+    CHECK(renderer.Collect() && !renderer.Stats().pooledTargets);
+    CHECK(gpu.Destroy(source) && gpu.handles.empty());
+    return 0;
+}
 int VerifyResidentCopy() {
     DelayedDevice gpu, foreign;
     bool released = false;
@@ -387,6 +444,31 @@ int main() {
     }
     CHECK(renderer.Prepare(1, stream, f));
     CHECK(VerifyBufferPool() == 0);
+    CHECK(VerifyTargetPool() == 0);
+    {
+        DelayedDevice gpu;
+        SceneRenderer cached(gpu);
+        cached.SetReplayPoolBudget(3 * 65536);
+        PreparedModelFrame prepared;
+        CompletionToken completion;
+        const auto submit = [&](const ModelReplayStream& input) {
+            return cached.Prepare(1, input, prepared) && cached.Submit(prepared, completion);
+        };
+        CHECK(submit(stream));
+        gpu.completed = completion.value;
+        CHECK(cached.Unload(1) && cached.Stats().pooledReplayBytes == 3 * 65536);
+        CHECK(submit(stream) && gpu.uploads == 3 && cached.Stats().replayReuses == 3);
+        gpu.completed = completion.value;
+        CHECK(cached.Unload(1));
+        auto changed = stream;
+        ++changed.resources[2].texture.levels[0].pixels[0];
+        CHECK(submit(changed) && gpu.uploads == 4 && cached.Stats().replayReuses == 5);
+        // In-flight entries must not enter the pool even on an immediate unload.
+        CHECK(cached.Unload(1) && cached.Stats().pooledReplayBytes == 65536);
+        cached.SetReplayPoolBudget(0);
+        gpu.completed = completion.value;
+        CHECK(cached.Collect() && gpu.handles.empty());
+    }
     CHECK(VerifySimultaneousVersions() == 0);
     CompletionToken token;
     for (unsigned n = 0; n < 1000; ++n) {

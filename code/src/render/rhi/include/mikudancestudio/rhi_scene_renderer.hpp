@@ -17,6 +17,10 @@ struct SceneRendererStats {
                 retiringBufferBytes = 0, peakRetiringResources = 0;
     std::size_t residentResources = 0, retiringResources = 0, cpuResources = 0;
     std::size_t residentTargets = 0;
+    std::uint64_t targetCreations = 0, targetReuses = 0;
+    std::size_t pooledTargets = 0, pooledTargetBytes = 0;
+    std::uint64_t replayReuses = 0;
+    std::size_t pooledReplayBytes = 0;
 };
 class PreparedModelFrame {
 public:
@@ -57,7 +61,15 @@ public:
     // A new Prepare for the same scene invalidates the prior prepared frame.
     ModelReplayResult Submit(const PreparedModelFrame&, CompletionToken&);
     bool Collect();
-    bool Unload(std::uint64_t scene);
+    // Retire all frame resources and version stamps. Up to two named history targets
+    // can remain resident for the next submission under the same scene ID.
+    bool Unload(std::uint64_t scene, std::uint64_t keepTarget = 0, std::uint64_t keepTarget2 = 0);
+    // Opt in to recycling completed, frame-local attachments across scene
+    // unloads. The budget covers estimated idle image bytes. Zero disables it.
+    void SetTargetPoolBudget(std::size_t bytes);
+    // Optional cache of completed immutable uploads. Namespace/version validation
+    // still applies, and a hit requires identical descriptors and payload.
+    void SetReplayPoolBudget(std::size_t bytes);
     // Wait for old-device work before releasing handles, retain CPU snapshots.
     bool Rebind(Device&, std::uint32_t timeoutMs = 5000);
     // Release old GPU ownership while preserving CPU versions. Required before

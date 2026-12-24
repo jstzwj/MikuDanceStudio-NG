@@ -8,6 +8,8 @@ namespace mikudancestudio::runtime {
 struct SceneCounters {
     std::uint64_t frames = 0, preparedModels = 0, publishedModels = 0;
     std::uint64_t editorUpdates = 0;
+    // Subset of frames advanced by idle simulation, excluding seeks and playback.
+    std::uint64_t idleFrames = 0;
 };
 struct PhysicsDebugBody {
     std::uint8_t shape = 0; // PMD sphere/box/capsule convention.

@@ -212,6 +212,7 @@ struct Material {
     std::array<std::shared_ptr<const MaterialTextureAsset>, 3> textures;
     std::array<float, 4> toonColor{1, 1, 1, 1};
     bool screen = false;
+    bool unsupportedTint = false;
 };
 ModelMaterialInputs Inputs(const format::MaterialData& src, bool pmd, const Material& saved) {
     ModelMaterialInputs m;
@@ -339,7 +340,55 @@ struct SceneFrameProducer::Impl {
         std::uint64_t nextId = 0;
         std::unordered_map<std::string, CachedTextureResource> entries;
 
+        struct TintedTexture {
+            std::shared_ptr<const ModelReplayResource> source;
+            std::array<float, 4> multiply{}, add{};
+            std::shared_ptr<const ModelReplayResource> result;
+        };
+        std::unordered_map<std::size_t, TintedTexture> tinted;
+
         explicit ExtractTextureCache(std::uint64_t baseId) : nextId(baseId) {}
+
+        // Ray uses a single albedo for the lit and shaded sides. Bake a shared
+        // PMX base/toon RGB transform once, before either renderer decodes sRGB.
+        void ApplySharedTint(std::size_t subset, SceneMaterialSnapshot& material,
+                             const std::array<float, 4>& multiply,
+                             const std::array<float, 4>& add) {
+            if (multiply == std::array<float, 4>{1, 1, 1, 1} && add == std::array<float, 4>{})
+                return;
+            auto& source = material.baseTexture;
+            if (!source) {
+                if (material.toonTexture)
+                    for (int c = 0; c < 3; ++c)
+                        material.diffuse[c] *= std::clamp(multiply[c] + add[c], 0.f, 1.f);
+                return;
+            }
+            // Retain only the latest transform per subset. Queued frames own
+            // their previous immutable version until the GPU retires it.
+            auto& cached = tinted[subset];
+            if (cached.source != source || cached.multiply != multiply || cached.add != add) {
+                auto result = std::make_shared<ModelReplayResource>(*source);
+                if (cached.result)
+                    result->key = {cached.result->key.id, cached.result->key.version + 1};
+                else
+                    result->key = {nextId++, 1};
+                std::uint8_t lut[3][256];
+                for (int c = 0; c < 3; ++c)
+                    for (int v = 0; v < 256; ++v) {
+                        const float channel = (v / 255.f) * multiply[c] + add[c];
+                        lut[c][v] = std::uint8_t(std::clamp(channel, 0.f, 1.f) * 255.f + .5f);
+                    }
+                for (auto& level : result->texture.levels) {
+                    auto* pixels = level.pixels.data();
+                    for (std::size_t i = 0; i + 3 < level.pixels.size(); i += 4)
+                        for (int c = 0; c < 3; ++c)
+                            pixels[i + c] = lut[c][pixels[i + c]];
+                    level.pixels.Seal();
+                }
+                cached = {source, multiply, add, std::move(result)};
+            }
+            source = cached.result;
+        }
 
         std::shared_ptr<const ModelReplayResource>
         Resolve(const std::shared_ptr<const MaterialTextureAsset>& asset, bool srgb = false) {
@@ -386,9 +435,6 @@ struct SceneFrameProducer::Impl {
         float outlineScale = 0;
         std::uint32_t outlineDiffuse = 0;
         unsigned outlineMode = 0;
-        // Stable capability bit: material morphs that touch the tint cascade.
-        // The Ray path consumes only the evaluated colour/specular channels.
-        bool materialTintMorphs = false;
         ExtractTextureCache extractTextures;
         std::shared_ptr<const ModelReplayResource> cachedMainVertices;
         std::shared_ptr<const ModelReplayResource> cachedIndices;
@@ -506,25 +552,6 @@ bool SceneFrameProducer::Load(const Resources& scene, const SceneRenderSources& 
                     model->edgeMaterials[vertex] = unsigned(m);
                 }
             }
-        // MMD tint morphs feed the texture/sphere/toon cascade that the
-        // Ray path does not consume. Record the capability once at load so
-        // a host keeps one renderer for the whole sequence instead of
-        // switching when a morph weight crosses zero.
-        for (const auto& morph : doc.morphs) {
-            if (morph.header.type != 8)
-                continue;
-            for (const auto& offset : morph.offsets) {
-                bool touchesTint = false;
-                for (int c = 16; c < 28; ++c)
-                    touchesTint |= offset.values[c] != 0.0f;
-                if (touchesTint) {
-                    model->materialTintMorphs = true;
-                    break;
-                }
-            }
-            if (model->materialTintMorphs)
-                break;
-        }
         if (!model->geometry->SetIndices(IndexFormat::UInt32, doc.indices.data(),
                                          doc.indices.size() * sizeof(std::int32_t)))
             return Fail(reason, "model_indices");
@@ -609,6 +636,40 @@ bool SceneFrameProducer::Load(const Resources& scene, const SceneRenderSources& 
                 !Texture(directory, saved.sphere, saved.textures[2], reason))
                 return false;
             model->materials.push_back(std::move(saved));
+        }
+        // Decide once for the entire motion, even when the current weight is zero.
+        // PMX encodes identity as one for multiply and zero for add.
+        for (const auto& morph : doc.morphs) {
+            if (morph.header.type != 8)
+                continue;
+            for (const auto& offset : morph.offsets) {
+                const float identity = offset.operation ? 0.f : 1.f;
+                const auto changes = [&](int channel) {
+                    const auto* first = offset.values + channel;
+                    return std::any_of(first, first + 4,
+                                       [identity](float v) { return v != identity; });
+                };
+                const bool base = changes(16), sphere = changes(20), toon = changes(24);
+                if (!base && !sphere && !toon)
+                    continue;
+                const bool sharedRgb =
+                    offset.values[19] == identity &&
+                    std::equal(offset.values + 16, offset.values + 20, offset.values + 24);
+                const auto mark = [&](std::size_t n) {
+                    auto& saved = model->materials[n];
+                    const auto mode = doc.materials[n].fields.sphereMode;
+                    const bool boundTint =
+                        (base && saved.textures[1]) || (toon && saved.textures[0]);
+                    if ((boundTint && !sharedRgb) || (sphere && saved.textures[2] && mode == 3))
+                        saved.unsupportedTint = true;
+                };
+                if (offset.index < 0) {
+                    for (std::size_t n = 0; n < model->materials.size(); ++n)
+                        mark(n);
+                } else if (std::size_t(offset.index) < model->materials.size()) {
+                    mark(offset.index);
+                }
+            }
         }
         next->models.emplace(std::uint8_t(slot), std::move(model));
     }
@@ -1598,6 +1659,7 @@ bool SceneFrameProducer::ExtractScene(const runtime::SceneRuntime& scene,
         return Fail(reason, "scene_camera");
 
     outList.source.frame = frame.scene.frame;
+    outList.playing = scene.Playing();
     outList.camera.view = cameraPipe.shader.view;
     outList.camera.projection = cameraPipe.shader.projection;
     outList.camera.world = cameraPipe.shader.world;
@@ -1613,6 +1675,18 @@ bool SceneFrameProducer::ExtractScene(const runtime::SceneRuntime& scene,
     outList.light.color = {frame.scene.lightState[0], frame.scene.lightState[1],
                            frame.scene.lightState[2]};
 
+    std::shared_ptr<const ModelReplayResource> screenVideo;
+    if (doc && ScreenCaptureKind(doc->view.captureMode) == ScreenCaptureKind::BackgroundRefresh &&
+        settings.video) {
+        if (impl_->videoTexture.key.version == UINT64_MAX)
+            return Fail(reason, "background_video_version_exhausted");
+        auto video = std::make_shared<ModelReplayResource>();
+        video->key = impl_->videoTexture.key;
+        video->key.version = ++impl_->videoTexture.key.version;
+        video->kind = ReplayResourceKind::Texture;
+        video->texture.levels = {*settings.video};
+        screenVideo = std::move(video);
+    }
     if (includeGroundGrid && doc && doc->view.groundGrid) {
         const ClearColor clearColor =
             doc->appearance.blackBackground ? ClearColor{0, 0, 0, 0} : ClearColor{1, 1, 1, 0};
@@ -1823,7 +1897,13 @@ bool SceneFrameProducer::ExtractScene(const runtime::SceneRuntime& scene,
                 item.material.shininess = pose.material.specularPower;
                 item.material.doubleSided = !pmd && (pose.material.flags & 1) != 0;
                 item.material.additive = additive;
-                item.material.materialTintMorphs = model.materialTintMorphs;
+                item.material.materialTintMorphs = saved.unsupportedTint;
+                if (!pmd && saved.textures[2] &&
+                    (pose.material.sphereMode == 1 || pose.material.sphereMode == 2)) {
+                    item.material.sphereMode = pose.material.sphereMode;
+                    item.material.sphereMultiply = pose.sphereTint;
+                    item.material.sphereAdd = pose.sphereAdd;
+                }
                 item.material.drawsOutline =
                     outlineAllowed &&
                     (pmd ? pose.material.flags != 0 : (pose.material.flags & 16) != 0);
@@ -1843,6 +1923,25 @@ bool SceneFrameProducer::ExtractScene(const runtime::SceneRuntime& scene,
                 item.material.toonTexture = model.extractTextures.Resolve(saved.textures[0]);
                 item.material.baseTexture = model.extractTextures.Resolve(saved.textures[1]);
                 item.material.sphereTexture = model.extractTextures.Resolve(saved.textures[2]);
+                if (!pmd && !saved.unsupportedTint)
+                    model.extractTextures.ApplySharedTint(
+                        n, item.material,
+                        item.material.baseTexture ? pose.textureTint : pose.toonTint,
+                        item.material.baseTexture ? pose.textureAdd : pose.toonAdd);
+                if (pmd) {
+                    // A lone PMD .sph/.spa occupies the first texture slot, but
+                    // uses camera normals. Keep the stock suffix and pair rules.
+                    MaterialTextureLayout layout;
+                    BuildMaterialTextureLayout(true, saved.base, saved.sphere, 0, layout);
+                    if (layout.stages[1].role == MaterialTextureRole::Sphere)
+                        item.material.sphereTexture = std::move(item.material.baseTexture);
+                    if (item.material.sphereTexture) {
+                        const auto& stage = layout.stages[1].role == MaterialTextureRole::Sphere
+                                                ? layout.stages[1]
+                                                : layout.stages[2];
+                        item.material.sphereMode = stage.color == MaterialCombine::Add ? 2 : 1;
+                    }
+                }
                 outList.draws.push_back(std::move(item));
             }
             first += unsigned(count);
@@ -1901,6 +2000,10 @@ bool SceneFrameProducer::ExtractScene(const runtime::SceneRuntime& scene,
                 draw.sceneObject = 257u + unsigned(pose.slot);
                 draw.sceneSubset = int(s);
                 draw.world = accWorld;
+                draw.accessoryPlacement = placement;
+                draw.animatedPlacement = pose.parentModel >= 0 ||
+                                         !item->keyRecords.sparse.empty() ||
+                                         item->keyRecords.dense.size() > 1;
                 draw.vertexLayout = geomSnap.main.vertexLayout;
                 draw.vertices = accessory.cachedMainVertices;
                 draw.indices = accessory.cachedIndices;
@@ -1916,6 +2019,20 @@ bool SceneFrameProducer::ExtractScene(const runtime::SceneRuntime& scene,
                 draw.material.doubleSided = true;
                 draw.material.additive = item->state.additiveBlend != 0;
                 draw.material.baseTexture = accessory.extractTextures.Resolve(saved.textures[1]);
+                if (saved.screen) {
+                    const auto capture = ScreenCaptureKind(doc->view.captureMode);
+                    if (capture == ScreenCaptureKind::FullFrame ||
+                        capture == ScreenCaptureKind::CropFourByThree) {
+                        const auto rect = ScreenSourceRect(
+                            {0, 0, int(settings.width), int(settings.height)}, capture);
+                        draw.material.screenUv = {float(rect.right - rect.left) / settings.width,
+                                                  float(rect.bottom - rect.top) / settings.height,
+                                                  float(rect.left) / settings.width,
+                                                  float(rect.top) / settings.height};
+                    } else {
+                        draw.material.baseTexture = screenVideo;
+                    }
+                }
                 draw.material.sphereTexture = accessory.extractTextures.Resolve(saved.textures[2]);
                 outList.draws.push_back(std::move(draw));
             }

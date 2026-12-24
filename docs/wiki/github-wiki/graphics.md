@@ -12,7 +12,7 @@ CommandBuffer / Graphics / SystemInfo / CommandBufferPool：应用层录制、�
 | [`AccelerationStructureInstance`](#accelerationstructureinstance) | 结构体 | 应用层 TLAS 实例描述：引用 BLAS 句柄、3×4 仿射变换、customIndex、掩码与 forceOpaque |
 | [`AccelerationStructureTriangleGeometry`](#accelerationstructuretrianglegeometry) | 结构体 | 应用层 BLAS 三角形几何描述：float3 顶点位置指针、顶点数与步幅、可选 uint32 索引及不透明标记 |
 | [`BlendFactor`](#blendfactor) | 枚举 | 混合因子；与 RHI 的 BatchRasterState 对应 |
-| [`BufferDesc`](#bufferdesc) | 结构体 | 通用缓冲描述：用途、字节数、是否动态更新，以及结构化缓冲区的元素步长 |
+| [`BufferDesc`](#bufferdesc) | 结构体 | 通用缓冲描述，包含用途、字节数、动态更新、结构化元素步长以及优先使用设备本地显存的提示 |
 | [`BufferUsage`](#bufferusage) | 枚举 | GraphicsBuffer 的用途：顶点、索引、常量或结构化缓冲 |
 | [`ByteView`](#byteview) | 结构体 | 只读字节视图；命令与资源创建会复制所需字节，不持有调用方内存 |
 | [`Color`](#color) | 结构体 | 线性 RGBA 颜色值，用于清屏与历史初始化 |
@@ -46,7 +46,7 @@ CommandBuffer / Graphics / SystemInfo / CommandBufferPool：应用层录制、�
 | [`GraphicsFenceType`](#graphicsfencetype) | 枚举 | GraphicsFence 的同步类型：图形队列或异步队列 |
 | [`GraphicsFormat`](#graphicsformat) | 枚举 | 公共纹理/渲染目标格式；由 Graphics 层映射到 RHI 内部格式，sRGB 与线性 UNORM 分开表达 |
 | [`GraphicsHost`](#graphicshost) | 类 | 宿主生命周期边界：离屏或窗口上下文、帧提交/回读/释放、LiveFrameCount/PendingFrameCount/MemoryStats，并支持同进程多宿主并存与线程局部上下文绑定；普通应用不接触 Device/Swapchain |
-| [`GraphicsMemoryStats`](#graphicsmemorystats) | 结构体 | 后端内存只读统计：当前 allocatedBytes 与峰值 peakAllocatedBytes；Vulkan 为 backend-owned VkDeviceMemory，非 Vulkan 返回零 |
+| [`GraphicsMemoryStats`](#graphicsmemorystats) | 结构体 | 宿主的渲染目标创建、回放资源上传、复用累计次数与空闲池估算字节数 |
 | [`GraphicsModelMotion`](#graphicsmodelmotion) | 结构体 | 按模型槽的 VMD 动作描述：slot 为槽号，path 为动作文件；独立模型走 MotionClip，PMM 场景通过 session 轨道替换 |
 | [`GraphicsModelSlot`](#graphicsmodelslot) | 结构体 | PMM 显式模型槽：slot 为 PMM 槽号，path 为该槽模型文件；优先于按位置排列的 modelPaths |
 | [`GraphicsResult`](#graphicsresult) | 结构体 | 执行/创建结果：success 加可读 reason；失败不产生半帧 |
@@ -226,7 +226,7 @@ enum class BlendFactor
 
 *结构体*
 
-通用缓冲描述：用途、字节数、是否动态更新，以及结构化缓冲区的元素步长。
+通用缓冲描述，包含用途、字节数、动态更新、结构化元素步长以及优先使用设备本地显存的提示。
 
 ```cpp
 struct BufferDesc
@@ -240,6 +240,7 @@ struct BufferDesc
 | `size` | `std::size_t` | `0` | - |
 | `dynamic` | `bool` | `false` | - |
 | `stride` | `std::uint32_t` | `0` | Element stride for BufferUsage::Structured. Nonzero declares a structured buffer to the backend; zero keeps a raw byte view. |
+| `preferDeviceLocal` | `bool` | `false` | - |
 
 ---
 
@@ -901,7 +902,7 @@ struct ComputeBufferBinding
 struct ComputeFence
 ```
 
-来源：[`code/include/mikudancestudio/graphics/types.hpp:348`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/include/mikudancestudio/graphics/types.hpp#L348)
+来源：[`code/include/mikudancestudio/graphics/types.hpp:349`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/include/mikudancestudio/graphics/types.hpp#L349)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -1195,7 +1196,7 @@ enum class CullMode
 struct DeviceLimits
 ```
 
-来源：[`code/include/mikudancestudio/graphics/types.hpp:300`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/include/mikudancestudio/graphics/types.hpp#L300)
+来源：[`code/include/mikudancestudio/graphics/types.hpp:301`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/include/mikudancestudio/graphics/types.hpp#L301)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -1291,7 +1292,7 @@ drawSceneObjectPass.Execute(context);
 struct FormatSupport
 ```
 
-来源：[`code/include/mikudancestudio/graphics/types.hpp:293`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/include/mikudancestudio/graphics/types.hpp#L293)
+来源：[`code/include/mikudancestudio/graphics/types.hpp:294`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/include/mikudancestudio/graphics/types.hpp#L294)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -1896,7 +1897,7 @@ enum class GraphicsDeviceType
 struct GraphicsFeatures
 ```
 
-来源：[`code/include/mikudancestudio/graphics/types.hpp:306`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/include/mikudancestudio/graphics/types.hpp#L306)
+来源：[`code/include/mikudancestudio/graphics/types.hpp:307`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/include/mikudancestudio/graphics/types.hpp#L307)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -1929,7 +1930,7 @@ struct GraphicsFeatures
 struct GraphicsFence
 ```
 
-来源：[`code/include/mikudancestudio/graphics/types.hpp:340`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/include/mikudancestudio/graphics/types.hpp#L340)
+来源：[`code/include/mikudancestudio/graphics/types.hpp:341`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/include/mikudancestudio/graphics/types.hpp#L341)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -2023,7 +2024,12 @@ enum class GraphicsFormat
 class GraphicsHost
 ```
 
-来源：[`code/include/mikudancestudio/graphics_host.hpp:69`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/include/mikudancestudio/graphics_host.hpp#L69)
+来源：[`code/include/mikudancestudio/graphics_host.hpp:71`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/include/mikudancestudio/graphics_host.hpp#L71)
+
+**注意**
+
+- 单渲染场景调用 UnloadScene 时可传入需要跨帧保留的目标，下一帧继续使用相同的场景编号。
+- 离屏宿主可通过 SetTargetPoolBudget 设定空闲渲染目标的复用预算。设为零会停止缓存并退役已有空闲目标。
 
 **方法**
 
@@ -2226,15 +2232,17 @@ auto result = graphicsHost.WaitForPending(timeoutMs, reason);
 
 </details>
 
-<details><summary><code>bool UnloadScene(std::uint64_t scene, std::string& reason)</code></summary>
+<details><summary><code>bool UnloadScene(std::uint64_t scene, std::string& reason, RenderTextureHandle keepTarget = {}, RenderTextureHandle keepTarget2 = {})</code></summary>
 
 | 参数 | 类型 | 默认值 |
 | --- | --- | --- |
 | `scene` | `std::uint64_t` | - |
 | `reason` | `std::string&` | - |
+| `keepTarget` | `RenderTextureHandle` | `{}` |
+| `keepTarget2` | `RenderTextureHandle` | `{}` |
 
 ```cpp
-auto result = graphicsHost.UnloadScene(scene, reason);
+auto result = graphicsHost.UnloadScene(scene, reason, keepTarget, keepTarget2);
 ```
 
 </details>
@@ -2272,9 +2280,49 @@ auto result = graphicsHost.PendingFrameCount();
 
 </details>
 
+<details><summary><code>void SetTargetPoolBudget(std::size_t bytes)</code></summary>
+
+Recycle completed frame-local targets up to this estimated idle byte budget. Disabled by default. Shrinking the budget retires excess images.
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `bytes` | `std::size_t` | - |
+
+```cpp
+graphicsHost.SetTargetPoolBudget(bytes);
+```
+
+</details>
+
+<details><summary><code>void SetReplayPoolBudget(std::size_t bytes)</code></summary>
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `bytes` | `std::size_t` | - |
+
+```cpp
+graphicsHost.SetReplayPoolBudget(bytes);
+```
+
+</details>
+
+<details><summary><code>void SetComputeProfiling(bool enabled)</code></summary>
+
+Request per-dispatch GPU timestamps for synchronous render graph compute runs.
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `enabled` | `bool` | - |
+
+```cpp
+graphicsHost.SetComputeProfiling(enabled);
+```
+
+</details>
+
 <details><summary><code>GraphicsMemoryStats MemoryStats() const</code></summary>
 
-Backend-owned device memory when available; zeros for non-Vulkan.
+Target cache counters plus backend memory totals where available.
 
 ```cpp
 auto result = graphicsHost.MemoryStats();
@@ -2395,7 +2443,7 @@ auto result = graphicsHost.Bind();
 
 *结构体*
 
-后端内存只读统计：当前 allocatedBytes 与峰值 peakAllocatedBytes；Vulkan 为 backend-owned VkDeviceMemory，非 Vulkan 返回零。
+宿主的渲染目标创建、回放资源上传、复用累计次数与空闲池估算字节数。Vulkan 另提供后端持有的设备内存当前值 allocatedBytes 和峰值 peakAllocatedBytes。
 
 > Host-only lifetime owner. Applications record through CommandBuffer/Graphics; device and swapchain details stay inside the implementation.
 
@@ -2409,6 +2457,12 @@ struct GraphicsMemoryStats
 | --- | --- | --- | --- |
 | `allocatedBytes` | `std::uint64_t` | `0` | - |
 | `peakAllocatedBytes` | `std::uint64_t` | `0` | - |
+| `targetCreations` | `std::uint64_t` | `0` | - |
+| `targetReuses` | `std::uint64_t` | `0` | - |
+| `pooledTargetBytes` | `std::uint64_t` | `0` | - |
+| `replayUploads` | `std::uint64_t` | `0` | - |
+| `replayReuses` | `std::uint64_t` | `0` | - |
+| `pooledReplayBytes` | `std::uint64_t` | `0` | - |
 
 ---
 
@@ -2460,7 +2514,7 @@ struct GraphicsModelSlot
 struct GraphicsResult
 ```
 
-来源：[`code/include/mikudancestudio/graphics/types.hpp:317`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/include/mikudancestudio/graphics/types.hpp#L317)
+来源：[`code/include/mikudancestudio/graphics/types.hpp:318`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/include/mikudancestudio/graphics/types.hpp#L318)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -2997,7 +3051,7 @@ struct GraphicsSceneDesc
 struct GraphicsStats
 ```
 
-来源：[`code/include/mikudancestudio/graphics/types.hpp:323`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/include/mikudancestudio/graphics/types.hpp#L323)
+来源：[`code/include/mikudancestudio/graphics/types.hpp:324`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/include/mikudancestudio/graphics/types.hpp#L324)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -3349,7 +3403,7 @@ CommandBufferPool 统计：获取、释放、复用、分配次数与池字节�
 struct PoolStats
 ```
 
-来源：[`code/include/mikudancestudio/graphics/types.hpp:329`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/include/mikudancestudio/graphics/types.hpp#L329)
+来源：[`code/include/mikudancestudio/graphics/types.hpp:330`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/include/mikudancestudio/graphics/types.hpp#L330)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -5298,7 +5352,7 @@ struct RenderGraphTextureHandle
 struct RenderTargetBinding
 ```
 
-来源：[`code/include/mikudancestudio/graphics/types.hpp:281`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/include/mikudancestudio/graphics/types.hpp#L281)
+来源：[`code/include/mikudancestudio/graphics/types.hpp:282`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/include/mikudancestudio/graphics/types.hpp#L282)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -5322,7 +5376,7 @@ struct RenderTargetBinding
 struct RenderTargetReadback
 ```
 
-来源：[`code/include/mikudancestudio/graphics/types.hpp:334`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/include/mikudancestudio/graphics/types.hpp#L334)
+来源：[`code/include/mikudancestudio/graphics/types.hpp:335`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/include/mikudancestudio/graphics/types.hpp#L335)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -6418,7 +6472,7 @@ GraphicsHost 的 RAII 线程局部绑定作用域：进入时将目标宿主设�
 class BindScope
 ```
 
-来源：[`code/include/mikudancestudio/graphics_host.hpp:134`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/include/mikudancestudio/graphics_host.hpp#L134)
+来源：[`code/include/mikudancestudio/graphics_host.hpp:143`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/include/mikudancestudio/graphics_host.hpp#L143)
 
 **方法**
 
@@ -6686,5 +6740,30 @@ auto result = operator|(a, b);
 ```
 
 来源：[`code/include/mikudancestudio/graphics/types.hpp:133`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/include/mikudancestudio/graphics/types.hpp#L133)
+
+---
+
+#### `ShareFrameTarget`
+
+在绑定的宿主上，将最近提交的 RGBA8 目标排队复制为兼容适配器可以导入的独立显存快照。
+
+```cpp
+std::shared_ptr<const rhi::SharedRgbaBuffer> ShareFrameTarget(RenderTextureHandle target, unsigned width, unsigned height, const std::array<std::uint8_t, 16>& destinationDevice)
+```
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `target` | `RenderTextureHandle` | - |
+| `width` | `unsigned` | - |
+| `height` | `unsigned` | - |
+| `destinationDevice` | `const std::array<std::uint8_t, 16>&` | - |
+
+返回：`std::shared_ptr<const rhi::SharedRgbaBuffer>`
+
+```cpp
+auto result = ShareFrameTarget(target, width, height, destinationDevice);
+```
+
+来源：[`code/include/mikudancestudio/graphics_frame_compiler.hpp:71`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/include/mikudancestudio/graphics_frame_compiler.hpp#L71)
 
 ---

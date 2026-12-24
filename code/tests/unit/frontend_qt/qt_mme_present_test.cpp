@@ -21,6 +21,40 @@ int main(int argc, char** argv) {
 #ifdef _WIN32
     CHECK(QGuiApplication::platformName() == "windows");
 #endif
+    if (argc == 4 && std::string(argv[1]) == "--hybrid") {
+        editor::EditorSession session;
+        CHECK(session.Open(std::filesystem::absolute(argv[2]), reason));
+        CHECK(session.Document().view.captureMode != 0);
+        session.SetRenderPath(SceneRenderPath::RayDefault);
+        auto hybrid = session.DisplayOptions().hybridRt;
+        hybrid.overrideActive = hybrid.enabled = true;
+        hybrid.quality = HybridRtQuality::Balanced;
+        session.SetHybridRtOptions(hybrid);
+        qt::Viewport viewport(session, std::filesystem::absolute(argv[3]));
+        rhi::BackendOptions options;
+        options.backend = rhi::Backend::Vulkan;
+        viewport.SetOptions(options);
+        viewport.resize(512, 384);
+#ifndef _WIN32
+        viewport.show();
+        app.processEvents();
+#endif
+        for (unsigned n = 0; n < 12; ++n) {
+            CHECK(session.Seek(n, reason));
+            CHECK(viewport.QueueFrame(reason, true));
+            CHECK(viewport.FramesInFlight() == (n == 0 ? 1u : 2u));
+        }
+        CHECK(viewport.FlushFrames(reason));
+        CHECK(viewport.Submissions() == 12 && viewport.PreparedFrame().source.frame == 11);
+        const auto& passes = viewport.PreparedFrame().passes;
+        CHECK(!passes.empty() && passes.front().name == "ray_hybrid_rt" && passes.front().copy);
+        std::cout << "frames=12 inflight=2 shared=" << bool(passes.front().copy->shared) << '\n';
+        viewport.resize(397, 301);
+        CHECK(session.Seek(0, reason) && viewport.QueueFrame(reason, true));
+        CHECK(viewport.FlushFrames(reason) && viewport.Submissions() == 13);
+        CHECK(viewport.PreparedFrame().source.frame == 0);
+        return 0;
+    }
     if (argc == 4 && std::string(argv[1]) == "--reference") {
         editor::EditorSession session;
         CHECK(session.Open(std::filesystem::absolute(argv[2]), reason));
@@ -33,6 +67,21 @@ int main(int argc, char** argv) {
         viewport.resize(808, 606);
         for (unsigned frame = 0; frame < 2; ++frame) {
             if (frame) {
+                // A paused PMM can have continuously settling hair and cloth.
+                // Idle simulation must not restart the progressive film.
+                const auto firstSamples = viewport.PresentedReferenceSamples();
+                CHECK(firstSamples > 0);
+                const auto before = viewport.Submissions();
+                QElapsedTimer refinement;
+                refinement.start();
+                while (viewport.Submissions() == before && refinement.elapsed() < 90000) {
+                    CHECK(session.TickIdle(1. / 60., reason));
+                    CHECK(viewport.QueueFrame(reason, true));
+                    QThread::msleep(16);
+                }
+                CHECK(viewport.PresentedReferenceSamples() > firstSamples);
+                std::cout << "paused_spp=" << firstSamples << " -> "
+                          << viewport.PresentedReferenceSamples() << std::endl;
                 // Supersede a refinement while the compute device is busy.
                 CHECK(viewport.QueueFrame(reason, true));
                 QThread::msleep(50);
@@ -62,7 +111,9 @@ int main(int argc, char** argv) {
             const auto& copy = *output.passes.front().copy;
             std::cout << "frame=" << frame << " elapsed_ms=" << timer.elapsed()
                       << " initial_ms=" << initial << " ticks=" << ticks << " peak_ms=" << peak
-                      << " shared=" << bool(copy.shared) << std::endl;
+                      << " shared=" << bool(copy.shared)
+                      << " resident=" << viewport.ReferenceResident()
+                      << " readbacks=" << viewport.PreviewDeviceReadbacks() << std::endl;
             CHECK(peak < 500);
         }
         return 0;

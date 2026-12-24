@@ -1,7 +1,9 @@
 #include "editor_window.hpp"
 #include "mikudancestudio/mmd_editor_menu.hpp"
 #include "mikudancestudio/menu_commands.h"
+#include "mikudancestudio/ray_scene_frame.hpp"
 #include <QAbstractButton>
+#include <QActionGroup>
 #include <QDir>
 #include <QMenuBar>
 #include <QLineEdit>
@@ -290,6 +292,47 @@ void EditorWindow::BuildMenus() {
     // The checked entry follows the resolved request (MDS_RENDER_PATH and CLI
     // overrides included), so refresh it whenever the submenu opens.
     connect(renderPath, &QMenu::aboutToShow, this, [this] { RefreshMenus(); });
+    auto* ao = rendering->addMenu(language_.Text("menu.ao"));
+    ao->setObjectName("menu.ao");
+    ao->setProperty("mmdTextId", "menu.ao");
+    auto* modes = new QActionGroup(ao);
+    modes->setExclusive(true);
+    const auto addAo = [&](AmbientOcclusionMode mode, const char* name, const char* textId) {
+        auto* action = ao->addAction(language_.Text(textId));
+        action->setObjectName(name);
+        action->setProperty("mmdTextId", textId);
+        action->setData(int(mode));
+        action->setCheckable(true);
+        modes->addAction(action);
+        connect(action, &QAction::triggered, this, [this, mode] {
+            auto opts = session_.DisplayOptions().hybridRt;
+            opts.ao = mode;
+            if (mode == AmbientOcclusionMode::Rtao) {
+                if (!opts.overrideActive) {
+                    // Enabling AO alone must preserve sidecar lighting choices.
+                    const auto cfg =
+                        ray::ResolveRayConfig(session_.DisplayOptions(), session_.Path());
+                    opts.rtShadows = cfg.hybridRtShadows;
+                    opts.surfelGi = cfg.hybridSurfelGi;
+                    opts.ssrPtFallback = cfg.hybridSsrPtFallback;
+                    opts.svgf = cfg.hybridSvgf;
+                }
+                opts.overrideActive = true;
+                opts.enabled = true;
+            }
+            ApplyHybridRtOptions(opts);
+        });
+    };
+    addAo(AmbientOcclusionMode::Off, "render.ao.off", "menu.ao.off");
+    addAo(AmbientOcclusionMode::Gtao, "render.ao.gtao", "menu.ao.gtao");
+    addAo(AmbientOcclusionMode::Cortao, "render.ao.cortao", "menu.ao.cortao");
+    addAo(AmbientOcclusionMode::Rtao, "render.ao.rtao", "menu.ao.rtao");
+    connect(ao, &QMenu::aboutToShow, this, [this, ao] {
+        const auto cfg = ray::ResolveRayConfig(session_.DisplayOptions(), session_.Path());
+        const auto mode = cfg.AoMode(cfg.hybridRtEnabled);
+        for (auto* action : ao->actions())
+            action->setChecked(action->data().toInt() == int(mode));
+    });
     auto* hybridRt = rendering->addMenu(language_.Text("menu.hybridrt"));
     hybridRt->setObjectName("menu.hybridrt");
     hybridRt->setProperty("mmdTextId", "menu.hybridrt");
@@ -312,10 +355,18 @@ void EditorWindow::BuildMenus() {
     addHybridToggle("render.hybridrt.enable", "menu.hybridrt.enable",
                     [](HybridRtDisplayOptions& o, bool checked) { o.enabled = checked; });
     hybridRt->addSeparator();
+    addHybridToggle("render.hybridrt.balanced", "menu.hybridrt.balanced",
+                    [](HybridRtDisplayOptions& o, bool checked) {
+                        o.quality = checked ? HybridRtQuality::Balanced : HybridRtQuality::Config;
+                    });
+    addHybridToggle("render.hybridrt.performance", "menu.hybridrt.performance",
+                    [](HybridRtDisplayOptions& o, bool checked) {
+                        o.quality =
+                            checked ? HybridRtQuality::Performance : HybridRtQuality::Config;
+                    });
+    hybridRt->addSeparator();
     addHybridToggle("render.hybridrt.shadows", "menu.hybridrt.shadows",
                     [](HybridRtDisplayOptions& o, bool checked) { o.rtShadows = checked; });
-    addHybridToggle("render.hybridrt.rtao", "menu.hybridrt.rtao",
-                    [](HybridRtDisplayOptions& o, bool checked) { o.rtao = checked; });
     addHybridToggle("render.hybridrt.surfelgi", "menu.hybridrt.surfelgi",
                     [](HybridRtDisplayOptions& o, bool checked) { o.surfelGi = checked; });
     addHybridToggle("render.hybridrt.ssrpt", "menu.hybridrt.ssrpt",
@@ -409,11 +460,13 @@ void EditorWindow::RetranslateMenus() {
 }
 
 void EditorWindow::RefreshMenus() {
+    // A queued viewport can still describe the preceding frame after a menu click.
+    const auto requested = ray::ResolveSceneRenderPath(session_.DisplayOptions());
     if (auto* renderPath = findChild<QMenu*>("menu.renderpath"))
         for (auto* action : renderPath->actions()) {
             const auto value = action->property("renderPath");
             if (value.isValid())
-                action->setChecked(value.toInt() == int(RequestedRenderPath()));
+                action->setChecked(value.toInt() == int(requested));
         }
     if (auto* renderer = findChild<QMenu*>("menu.renderer"))
         for (auto* action : renderer->actions())
@@ -426,15 +479,23 @@ void EditorWindow::RefreshMenus() {
             action->setEnabled(enabled);
         }
     };
-    syncHybridAction("render.hybridrt.enable", hybridRt.overrideActive && hybridRt.enabled, true);
-    const bool hybridSubEnabled = hybridRt.overrideActive && hybridRt.enabled;
+    const bool hybridSubEnabled =
+        requested == SceneRenderPath::RayDefault && hybridRt.overrideActive && hybridRt.enabled;
+    // A forced MDS_RENDER_PATH may prevent switching back to Ray-MMD.
+    const bool canSelectRay = ray::ResolveSceneRenderPath({}) == SceneRenderPath::RayDefault;
+    syncHybridAction("render.hybridrt.enable", hybridSubEnabled, canSelectRay);
+    syncHybridAction("render.hybridrt.balanced", hybridRt.quality == HybridRtQuality::Balanced,
+                     hybridSubEnabled);
+    syncHybridAction("render.hybridrt.performance",
+                     hybridRt.quality == HybridRtQuality::Performance, hybridSubEnabled);
     syncHybridAction("render.hybridrt.shadows", hybridRt.rtShadows, hybridSubEnabled);
-    syncHybridAction("render.hybridrt.rtao", hybridRt.rtao, hybridSubEnabled);
+    if (auto* ao = findChild<QMenu*>("menu.ao"))
+        ao->setEnabled(requested == SceneRenderPath::RayDefault);
     syncHybridAction("render.hybridrt.surfelgi", hybridRt.surfelGi, hybridSubEnabled);
     syncHybridAction("render.hybridrt.ssrpt", hybridRt.ssrPtFallback, hybridSubEnabled);
     syncHybridAction("render.hybridrt.svgf", hybridRt.svgf, hybridSubEnabled);
     if (auto* reset = findChild<QAction*>("render.hybridrt.reset"))
-        reset->setEnabled(hybridRt.overrideActive);
+        reset->setEnabled(hybridRt.overrideActive || hybridRt.ao != AmbientOcclusionMode::Inherit);
     const auto rayConfigPath = QString::fromStdString(session_.DisplayOptions().rayConfigPath);
     if (auto* action = findChild<QAction*>("render.rayconfig"))
         action->setToolTip(rayConfigPath.isEmpty() ? QString()

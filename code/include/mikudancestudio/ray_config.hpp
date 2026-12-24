@@ -1,4 +1,5 @@
 #pragma once
+#include "mikudancestudio/scene_display_options.hpp"
 
 #include <array>
 #include <cstdint>
@@ -96,7 +97,8 @@ struct RayMaterialOverride {
 struct RayConfig {
     // Master switches
     bool enableShadows = true;
-    bool enableSSDO = true;
+    bool enableSSDO = true; // Legacy AO master switch.
+    bool useCortao = false; // Screen-space fallback defaults to GTAO.
     bool enableSSSS = true;
     bool enableSSR = true;
     bool enableBokehDOF = false;
@@ -124,6 +126,8 @@ struct RayConfig {
     std::array<float, 3> iblSkyColor{0.58f, 0.72f, 0.96f};
     std::array<float, 3> iblGroundColor{0.44f, 0.42f, 0.46f};
     float iblIntensity = 1.6f;
+    bool iblExplicit = false;
+    float emissionScale = 1.f;
     std::string skyboxTexturePath;
     float skyboxRotation = 0.0f;
     float skyboxExposure = 1.0f;
@@ -145,10 +149,10 @@ struct RayConfig {
     // Those casters always use the dithered path: a solid shadow would be wrong.
     bool shadowAlphaTransparent = false;
 
-    // SSDO (Screen-Space Directional Occlusion)
-    float ssdoRadius = 0.35f;
-    float ssdoBias = 0.06f;
-    float ssdoIntensity = 1.8f;
+    // GTAO (legacy SSDO field names are also used by existing sidecars)
+    float ssdoRadius = 2.0f;
+    float ssdoBias = 0.02f;
+    float ssdoIntensity = 1.0f;
     float ssdoMaxDistance = 2.5f;
     float ssdoBouncePower = 1.0f;
     float ssdoBlurDepthScale = 2.5f;
@@ -263,7 +267,26 @@ struct RayConfig {
     // explicitly set a `sky_*` colour. Viewport-only display backdrops skip
     // projects with an explicit sky.
     bool skyColorExplicit = false;
+
+    void SetAoMode(AmbientOcclusionMode mode) {
+        if (mode == AmbientOcclusionMode::Inherit)
+            return;
+        enableSSDO = mode != AmbientOcclusionMode::Off;
+        hybridRtao = mode == AmbientOcclusionMode::Rtao;
+        useCortao = mode == AmbientOcclusionMode::Cortao;
+    }
+
+    AmbientOcclusionMode AoMode(bool allowRayTracing = true) const {
+        if (!enableSSDO)
+            return AmbientOcclusionMode::Off;
+        if (allowRayTracing && hybridRtao)
+            return AmbientOcclusionMode::Rtao;
+        return useCortao ? AmbientOcclusionMode::Cortao : AmbientOcclusionMode::Gtao;
+    }
 };
+
+// Set sampling budgets without changing the enabled effects or lighting.
+void ApplyHybridQuality(RayConfig& config, HybridRtQuality quality);
 
 // Parse `key = value` text into `out` (starting from `out`'s existing defaults).
 // Unknown keys are ignored cleanly; malformed numeric values are recorded in

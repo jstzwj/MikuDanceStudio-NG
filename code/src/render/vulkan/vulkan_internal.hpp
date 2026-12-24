@@ -316,6 +316,7 @@ public:
     };
     std::map<std::uint64_t, ComputeProgram> computePrograms;
     VkDescriptorPool computePool = VK_NULL_HANDLE;
+    VkQueryPool computeTiming = VK_NULL_HANDLE;
     ShaderPipeline genericPipeline;
     ShaderResourceBindings genericBindings;
     bool genericReady = false, genericBound = false;
@@ -378,7 +379,15 @@ public:
     std::array<std::uint8_t, VK_UUID_SIZE> deviceId{};
     bool AllocateSharedBuffer(Buffer&, VkDeviceSize, HANDLE);
     void TransferOwnership(VkCommandBuffer, const Buffer&, bool acquire);
-    std::shared_ptr<const SharedRgbaBuffer> ShareRgba(Handle, unsigned, unsigned) override;
+    std::optional<std::array<std::uint8_t, 16>> SharedRgbaDeviceId() const override {
+        if (sharedRgbaSupported && Live())
+            return deviceId;
+        return std::nullopt;
+    }
+    std::shared_future<bool> exportReady;
+    Buffer exportBuffer;
+    std::shared_ptr<const SharedRgbaBuffer> ShareRgba(Handle, unsigned, unsigned,
+                                                      bool defer) override;
     bool CopySharedRgba(const SharedRgbaBuffer&, Handle) override;
 #endif
     PFN_vkDestroySurfaceKHR vkDestroySurfaceKHR = nullptr;
@@ -443,7 +452,10 @@ public:
     void Release(Resource& r);
     unsigned MemoryType(unsigned bits, VkMemoryPropertyFlags flags) const;
     void TrackAllocation(VkDeviceSize bytes, VkDeviceSize& allocationBytes);
-    bool AllocateBuffer(VkDeviceSize size, VkBufferUsageFlags usage, Buffer& out);
+    bool AllocateBuffer(VkDeviceSize size, VkBufferUsageFlags usage, Buffer& out,
+                        bool deviceLocal = false);
+    bool TransferStorage(Buffer& buffer, std::size_t offset, std::size_t size, const void* upload,
+                         void* readback);
     bool AllocateImage(unsigned w, unsigned h, VkFormat format, unsigned mips,
                        VkImageUsageFlags usage, Resource& out, unsigned samples = 1);
     CompletionToken SignalCompletion() override;
@@ -487,6 +499,18 @@ public:
                                std::size_t count) override;
     Handle CreateTopLevelAS(const AccelerationStructureInstance* instances,
                             std::size_t count) override;
+    bool DispatchComputeBatch(const ComputeDispatch*, std::size_t,
+                              std::uint64_t* gpuNanoseconds) override;
+    bool FinishCompute();
+    bool RecordCompute(const ComputeProgramDesc& description, const ComputeBinding* bindings,
+                       std::size_t bindingCount, const ComputeTextureBinding* textures,
+                       std::size_t textureCount,
+                       const ComputeStorageTextureBinding* storageTextures,
+                       std::size_t storageTextureCount, const ComputeSamplerBinding* samplers,
+                       std::size_t samplerCount, std::uint32_t groupsX, std::uint32_t groupsY,
+                       std::uint32_t groupsZ,
+                       const ComputeAccelerationStructureBinding* accelerationStructures,
+                       std::size_t accelerationStructureCount);
     bool DispatchCompute(const ComputeProgramDesc& description, const ComputeBinding* bindings,
                          std::size_t bindingCount, const ComputeTextureBinding* textures,
                          std::size_t textureCount,

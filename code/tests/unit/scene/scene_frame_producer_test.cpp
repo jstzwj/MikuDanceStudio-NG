@@ -1,6 +1,9 @@
 #include "mikudancestudio/scene_frame_producer.hpp"
 #include "mikudancestudio/ray_config.hpp"
 #include "mikudancestudio/rt_scene.hpp"
+#include <algorithm>
+#include <cmath>
+#include <cstring>
 #include <fstream>
 #include <cstdio>
 #include <stdexcept>
@@ -41,6 +44,92 @@ int main(int argc, char** argv) try {
     settings.shadow.mode = 1;
     settings.shadow.mapSize = 32;
     {
+        format::ModelDocument tinted;
+        std::ifstream input(root / "tint-morph.pmx", std::ios::binary);
+        CHECK(format::ReadModelDocument(Read, &input, tinted));
+        auto& mat = tinted.pmx.materials.at(0).fields;
+        mat.sphereIndex = 0;
+        mat.sphereMode = 2;
+        runtime::SceneRuntime testScene;
+        render::SceneFrameProducer testProducer;
+        render::SceneRenderList list;
+        const auto load = [&] {
+            CHECK(testScene.LoadModel(tinted, reason));
+            CHECK(testProducer.Load(testScene, sources, assets, reason));
+            CHECK(testProducer.ExtractScene(testScene, settings, list, reason, false));
+            CHECK(list.draws.size() == 1);
+        };
+        load();
+        CHECK(list.draws.front().material.materialTintMorphs);
+        for (auto& morph : tinted.pmx.morphs) {
+            if (morph.header.type != 8)
+                continue;
+            auto& offset = morph.offsets.at(0);
+            offset.index = -1;
+            const float identity = offset.operation ? 0.f : 1.f;
+            std::fill_n(offset.values + 16, 4, identity);
+            std::fill_n(offset.values + 24, 4, identity);
+        }
+        load();
+        CHECK(!list.draws.front().material.materialTintMorphs);
+        format::VmdDocument motion;
+        for (const auto* name : {"Tint0", "Tint1"}) {
+            format::VmdMorphKey key{};
+            std::memcpy(key.name.data(), name, 5);
+            key.frame = 1;
+            key.value = .5f;
+            motion.morphs.push_back(key);
+        }
+        std::shared_ptr<const runtime::MotionClip> clip;
+        CHECK(runtime::MotionClip::Create(testScene.Resource(0), motion, clip, reason));
+        CHECK(testScene.BindMotion(0, clip, reason) && testScene.Seek(1, reason));
+        CHECK(testProducer.ExtractScene(testScene, settings, list, reason, false));
+        const auto& surface = list.draws.front().material;
+        CHECK(!surface.materialTintMorphs && surface.sphereMode == 2 && surface.sphereTexture);
+        CHECK(std::abs(surface.sphereMultiply[0] - .9f) < 1e-5f);
+        CHECK(std::abs(surface.sphereAdd[0] + .05f) < 1e-5f);
+        rt::RtScene reference;
+        CHECK(render::BuildReferenceScene(list, {}, reference, reason));
+        const auto& converted = reference.materials.front();
+        CHECK(converted.sphereTexture >= 0 && converted.sphereMode == 2);
+        CHECK(converted.sphereMultiply == surface.sphereMultiply &&
+              converted.sphereAdd == surface.sphereAdd);
+
+        // Shared RGB multiply and add affect the sampled base colour once.
+        for (auto& morph : tinted.pmx.morphs) {
+            if (morph.header.type != 8)
+                continue;
+            auto& offset = morph.offsets.at(0);
+            offset.values[16] = offset.values[24] = offset.operation ? .25f : 0.f;
+        }
+        load();
+        const auto original = list.draws.front().material.baseTexture;
+        CHECK(original && !list.draws.front().material.materialTintMorphs);
+        CHECK(runtime::MotionClip::Create(testScene.Resource(0), motion, clip, reason));
+        CHECK(testScene.BindMotion(0, clip, reason) && testScene.Seek(1, reason));
+        CHECK(testProducer.ExtractScene(testScene, settings, list, reason, false));
+        const auto changed = list.draws.front().material.baseTexture;
+        CHECK(changed && changed->key.id != original->key.id);
+        const auto& src = original->texture.levels.front().pixels;
+        const auto& dst = changed->texture.levels.front().pixels;
+        CHECK(src.size() && src.size() == dst.size() && dst.Sealed());
+        for (std::size_t i = 0; i < src.size(); i += 4) {
+            CHECK(dst[i] == std::uint8_t(.5f * src[i] + .125f * 255.f + .5f));
+            CHECK(std::equal(src.begin() + i + 1, src.begin() + i + 4, dst.begin() + i + 1));
+        }
+        CHECK(testProducer.ExtractScene(testScene, settings, list, reason, false));
+        CHECK(changed == list.draws.front().material.baseTexture);
+        for (auto& key : motion.morphs)
+            key.value = 1.f;
+        CHECK(runtime::MotionClip::Create(testScene.Resource(0), motion, clip, reason));
+        CHECK(testScene.BindMotion(0, clip, reason) && testScene.Seek(1, reason));
+        CHECK(testProducer.ExtractScene(testScene, settings, list, reason, false));
+        const auto updated = list.draws.front().material.baseTexture;
+        CHECK(updated->key.id == changed->key.id && updated->key.version > changed->key.version);
+        CHECK(updated->texture.levels.front().pixels[0] == 64);
+        CHECK(dst[0] == std::uint8_t(.5f * src[0] + .125f * 255.f + .5f));
+    }
+    {
         render::SceneRenderList list;
         CHECK(producer.ExtractScene(scene, settings, list, reason, false));
         CHECK(!list.draws.empty());
@@ -65,8 +154,25 @@ int main(int argc, char** argv) try {
         CHECK(reference.materials[0].transmission == 1 && reference.materials[0].ior > 1.f &&
               reference.materials[0].extinction[0] == 0 && reference.materials[0].opacity == .5f);
         m.additive = true;
+        m.emissive = {1.f, 1.f, 1.f};
         CHECK(convert());
+        CHECK(reference.materials[0].additive && reference.materials[0].emission[0] == 0);
         CHECK(reference.materials[0].transmission == 0 && reference.materials[0].opacity == .25f);
+        m.additive = false;
+        m.diffuse[3] = 1;
+        m.objectOpacity = 1;
+        m.ambient = {.5f, .25f, 1.f};
+        list.light.color = {.1f, .2f, .3f};
+        ray::RayConfig shared;
+        shared.sunColor = {.4f, .5f, .6f};
+        shared.materialOverrides["*"].metalness = .3f;
+        shared.materialOverrides[std::to_string(draw.sceneSubset)].smoothness = .8f;
+        CHECK(render::BuildReferenceScene(list, shared, reference, reason));
+        CHECK(std::abs(reference.sky.sunColor[1] - .1f) < 1.e-5f);
+        CHECK(std::abs(reference.materials[0].albedo[0] - .21404f) < 1.e-4f);
+        CHECK(reference.materials[0].metallic == .3f && reference.materials[0].smoothness == .8f);
+        list.light.enabled = false;
+        CHECK(convert() && reference.sky.sunIntensity == 0.f);
     }
     rhi::RenderFrame first, second;
     const auto updates = scene.Counters().frames;

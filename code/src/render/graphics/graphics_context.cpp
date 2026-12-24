@@ -1,5 +1,7 @@
 #include "graphics_context.hpp"
 #include <algorithm>
+#include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <string>
 #include "system_info_internal.hpp"
@@ -255,6 +257,7 @@ GraphicsBufferHandle GraphicsContext::CreateBuffer(const BufferDesc& description
     native.size = description.size;
     native.dynamic = description.dynamic;
     native.stride = description.stride;
+    native.preferDeviceLocal = description.preferDeviceLocal;
     const auto handle = Device().CreateBuffer(native, bytes.data);
     if (!handle) {
         const char* diag = Device().ShaderDiagnostic();
@@ -411,7 +414,7 @@ GraphicsResult GraphicsContext::DispatchCompute(ComputeProgramHandle program,
 }
 
 bool GraphicsContext::MapComputeBindings(
-    ComputeProgramHandle program, const ComputeBindings& values, NativeComputeBindings& native,
+    ComputeProgramHandle program, const ComputeBindings& values, rhi::ComputeDispatch& native,
     const rhi::ComputeProgramDesc*& description, std::string& reason,
     const std::vector<rhi::ComputeTextureBinding>& extraTextures) {
     const auto found = computePrograms_.find(program.value);
@@ -556,13 +559,73 @@ bool GraphicsContext::MapComputeBindings(
 }
 
 GraphicsResult
+GraphicsContext::ResolveComputeTextures(const CompiledComputeStep& compute,
+                                        std::vector<rhi::ComputeTextureBinding>& textures) const {
+    if (compute.rayTracing && !Info().features.rayQuery)
+        return {false, "ray_query_not_supported"};
+    textures.clear();
+    textures.reserve(compute.renderTextures.size() + compute.sampledComputeTextures.size());
+    for (const auto& rt : compute.renderTextures) {
+        const auto native = NativeRenderTexture(rt.renderScene, rt.texture);
+        if (!native)
+            return {false, "unresolved_compute_render_texture"};
+        textures.push_back({rt.slot, native});
+    }
+    for (const auto& ct : compute.sampledComputeTextures) {
+        const auto native = NativeComputeTexture(ct.texture);
+        if (!native)
+            return {false, "unknown_compute_texture"};
+        textures.push_back({ct.slot, native});
+    }
+    return {true, {}};
+}
+
+GraphicsResult GraphicsContext::DispatchComputeBatch(const CompiledGraphStep* steps,
+                                                     std::size_t count, bool profile) {
+    std::vector<rhi::ComputeDispatch> dispatches(count);
+    std::vector<rhi::ComputeTextureBinding> textures;
+    std::string reason;
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto& compute = steps[i].compute;
+        const auto resolved = ResolveComputeTextures(compute, textures);
+        if (!resolved)
+            return resolved;
+        auto& native = dispatches[i];
+        native.groups = {compute.groups[0], compute.groups[1], compute.groups[2]};
+        if (!native.groups[0] || !native.groups[1] || !native.groups[2])
+            return {false, "invalid_compute_dispatch"};
+        if (!MapComputeBindings(compute.program, compute.bindings, native, native.program, reason,
+                                textures))
+            return {false, reason};
+    }
+    using Clock = std::chrono::steady_clock;
+    std::vector<std::uint64_t> samples(profile ? count : 0);
+    const auto start = profile ? Clock::now() : Clock::time_point{};
+    if (!Device().DispatchComputeBatch(dispatches.data(), count,
+                                       profile ? samples.data() : nullptr)) {
+        const char* diag = Device().ShaderDiagnostic();
+        return {false, (diag && *diag) ? diag : "compute_dispatch_not_supported"};
+    }
+    if (profile) {
+        const auto ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+        std::fprintf(stderr, "[compute-batch] dispatches=%zu wallMs=%.3f\n", count, ms);
+        for (std::size_t i = 0; i < count; ++i) {
+            if (samples[i])
+                std::fprintf(stderr, "[compute-pass] name=%s gpuUs=%.3f\n",
+                             steps[i].compute.name.c_str(), double(samples[i]) / 1000.0);
+        }
+    }
+    return {true, {}};
+}
+
+GraphicsResult
 GraphicsContext::DispatchCompute(ComputeProgramHandle program, const ComputeBindings& values,
                                  std::uint32_t groupsX, std::uint32_t groupsY,
                                  std::uint32_t groupsZ,
                                  const std::vector<rhi::ComputeTextureBinding>& extraTextures) {
     if (!groupsX || !groupsY || !groupsZ)
         return {false, "invalid_compute_dispatch"};
-    NativeComputeBindings native;
+    rhi::ComputeDispatch native;
     const rhi::ComputeProgramDesc* description = nullptr;
     std::string reason;
     if (!MapComputeBindings(program, values, native, description, reason, extraTextures))
@@ -586,7 +649,7 @@ rhi::ComputeToken GraphicsContext::DispatchComputeAsync(
         reason = "invalid_compute_dispatch";
         return {};
     }
-    NativeComputeBindings native;
+    rhi::ComputeDispatch native;
     const rhi::ComputeProgramDesc* description = nullptr;
     if (!MapComputeBindings(program, values, native, description, reason, extraTextures))
         return {};
@@ -927,7 +990,8 @@ bool GraphicsContext::Resize(std::uint32_t width, std::uint32_t height, std::str
     return true;
 }
 
-bool GraphicsContext::UnloadScene(std::uint64_t scene, std::string& reason) {
+bool GraphicsContext::UnloadScene(std::uint64_t scene, std::string& reason,
+                                  std::uint64_t keepTarget, std::uint64_t keepTarget2) {
     reason.clear();
     if (!renderer_) {
         reason = "graphics_not_initialized";
@@ -935,7 +999,7 @@ bool GraphicsContext::UnloadScene(std::uint64_t scene, std::string& reason) {
     }
     if (!WaitAndCollect(pendingToken_, 5000, reason))
         return false;
-    if (!renderer_->Unload(scene)) {
+    if (!renderer_->Unload(scene, keepTarget, keepTarget2)) {
         reason = "scene_not_loaded";
         return false;
     }

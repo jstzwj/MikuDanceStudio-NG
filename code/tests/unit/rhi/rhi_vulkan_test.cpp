@@ -96,6 +96,19 @@ int main(int argc, char** argv) {
         CHECK(d.CopyTexture(tex, destination) && d.EndFrame());
         AttachmentReadback copy;
         CHECK(d.ReadRenderTexture(destination, copy) && copy.bytes == texture.levels[0].pixels);
+        // Snapshot the target before overwriting it. The consumer must still
+        // see the first image and the producer must not map pixels to the CPU.
+        std::shared_ptr<const SharedRgbaBuffer> snapshot;
+        if (d.SharedRgbaDeviceId()) {
+            const auto reads = QueryVulkanStats(d).readbacks;
+            CHECK(!d.ShareRgba(destination, 1, 2));
+            CHECK(SetVulkanQueueBlockedForTest(d, true));
+            snapshot = d.ShareRgba(destination, 2, 2, true);
+            CHECK(snapshot && snapshot->ready.valid());
+            CHECK(d.PollCompletion(d.SignalCompletion()) == CompletionState::Pending);
+            CHECK(SetVulkanQueueBlockedForTest(d, false));
+            CHECK(snapshot && QueryVulkanStats(d).readbacks == reads);
+        }
 
         const std::array<std::uint8_t, 16> pixels{1, 2,  3,  4,  5,  6,  7,  8,
                                                   9, 10, 11, 12, 13, 14, 15, 16};
@@ -103,6 +116,19 @@ int main(int argc, char** argv) {
         CHECK(d.BeginFrame({}) && d.CopyTexture(storage, destination) && d.EndFrame());
         CHECK(d.ReadRenderTexture(destination, copy) &&
               std::equal(pixels.begin(), pixels.end(), copy.bytes.begin(), copy.bytes.end()));
+        if (snapshot) {
+            auto receiver = CreateOffscreenBackendDevice(32, 32, options);
+            CHECK(receiver && receiver.device->SharedRgbaDeviceId() == snapshot->deviceId);
+            auto& consumer = *receiver.device;
+            const auto target = consumer.CreateRenderTexture(small);
+            CHECK(target && consumer.BeginFrame({}));
+            CHECK(consumer.CopySharedRgba(*snapshot, target) && consumer.EndFrame());
+            snapshot.reset();
+            AttachmentReadback imported;
+            CHECK(consumer.ReadRenderTexture(target, imported));
+            CHECK(imported.bytes == texture.levels[0].pixels);
+            CHECK(!QueryVulkanStats(consumer).validationErrors);
+        }
         const auto readbacks = QueryVulkanStats(d).readbacks;
         std::array<std::uint8_t, 24> padded{};
         CHECK(!d.ReadTexture(storage, padded.data(), 7, padded.size()) &&
@@ -119,7 +145,15 @@ int main(int argc, char** argv) {
         CHECK(storageBuffer &&
               d.ReadBuffer(storageBuffer, bufferBytes.data(), bufferBytes.size()) &&
               bufferBytes == pixels && QueryVulkanStats(d).readbacks == readbacks + 2);
-        for (auto handle : {destination, storage, encoded, storageBuffer})
+        BufferDesc local{BufferUsage::Storage, pixels.size()};
+        local.preferDeviceLocal = true;
+        const auto history = d.CreateBuffer(local, pixels.data());
+        CHECK(history && d.Upload(history, 4, pixels.data(), 4));
+        auto patched = pixels;
+        std::copy_n(pixels.begin(), 4, patched.begin() + 4);
+        CHECK(d.ReadBuffer(history, bufferBytes.data(), bufferBytes.size()) &&
+              bufferBytes == patched);
+        for (auto handle : {destination, storage, encoded, storageBuffer, history})
             CHECK(d.Destroy(handle));
     }
     auto depthDescription = description;

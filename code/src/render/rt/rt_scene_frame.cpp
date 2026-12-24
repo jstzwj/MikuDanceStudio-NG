@@ -3,10 +3,12 @@
 #include "mikudancestudio/rt_scene.hpp"
 #include "rt_resident_preview.hpp"
 #include "mikudancestudio/ray_scene_frame.hpp"
+#include "mikudancestudio/ray_render_passes.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <charconv>
+#include <cctype>
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
@@ -160,32 +162,40 @@ bool ReadEnvironment(const std::filesystem::path& path, rt::RtEnvMap& image, std
     return true;
 }
 
-rt::RtMaterial ReferenceMaterial(const SceneDrawItem& item) {
+rt::RtMaterial ReferenceMaterial(const SceneDrawItem& item, const ray::RayConfig& config) {
     const auto& m = item.material;
-    rt::RtMaterial out;
+    const auto surface = ray::ResolveSceneMaterial(item, config);
     const bool accessory = item.sceneObject >= 257;
-    // AccessoryResource keeps the authored .x diffuse in ambient and scales
-    // diffuse/specular RGB by 0.1 for MMD's fixed-function lights.
-    const auto specular = [&](unsigned c) { return m.specular[c] * (accessory ? 10.f : 1.f); };
-    for (unsigned c = 0; c < 3; ++c) {
-        out.albedo[c] = std::clamp(accessory ? m.ambient[c] : m.diffuse[c], 0.f, 1.f);
-        out.emission[c] = accessory ? std::max(0.f, m.emissive[c]) : 0.f;
+    rt::RtMaterial out;
+    out.albedo = ray::LinearAlbedo(surface);
+    out.metallic = surface.metalness;
+    out.smoothness = surface.smoothness;
+    out.opacity = surface.albedo[3];
+    if (surface.shadingModel == ray::RayShadingModel::Emissive) {
+        out.emission = surface.customDataB;
+        out.emissionScale = surface.emissiveIntensity;
     }
-    out.opacity = std::clamp(m.diffuse[3], 0.f, 1.f);
-    out.metallic = accessory ? std::clamp(specular(0), 0.f, 1.f) : 0.f;
-    out.smoothness = std::clamp(m.shininess / 64.f, 0.f, 1.f);
-    out.ior = accessory ? std::clamp(1.f + 1.8f * specular(2), 1.f, 2.8f) : 1.5f;
-    // The reference .x convention packs IOR and absorption in specular G/B.
-    // Stock stage decals and beam cards use alpha coverage with both at zero.
-    // Test the authored alpha so animating a solid accessory cannot turn it into glass.
-    if (accessory && !m.additive && m.diffuse[3] < .99f * m.objectOpacity &&
-        (specular(1) > 0.f || specular(2) > 0.f)) {
-        out.opacity = std::clamp(m.objectOpacity, 0.f, 1.f);
+    out.additive = accessory && m.additive;
+    out.screenUv = m.screenUv;
+    out.sphereMode = m.sphereMode;
+    out.sphereMultiply = m.sphereMultiply;
+    out.sphereAdd = m.sphereAdd;
+    // Beam cards and display surfaces are camera effects, not area lights.
+    if (out.additive || m.screenUv[0] > 0.f)
+        out.emission = {};
+    if (surface.shadingModel == ray::RayShadingModel::Glass && !out.additive) {
         out.transmission = out.smoothness = 1.f;
         out.metallic = 0;
-        out.roughness = std::clamp(1.f - m.shininess / 128.f, 0.f, .35f);
-        out.ior = std::clamp(1.f + 1.8f * specular(1), 1.f, 2.8f);
-        out.extinction.fill(std::max(0.f, specular(2) * 20.f));
+        if (accessory) {
+            // The reference .x convention packs IOR and absorption in specular G/B.
+            out.opacity = std::clamp(m.objectOpacity, 0.f, 1.f);
+            out.roughness = std::clamp(1.f - m.shininess / 128.f, 0.f, .35f);
+            out.ior = std::clamp(1.f + 18.f * m.specular[1], 1.f, 2.8f);
+            out.extinction.fill(std::max(0.f, m.specular[2] * 200.f));
+        } else {
+            out.roughness = 1.f - surface.smoothness;
+            out.extinction.fill(.8f);
+        }
     }
     return out;
 }
@@ -225,6 +235,17 @@ std::filesystem::path ReferenceEnvPath(const std::filesystem::path& sidecar,
 // Keep the same HDR invalidation rule as ReadEnvironment, without decoding or
 // copying the image. Include the sidecar bytes so material/lighting edits at
 // the same path also force a full rebuild.
+bool ReferenceEnvironmentKey(const std::string& key, const std::string& value) {
+    if (key == "rt_env_map" || key == "skybox_hdr")
+        return true;
+    if (key != "skybox_texture")
+        return false;
+    auto ext = std::filesystem::u8path(value).extension().u8string();
+    std::transform(ext.begin(), ext.end(), ext.begin(),
+                   [](unsigned char c) { return char(std::tolower(c)); });
+    return ext == ".hdr";
+}
+
 std::string ReferenceSettingsKey(const std::filesystem::path& sidecar) {
     if (sidecar.empty())
         return "default";
@@ -239,7 +260,7 @@ std::string ReferenceSettingsKey(const std::filesystem::path& sidecar) {
     std::istringstream stream(text);
     std::string key, value;
     while (NextReferenceSetting(stream, key, value)) {
-        if (key != "rt_env_map")
+        if (!ReferenceEnvironmentKey(key, value))
             continue;
         const auto path = ReferenceEnvPath(sidecar, value);
         std::error_code error;
@@ -259,7 +280,6 @@ std::string ReferenceSettingsKey(const std::filesystem::path& sidecar) {
 bool ReadReferenceSettings(const std::filesystem::path& sidecar, bool useStillCamera,
                            rt::RtScene& scene, std::string& reason, unsigned* exportSamples,
                            bool* suppressPreviewFireflies) {
-    float emissionScale = 0.0f;
     {
         std::ifstream stream(sidecar);
         std::string key, value;
@@ -292,8 +312,6 @@ bool ReadReferenceSettings(const std::filesystem::path& sidecar, bool useStillCa
                 *suppressPreviewFireflies = value == "suppress";
             } else if (useStillCamera && key == "rt_camera_up")
                 parseVec(value, scene.camera.up);
-            else if (key == "rt_emission_scale")
-                emissionScale = float(std::atof(value.c_str()));
             else if (key == "rt_glass_ior") {
                 char* end = nullptr;
                 const float ior = std::strtof(value.c_str(), &end);
@@ -310,7 +328,7 @@ bool ReadReferenceSettings(const std::filesystem::path& sidecar, bool useStillCa
                 for (auto& material : scene.materials)
                     if (material.transmission > .5f)
                         material.abbeNumber = abbe;
-            } else if (key == "rt_env_map") {
+            } else if (ReferenceEnvironmentKey(key, value)) {
                 const auto envPath = ReferenceEnvPath(sidecar, value);
                 rt::RtEnvMap envMap;
                 std::string envReason;
@@ -321,12 +339,8 @@ bool ReadReferenceSettings(const std::filesystem::path& sidecar, bool useStillCa
                     reason = "rt_env_map: " + envPath.u8string() + ": " + envReason;
                     return false;
                 }
-            } else if (key == "rt_env_intensity")
-                scene.sky.intensity = float(std::atof(value.c_str()));
+            }
         }
-        if (emissionScale > 0.0f)
-            for (auto& material : scene.materials)
-                material.emissionScale = emissionScale;
     }
 
     return true;
@@ -366,21 +380,22 @@ static rt::Float3 ReferenceSunDirection(const SceneRenderList& list,
     return cpu_math::TransformDirection({-direction[0], -direction[1], -direction[2]}, undoOrbit);
 }
 
-bool BuildReferenceScene(const SceneRenderList& list, const ray::RayConfig& config,
-                         rt::RtScene& out, std::string& reason) {
+bool BuildReferenceScene(const SceneRenderList& list, const ray::RayConfig& input, rt::RtScene& out,
+                         std::string& reason) {
     rt::RtScene scene;
     // MMD folds its orbit/pivot into every object's world transform. Remove it
     // from geometry so the environment stays fixed in PMM world coordinates.
     cpu_math::Matrix undoOrbit;
     if (!UpdateReferenceCamera(list, scene.camera, undoOrbit, reason))
         return false;
+    auto config = input;
+    ray::ApplySceneLight(list.light, config);
     scene.sky.zenith = config.skyZenithColor;
     scene.sky.horizon = config.skyHorizonColor;
     scene.sky.ground = config.skyGroundColor;
     scene.sky.intensity = config.iblIntensity;
-    scene.sky.sunIntensity = list.light.enabled ? config.sunIntensity : 0.f;
-    for (int c = 0; c < 3; ++c)
-        scene.sky.sunColor[c] = config.sunColor[c] * list.light.color[c];
+    scene.sky.sunIntensity = config.sunIntensity;
+    scene.sky.sunColor = config.sunColor;
     scene.sky.sunDirection = ReferenceSunDirection(list, undoOrbit);
     for (const auto& light : config.lights) {
         if (!light.enabled || light.type != ray::RayLightType::Spot || light.intensity <= 0.f)
@@ -398,6 +413,16 @@ bool BuildReferenceScene(const SceneRenderList& list, const ray::RayConfig& conf
         scene.spotLights.push_back(spot);
     }
     std::unordered_map<const rhi::ModelReplayResource*, int> textures;
+    const auto importTexture = [&](const auto& tex) {
+        if (!tex || tex->texture.levels.empty())
+            return -1;
+        auto [it, inserted] = textures.emplace(tex.get(), int(scene.textures.size()));
+        if (inserted) {
+            const auto& l = tex->texture.levels.front();
+            scene.textures.push_back({l.width, l.height, l.pixels});
+        }
+        return it->second;
+    };
     for (const auto& item : list.draws) {
         if (!item.indexCount || item.material.diffuse[3] <= 0)
             continue;
@@ -405,31 +430,14 @@ bool BuildReferenceScene(const SceneRenderList& list, const ray::RayConfig& conf
             reason = "invalid_reference_geometry";
             return false;
         }
-        auto material = ReferenceMaterial(item);
-        if (item.sceneObject > 0 && item.sceneObject < 257 && !config.materialOverrides.empty()) {
-            const auto& overrides = config.materialOverrides;
-            auto it = overrides.find(std::to_string(item.sceneSubset));
-            if (it == overrides.end())
-                it = overrides.find("*");
-            if (it != overrides.end() && it->second.shadingModel == ray::RayShadingModel::Glass) {
-                const auto& glass = it->second;
-                material.albedo = glass.albedo.value_or(rt::Float3{1.f, 1.f, 1.f});
-                material.transmission = material.smoothness = 1.f;
-                material.roughness = std::clamp(1.f - glass.smoothness.value_or(1.f), 0.f, 1.f);
-                material.extinction.fill(.8f);
-            }
-        }
-        if (const auto& tex = item.material.baseTexture; tex && !tex->texture.levels.empty()) {
-            auto [it, inserted] = textures.emplace(tex.get(), int(scene.textures.size()));
-            if (inserted) {
-                const auto& l = tex->texture.levels.front();
-                scene.textures.push_back({l.width, l.height, l.pixels});
-            }
-            material.texture = it->second;
-        }
+        auto material = ReferenceMaterial(item, config);
+        material.texture = importTexture(item.material.baseTexture);
+        if (material.sphereMode)
+            material.sphereTexture = importTexture(item.material.sphereTexture);
         const auto matIndex = std::uint32_t(scene.materials.size());
         scene.materials.push_back(material);
-        const auto w = cpu_math::Multiply(item.world, undoOrbit);
+        const auto w = item.accessoryPlacement ? *item.accessoryPlacement
+                                               : cpu_math::Multiply(item.world, undoOrbit);
         cpu_math::Matrix inverse;
         const auto normalMatrix = cpu_math::Inverse(w, inverse) ? cpu_math::Transpose(inverse) : w;
         const auto stride = 32u + 16u * rhi::AdditionalVertexUvs(item.vertexLayout);
@@ -737,8 +745,7 @@ static bool TraceSceneFrameImpl(const SceneRenderList& list, const SceneDisplayO
         if (cancelledNow())
             return false;
         ray::RayConfig config;
-        // The viewport sets allowTemporalDenoise for asynchronous non-capture
-        // jobs; the user's SVGF configuration is applied separately below.
+        // Only interactive previews can opt into temporal filtering.
         const bool interactiveGpuPreview = preview && preview->allowTemporalDenoise && gpu &&
                                            !transparent && quality == ReferenceQuality::Preview;
         std::filesystem::path sidecar;
@@ -751,15 +758,7 @@ static bool TraceSceneFrameImpl(const SceneRenderList& list, const SceneDisplayO
             if (!ray::LoadRayConfigFile(sidecar, config, &reason))
                 return false;
         } else {
-            auto local = project;
-            if (!local.empty())
-                local.replace_extension(".ray.txt");
-            if (!local.empty() && std::filesystem::is_regular_file(local)) {
-                sidecar = local;
-                if (!ray::LoadRayConfigFile(local, config, &reason))
-                    return false;
-            } else
-                ray::LoadRayConfigForScene(project, config, &sidecar);
+            ray::LoadRayConfigForScene(project, config, &sidecar);
         }
         unsigned samples = quality == ReferenceQuality::Preview ? previewSamples : 64;
         opts.samples = samples;

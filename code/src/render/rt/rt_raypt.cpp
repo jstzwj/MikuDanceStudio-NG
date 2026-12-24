@@ -45,7 +45,8 @@ using graphics::TextureAccess;
 
 bool Unsupported(const RtScene& scene, std::string& reason) {
     for (const auto& material : scene.materials) {
-        if (material.texture >= 0 && material.texture >= static_cast<int>(scene.textures.size()))
+        if (material.texture >= static_cast<int>(scene.textures.size()) ||
+            material.sphereTexture >= static_cast<int>(scene.textures.size()))
             return reason = "raypt_invalid_texture_index", true;
     }
     return false;
@@ -247,7 +248,7 @@ bool PrepareAtlas(const RtScene& scene, std::vector<ray::RayPTMaterial>& materia
                 rgba[dst + 0] = texture.rgba[src + 0];
                 rgba[dst + 1] = texture.rgba[src + 1];
                 rgba[dst + 2] = texture.rgba[src + 2];
-                rgba[dst + 3] = 255;
+                rgba[dst + 3] = texture.rgba[src + 3];
             }
         }
         rects[index] = {cursorX + 1, cursorY + 1, tw, th, true};
@@ -258,18 +259,21 @@ bool PrepareAtlas(const RtScene& scene, std::vector<ray::RayPTMaterial>& materia
     if (!any)
         return false;
     atlasWidth = atlasHeight = kAtlas;
+    const auto assign = [&](int index, std::array<float, 4>& uv) {
+        if (index < 0 || std::size_t(index) >= rects.size() || !rects[index].valid)
+            return false;
+        const auto& r = rects[index];
+        uv = {float(r.x) / atlasWidth, float(r.y) / atlasHeight, float(r.w) / atlasWidth,
+              float(r.h) / atlasHeight};
+        return true;
+    };
     bool used = false;
-    for (std::size_t materialIndex = 0; materialIndex < materials.size(); ++materialIndex) {
-        const int textureIndex = scene.materials[materialIndex].texture;
-        if (textureIndex < 0 || std::size_t(textureIndex) >= rects.size() ||
-            !rects[std::size_t(textureIndex)].valid)
-            continue;
-        const AtlasRect& rect = rects[std::size_t(textureIndex)];
-        materials[materialIndex].atlas = true;
-        materials[materialIndex].atlasRect = {
-            float(rect.x) / atlasWidth, float(rect.y) / atlasHeight, float(rect.w) / atlasWidth,
-            float(rect.h) / atlasHeight};
-        used = true;
+    for (std::size_t i = 0; i < materials.size(); ++i) {
+        auto& m = materials[i];
+        m.atlas = assign(scene.materials[i].texture, m.atlasRect);
+        if (!assign(scene.materials[i].sphereTexture, m.sphereRect))
+            m.sphereMode = 0;
+        used |= m.atlas || m.sphereMode != 0;
     }
     return used;
 }
@@ -335,6 +339,11 @@ void Flatten(const RtScene& scene, ray::RayPTMesh& mesh,
         out.checkerColor[2] = material.checkerColor[2];
         out.checkerScale = material.checkerScale;
         out.opacity = material.opacity;
+        out.additive = material.additive;
+        out.screenUv = material.screenUv;
+        out.sphereMode = material.sphereMode;
+        out.sphereMultiply = material.sphereMultiply;
+        out.sphereAdd = material.sphereAdd;
         materials.push_back(out);
     }
 }

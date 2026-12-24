@@ -3,6 +3,25 @@
 #include <set>
 
 namespace mikudancestudio::rhi {
+bool Device::DispatchComputeBatch(const ComputeDispatch* dispatches, std::size_t count,
+                                  std::uint64_t* gpuNanoseconds) {
+    if (!dispatches || !count)
+        return false;
+    if (gpuNanoseconds)
+        std::fill_n(gpuNanoseconds, count, 0);
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto& d = dispatches[i];
+        if (!d.program ||
+            !DispatchCompute(*d.program, d.buffers.data(), d.buffers.size(), d.textures.data(),
+                             d.textures.size(), d.storageTextures.data(), d.storageTextures.size(),
+                             d.samplers.data(), d.samplers.size(), d.groups[0], d.groups[1],
+                             d.groups[2], d.accelerationStructures.data(),
+                             d.accelerationStructures.size()))
+            return false;
+    }
+    return true;
+}
+
 namespace {
 ShaderResult Fail(const char* reason) {
     return {false, reason};

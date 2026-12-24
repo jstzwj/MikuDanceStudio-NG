@@ -227,11 +227,12 @@ bool Reproject(Guide guide, out float3 oldRgb, out float2 oldMoments, out float 
     return true;
 }
 
-float3 ClampHistory(int2 p, float3 current, Guide guide, float3 history) {
+uint NeighborBounds(int2 p, Guide guide, out float3 lo, out float3 hi) {
     const float depth = Depth(gCurrent, guide.position);
     const float footprint = Footprint(gCurrent, depth, guide);
-    float3 lo = current;
-    float3 hi = current;
+    lo = 65504.0;
+    hi = 0.0;
+    uint count = 0u;
     [unroll]
     for (int dy = -1; dy <= 1; ++dy) {
         [unroll]
@@ -246,9 +247,14 @@ float3 ClampHistory(int2 p, float3 current, Guide guide, float3 history) {
                 Compatible(guide, other, depth, footprint, 2.0, geometryWeight)) {
                 lo = min(lo, sample.rgb);
                 hi = max(hi, sample.rgb);
+                ++count;
             }
         }
     }
+    return count;
+}
+
+float3 ClampHistory(float3 history, float3 lo, float3 hi) {
     // A soft margin tolerates undersampled current neighborhoods without
     // letting unrelated prior-frame illumination survive on a new surface.
     const float slack = 0.005 + 0.05 * Luminance(hi);
@@ -265,6 +271,24 @@ void PreviewSvgfTemporalCS(uint3 tid : SV_DispatchThreadID) {
     const bool stable = ReadGuide(p, film.a, guide);
     const float represented = min(float(gFilmSamples), gHistoryMax);
     float3 rgb = film.rgb;
+    float3 lo = rgb, hi = rgb;
+    // An isolated bright path can spread to a whole a-trous footprint. Limit
+    // its peak only in the early display estimate, using same-surface pixels.
+    // The progressive HDR film and exported image retain the original energy.
+    const float peak = max(rgb.r, max(rgb.g, rgb.b));
+    const bool early = gFilmSamples < 32u && peak > 0.025;
+    [branch]
+    if (stable && (early || gReuseHistory != 0u)) {
+        const uint matches = NeighborBounds(p, guide, lo, hi);
+        if (early && matches >= 4u) {
+            const float neighborPeak = max(hi.r, max(hi.g, hi.b));
+            const float cap = 0.025 + 1.5 * neighborPeak;
+            const float strength = saturate((32.0 - float(gFilmSamples)) / 24.0);
+            rgb *= lerp(1.0, min(1.0, cap / peak), strength);
+        }
+        lo = min(lo, rgb);
+        hi = max(hi, rgb);
+    }
     float2 moments = float2(Luminance(rgb), Square(Luminance(rgb)));
     float age = stable ? represented : 0.0;
     [branch]
@@ -273,7 +297,7 @@ void PreviewSvgfTemporalCS(uint3 tid : SV_DispatchThreadID) {
         float2 oldMoments;
         float oldAge;
         if (Reproject(guide, oldRgb, oldMoments, oldAge)) {
-            oldRgb = ClampHistory(p, rgb, guide, oldRgb);
+            oldRgb = ClampHistory(oldRgb, lo, hi);
             const float oldMean = Luminance(oldRgb);
             const float oldVar = max(0.0, oldMoments.y - Square(oldMoments.x));
             age = min(oldAge + represented, gHistoryMax);

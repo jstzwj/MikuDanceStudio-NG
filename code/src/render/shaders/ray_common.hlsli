@@ -346,7 +346,11 @@ SurfaceSample SampleSurface(MeshVSOut i, bool isAlphaPass) {
     SurfaceSample s;
     float3 baseN = normalize(i.viewNormal);
     float2 uv = ApplyParallaxMapping(i.uv, i.viewPos, baseN, Param5.y);
+    if (!isAlphaPass && MatAux3[0].x > 0.0f)
+        uv = frac(uv) * MatAux3[0].xy + MatAux3[0].zw;
     float4 baseTex = Tex0.SampleLevel(SampLinearWrap, uv, 0);
+    if (!isAlphaPass && MatAux3[0].x > 0.0f)
+        baseTex.a = 1.0f;
     s.alpha = baseTex.a * Param0.w;
     if (!isAlphaPass) {
         clip(s.alpha - 0.999f);
@@ -360,6 +364,17 @@ SurfaceSample SampleSurface(MeshVSOut i, bool isAlphaPass) {
             clip(-1.0f);
     }
     s.albedoSrgb = saturate(baseTex.rgb * Param0.rgb);
+    if (Param5.w > 0.5f) {
+        // PMX sphere mapping uses the geometric view normal. Tint alpha is the
+        // strength of the effect, independent of the material's coverage.
+        float2 sphereUv = baseN.xy * float2(0.5f, -0.5f) + 0.5f;
+        float3 sphere = Tex14.SampleLevel(SampLinearWrap, sphereUv, 0).rgb;
+        float4 tint = MatAux4[0], bias = MatAux4[1];
+        float weight = tint.w + bias.w;
+        float3 effect = (sphere * tint.rgb + bias.rgb) * weight;
+        s.albedoSrgb = saturate(Param5.w > 1.5f ? s.albedoSrgb + effect
+                                               : s.albedoSrgb * (effect + (1.0f - weight)));
+    }
     float3 n = baseN;
     if (Param4.x > 0.0f) {
         float3 nm = Tex1.SampleLevel(SampLinearWrap, uv, 0).xyz * 2.0f - 1.0f;

@@ -276,6 +276,7 @@ struct BufferDesc {
     // Element stride for BufferUsage::Structured. Nonzero declares a structured
     // buffer to the backend; zero keeps a raw byte view.
     std::uint32_t stride = 0;
+    bool preferDeviceLocal = false;
 };
 
 struct RenderTargetBinding {

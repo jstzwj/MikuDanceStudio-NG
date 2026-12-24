@@ -26,7 +26,7 @@ bool CheckSkinStencil(GraphicsHost& host, const RayProgramLibrary& lib,
     graph.AddPass<RayIBLProbePass>("probe", lib, scene, h, false);
     graph.AddPass<RayMultiLightPass>("lights", lib, scene, h, false);
     AddRaySunShadowPasses(graph, lib, scene, h);
-    AddRaySSDOPasses(graph, lib, scene, h);
+    AddRayGTAOPasses(graph, lib, scene, h);
     graph.AddPass<RayDeferredOpaquePass>("irradiance", lib, scene, h);
     const auto input = visual::Snapshot(graph, lib, h.shadingTemp, Width, Height);
     graph.AddPass<RaySSSSPass>("mark", lib, scene, h, RaySSSSPass::SubStage::StencilMark,
@@ -159,10 +159,10 @@ int Run(const std::string& mode) {
             capture("shadow_x", h.shadowMap);
             h.shadowMap = sceneTargets.shadowMap;
 
-            using Ssdo = RaySSDOPass::SubStage;
-            graph.AddPass<RaySSDOPass>("ssdo", lib, scene, h, Ssdo::Compute);
+            using Gtao = RayGTAOPass::SubStage;
+            graph.AddPass<RayGTAOPass>("gtao", lib, scene, h, Gtao::Compute);
             capture("ssdo_raw", h.ssdoMap);
-            graph.AddPass<RaySSDOPass>("blur x", lib, scene, h, Ssdo::BlurX, h.ssdoMap);
+            graph.AddPass<RayGTAOPass>("blur x", lib, scene, h, Gtao::BlurX, h.ssdoMap);
             capture("ssdo_x", h.ssdoMap);
             h.ssdoMap = sceneTargets.ssdoMap;
 

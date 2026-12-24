@@ -1684,12 +1684,24 @@ inline constexpr TranslationMessage kTranslationMessages[] = {
     {QT_TRID_NOOP("menu.hybridrt.enable"), "Enable Hybrid RT"},
     //% "RT Soft Shadows"
     {QT_TRID_NOOP("menu.hybridrt.shadows"), "RT Soft Shadows"},
-    //% "RT Ambient Occlusion (RTAO)"
-    {QT_TRID_NOOP("menu.hybridrt.rtao"), "RT Ambient Occlusion (RTAO)"},
+    //% "Ambient Occlusion"
+    {QT_TRID_NOOP("menu.ao"), "Ambient Occlusion"},
+    //% "Off"
+    {QT_TRID_NOOP("menu.ao.off"), "Off"},
+    //% "GTAO"
+    {QT_TRID_NOOP("menu.ao.gtao"), "GTAO"},
+    //% "CORTAO"
+    {QT_TRID_NOOP("menu.ao.cortao"), "CORTAO"},
+    //% "RTAO"
+    {QT_TRID_NOOP("menu.ao.rtao"), "RTAO"},
     //% "SurfelGI Diffuse GI"
     {QT_TRID_NOOP("menu.hybridrt.surfelgi"), "SurfelGI Diffuse GI"},
     //% "SSR + Out-of-Screen PT Fallback"
     {QT_TRID_NOOP("menu.hybridrt.ssrpt"), "SSR + Out-of-Screen PT Fallback"},
+    //% "Balanced"
+    {QT_TRID_NOOP("menu.hybridrt.balanced"), "Balanced"},
+    //% "Performance"
+    {QT_TRID_NOOP("menu.hybridrt.performance"), "Performance"},
     //% "SVGF Denoising"
     {QT_TRID_NOOP("menu.hybridrt.svgf"), "SVGF Denoising"},
     //% "Follow Ray Config File"

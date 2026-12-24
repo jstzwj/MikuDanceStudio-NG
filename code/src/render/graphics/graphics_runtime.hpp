@@ -19,6 +19,7 @@ struct GraphicsRuntime {
     std::unique_ptr<GraphicsContext> context;
     FrameCommandStream stream;
     bool frameBegun = false;
+    bool profileCompute = false;
     GraphicsStats stats;
     rhi::CompletionToken pendingToken{};
     std::uint64_t lastSubmittedFence = 0;

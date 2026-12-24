@@ -88,6 +88,14 @@ bool VulkanDevice::BeginTransfer() {
             ++stats.transferWaits;
         if (!WaitCompletion({identity, transferCompletion}, 5000))
             return false;
+        transferCompletion = 0;
+#ifdef _WIN32
+        if (exportReady.valid()) {
+            exportReady.wait();
+            exportReady = {};
+            Release(exportBuffer);
+        }
+#endif
     }
     if (!Check(vkResetCommandPool(native, transferPool, 0)))
         return false;
@@ -682,12 +690,22 @@ void VulkanDevice::TransferOwnership(VkCommandBuffer cmd, const Buffer& buffer, 
 }
 
 std::shared_ptr<const SharedRgbaBuffer> VulkanDevice::ShareRgba(Handle source, unsigned w,
-                                                                unsigned h) {
-    const auto* src = Find(source);
+                                                                unsigned h, bool defer) {
+    auto* src = Find(source);
     const VkDeviceSize bytes = VkDeviceSize(w) * h * 4;
-    if (!sharedRgbaSupported || !Live() || inFrame || !src || !src->buffer.native ||
-        src->description.usage != BufferUsage::Storage || !bytes || bytes > src->description.size)
+    if (!sharedRgbaSupported || !Live() || inFrame || !src || !bytes)
         return {};
+    const auto* target = passes.Description(source);
+    if (target) {
+        if (!src->image || !(src->imageUsage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) ||
+            !passes.CanRead(source) || src->layout == VK_IMAGE_LAYOUT_UNDEFINED ||
+            target->format != TextureFormat::Rgba8 || target->samples != 1 || target->width != w ||
+            target->height != h)
+            return {};
+    } else if (!src->buffer.native || src->description.usage != BufferUsage::Storage ||
+               bytes > src->description.size) {
+        return {};
+    }
     auto getHandle = reinterpret_cast<PFN_vkGetMemoryWin32HandleKHR>(
         vkGetDeviceProcAddr(native, "vkGetMemoryWin32HandleKHR"));
     Buffer buffer;
@@ -711,18 +729,52 @@ std::shared_ptr<const SharedRgbaBuffer> VulkanDevice::ShareRgba(Handle source, u
         Release(buffer);
         return {};
     }
-    VkMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
-    barrier.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-    barrier.srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT;
-    barrier.dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
-    barrier.dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
-    VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
-    dependency.memoryBarrierCount = 1;
-    dependency.pMemoryBarriers = &barrier;
-    vkCmdPipelineBarrier2(transfer, &dependency);
-    VkBufferCopy copy{0, 0, bytes};
-    vkCmdCopyBuffer(transfer, src->buffer.native, buffer.native, 1, &copy);
+    if (target) {
+        const auto layout = src->layout;
+        const auto stage = src->stage;
+        const auto access = src->access;
+        Barrier(transfer, *src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_PIPELINE_STAGE_2_COPY_BIT,
+                VK_ACCESS_2_TRANSFER_READ_BIT);
+        VkBufferImageCopy copy{};
+        copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        copy.imageExtent = {w, h, 1};
+        vkCmdCopyImageToBuffer(transfer, src->image, src->layout, buffer.native, 1, &copy);
+        Barrier(transfer, *src, layout, stage, access);
+    } else {
+        VkMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+        barrier.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        barrier.srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT;
+        barrier.dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+        barrier.dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
+        VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+        dependency.memoryBarrierCount = 1;
+        dependency.pMemoryBarriers = &barrier;
+        vkCmdPipelineBarrier2(transfer, &dependency);
+        VkBufferCopy copy{0, 0, bytes};
+        vkCmdCopyBuffer(transfer, src->buffer.native, buffer.native, 1, &copy);
+    }
     TransferOwnership(transfer, buffer, false);
+    if (defer && target) {
+        if (!Submit(transfer, VK_NULL_HANDLE, VK_NULL_HANDLE, {identity, asyncIssued})) {
+            failedTransfers.push_back(buffer);
+            return {};
+        }
+        transferCompletion = issued;
+        src->lastUse = issued;
+        exportBuffer = buffer;
+        // Either the consumer or the next producer transfer resolves this
+        // once. Capture only immutable Vulkan handles, never the device object.
+        exportReady = std::async(std::launch::deferred, [wait = vkWaitSemaphores, device = native,
+                                                         semaphore = timeline, value = issued] {
+                          VkSemaphoreWaitInfo info{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
+                          info.semaphoreCount = 1;
+                          info.pSemaphores = &semaphore;
+                          info.pValues = &value;
+                          return wait(device, &info, 15000000000ull) == VK_SUCCESS;
+                      }).share();
+        result->ready = exportReady;
+        return result;
+    }
     if (!FinishTransfer({identity, asyncIssued})) {
         failedTransfers.push_back(buffer);
         return {};
@@ -740,6 +792,8 @@ bool VulkanDevice::CopySharedRgba(const SharedRgbaBuffer& source, Handle destina
         source.backend != Backend::Vulkan || !source.native || deviceId != source.deviceId ||
         target->format != TextureFormat::Rgba8 || target->samples != 1 || target->mips != 1 ||
         target->width != source.width || target->height != source.height)
+        return false;
+    if (source.ready.valid() && !source.ready.get())
         return false;
     auto& frame = frames[frameIndex];
     Buffer buffer;
@@ -802,9 +856,12 @@ bool VulkanDevice::CopyTexture(Handle source, Handle destination) {
 bool VulkanDevice::ReadBuffer(Handle handle, void* output, std::size_t bytes) {
     auto* resource = Find(handle);
     if (!resource || !output || !bytes || bytes > resource->description.size ||
-        resource->description.usage != BufferUsage::Storage || !resource->buffer.mapped)
+        resource->description.usage != BufferUsage::Storage)
         return false;
-    std::memcpy(output, resource->buffer.mapped, bytes);
+    if (resource->buffer.mapped)
+        std::memcpy(output, resource->buffer.mapped, bytes);
+    else if (!TransferStorage(resource->buffer, 0, bytes, nullptr, output))
+        return false;
     ++stats.readbacks;
     return true;
 }

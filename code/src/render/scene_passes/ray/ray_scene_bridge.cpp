@@ -213,7 +213,21 @@ struct CachedDiskTexture {
 
 // Persistent offline RenderGraph compiler and RayProgramLibrary shared by live
 // editor Viewport and ExportJob frames.
+bool HistoryDiscontinuous(const HistoryIdentity& source, const HistoryIdentity& previous) {
+    return source.scene != previous.scene || source.sourceDevice != previous.sourceDevice ||
+           source.deviceEpoch != previous.deviceEpoch || source.frame < previous.frame ||
+           source.frame - previous.frame > 1;
+}
+
 struct BridgeRuntime {
+    RenderTextureHandle gtaoHistory{};
+    std::uint32_t gtaoFrameIndex = 0;
+    bool previousCortao = false;
+    std::uint32_t width = 0, height = 0;
+    HistoryIdentity previousSource{};
+    graphics::Matrix4x4 prevView{}, prevViewProj{};
+    std::unordered_map<std::uint64_t, graphics::Matrix4x4> prevWorld;
+    std::unordered_map<std::uint64_t, std::shared_ptr<const ModelReplayResource>> prevVertices;
     std::mutex mutex;
     OfflineRenderGraphCompiler compiler;
     RayProgramLibrary programs;
@@ -255,13 +269,20 @@ struct HybridSubsetMotion {
     std::uint64_t lastSeenFrame = 0;
 };
 
+bool NeedsScreen(const render::SceneRenderList& list) {
+    return std::any_of(list.draws.begin(), list.draws.end(),
+                       [](const auto& item) { return item.material.screenUv[0] > 0.f; });
+}
+
 struct HybridBridgeRuntime {
-    std::mutex mutex;
     std::unique_ptr<GraphicsHost> host;
     RayProgramLibrary programs;
     RayHybridRtResources hybrid;
     RenderTextureHandle finalTarget{};
     RenderTextureHandle taaHistory{};
+    RenderTextureHandle gtaoHistory{};
+    std::uint32_t gtaoFrameIndex = 0;
+    bool previousCortao = false;
     std::uint32_t targetWidth = 0;
     std::uint32_t targetHeight = 0;
     std::uint32_t taaFrameIndex = 0;
@@ -269,6 +290,9 @@ struct HybridBridgeRuntime {
     bool hasPrevCamera = false;
     HistoryIdentity previousSource{};
     bool frameComplete = true;
+    bool previousPlaying = false;
+    float previousFov = 0.0f;
+    std::shared_future<bool> pendingExport;
     graphics::Matrix4x4 prevView{};
     graphics::Matrix4x4 prevViewProj{};
     std::uint64_t cachedGeometryHash = 0;
@@ -312,6 +336,12 @@ struct HybridBridgeRuntime {
     void ShutdownLocked() {
         if (host) {
             GraphicsHost::BindScope bind(*host);
+            if (pendingExport.valid()) {
+                pendingExport.wait();
+                pendingExport = {};
+                std::string ignored;
+                host->WaitForPending(15000, ignored);
+            }
             ClearMotionLocked();
             ClearSceneAssetsLocked();
             for (auto& kv : envCache) {
@@ -333,6 +363,11 @@ struct HybridBridgeRuntime {
                 Graphics::Destroy(finalTarget);
                 finalTarget = {};
             }
+            if (gtaoHistory) {
+                Graphics::Destroy(gtaoHistory);
+                gtaoHistory = {};
+                gtaoFrameIndex = 0;
+            }
             if (taaHistory) {
                 Graphics::Destroy(taaHistory);
                 taaHistory = {};
@@ -353,8 +388,23 @@ struct HybridBridgeRuntime {
     ~HybridBridgeRuntime() { ShutdownLocked(); }
 };
 
+// Test the effective camera after WorldSpaceScene has folded in the orbit.
+// Reject large changes even when two adjacent keys encode a hard cut.
+bool HybridCameraCut(const HybridBridgeRuntime& rt, const render::SceneCameraSnapshot& camera) {
+    if (!rt.hasPrevCamera)
+        return false;
+    const auto delta = RayMultiplyMatrix(RayInverseRigid(ToMat4(camera.view)), rt.prevView);
+    const float travel = std::hypot(delta.m[12], delta.m[13], delta.m[14]);
+    const float rotationTrace = delta.m[0] + delta.m[5] + delta.m[10];
+    // Roughly one MMD character height, 45 degrees, or a 1.5x change of FOV.
+    return travel > 16.0f || rotationTrace < 2.414214f ||
+           camera.fovDegrees > 1.5f * rt.previousFov || rt.previousFov > 1.5f * camera.fovDegrees;
+}
+
 HybridBridgeRuntime& GetHybridBridgeRuntime() {
-    static HybridBridgeRuntime rt;
+    // Temporal images and motion streams belong to one render worker. A
+    // simultaneous export must not advance or retire the viewport's history.
+    thread_local HybridBridgeRuntime rt;
     return rt;
 }
 
@@ -370,6 +420,7 @@ std::uint64_t ComputeSceneGeometryHash(const render::SceneRenderList& sceneList,
     };
     const std::uint64_t count = sceneList.draws.size();
     mixBytes(&count, sizeof(count));
+    mixBytes(&cfg.emissionScale, sizeof(cfg.emissionScale));
     for (const auto& item : sceneList.draws) {
         if (item.vertices) {
             mixBytes(&item.vertices->key.id, sizeof(item.vertices->key.id));
@@ -392,8 +443,12 @@ std::uint64_t ComputeSceneGeometryHash(const render::SceneRenderList& sceneList,
         mixBytes(item.material.emissive.data(), sizeof(item.material.emissive));
         mixBytes(item.material.specular.data(), sizeof(item.material.specular));
         mixBytes(&item.material.additive, sizeof(item.material.additive));
+        mixBytes(item.material.screenUv.data(), sizeof(item.material.screenUv));
+        mixBytes(&item.material.shininess, sizeof(item.material.shininess));
+        mixBytes(&item.material.objectOpacity, sizeof(item.material.objectOpacity));
         mixBytes(&item.vertexLayout, sizeof(item.vertexLayout));
         mixBytes(&item.sceneObject, sizeof(item.sceneObject));
+        mixBytes(&item.animatedPlacement, sizeof(item.animatedPlacement));
         mixBytes(&item.sceneSubset, sizeof(item.sceneSubset));
     }
     const std::uint64_t ovCount = cfg.materialOverrides.size();
@@ -448,12 +503,18 @@ public:
         return cached;
     }
 
-    HybridBuffer Motion(const ModelReplayResource& current, const ModelReplayResource& previous) {
+    HybridBuffer Motion(const ModelReplayResource& current, const ModelReplayResource& previous,
+                        std::size_t stride = VertexStride,
+                        std::optional<rhi::VertexLayout> layout = {}) {
         // MotionVectorVS reads previous local position from NORMAL.
         auto buffer = NewBuffer(ReplayResourceKind::Vertices);
+        if (layout) {
+            buffer->vertexLayout = *layout;
+            buffer->key.version = current.key.version;
+        }
         buffer->bytes = current.bytes;
         auto* dst = buffer->bytes.data();
-        for (std::size_t i = 0; i < current.bytes.size(); i += VertexStride)
+        for (std::size_t i = 0; i < current.bytes.size(); i += stride)
             std::memcpy(dst + i + 3 * sizeof(float), previous.bytes.data() + i, 3 * sizeof(float));
         buffer->bytes.Seal();
         return buffer;
@@ -515,16 +576,83 @@ private:
     std::vector<MeshHandle> handles_;
 };
 
+template <class ImportTexture>
+void ImportSurfaceTextures(const render::SceneMaterialSnapshot& material, RayMeshDraw& draw,
+                           const ImportTexture& importTexture) {
+    if (material.baseTexture)
+        draw.albedoTexture = importTexture(material.baseTexture);
+    if (material.sphereTexture && material.sphereMode) {
+        draw.sphereTexture = importTexture(material.sphereTexture);
+        draw.material.sphereMode = material.sphereMode;
+        draw.material.sphereMultiply = material.sphereMultiply;
+        draw.material.sphereAdd = material.sphereAdd;
+    }
+}
+
+template <class Apply>
+void ForMaterialOverrides(const RayConfig& config, const render::SceneDrawItem& item, Apply apply) {
+    if (config.materialOverrides.empty())
+        return;
+    const auto lookup = [&](const std::string& key) {
+        if (const auto it = config.materialOverrides.find(key);
+            it != config.materialOverrides.end())
+            apply(it->second);
+    };
+    lookup("*");
+    if (item.sceneSubset >= 0)
+        lookup(std::to_string(item.sceneSubset));
+}
+
+template <class TextureLookup>
+void PrepareSurface(const render::SceneDrawItem& item, const RayConfig& config, RayMeshDraw& md,
+                    TextureLookup getCachedTex2D) {
+    md.material = ResolveSceneMaterial(item, config);
+    const bool accessory = item.sceneObject >= 257;
+    const float alpha = md.material.albedo[3];
+    md.additive = item.material.additive;
+    md.transparent = alpha < .99f || md.additive;
+    md.material.drawOutline = config.enableOutline && !md.additive && (alpha >= 0.99f) &&
+                              (accessory || item.material.drawsOutline);
+    if (md.material.drawOutline) {
+        if (accessory || !item.material.drawsOutline) {
+            md.material.outlineColor = config.outlineColor;
+            md.material.outlineWidth = config.outlineWidth;
+            md.material.outlineOpacity = config.outlineOpacity;
+        } else {
+            md.material.outlineColor = {item.material.outlineColor[0],
+                                        item.material.outlineColor[1],
+                                        item.material.outlineColor[2]};
+            md.material.outlineOpacity = item.material.outlineColor[3];
+            md.material.outlineWidth = md.outlineMesh ? 0.0f : config.outlineWidth;
+        }
+    }
+
+    ForMaterialOverrides(config, item, [&](const RayMaterialOverride& ov) {
+        if (!ov.normalMapPath.empty())
+            md.normalTexture = getCachedTex2D(ov.normalMapPath);
+        if (!ov.roughnessMapPath.empty())
+            md.roughnessTexture = getCachedTex2D(ov.roughnessMapPath);
+        if (!ov.metallicMapPath.empty())
+            md.metallicTexture = getCachedTex2D(ov.metallicMapPath);
+        if (!ov.aoMapPath.empty())
+            md.aoTexture = getCachedTex2D(ov.aoMapPath);
+        if (!ov.emissiveMapPath.empty())
+            md.emissiveTexture = getCachedTex2D(ov.emissiveMapPath);
+        if (!ov.heightMapPath.empty())
+            md.heightTexture = getCachedTex2D(ov.heightMapPath);
+    });
+}
+
 bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
                                  const RayConfig& inConfig, RenderFrame& outFrame,
-                                 std::string& reason, const ViewportDisplayBackground* display) {
+                                 std::string& reason, const ViewportDisplayBackground* display,
+                                 std::optional<std::array<std::uint8_t, 16>> sharedDevice) {
     const std::uint32_t width = sceneList.camera.width;
     const std::uint32_t height = sceneList.camera.height;
     if (!width || !height || sceneList.draws.empty())
         return false;
 
     auto& rt = GetHybridBridgeRuntime();
-    std::lock_guard<std::mutex> lock(rt.mutex);
     if (rt.unavailable)
         return false;
 
@@ -555,6 +683,8 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
                 !info.QueryFormat(GraphicsFormat::Rgba16Float, FormatUsage::Render).render) {
                 continue;
             }
+            candidate->SetTargetPoolBudget(128u * 1024u * 1024u);
+            candidate->SetReplayPoolBudget(96u * 1024u * 1024u);
             rt.host = std::move(candidate);
             break;
         }
@@ -575,26 +705,61 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
     }
 
     constexpr std::uint64_t frameScene = 1;
-    if (!rt.frameComplete) {
+    using Clock = std::chrono::steady_clock;
+    const auto tFrameStart = Clock::now();
+    const auto msSince = [](Clock::time_point a, Clock::time_point b) {
+        return std::chrono::duration<double, std::milli>(b - a).count();
+    };
+    double previousWaitMs = 0, previousRetireMs = 0;
+    const auto retirePrevious = [&](bool keep) {
+        const auto start = Clock::now();
+        if (rt.pendingExport.valid() && !rt.pendingExport.get()) {
+            reason = "ray_hybrid_export_timeout";
+            rt.ShutdownLocked();
+            return false;
+        }
+        rt.pendingExport = {};
         if (!rt.host->WaitForPending(15000, reason))
             return false;
-        if (rt.host->LiveFrameCount() && !rt.host->UnloadScene(frameScene, reason))
+        const auto retired = Clock::now();
+        previousWaitMs = msSince(start, retired);
+        if (rt.host->LiveFrameCount() &&
+            !rt.host->UnloadScene(frameScene, reason, keep ? rt.taaHistory : RenderTextureHandle{},
+                                  keep ? rt.gtaoHistory : RenderTextureHandle{}))
             return false;
-    }
+        previousRetireMs = msSince(retired, Clock::now());
+        return true;
+    };
     const auto& source = sceneList.source;
+    // Keep brief dropped-frame intervals (up to 200 ms) during continuous
+    // playback. Scrubs, loops and long stalls must start a fresh history.
+    const auto maxStep = sceneList.playing && rt.previousPlaying ? 6u : 1u;
     const bool seek =
-        source.frame < rt.previousSource.frame || source.frame - rt.previousSource.frame > 1;
+        source.frame < rt.previousSource.frame || source.frame - rt.previousSource.frame > maxStep;
     const bool resized = rt.targetWidth != width || rt.targetHeight != height;
     const bool sceneChanged = source.scene != rt.previousSource.scene ||
                               source.sourceDevice != rt.previousSource.sourceDevice ||
                               source.deviceEpoch != rt.previousSource.deviceEpoch;
-    if (sceneChanged)
-        rt.ClearSceneAssetsLocked();
     const bool useTaa = inConfig.aaMode == RayAntiAliasingMode::TAA;
-    if (!rt.frameComplete || resized || sceneChanged || seek || useTaa != bool(rt.taaHistory)) {
+    const bool keepHistory = useTaa || NeedsScreen(sceneList);
+    const bool useScreenAo = inConfig.enableSSDO && !inConfig.hybridRtao;
+    if (!rt.frameComplete || resized || sceneChanged || seek ||
+        HybridCameraCut(rt, sceneList.camera) || useScreenAo != bool(rt.gtaoHistory) ||
+        keepHistory != bool(rt.taaHistory)) {
+        if (!retirePrevious(false)) {
+            rt.frameComplete = false;
+            return false;
+        }
+        if (sceneChanged)
+            rt.ClearSceneAssetsLocked();
         rt.ClearMotionLocked();
         rt.hybrid.ResetHistory();
         rt.taaFrameIndex = 0;
+        rt.gtaoFrameIndex = 0;
+        if (rt.gtaoHistory) {
+            Graphics::Destroy(rt.gtaoHistory);
+            rt.gtaoHistory = {};
+        }
         if (rt.taaHistory) {
             Graphics::Destroy(rt.taaHistory);
             rt.taaHistory = {};
@@ -620,16 +785,23 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
         rt.targetHeight = height;
     }
 
-    if (useTaa && !rt.taaHistory) {
+    if ((keepHistory && !rt.taaHistory) || (useScreenAo && !rt.gtaoHistory)) {
         graphics::RenderTextureDesc hd;
         hd.width = width;
         hd.height = height;
         hd.format = GraphicsFormat::Rgba8Unorm;
         hd.access = graphics::TextureAccess::ColorAttachment | graphics::TextureAccess::Sampled |
                     graphics::TextureAccess::CopySource;
-        rt.taaHistory = Graphics::CreateRenderTexture(hd, reason);
-        if (!rt.taaHistory)
-            return false;
+        if (keepHistory && !rt.taaHistory) {
+            rt.taaHistory = Graphics::CreateRenderTexture(hd, reason);
+            if (!rt.taaHistory)
+                return false;
+        }
+        if (useScreenAo && !rt.gtaoHistory) {
+            rt.gtaoHistory = Graphics::CreateRenderTexture(hd, reason);
+            if (!rt.gtaoHistory)
+                return false;
+        }
     }
 
     auto getCachedTex2D = [&](const std::string& rawPath) -> TextureHandle {
@@ -733,6 +905,7 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
     scene.width = width;
     scene.height = height;
     scene.config = inConfig;
+    ApplySceneLight(sceneList.light, scene.config);
     if (!scene.config.transparentForward &&
         std::any_of(sceneList.draws.begin(), sceneList.draws.end(),
                     [](const render::SceneDrawItem& draw) { return draw.material.additive; }))
@@ -767,17 +940,8 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
             scene.lightIesTextures[li] = getCachedIes(scene.config.lights[li].iesProfilePath);
     }
 
-    auto srgbToLinear = [](float c) {
-        c = std::clamp(c, 0.0f, 1.0f);
-        return (c <= 0.04045f) ? (c / 12.92f) : std::pow((c + 0.055f) / 1.055f, 2.4f);
-    };
-
     const bool profileEnabled = std::getenv("MDS_HYBRID_PROFILE") != nullptr;
-    const auto tFrameStart = std::chrono::steady_clock::now();
-    auto msSince = [](std::chrono::steady_clock::time_point a,
-                      std::chrono::steady_clock::time_point b) {
-        return std::chrono::duration<double, std::milli>(b - a).count();
-    };
+    rt.host->SetComputeProfiling(profileEnabled);
     double atlasMs = 0.0;
     double geomMs = 0.0;
     std::vector<RayPTMaterial> staticRtMaterials;
@@ -806,19 +970,7 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
         if (!item.vertices || item.vertices->bytes.empty())
             continue;
         const bool accessory = item.sceneObject >= 257;
-        const float colorScale = accessory ? 10.0f : 1.0f;
-        std::array<float, 4> dif{};
-        std::array<float, 3> amb{};
-        std::array<float, 3> spc{};
-        for (int c = 0; c < 3; ++c) {
-            dif[c] = std::clamp(item.material.diffuse[c] * colorScale, 0.0f, 1.0f);
-            amb[c] = std::clamp(item.material.ambient[c] * colorScale, 0.0f, 1.0f);
-            spc[c] = std::clamp(item.material.specular[c] * colorScale, 0.0f, 1.0f);
-        }
-        dif[3] = item.material.diffuse[3];
-        const auto& emi = item.material.emissive;
-        const float power = item.material.shininess;
-        const float alpha = std::clamp(dif[3], 0.0f, 1.0f);
+        const float alpha = std::clamp(item.material.diffuse[3], 0.f, 1.f);
         if (alpha <= 0.005f)
             continue;
 
@@ -856,131 +1008,18 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
             md.outlineMesh =
                 meshes.Import(item, meshes.Vertices(*item.outlineVertices, item.vertexLayout));
         }
-        if (item.material.baseTexture)
-            md.albedoTexture = getReplayTex(item.material.baseTexture);
-
-        md.material.albedo = {std::clamp(dif[0] + amb[0] * 0.5f, 0.0f, 1.0f),
-                              std::clamp(dif[1] + amb[1] * 0.5f, 0.0f, 1.0f),
-                              std::clamp(dif[2] + amb[2] * 0.5f, 0.0f, 1.0f), alpha};
-        const float specLum = 0.299f * spc[0] + 0.587f * spc[1] + 0.114f * spc[2];
-        const float smoothFromPow =
-            std::clamp(0.22f + 0.095f * std::log2((std::max)(power, 1.0f)), 0.18f, 0.88f);
-        md.material.smoothness =
-            std::clamp(smoothFromPow * (0.75f + 0.35f * specLum), 0.15f, 0.90f);
-        md.material.metalness = (specLum > 0.45f && power >= 18.0f)
-                                    ? std::clamp((specLum - 0.45f) * 0.75f, 0.0f, 0.60f)
-                                    : 0.0f;
-        md.material.specularF0 = {0.04f, 0.04f, 0.04f};
-        md.material.ssaoVisibility = 1.0f;
-        md.material.doubleSided = item.material.doubleSided;
-        md.additive = item.material.additive;
-        md.transparent = (alpha < 0.99f) || md.additive;
-        md.material.castShadow = !md.additive;
-        md.material.drawOutline = scene.config.enableOutline && !md.additive && (alpha >= 0.99f) &&
-                                  (accessory || item.material.drawsOutline);
-        if (md.material.drawOutline) {
-            if (accessory || !item.material.drawsOutline) {
-                md.material.outlineColor = scene.config.outlineColor;
-                md.material.outlineWidth = scene.config.outlineWidth;
-                md.material.outlineOpacity = scene.config.outlineOpacity;
-            } else {
-                md.material.outlineColor = {item.material.outlineColor[0],
-                                            item.material.outlineColor[1],
-                                            item.material.outlineColor[2]};
-                md.material.outlineOpacity = item.material.outlineColor[3];
-                md.material.outlineWidth = md.outlineMesh ? 0.0f : scene.config.outlineWidth;
-            }
-        }
-
-        const float emiLum = 0.299f * emi[0] + 0.587f * emi[1] + 0.114f * emi[2];
-        const float difLum = 0.299f * dif[0] + 0.587f * dif[1] + 0.114f * dif[2];
-        if (md.transparent && !md.additive) {
-            md.material.shadingModel = RayShadingModel::Default;
-            if ((specLum > 0.35f && power >= 15.0f) || (accessory && alpha <= 0.6f)) {
-                md.material.shadingModel = RayShadingModel::Glass;
-                md.material.customDataA = 0.35f;
-                md.material.specularF0 = {0.06f, 0.06f, 0.06f};
-            }
-        } else if ((emiLum > 0.75f && specLum < 0.25f) ||
-                   (accessory && emiLum > 0.1f && difLum < 0.05f)) {
-            md.material.shadingModel = RayShadingModel::Emissive;
-            const float emiMax = (std::max)({emi[0], emi[1], emi[2], 1.0f});
-            md.material.emissiveIntensity = (accessory && difLum < 0.05f)
-                                                ? std::clamp(emiLum * 2.5f, 0.5f, 4.0f)
-                                                : std::clamp(emiLum * 0.6f, 0.2f, 2.0f);
-            md.material.customDataB = {emi[0] / emiMax, emi[1] / emiMax, emi[2] / emiMax};
-        } else if (!md.additive && dif[0] > dif[2] + 0.06f && dif[0] >= 0.75f && dif[1] >= 0.55f &&
-                   dif[2] >= 0.40f && power <= 15.0f) {
-            md.material.shadingModel = RayShadingModel::Skin;
-            md.material.customDataA = 0.45f;
-            md.material.customDataB = {0.95f, 0.45f, 0.32f};
-            md.material.smoothness = (std::min)(md.material.smoothness, 0.40f);
-        } else {
-            md.material.shadingModel = RayShadingModel::Default;
-        }
-        if (!md.transparent && accessory)
-            md.material.metalness = std::clamp((specLum - 0.15f) * 1.3f, 0.0f, 1.0f);
-
-        auto applyOverride = [&](const RayMaterialOverride& ov) {
-            if (ov.shadingModel)
-                md.material.shadingModel = *ov.shadingModel;
-            if (ov.albedo) {
-                md.material.albedo[0] = (*ov.albedo)[0];
-                md.material.albedo[1] = (*ov.albedo)[1];
-                md.material.albedo[2] = (*ov.albedo)[2];
-            }
-            if (ov.smoothness)
-                md.material.smoothness = std::clamp(*ov.smoothness, 0.0f, 1.0f);
-            if (ov.metalness)
-                md.material.metalness = std::clamp(*ov.metalness, 0.0f, 1.0f);
-            if (ov.emissiveIntensity)
-                md.material.emissiveIntensity = (std::max)(*ov.emissiveIntensity, 0.0f);
-            if (ov.normalScale)
-                md.material.normalScale = *ov.normalScale;
-            if (ov.parallaxScale)
-                md.material.parallaxScale = *ov.parallaxScale;
-            if (!ov.normalMapPath.empty())
-                md.normalTexture = getCachedTex2D(ov.normalMapPath);
-            if (!ov.roughnessMapPath.empty())
-                md.roughnessTexture = getCachedTex2D(ov.roughnessMapPath);
-            if (!ov.metallicMapPath.empty())
-                md.metallicTexture = getCachedTex2D(ov.metallicMapPath);
-            if (!ov.aoMapPath.empty())
-                md.aoTexture = getCachedTex2D(ov.aoMapPath);
-            if (!ov.emissiveMapPath.empty())
-                md.emissiveTexture = getCachedTex2D(ov.emissiveMapPath);
-            if (!ov.heightMapPath.empty())
-                md.heightTexture = getCachedTex2D(ov.heightMapPath);
-        };
-        if (!scene.config.materialOverrides.empty()) {
-            if (const auto itAll = scene.config.materialOverrides.find("*");
-                itAll != scene.config.materialOverrides.end())
-                applyOverride(itAll->second);
-            if (item.sceneSubset >= 0) {
-                if (const auto itSub =
-                        scene.config.materialOverrides.find(std::to_string(item.sceneSubset));
-                    itSub != scene.config.materialOverrides.end())
-                    applyOverride(itSub->second);
-            }
-        }
+        PrepareSurface(item, scene.config, md, getCachedTex2D);
+        ImportSurfaceTextures(item.material, md, getReplayTex);
+        if (rt.hasPrevCamera)
+            md.screenUv = item.material.screenUv;
 
         // Keep RT geometry/materials synchronized with resolved PBR & override values.
         if (rebuildGeometry && !md.additive && alpha >= 0.05f) {
             RayPTMaterial ptm;
-            ptm.albedo = {srgbToLinear(md.material.albedo[0]), srgbToLinear(md.material.albedo[1]),
-                          srgbToLinear(md.material.albedo[2])};
+            ptm.albedo = LinearAlbedo(md.material);
             if (md.material.shadingModel == RayShadingModel::Emissive) {
-                ptm.emission = {emi[0], emi[1], emi[2]};
-                const float emiMax = (std::max)({emi[0], emi[1], emi[2], 1.0f});
-                ptm.emissionScale = md.material.emissiveIntensity / emiMax;
-                if (ptm.emission[0] + ptm.emission[1] + ptm.emission[2] <= 1e-4f) {
-                    ptm.emission = ptm.albedo;
-                    ptm.emissionScale = md.material.emissiveIntensity;
-                }
-            } else if (accessory) {
-                // Only .x accessories carry true self-emission in `item.material.emissive`.
-                // PMD/PMX models store ambient color there and must not glow in SurfelGI/SSR-PT.
-                ptm.emission = {srgbToLinear(emi[0]), srgbToLinear(emi[1]), srgbToLinear(emi[2])};
+                ptm.emission = md.material.customDataB;
+                ptm.emissionScale = md.material.emissiveIntensity;
             }
             ptm.opacity = alpha;
             ptm.alphaCutout = (alpha < 0.99f);
@@ -988,7 +1027,9 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
                 mixAtlas(item.material.baseTexture->key.id);
                 mixAtlas(item.material.baseTexture->key.version);
             }
-            const bool isStatic = accessory;
+            // Attached and keyframed accessories move just like deformed meshes.
+            // Keep their topology in the key, but refit their changing pose.
+            const bool isStatic = accessory && !item.animatedPlacement;
             auto& dstMesh = isStatic ? staticRtMesh : dynamicRtMesh;
             auto& dstMats = isStatic ? staticRtMaterials : dynamicRtMaterials;
             auto& dstTexs = isStatic ? staticRtBaseTextures : dynamicRtBaseTextures;
@@ -1023,6 +1064,7 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
             // Extracted triangles have local indices. Keep their source identity
             // in the compatibility key, excluding pose-dependent vertex versions.
             mixStatic(&pieceKey, sizeof(pieceKey));
+            mixStatic(&isStatic, sizeof(isStatic));
             mixStatic(&vertexId, sizeof(vertexId));
             if (item.indices) {
                 mixStatic(&item.indices->key.id, sizeof(item.indices->key.id));
@@ -1094,6 +1136,10 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
             ++it;
     }
 
+    // Pose extraction, motion streams and triangle packing can overlap the
+    // previous frame's final graphics work. Drain before reusing GPU buffers.
+    if (rt.pendingExport.valid() && !retirePrevious(true))
+        return false;
     if (rebuildGeometry) {
         if (staticRtMesh.indices.empty() && dynamicRtMesh.indices.empty())
             return false;
@@ -1227,23 +1273,27 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
     RenderGraph graph(*rt.host, graphOpts);
     if (!graph.Begin(reason))
         return false;
-    // This offscreen host belongs to the bridge. Retire its frame-local
-    // targets after readback while retaining the imported material textures.
+    // Retire frame-local targets once their readback or export completes.
     graph.SetSceneNamespace(frameScene);
-    for (const auto& draw : scene.draws)
+    for (const auto& draw : scene.draws) {
         if (draw.albedoTexture)
             graph.ImportTexture(draw.albedoTexture);
+        if (draw.sphereTexture)
+            graph.ImportTexture(draw.sphereTexture);
+    }
 
     RayGraphHandles handles;
     RayPipelineImports imports;
     imports.finalOutput = rt.finalTarget;
     imports.hybrid = &rt.hybrid;
-    if (useTaa)
+    scene.gtaoFrameIndex = rt.previousCortao == inConfig.useCortao ? rt.gtaoFrameIndex : 0;
+    imports.gtaoHistory = rt.gtaoHistory;
+    if (keepHistory)
         imports.aaHistory = rt.taaHistory;
     if (!BuildRayPipelineGraph(graph, rt.programs, scene, handles, imports))
         return false;
 
-    if (useTaa && handles.aaHistory) {
+    if (handles.aaHistory) {
         auto copyPass = graph.AddPass("RayTAAHistoryStorePass");
         copyPass.ReadTexture(handles.finalAa);
         copyPass.UseColorBuffer(handles.aaHistory, 0, LoadOp::Clear, StoreOp::Store,
@@ -1267,32 +1317,48 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
     const auto exec = graph.Execute(&fence, &reason);
     if (!exec)
         return false;
-    if (fence.IsValid() && !fence.Wait(15000)) {
+    if (!sharedDevice && fence.IsValid() && !fence.Wait(15000)) {
         reason = "ray_hybrid_fence_timeout";
         return false;
     }
+    const auto tRead0 = std::chrono::steady_clock::now();
+    FrameCopy copy{};
+    if (sharedDevice)
+        copy.shared = graphics::ShareFrameTarget(rt.finalTarget, width, height, *sharedDevice);
+    if (copy.shared && copy.shared->ready.valid())
+        rt.pendingExport = copy.shared->ready;
+    RenderTargetReadback rb;
+    if (!copy.shared && !rt.host->ReadTarget(rt.finalTarget, rb, reason))
+        return false;
+    const auto tRetire = std::chrono::steady_clock::now();
+    // Keep just the previous film. Replay IDs are local to this frame.
+    if (!rt.pendingExport.valid() &&
+        !rt.host->UnloadScene(frameScene, reason, rt.taaHistory, rt.gtaoHistory))
+        return false;
     rt.hybrid.CommitFrame();
     rt.prevView = scene.camera.view;
     rt.prevViewProj = RayMultiplyMatrix(scene.camera.view, scene.camera.proj);
     rt.hasPrevCamera = true;
-
-    const auto tRead0 = std::chrono::steady_clock::now();
-    RenderTargetReadback rb;
-    if (!rt.host->ReadTarget(rt.finalTarget, rb, reason))
-        return false;
-    const auto tRetire = std::chrono::steady_clock::now();
-    if (!rt.host->UnloadScene(frameScene, reason))
-        return false;
     if (profileEnabled) {
         const auto tEnd = std::chrono::steady_clock::now();
+        const auto memory = rt.host->MemoryStats();
         std::fprintf(
             stderr,
             "[hybrid-profile] mode=%s half=%d slice=%u atlas=%.1fms geom=%.1fms "
-            "graph=%.1fms exec=%.1fms read=%.1fms retire=%.1fms total=%.1fms historyFrame=%u\n",
+            "graph=%.1fms exec=%.1fms read=%.1fms retire=%.1fms total=%.1fms historyFrame=%u "
+            "created=%llu reused=%llu idleMiB=%.2f transfer=%s deferred=%d previousWait=%.2fms "
+            "uploads=%llu replayHits=%llu replayMiB=%.2f\n",
             rt.hybrid.UsesRayQuery() ? "RayQuery" : "ComputeBVH",
             scene.config.hybridHalfRes ? 1 : 0, scene.config.hybridSurfelTimeSlice, atlasMs, geomMs,
             msSince(tGraph0, tExec0), msSince(tExec0, tRead0), msSince(tRead0, tRetire),
-            msSince(tRetire, tEnd), msSince(tFrameStart, tEnd), rt.hybrid.FrameIndex());
+            previousRetireMs + msSince(tRetire, tEnd), msSince(tFrameStart, tEnd),
+            rt.hybrid.FrameIndex(), static_cast<unsigned long long>(memory.targetCreations),
+            static_cast<unsigned long long>(memory.targetReuses),
+            double(memory.pooledTargetBytes) / (1024 * 1024), copy.shared ? "gpu" : "cpu",
+            rt.pendingExport.valid() ? 1 : 0, previousWaitMs,
+            static_cast<unsigned long long>(memory.replayUploads),
+            static_cast<unsigned long long>(memory.replayReuses),
+            double(memory.pooledReplayBytes) / (1024 * 1024));
     }
 
     RenderFrame compiled;
@@ -1305,21 +1371,22 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
                               rhi::TextureAccess::Sampled};
     compiled.targets.push_back(target);
 
-    static std::atomic<std::uint64_t> uploadVersion{1u};
-    ModelReplayResource upload;
-    upload.key = {0x9200000000000001ull, uploadVersion.fetch_add(1u, std::memory_order_relaxed)};
-    upload.kind = ReplayResourceKind::Texture;
-    RgbaImage img;
-    img.width = width;
-    img.height = height;
-    img.pixels = std::move(rb.bytes);
-    img.pixels.Seal();
-    upload.texture.levels.push_back(std::move(img));
-
-    FrameCopy copy{};
-    copy.source = upload.key;
+    if (!copy.shared) {
+        static std::atomic<std::uint64_t> uploadVersion{1u};
+        ModelReplayResource upload;
+        upload.key = {0x9200000000000001ull,
+                      uploadVersion.fetch_add(1u, std::memory_order_relaxed)};
+        upload.kind = ReplayResourceKind::Texture;
+        RgbaImage img;
+        img.width = width;
+        img.height = height;
+        img.pixels = std::move(rb.bytes);
+        img.pixels.Seal();
+        upload.texture.levels.push_back(std::move(img));
+        copy.source = upload.key;
+        compiled.resources.push_back(std::move(upload));
+    }
     copy.destination = compiled.finalColor;
-    compiled.resources.push_back(std::move(upload));
 
     FramePass copyPass;
     copyPass.name = "ray_hybrid_rt";
@@ -1351,7 +1418,13 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
         return false;
     }
 
+    if (useScreenAo) {
+        rt.previousCortao = inConfig.useCortao;
+        rt.gtaoFrameIndex = scene.gtaoFrameIndex + 1;
+    }
     rt.previousSource = source;
+    rt.previousPlaying = sceneList.playing;
+    rt.previousFov = sceneList.camera.fovDegrees;
     rt.frameComplete = true;
     outFrame = std::move(compiled);
     reason.clear();
@@ -1360,9 +1433,116 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
 
 } // namespace
 
+void ApplySceneLight(const render::SceneLightSnapshot& light, RayConfig& config) {
+    if (!light.enabled) {
+        config.sunIntensity = 0;
+        return;
+    }
+    // Use the MMD light's peak channel as the implicit environment strength.
+    // This keeps the sky's chromaticity even under a saturated key light.
+    const bool implicitSky =
+        !config.iblExplicit && !config.skyColorExplicit && config.skyboxTexturePath.empty();
+    const float ambient = std::max(0.f, *std::max_element(light.color.begin(), light.color.end()));
+    for (int c = 0; c < 3; ++c) {
+        const float tint = std::max(0.f, light.color[c]);
+        config.sunColor[c] *= tint;
+        if (implicitSky) {
+            config.iblSkyColor[c] *= ambient;
+            config.iblGroundColor[c] *= ambient;
+            config.skyZenithColor[c] *= ambient;
+            config.skyHorizonColor[c] *= ambient;
+            config.skyGroundColor[c] *= ambient;
+            config.fogColor[c] *= ambient;
+        }
+    }
+}
+
+std::array<float, 3> LinearAlbedo(const RayMaterialParams& material) {
+    std::array<float, 3> result{};
+    for (int c = 0; c < 3; ++c) {
+        const float v = std::clamp(material.albedo[c], 0.f, 1.f);
+        result[c] = v <= .04045f ? v / 12.92f : std::pow((v + .055f) / 1.055f, 2.4f);
+    }
+    return result;
+}
+
+RayMaterialParams ResolveSceneMaterial(const render::SceneDrawItem& item, const RayConfig& config) {
+    const auto& m = item.material;
+    const bool accessory = item.sceneObject >= 257;
+    RayMaterialParams out;
+    out.doubleSided = m.doubleSided;
+    out.castShadow = !m.additive;
+    // The .x importer keeps the original diffuse in ambient. The fixed
+    // function lighting scale applies to diffuse and specular only.
+    for (int c = 0; c < 3; ++c)
+        out.albedo[c] = std::clamp(accessory ? m.ambient[c] : m.diffuse[c], 0.f, 1.f);
+    out.albedo[3] = std::clamp(m.diffuse[3], 0.f, 1.f);
+    const float specular =
+        std::clamp((.299f * m.specular[0] + .587f * m.specular[1] + .114f * m.specular[2]) *
+                       (accessory ? 10.f : 1.f),
+                   0.f, 1.f);
+    const float power = std::log2(std::max(1.f, m.shininess));
+    out.smoothness = std::clamp((.22f + .095f * power) * (.75f + .35f * specular), .15f, .9f);
+    if (accessory)
+        out.metalness = std::clamp(m.specular[0] * 10.f, 0.f, 1.f);
+    else if (m.shininess >= 18.f)
+        out.metalness = std::clamp((specular - .45f) * .75f, 0.f, .6f);
+
+    const bool glass = accessory && !m.additive && m.diffuse[3] < .99f * m.objectOpacity &&
+                       (m.specular[1] > 0.f || m.specular[2] > 0.f);
+    const bool monitor = m.screenUv[0] > 0.f;
+    if (accessory && m.additive) {
+        // The accessory's emissive colour is the source for Add. The camera
+        // layer applies its own texture alpha and never enters the light list.
+        if (*std::max_element(m.emissive.begin(), m.emissive.end()) > 0.f)
+            std::copy_n(m.emissive.data(), 3, out.albedo.begin());
+    } else if (glass) {
+        out.shadingModel = RayShadingModel::Glass;
+        out.customDataA = .35f;
+        out.metalness = 0;
+        out.specularF0 = {.06f, .06f, .06f};
+    } else if (accessory && !monitor && !m.additive &&
+               *std::max_element(m.emissive.begin(), m.emissive.end()) > 0.f) {
+        out.shadingModel = RayShadingModel::Emissive;
+        const float peak = std::max(1.f, *std::max_element(m.emissive.begin(), m.emissive.end()));
+        out.emissiveIntensity = peak * std::max(0.f, config.emissionScale);
+        for (int c = 0; c < 3; ++c) {
+            const float v = std::max(0.f, m.emissive[c]);
+            out.customDataB[c] = (v >= 1.f ? v : std::pow(v, 2.2f)) / peak;
+        }
+    } else if (!accessory && m.diffuse[0] > m.diffuse[2] + .06f && m.diffuse[0] >= .75f &&
+               m.diffuse[1] >= .55f && m.diffuse[2] >= .4f && m.shininess <= 15.f) {
+        out.shadingModel = RayShadingModel::Skin;
+        out.customDataA = .45f;
+        out.customDataB = {.95f, .45f, .32f};
+        out.smoothness = std::min(out.smoothness, .4f);
+    }
+    ForMaterialOverrides(config, item, [&](const RayMaterialOverride& ov) {
+        if (ov.shadingModel) {
+            out.shadingModel = *ov.shadingModel;
+            if (*ov.shadingModel == RayShadingModel::Emissive)
+                out.customDataB = {};
+        }
+        if (ov.albedo)
+            std::copy_n(ov.albedo->data(), 3, out.albedo.begin());
+        if (ov.smoothness)
+            out.smoothness = std::clamp(*ov.smoothness, 0.f, 1.f);
+        if (ov.metalness)
+            out.metalness = std::clamp(*ov.metalness, 0.f, 1.f);
+        if (ov.emissiveIntensity)
+            out.emissiveIntensity = std::max(*ov.emissiveIntensity, 0.f);
+        if (ov.normalScale)
+            out.normalScale = *ov.normalScale;
+        if (ov.parallaxScale)
+            out.parallaxScale = *ov.parallaxScale;
+    });
+    if (out.shadingModel == RayShadingModel::Emissive && out.customDataB == std::array<float, 3>{})
+        out.customDataB = LinearAlbedo(out);
+    return out;
+}
+
 void ResetRayHybridBridge() {
     auto& rt = GetHybridBridgeRuntime();
-    std::lock_guard<std::mutex> lock(rt.mutex);
     rt.ShutdownLocked();
 }
 
@@ -1419,6 +1599,7 @@ SceneRenderPath ResolveSceneRenderPath(const SceneDisplayOptions& display) {
 RayConfig ResolveRayConfig(const SceneDisplayOptions& display,
                            const std::filesystem::path& sceneHintPath) {
     RayConfig cfg;
+    cfg.tonemapOperator = RayTonemapOperator::ACES;
     if (!display.rayConfigPath.empty()) {
         LoadRayConfigFile(std::filesystem::u8path(display.rayConfigPath), cfg);
     } else if (const char* env = std::getenv("MDS_RAY_CONFIG");
@@ -1430,19 +1611,51 @@ RayConfig ResolveRayConfig(const SceneDisplayOptions& display,
     if (display.hybridRt.overrideActive) {
         cfg.hybridRtEnabled = display.hybridRt.enabled;
         cfg.hybridRtShadows = display.hybridRt.rtShadows;
-        cfg.hybridRtao = display.hybridRt.rtao;
         cfg.hybridSurfelGi = display.hybridRt.surfelGi;
         cfg.hybridSsrPtFallback = display.hybridRt.ssrPtFallback;
         cfg.hybridSvgf = display.hybridRt.svgf;
+        ApplyHybridQuality(cfg, display.hybridRt.quality);
         if (cfg.hybridRtEnabled && cfg.hybridSsrPtFallback)
             cfg.enableSSR = true;
     }
+    cfg.SetAoMode(display.hybridRt.ao);
     return cfg;
 }
 
-bool BuildRaySceneFrame(const render::SceneRenderList& sceneList, const RayConfig& inConfig,
+// MMD bakes its camera pivot and rotation into each world matrix. Restore
+// PMM space before fitting lights, evaluating height fog and building the BVH.
+static render::SceneRenderList WorldSpaceScene(const render::SceneRenderList& source) {
+    auto scene = source;
+    const auto orbit = ToMat4(source.camera.world);
+    const auto inverse = RayInverseRigid(orbit);
+    const auto view = RayMultiplyMatrix(orbit, ToMat4(source.camera.view));
+    std::copy_n(view.m, 16, scene.camera.view.begin());
+    scene.camera.world = render::SceneCameraSnapshot{}.world;
+    for (auto& draw : scene.draws) {
+        if (draw.accessoryPlacement) {
+            draw.world = *draw.accessoryPlacement;
+        } else if (draw.world == source.camera.world) {
+            draw.world = scene.camera.world;
+        } else {
+            const auto world = RayMultiplyMatrix(ToMat4(draw.world), inverse);
+            std::copy_n(world.m, 16, draw.world.begin());
+        }
+    }
+    const auto& d = source.light.direction;
+    for (int i = 0; i < 3; ++i)
+        scene.light.direction[i] =
+            d[0] * inverse.m[i] + d[1] * inverse.m[4 + i] + d[2] * inverse.m[8 + i];
+    return scene;
+}
+
+bool BuildRaySceneFrame(const render::SceneRenderList& source, const RayConfig& inConfig,
                         RenderFrame& outFrame, std::string& reason, bool* reusedSchedule,
-                        const HiZDispatch& hiz, const ViewportDisplayBackground* display) {
+                        const HiZDispatch& hiz, const ViewportDisplayBackground* display,
+                        std::optional<std::array<std::uint8_t, 16>> sharedDevice) {
+    std::optional<render::SceneRenderList> normalized;
+    if (source.camera.world != render::SceneCameraSnapshot{}.world)
+        normalized = WorldSpaceScene(source);
+    const auto& sceneList = normalized ? *normalized : source;
     if (reusedSchedule)
         *reusedSchedule = false;
     const std::uint32_t width = sceneList.camera.width;
@@ -1452,9 +1665,14 @@ bool BuildRaySceneFrame(const render::SceneRenderList& sceneList, const RayConfi
         return false;
     }
 
+    // A switch between live and replay rendering breaks the motion history
+    // even if both renders target the same timeline frame.
+    thread_local bool previousHybrid = false;
     if (WantsHybridRt(inConfig)) {
         std::string hybridReason;
-        if (TryBuildRayHybridSceneFrame(sceneList, inConfig, outFrame, hybridReason, display)) {
+        if (TryBuildRayHybridSceneFrame(sceneList, inConfig, outFrame, hybridReason, display,
+                                        sharedDevice)) {
+            previousHybrid = true;
             reason.clear();
             return true;
         }
@@ -1473,6 +1691,22 @@ bool BuildRaySceneFrame(const render::SceneRenderList& sceneList, const RayConfi
         bridge.initialized = true;
     }
 
+    const bool useScreenAo = inConfig.enableSSDO;
+    if (previousHybrid)
+        GetHybridBridgeRuntime().frameComplete = false;
+    if (previousHybrid || !useScreenAo || bridge.width != width || bridge.height != height ||
+        HistoryDiscontinuous(sceneList.source, bridge.previousSource)) {
+        if (bridge.gtaoHistory)
+            Graphics::Destroy(bridge.gtaoHistory);
+        bridge.gtaoHistory = {};
+        bridge.gtaoFrameIndex = 0;
+        bridge.prevWorld.clear();
+        bridge.prevVertices.clear();
+    }
+    previousHybrid = false;
+    HybridFrameMeshes motionMeshes;
+    decltype(bridge.prevWorld) worlds;
+    decltype(bridge.prevVertices) vertices, motion;
     std::vector<MeshHandle> importedMeshes;
     std::vector<TextureHandle> importedTextures;
     std::unordered_map<std::uint64_t, TextureHandle> textureMap;
@@ -1582,6 +1816,7 @@ bool BuildRaySceneFrame(const render::SceneRenderList& sceneList, const RayConfi
     scene.width = width;
     scene.height = height;
     scene.config = inConfig;
+    ApplySceneLight(sceneList.light, scene.config);
     // Additive layers are resolved by the forward transparent pass; the
     // single-layer deferred alpha path cannot express them.
     if (!scene.config.transparentForward &&
@@ -1625,24 +1860,8 @@ bool BuildRaySceneFrame(const render::SceneRenderList& sceneList, const RayConfi
     for (const auto& item : sceneList.draws) {
         if (!item.vertices || item.vertices->bytes.empty())
             continue;
-        // X accessories arrive through the DX9-compatible path with their
-        // material colours scaled by 0.1 (the original diffuse survives in
-        // ambient). Undo that scale so the Ray-MMD G-Buffer matches the
-        // path-traced and fixed-function appearance.
         const bool accessory = item.sceneObject >= 257;
-        const float colorScale = accessory ? 10.0f : 1.0f;
-        std::array<float, 4> dif{};
-        std::array<float, 3> amb{};
-        std::array<float, 3> spc{};
-        for (int c = 0; c < 3; ++c) {
-            dif[c] = std::clamp(item.material.diffuse[c] * colorScale, 0.0f, 1.0f);
-            amb[c] = std::clamp(item.material.ambient[c] * colorScale, 0.0f, 1.0f);
-            spc[c] = std::clamp(item.material.specular[c] * colorScale, 0.0f, 1.0f);
-        }
-        dif[3] = item.material.diffuse[3];
-        const auto& emi = item.material.emissive;
-        const float power = item.material.shininess;
-        const float alpha = std::clamp(dif[3], 0.0f, 1.0f);
+        const float alpha = std::clamp(item.material.diffuse[3], 0.f, 1.f);
         if (alpha <= 0.005f)
             continue;
 
@@ -1673,6 +1892,33 @@ bool BuildRaySceneFrame(const render::SceneRenderList& sceneList, const RayConfi
         RayMeshDraw md;
         md.mesh = meshHandle;
         md.world = ToMat4(item.world);
+        if (useScreenAo) {
+            const auto subset = (std::uint64_t(item.sceneObject) << 32u) |
+                                static_cast<std::uint32_t>(item.sceneSubset);
+            worlds[subset] = md.world;
+            if (const auto prev = bridge.prevWorld.find(subset); prev != bridge.prevWorld.end()) {
+                md.prevWorld = prev->second;
+                md.hasPrevWorld = true;
+            }
+            const auto id = item.vertices->key.id;
+            if (vertices.emplace(id, item.vertices).second) {
+                auto prev = bridge.prevVertices.find(id);
+                if (prev != bridge.prevVertices.end() &&
+                    prev->second->key.version != item.vertices->key.version &&
+                    prev->second->bytes.size() == item.vertices->bytes.size() &&
+                    item.vertices->bytes.size() % vStride == 0)
+                    motion[id] = motionMeshes.Motion(*item.vertices, *prev->second, vStride,
+                                                     item.vertexLayout);
+            }
+            if (auto m = motion.find(id); md.hasPrevWorld && m != motion.end()) {
+                auto motionDraw = drawDesc;
+                motionDraw.vertices = m->second->key;
+                md.motionMesh = bridge.compiler.ImportExternalMesh(motionDraw, m->second,
+                                                                   item.indices, meshReason);
+                if (md.motionMesh)
+                    importedMeshes.push_back(md.motionMesh);
+            }
+        }
         // MMD edge geometry arrives pre-expanded in the main vertex layout; the
         // outline pass renders it verbatim (zero shader extrusion).
         if (!accessory && item.material.drawsOutline && item.outlineVertices &&
@@ -1687,122 +1933,9 @@ bool BuildRaySceneFrame(const render::SceneRenderList& sceneList, const RayConfi
                 md.outlineMesh = outlineMesh;
             }
         }
-        if (item.material.baseTexture)
-            md.albedoTexture = importTex(item.material.baseTexture);
-
-        // Convert PMD/PMX material to Ray-MMD PBR G-Buffer parameters
-        md.material.albedo = {std::clamp(dif[0] + amb[0] * 0.5f, 0.0f, 1.0f),
-                              std::clamp(dif[1] + amb[1] * 0.5f, 0.0f, 1.0f),
-                              std::clamp(dif[2] + amb[2] * 0.5f, 0.0f, 1.0f), alpha};
-        const float specLum = 0.299f * spc[0] + 0.587f * spc[1] + 0.114f * spc[2];
-        const float smoothFromPow =
-            std::clamp(0.22f + 0.095f * std::log2((std::max)(power, 1.0f)), 0.18f, 0.88f);
-        md.material.smoothness =
-            std::clamp(smoothFromPow * (0.75f + 0.35f * specLum), 0.15f, 0.90f);
-        md.material.metalness = (specLum > 0.45f && power >= 18.0f)
-                                    ? std::clamp((specLum - 0.45f) * 0.75f, 0.0f, 0.60f)
-                                    : 0.0f;
-        md.material.specularF0 = {0.04f, 0.04f, 0.04f};
-        md.material.ssaoVisibility = 1.0f;
-        md.material.doubleSided = item.material.doubleSided;
-        md.additive = item.material.additive;
-        md.transparent = (alpha < 0.99f) || md.additive;
-        // Additive layers are light, not surfaces: they never write depth,
-        // cast shadows or receive the outline treatment.
-        md.material.castShadow = !md.additive;
-        md.material.drawOutline = scene.config.enableOutline && !md.additive && (alpha >= 0.99f) &&
-                                  (accessory || item.material.drawsOutline);
-        if (md.material.drawOutline) {
-            if (accessory || !item.material.drawsOutline) {
-                md.material.outlineColor = scene.config.outlineColor;
-                md.material.outlineWidth = scene.config.outlineWidth;
-                md.material.outlineOpacity = scene.config.outlineOpacity;
-            } else {
-                // PMX keeps its material edge colour; PMD shares the document
-                // outline colour that extraction already resolved.
-                md.material.outlineColor = {item.material.outlineColor[0],
-                                            item.material.outlineColor[1],
-                                            item.material.outlineColor[2]};
-                md.material.outlineOpacity = item.material.outlineColor[3];
-                md.material.outlineWidth = md.outlineMesh ? 0.0f : scene.config.outlineWidth;
-            }
-        }
-
-        const float emiLum = 0.299f * emi[0] + 0.587f * emi[1] + 0.114f * emi[2];
-        const float difLum = 0.299f * dif[0] + 0.587f * dif[1] + 0.114f * dif[2];
-        if (md.transparent && !md.additive) {
-            md.material.shadingModel = RayShadingModel::Default;
-            if ((specLum > 0.35f && power >= 15.0f) || (accessory && alpha <= 0.6f)) {
-                md.material.shadingModel = RayShadingModel::Glass;
-                md.material.customDataA = 0.35f;
-                md.material.specularF0 = {0.06f, 0.06f, 0.06f};
-            }
-        } else if ((emiLum > 0.75f && specLum < 0.25f) ||
-                   (accessory && emiLum > 0.1f && difLum < 0.05f)) {
-            md.material.shadingModel = RayShadingModel::Emissive;
-            const float emiMax = (std::max)({emi[0], emi[1], emi[2], 1.0f});
-            md.material.emissiveIntensity = (accessory && difLum < 0.05f)
-                                                ? std::clamp(emiLum * 2.5f, 0.5f, 4.0f)
-                                                : std::clamp(emiLum * 0.6f, 0.2f, 2.0f);
-            md.material.customDataB = {emi[0] / emiMax, emi[1] / emiMax, emi[2] / emiMax};
-        } else if (!md.additive && dif[0] > dif[2] + 0.06f && dif[0] >= 0.75f && dif[1] >= 0.55f &&
-                   dif[2] >= 0.40f && power <= 15.0f) {
-            md.material.shadingModel = RayShadingModel::Skin;
-            md.material.customDataA = 0.45f;
-            md.material.customDataB = {0.95f, 0.45f, 0.32f};
-            md.material.smoothness = (std::min)(md.material.smoothness, 0.40f);
-        } else {
-            md.material.shadingModel = RayShadingModel::Default;
-        }
-
-        // Accessory mirrors encode metallic in the X specular colour (10x
-        // scaled on import). Use the recovered luminance so chrome/mirror
-        // spheres render as metal instead of glossy dielectrics.
-        if (!md.transparent && accessory)
-            md.material.metalness = std::clamp((specLum - 0.15f) * 1.3f, 0.0f, 1.0f);
-
-        auto applyOverride = [&](const RayMaterialOverride& ov) {
-            if (ov.shadingModel)
-                md.material.shadingModel = *ov.shadingModel;
-            if (ov.albedo) {
-                md.material.albedo[0] = (*ov.albedo)[0];
-                md.material.albedo[1] = (*ov.albedo)[1];
-                md.material.albedo[2] = (*ov.albedo)[2];
-            }
-            if (ov.smoothness)
-                md.material.smoothness = std::clamp(*ov.smoothness, 0.0f, 1.0f);
-            if (ov.metalness)
-                md.material.metalness = std::clamp(*ov.metalness, 0.0f, 1.0f);
-            if (ov.emissiveIntensity)
-                md.material.emissiveIntensity = (std::max)(*ov.emissiveIntensity, 0.0f);
-            if (ov.normalScale)
-                md.material.normalScale = *ov.normalScale;
-            if (ov.parallaxScale)
-                md.material.parallaxScale = *ov.parallaxScale;
-            if (!ov.normalMapPath.empty())
-                md.normalTexture = getCachedTex2D(ov.normalMapPath);
-            if (!ov.roughnessMapPath.empty())
-                md.roughnessTexture = getCachedTex2D(ov.roughnessMapPath);
-            if (!ov.metallicMapPath.empty())
-                md.metallicTexture = getCachedTex2D(ov.metallicMapPath);
-            if (!ov.aoMapPath.empty())
-                md.aoTexture = getCachedTex2D(ov.aoMapPath);
-            if (!ov.emissiveMapPath.empty())
-                md.emissiveTexture = getCachedTex2D(ov.emissiveMapPath);
-            if (!ov.heightMapPath.empty())
-                md.heightTexture = getCachedTex2D(ov.heightMapPath);
-        };
-        if (!scene.config.materialOverrides.empty()) {
-            if (const auto itAll = scene.config.materialOverrides.find("*");
-                itAll != scene.config.materialOverrides.end())
-                applyOverride(itAll->second);
-            if (item.sceneSubset >= 0) {
-                if (const auto itSub =
-                        scene.config.materialOverrides.find(std::to_string(item.sceneSubset));
-                    itSub != scene.config.materialOverrides.end())
-                    applyOverride(itSub->second);
-            }
-        }
+        PrepareSurface(item, scene.config, md, getCachedTex2D);
+        ImportSurfaceTextures(item.material, md, importTex);
+        md.screenUv = item.material.screenUv;
         sources.push_back(&item);
         scene.draws.push_back(std::move(md));
     }
@@ -1812,15 +1945,25 @@ bool BuildRaySceneFrame(const render::SceneRenderList& sceneList, const RayConfi
         const auto jitterUv = RayHaltonJitterUv(bridge.taaFrameIndex++, width, height);
         scene.taaJitterUv = jitterUv;
         scene.camera.proj = RayApplyProjectionJitter(scene.camera.proj, jitterUv);
+    }
+    const bool keepHistory = useTaa || NeedsScreen(sceneList);
+    if (keepHistory || (useScreenAo && !bridge.gtaoHistory)) {
         graphics::RenderTextureDesc histDesc;
         histDesc.width = width;
         histDesc.height = height;
         histDesc.format = GraphicsFormat::Rgba8Unorm;
         histDesc.access = graphics::TextureAccess::ColorAttachment |
                           graphics::TextureAccess::Sampled | graphics::TextureAccess::CopySource;
-        importedTaaHistory = Graphics::CreateRenderTexture(histDesc, reason);
-        if (!importedTaaHistory)
-            return false;
+        if (keepHistory) {
+            importedTaaHistory = Graphics::CreateRenderTexture(histDesc, reason);
+            if (!importedTaaHistory)
+                return false;
+        }
+        if (useScreenAo && !bridge.gtaoHistory) {
+            bridge.gtaoHistory = Graphics::CreateRenderTexture(histDesc, reason);
+            if (!bridge.gtaoHistory)
+                return false;
+        }
     }
 
     graphics::RenderTextureDesc depthDesc;
@@ -1844,13 +1987,19 @@ bool BuildRaySceneFrame(const render::SceneRenderList& sceneList, const RayConfi
     RayGraphHandles handles;
     RayPipelineImports imports;
     imports.mainDepth = importedMainDepth;
-    if (useTaa)
+    imports.gtaoHistory = bridge.gtaoHistory;
+    scene.gtaoFrameIndex = bridge.previousCortao == inConfig.useCortao ? bridge.gtaoFrameIndex : 0;
+    scene.hasPrevCamera = scene.gtaoFrameIndex != 0;
+    scene.prevView = bridge.prevView;
+    scene.prevViewProj = bridge.prevViewProj;
+    bridge.gtaoFrameIndex = 0;
+    if (keepHistory)
         imports.aaHistory = importedTaaHistory;
     if (!BuildRayPipelineGraph(graph, bridge.programs, scene, handles, imports)) {
         reason = "ray_pipeline_graph_build_failed";
         return false;
     }
-    if (useTaa && handles.aaHistory) {
+    if (handles.aaHistory) {
         auto copyPass = graph.AddPass("RayTAAHistoryStorePass");
         copyPass.ReadTexture(handles.finalAa);
         copyPass.UseColorBuffer(handles.aaHistory, 0, LoadOp::Clear, StoreOp::Store,
@@ -1873,13 +2022,10 @@ bool BuildRaySceneFrame(const render::SceneRenderList& sceneList, const RayConfi
         return false;
     if (reusedSchedule)
         *reusedSchedule = graph.Stats().reusedFrameSchedule;
-    if (useTaa && importedTaaHistory) {
-        for (auto& t : compiled.targets) {
-            if (t.id == importedTaaHistory.value) {
-                t.history = ClearColor{0, 0, 0, 1};
-                t.initialized = false;
-                break;
-            }
+    for (auto& t : compiled.targets) {
+        if (t.id == importedTaaHistory.value || t.id == bridge.gtaoHistory.value) {
+            t.history = ClearColor{0, 0, 0, t.id == importedTaaHistory.value ? 1.f : 0.f};
+            t.initialized = false;
         }
     }
 
@@ -1907,6 +2053,17 @@ bool BuildRaySceneFrame(const render::SceneRenderList& sceneList, const RayConfi
         }
     }
 
+    if (useScreenAo) {
+        bridge.previousCortao = inConfig.useCortao;
+        bridge.gtaoFrameIndex = scene.gtaoFrameIndex + 1;
+        bridge.previousSource = sceneList.source;
+        bridge.width = width;
+        bridge.height = height;
+        bridge.prevView = scene.camera.view;
+        bridge.prevViewProj = RayMultiplyMatrix(scene.camera.view, scene.camera.proj);
+        bridge.prevWorld = std::move(worlds);
+        bridge.prevVertices = std::move(vertices);
+    }
     outFrame = std::move(compiled);
     reason.clear();
     return true;

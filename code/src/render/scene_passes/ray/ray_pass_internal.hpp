@@ -35,10 +35,10 @@ inline graphics::RenderTextureDesc DepthDesc(std::uint32_t w, std::uint32_t h) {
     return d;
 }
 
-inline graphics::RenderGraphTextureHandle EnsureColor(graphics::RenderGraphPassBuilder& builder,
-                                                      graphics::RenderGraphTextureHandle overrideOut,
-                                                      std::uint32_t w, std::uint32_t h,
-                                                      graphics::GraphicsFormat fmt) {
+inline graphics::RenderGraphTextureHandle
+EnsureColor(graphics::RenderGraphPassBuilder& builder,
+            graphics::RenderGraphTextureHandle overrideOut, std::uint32_t w, std::uint32_t h,
+            graphics::GraphicsFormat fmt) {
     return overrideOut ? overrideOut : builder.CreateTransientTexture(ColorDesc(w, h, fmt));
 }
 
@@ -56,6 +56,17 @@ inline void SetVec4(float (&dst)[4], float x, float y, float z, float w) {
     dst[1] = y;
     dst[2] = z;
     dst[3] = w;
+}
+
+inline void BindSphereMap(graphics::CommandBuffer& cmd, RayPassConstants& c,
+                          const RayMeshDraw& draw, graphics::TextureHandle white) {
+    cmd.SetTexture(14, draw.sphereTexture ? draw.sphereTexture : white);
+    if (!draw.sphereTexture)
+        return;
+    c.param5[3] = static_cast<float>(draw.material.sphereMode);
+    // SampleSurface uses the first two rows of MatAux4 for the evaluated PMX tint.
+    std::memcpy(c.matAux4.m, draw.material.sphereMultiply.data(), 4 * sizeof(float));
+    std::memcpy(c.matAux4.m + 4, draw.material.sphereAdd.data(), 4 * sizeof(float));
 }
 
 inline void UploadConstants(graphics::CommandBuffer& cmd, const RayPassConstants& c) {

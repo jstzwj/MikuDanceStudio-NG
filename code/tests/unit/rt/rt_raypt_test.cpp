@@ -14,6 +14,7 @@
 #include "mikudancestudio/graphics/render_graph.hpp"
 #include "mikudancestudio/graphics_host.hpp"
 #include "mikudancestudio/ray_pt_passes.hpp"
+#include "ray_visual_fixture.hpp"
 #include "mikudancestudio/rhi.hpp"
 #include "mikudancestudio/rhi_backend.hpp"
 #include "mikudancestudio/graphics/system_info.hpp"
@@ -437,9 +438,11 @@ int Run() {
     std::vector<rt::Float3> refLinear;
     std::string engine;
     std::string reason;
-    if (!rt::RenderRtScene(refScene, refOptions, refRgba, reason, {}, nullptr, &refLinear))
+    auto oracleOptions = refOptions;
+    oracleOptions.samples = 512;
+    if (!rt::RenderRtScene(refScene, oracleOptions, refRgba, reason, {}, nullptr, &refLinear))
         return Fail("cpu reference render failed", reason);
-    std::printf("cpu reference: engine=%s\n", "RayTracing (CPU)");
+    std::printf("cpu reference: %u spp\n", oracleOptions.samples);
     const auto backend = BridgeBackend();
 
     // RayPT through the RenderGraph, forced to the compute-BVH traversal.
@@ -764,6 +767,16 @@ int Run() {
         return Fail("RayPT RtScene bridge failed", reason);
     if (bridgeImage.size() != refRgba.size() || bridgeLinear.size() != refLinear.size())
         return Fail("RayPT bridge output size mismatch");
+    const auto unpack = [](const auto& pixels) {
+        ray::visual::Image image(pixels.size() / 4);
+        for (std::size_t i = 0; i < image.size(); ++i)
+            for (int c = 0; c < 4; ++c)
+                image[i][c] = pixels[i * 4 + c] / 255.f;
+        return image;
+    };
+    if (!ray::visual::Compare("reference/cornell", width, unpack(refRgba), unpack(bridgeImage), 1.f,
+                              .12, 3))
+        return Fail("GPU film differs from the 512 spp CPU reference");
     double bridgeMad = 0.0;
     for (std::size_t i = 0; i + 3 < bridgeImage.size(); i += 4)
         for (int c = 0; c < 3; ++c)
@@ -895,6 +908,48 @@ int Run() {
     std::printf("spot bridge: engine=%s MAD-vs-no-spot=%.1f/255\n", spotEngine.c_str(), spotMad);
     if (spotMad < 2.0)
         return Fail("spot light had no effect");
+
+    // A textured light card adds green over the blue background. The left
+    // half has zero texture alpha. None of the card may block the background.
+    rt::RtScene cards;
+    cards.camera.eye = {0, 0, -1};
+    cards.camera.target = {0, 0, 0};
+    cards.camera.orthographicHalfHeight = 1;
+    cards.useSky = false;
+    cards.backgroundColor = {0, 0, .25f};
+    cards.materials.emplace_back();
+    cards.materials[0].additive = true;
+    cards.materials[0].opacity = .5f;
+    cards.materials[0].texture = 0;
+    cards.textures.push_back({2, 1, {0, 255, 0, 0, 0, 255, 0, 255}});
+    rt::RtTriangle card;
+    card.position = {{{-1, -1, 0}, {-1, 3, 0}, {3, -1, 0}}};
+    card.uv = {{{0, 1}, {0, -1}, {2, 1}}};
+    card.normal.fill({0, 0, -1});
+    cards.triangles.push_back(card);
+    rt::RtRenderOptions cardOptions;
+    cardOptions.width = cardOptions.height = 16;
+    cardOptions.samples = 16;
+    for (bool gpu : {false, true}) {
+        std::vector<rt::Float3> film;
+        std::vector<std::uint8_t> rgba;
+        if (gpu ? !rt::RenderRtSceneRayPT(cards, cardOptions, backend, rgba, bridgeEngine, reason,
+                                          nullptr, &film)
+                : !rt::RenderRtScene(cards, cardOptions, rgba, reason, {}, nullptr, &film))
+            return Fail("additive camera layer", reason);
+        if (film.size() != 256)
+            return Fail("camera layer size");
+        double visible = 0, hidden = 0, background = 0;
+        for (unsigned i = 0; i < film.size(); ++i) {
+            (i % 16 < 8 ? hidden : visible) += film[i][1] / 128.;
+            background += film[i][2] / 256.;
+        }
+        std::printf("additive gpu=%d green=%.3f hidden=%.3f blue=%.3f\n", gpu, visible, hidden,
+                    background);
+        if (std::abs(visible - .5) > .04 || std::abs(hidden) > .04 ||
+            std::abs(background - .25) > .04)
+            return Fail("incorrect texture alpha or additive coverage");
+    }
 
     // Fractional opacity: a half-covered wall must let light through.
     rt::RtScene ghostScene = refScene;

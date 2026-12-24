@@ -194,6 +194,15 @@ bool Run(GraphicsHost& host, std::string& reason) {
     CHECK(ExpectLength(length, 24, 24, 1.0f, "explicit history invalidation"));
     CHECK(fixture.Execute(host, svgf, camera, 2, true, 1, length, reason));
     CHECK(ExpectLength(length, 24, 24, 2.0f, "history resumes on the next committed frame"));
+
+    CHECK(fixture.Execute(host, svgf, camera, 3, false, 4, length, reason));
+    CHECK(svgf.ReadOutputRgba(rgba, reason));
+    const auto peak = 4 * (16 * kSize + 16);
+    const auto detail = 4 * (16 * kSize + 40);
+    CHECK(rgba[peak] < 80 && rgba[detail] > 220);
+    CHECK(fixture.Execute(host, svgf, camera, 3, false, 32, length, reason));
+    CHECK(svgf.ReadOutputRgba(rgba, reason));
+    CHECK(rgba[peak] > 120 && rgba[detail] > 220);
     return true;
 }
 

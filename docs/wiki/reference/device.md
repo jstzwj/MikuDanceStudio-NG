@@ -34,7 +34,7 @@
 enum class Backend
 ```
 
-来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:17`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L17)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:19`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L19)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -147,7 +147,7 @@ auto& device = *native.device;
 struct Capabilities
 ```
 
-来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:305`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L305)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:307`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L307)
 
 **注意**
 
@@ -178,7 +178,7 @@ struct Capabilities
 enum class CompletionState
 ```
 
-来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:534`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L534)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:539`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L539)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -201,7 +201,7 @@ enum class CompletionState
 struct CompletionToken
 ```
 
-来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:507`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L507)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:512`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L512)
 
 **等待 GPU 完成**
 
@@ -239,7 +239,12 @@ return device.PollCompletion(token) == CompletionState::Complete;
 class Device
 ```
 
-来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:553`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L553)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:558`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L558)
+
+**注意**
+
+- DispatchComputeBatch 依次执行同步计算，可选返回每次分派的 GPU 纳秒数。零表示缺少可用计时样本。Vulkan 在同一命令缓冲区内用屏障保留读写顺序。
+- SharedRgbaDeviceId 返回可共享 RGBA 快照的物理适配器标识。Windows Vulkan 可按队列顺序导出单采样 RGBA8 目标，ShareRgba 的 defer 允许接收端在导入时等待。
 
 **方法**
 
@@ -406,6 +411,22 @@ auto result = device.CreateTopLevelAS(data, value);
 
 ```cpp
 auto result = device.DispatchCompute(computeProgramDesc, data, value, data2, value2, data3, value3, data4, value4, value5, value6, value7, data5, value8);
+```
+
+</details>
+
+<details><summary><code>virtual bool DispatchComputeBatch(const ComputeDispatch*, std::size_t count, std::uint64_t* gpuNanoseconds = nullptr)</code></summary>
+
+Ordered synchronous dispatches. Optional output has one GPU duration per dispatch in nanoseconds, zero when the backend has no timestamp sample.
+
+| 参数 | 类型 | 默认值 |
+| --- | --- | --- |
+| `-` | `const ComputeDispatch*` | - |
+| `count` | `std::size_t` | - |
+| `gpuNanoseconds` | `std::uint64_t*` | `nullptr` |
+
+```cpp
+auto result = device.DispatchComputeBatch(data, count, gpuNanoseconds);
 ```
 
 </details>
@@ -609,16 +630,27 @@ auto result = device.CopyTexture(source, destination);
 
 </details>
 
-<details><summary><code>virtual std::shared_ptr<const SharedRgbaBuffer> ShareRgba(Handle, unsigned, unsigned)</code></summary>
+<details><summary><code>virtual std::optional<std::array<std::uint8_t, 16>> SharedRgbaDeviceId() const</code></summary>
+
+Physical adapter identifier for compatible shared RGBA producers and consumers. An empty result requires the portable upload path.
+
+```cpp
+auto result = device.SharedRgbaDeviceId();
+```
+
+</details>
+
+<details><summary><code>virtual std::shared_ptr<const SharedRgbaBuffer> ShareRgba(Handle, unsigned, unsigned, bool defer = false)</code></summary>
 
 | 参数 | 类型 | 默认值 |
 | --- | --- | --- |
 | `-` | `Handle` | - |
 | `-` | `unsigned` | - |
 | `-` | `unsigned` | - |
+| `defer` | `bool` | `false` |
 
 ```cpp
-auto result = device.ShareRgba(handle, value, value2);
+auto result = device.ShareRgba(handle, value, value2, defer);
 ```
 
 </details>
@@ -1019,7 +1051,7 @@ auto result = device.RestoreAfterReset();
 enum class DeviceState
 ```
 
-来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:343`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L343)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:345`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L345)
 
 | 枚举值 | 值 | 说明 |
 | --- | --- | --- |
@@ -1040,7 +1072,7 @@ enum class DeviceState
 struct DeviceStatus
 ```
 
-来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:349`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L349)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:351`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L351)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -1087,7 +1119,7 @@ struct OffscreenBackendDevice
 struct RasterCapabilities
 ```
 
-来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:104`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L104)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:106`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L106)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -1105,7 +1137,7 @@ struct RasterCapabilities
 struct RenderTargetLimits
 ```
 
-来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:324`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L324)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:326`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L326)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -1124,7 +1156,7 @@ struct RenderTargetLimits
 struct ResourceLifecycleCapabilities
 ```
 
-来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:353`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L353)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:355`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L355)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -1146,7 +1178,7 @@ struct ResourceLifecycleCapabilities
 struct ShaderCapabilities
 ```
 
-来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:329`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L329)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:331`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L331)
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -1225,7 +1257,7 @@ std::unique_ptr<Device> CreateNullDevice()
 auto result = CreateNullDevice();
 ```
 
-来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:686`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L686)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:701`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L701)
 
 ---
 
@@ -1308,7 +1340,7 @@ inline bool IsCurrentSubmission(DeviceStatus status, SubmissionIdentity submissi
 auto result = IsCurrentSubmission(status, submission);
 ```
 
-来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:365`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L365)
+来源：[`code/src/render/rhi/include/mikudancestudio/rhi.hpp:367`](https://github.com/jstzwj/MikuDanceStudio-NG/blob/main/code/src/render/rhi/include/mikudancestudio/rhi.hpp#L367)
 
 ---
 

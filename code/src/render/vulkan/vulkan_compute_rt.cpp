@@ -410,7 +410,113 @@ Handle VulkanDevice::CreateTopLevelAS(const AccelerationStructureInstance* insta
     return Insert(std::move(r));
 }
 
+namespace {
+constexpr unsigned ComputeBatchSize = 32;
+constexpr unsigned ComputeDescriptors = 256;
+}
+
+bool VulkanDevice::FinishCompute() {
+    if (!FinishTransfer()) {
+        genericError = "compute_dispatch_failed";
+        return false;
+    }
+    return !computePool || Check(vkResetDescriptorPool(native, computePool, 0));
+}
+
+bool VulkanDevice::DispatchComputeBatch(const ComputeDispatch* dispatches, std::size_t count,
+                                        std::uint64_t* gpuNanoseconds) {
+    if (!dispatches || !count || !Live() || inFrame)
+        return false;
+    if (gpuNanoseconds) {
+        std::fill_n(gpuNanoseconds, count, 0);
+        if (timestampBits && properties.limits.timestampPeriod > 0 && !computeTiming) {
+            VkQueryPoolCreateInfo info{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+            info.queryType = VK_QUERY_TYPE_TIMESTAMP;
+            info.queryCount = ComputeBatchSize * 2;
+            if (!Check(vkCreateQueryPool(native, &info, nullptr, &computeTiming)))
+                return false;
+        }
+    }
+    const bool timed = gpuNanoseconds && computeTiming;
+    std::size_t first = 0;
+    while (first < count) {
+        if (!BeginTransfer())
+            return false;
+        if (timed)
+            vkCmdResetQueryPool(transfer, computeTiming, 0, ComputeBatchSize * 2);
+        unsigned recorded = 0;
+        bool valid = true;
+        std::size_t descriptors = 0;
+        while (first + recorded < count && recorded < ComputeBatchSize) {
+            const auto& d = dispatches[first + recorded];
+            if (!d.program) {
+                genericError = "missing_compute_program";
+                valid = false;
+                break;
+            }
+            descriptors += d.program->bindings.size();
+            if (recorded && descriptors > ComputeDescriptors)
+                break;
+            if (timed)
+                vkCmdWriteTimestamp2(transfer, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, computeTiming,
+                                     recorded * 2);
+            valid = RecordCompute(*d.program, d.buffers.data(), d.buffers.size(), d.textures.data(),
+                                  d.textures.size(), d.storageTextures.data(),
+                                  d.storageTextures.size(), d.samplers.data(), d.samplers.size(),
+                                  d.groups[0], d.groups[1], d.groups[2],
+                                  d.accelerationStructures.data(), d.accelerationStructures.size());
+            if (!valid)
+                break;
+            if (timed)
+                vkCmdWriteTimestamp2(transfer, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, computeTiming,
+                                     recorded * 2 + 1);
+            ++recorded;
+        }
+        // Submit the valid prefix even on a later recording failure. Resource
+        // layouts have already advanced, and descriptors live until completion.
+        if (!recorded || !FinishCompute() || !valid)
+            return false;
+        if (timed) {
+            std::uint64_t ticks[ComputeBatchSize * 2]{};
+            const auto result =
+                vkGetQueryPoolResults(native, computeTiming, 0, recorded * 2, sizeof(ticks), ticks,
+                                      sizeof(ticks[0]), VK_QUERY_RESULT_64_BIT);
+            if (result != VK_NOT_READY && !Check(result))
+                return false;
+            if (result == VK_SUCCESS) {
+                const auto mask = ~std::uint64_t(0) >> (64 - timestampBits);
+                for (unsigned i = 0; i < recorded; ++i) {
+                    const auto elapsed = (ticks[2 * i + 1] - ticks[2 * i]) & mask;
+                    gpuNanoseconds[first + i] =
+                        std::uint64_t(double(elapsed) * properties.limits.timestampPeriod);
+                }
+            }
+        }
+        first += recorded;
+    }
+    return true;
+}
+
 bool VulkanDevice::DispatchCompute(
+    const ComputeProgramDesc& description, const ComputeBinding* bindings, std::size_t bindingCount,
+    const ComputeTextureBinding* textureBindings, std::size_t textureCount,
+    const ComputeStorageTextureBinding* storageTextures, std::size_t storageTextureCount,
+    const ComputeSamplerBinding* samplerBindings, std::size_t samplerCount, std::uint32_t groupsX,
+    std::uint32_t groupsY, std::uint32_t groupsZ,
+    const ComputeAccelerationStructureBinding* accelerationStructures,
+    std::size_t accelerationStructureCount) {
+    if (!BeginTransfer()) {
+        genericError = "compute_command_begin_failed";
+        return false;
+    }
+    const bool ok =
+        RecordCompute(description, bindings, bindingCount, textureBindings, textureCount,
+                      storageTextures, storageTextureCount, samplerBindings, samplerCount, groupsX,
+                      groupsY, groupsZ, accelerationStructures, accelerationStructureCount);
+    return ok && FinishCompute();
+}
+
+bool VulkanDevice::RecordCompute(
     const ComputeProgramDesc& description, const ComputeBinding* bindings, std::size_t bindingCount,
     const ComputeTextureBinding* textureBindings, std::size_t textureCount,
     const ComputeStorageTextureBinding* storageTextures, std::size_t storageTextureCount,
@@ -529,15 +635,16 @@ bool VulkanDevice::DispatchCompute(
     }
 
     if (!computePool) {
-        std::vector<VkDescriptorPoolSize> sizes = {{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 64},
-                                                   {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 64},
-                                                   {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 64},
-                                                   {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 64},
-                                                   {VK_DESCRIPTOR_TYPE_SAMPLER, 64}};
+        std::vector<VkDescriptorPoolSize> sizes = {
+            {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, ComputeDescriptors},
+            {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, ComputeDescriptors},
+            {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, ComputeDescriptors},
+            {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, ComputeDescriptors},
+            {VK_DESCRIPTOR_TYPE_SAMPLER, ComputeDescriptors}};
         if (rayQuerySupported)
-            sizes.push_back({VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 64});
+            sizes.push_back({VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, ComputeDescriptors});
         VkDescriptorPoolCreateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-        info.maxSets = 64;
+        info.maxSets = ComputeBatchSize;
         info.poolSizeCount = unsigned(sizes.size());
         info.pPoolSizes = sizes.data();
         if (!Check(vkCreateDescriptorPool(native, &info, nullptr, &computePool))) {
@@ -617,10 +724,6 @@ bool VulkanDevice::DispatchCompute(
     if (!writes.empty())
         vkUpdateDescriptorSets(native, unsigned(writes.size()), writes.data(), 0, nullptr);
 
-    if (!BeginTransfer()) {
-        genericError = "compute_command_begin_failed";
-        return false;
-    }
     for (std::size_t i = 0; i < textureCount; ++i) {
         auto* resource = Find(textureBindings[i].texture);
         Barrier(transfer, *resource, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
@@ -671,12 +774,6 @@ bool VulkanDevice::DispatchCompute(
                     VK_PIPELINE_STAGE_2_COPY_BIT,
                 VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_TRANSFER_READ_BIT);
     }
-    if (!FinishTransfer()) {
-        genericError = "compute_dispatch_failed";
-        return false;
-    }
-    if (computePool)
-        vkResetDescriptorPool(native, computePool, 0);
     genericError.clear();
     return true;
 }

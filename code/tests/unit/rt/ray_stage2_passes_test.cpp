@@ -3,7 +3,7 @@
 //
 // Covers Passes 9 - 14:
 //   9.  RaySunShadowPass          (sun_shadow.bin)
-//   10. RaySSDOPass               (ssdo.bin)
+//   10. RayGTAOPass               (ssdo.bin)
 //   11. RayDeferredOpaquePass     (deferred_opaque_diff.bin, deferred_opaque_spec.bin)
 //   12. RaySSSSPass               (ssss.bin)
 //   13. RayDeferredTransparentPass(deferred_transparent.bin)
@@ -50,7 +50,7 @@ int RunStage2Tests(const std::string& mode) {
 
     const auto rtShadow =
         Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::R8Unorm), reason);
-    const auto rtSsdo =
+    const auto rtGtao =
         Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba8Unorm), reason);
     const auto rtDefDiff =
         Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba16Float), reason);
@@ -64,12 +64,15 @@ int RunStage2Tests(const std::string& mode) {
         Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba16Float), reason);
     const auto rtSink =
         Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba8Unorm), reason);
-    CHECK(rtShadow && rtSsdo && rtDefDiff && rtDefSpec && rtSsss && rtDefTr && rtSsr && rtSink);
+    CHECK(rtShadow && rtGtao && rtDefDiff && rtDefSpec && rtSsss && rtDefTr && rtSsr && rtSink);
 
-    auto runStage2Graph = [&](const RaySceneInputs& sc, std::vector<std::uint8_t>& outSsr) -> bool {
+    auto runStage2Graph = [&](const RaySceneInputs& sc, std::vector<std::uint8_t>& outSsr,
+                              RenderTextureHandle history = {}) -> bool {
         RenderGraph graph;
         if (!graph.Begin(reason))
             return false;
+        if (history)
+            graph.SetSceneNamespace(73);
         RayGraphHandles h;
         // Stage 1 producers
         graph.AddPass<RayForwardBasePass>("RayForwardBasePass", lib, sc, h);
@@ -85,7 +88,7 @@ int RunStage2Tests(const std::string& mode) {
         graph.AddPass<RayOutlinePass>("RayOutlinePass", lib, sc, h);
 
         const auto gShadow = graph.ImportTexture(rtShadow);
-        const auto gSsdo = graph.ImportTexture(rtSsdo);
+        const auto gGtao = graph.ImportTexture(rtGtao);
         const auto gDefDiff = graph.ImportTexture(rtDefDiff);
         const auto gDefSpec = graph.ImportTexture(rtDefSpec);
         const auto gSsss = graph.ImportTexture(rtSsss);
@@ -95,8 +98,12 @@ int RunStage2Tests(const std::string& mode) {
 
         // Pass 9: Sun Shadow
         AddRaySunShadowPasses(graph, lib, sc, h, gShadow);
-        // Pass 10: SSDO
-        AddRaySSDOPasses(graph, lib, sc, h, gSsdo);
+        if (history) {
+            h.gtaoHistory = graph.ImportTexture(history);
+            graph.AddPass<RayMotionVectorPass>("RayMotionVectorPass", lib, sc, h);
+        }
+        // Pass 10: GTAO
+        AddRayGTAOPasses(graph, lib, sc, h, gGtao);
         // Pass 11: Deferred Opaque
         graph.AddPass<RayDeferredOpaquePass>("RayDeferredOpaquePass", lib, sc, h, gDefDiff,
                                              gDefSpec);
@@ -108,6 +115,9 @@ int RunStage2Tests(const std::string& mode) {
         // Pass 14: SSR
         AddRaySSRPasses(graph, lib, sc, h, gSsr);
 
+        if (history)
+            graph.AddPass<RayGTAOPass>("RayGTAOHistoryStorePass", lib, sc, h,
+                                       RayGTAOPass::SubStage::Store, h.ssdoMap);
         auto sink = graph.AddPass("Stage2Sink");
         sink.ReadTexture(h.shadowMap);
         sink.ReadTexture(h.ssdoMap);
@@ -144,6 +154,81 @@ int RunStage2Tests(const std::string& mode) {
     CHECK(runA == runB);
     std::printf("  [PASS] Stage 2 all 6 RenderGraphPass chains execute & are byte-deterministic\n");
 
+    // Depth changes rapidly along a receding plane. Quantization and texel
+    // snapping alone must not make an unobstructed floor occlude itself.
+    for (bool cortao : {false, true}) {
+        auto plane = scene;
+        plane.config.useCortao = cortao;
+        plane.draws.erase(std::remove_if(plane.draws.begin(), plane.draws.end(),
+                                         [&](const RayMeshDraw& draw) {
+                                             return draw.mesh.value != ground.value;
+                                         }),
+                          plane.draws.end());
+        plane.config.ssdoRadius = 2.0f;
+        plane.config.ssdoBias = 0.02f;
+        CHECK(runStage2Graph(plane, runB));
+        RenderTargetReadback flat;
+        CHECK(host.ReadTarget(rtGtao, flat, reason));
+        unsigned receivers = 0;
+        for (std::size_t i = 0; i + 3 < flat.bytes.size(); i += 4) {
+            if (flat.bytes[i + 1] > 192) {
+                ++receivers;
+                CHECK(flat.bytes[i + 3] >= 252);
+            }
+        }
+        CHECK(receivers > W);
+    }
+
+    // Re-render the same sampling phase with and without history. This distinguishes
+    // real reprojection from a changing noise pattern or a simple spatial blur.
+    RenderTargetReadback gtao;
+    for (bool cortao : {false, true}) {
+        const auto history =
+            Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba8Unorm), reason);
+        CHECK(history);
+        auto sample = scene;
+        sample.config.useCortao = cortao;
+        sample.config.ssdoRadius = 2.0f;
+        sample.config.ssdoIntensity = 1.0f;
+        sample.config.ssdoBias = 0.02f;
+        sample.prevView = scene.camera.view;
+        sample.prevViewProj = RayMultiplyMatrix(scene.camera.view, scene.camera.proj);
+        RenderTargetReadback cold, warm, reset;
+        CHECK(runStage2Graph(sample, runB, history));
+        sample.hasPrevCamera = true;
+        sample.gtaoFrameIndex = 1;
+        CHECK(runStage2Graph(sample, runB, history));
+        CHECK(host.ReadTarget(rtGtao, warm, reason));
+        CHECK(runStage2Graph(sample, runB));
+        CHECK(host.ReadTarget(rtGtao, cold, reason));
+        CHECK(warm.bytes != cold.bytes);
+        if (!cortao) {
+            gtao = cold;
+        } else {
+            // Both algorithms receive identical geometry, radius and phase.
+            // CORTAO must actually cast occlusion and use its own estimator.
+            unsigned occluded = 0, different = 0;
+            for (std::size_t i = 3; i < cold.bytes.size(); i += 4) {
+                occluded += cold.bytes[i] < 240;
+                different += cold.bytes[i] != gtao.bytes[i];
+            }
+            CHECK(occluded > W);
+            CHECK(different > W);
+        }
+        // Keep the projected UV and normal fixed while the receiver moves
+        // behind the previous layer. Eight-bit log depth aliases this gap.
+        auto revealed = sample;
+        revealed.prevView.m[14] += 0.35f;
+        CHECK(runStage2Graph(revealed, runB, history));
+        CHECK(host.ReadTarget(rtGtao, reset, reason));
+        CHECK(reset.bytes == cold.bytes);
+        sample.hasPrevCamera = false;
+        CHECK(runStage2Graph(sample, runB, history));
+        CHECK(host.ReadTarget(rtGtao, reset, reason));
+        CHECK(reset.bytes == cold.bytes);
+        Graphics::Destroy(history);
+    }
+
     // Unit test 2: SSSS disabled toggle produces valid distinct output
     {
         auto noSsss = scene;
@@ -175,7 +260,7 @@ int RunStage2Tests(const std::string& mode) {
         graph.AddPass<RayVolumetricFogPass>("RayVolumetricFogPass", lib, oddScene, oh);
         graph.AddPass<RayOutlinePass>("RayOutlinePass", lib, oddScene, oh);
         AddRaySunShadowPasses(graph, lib, oddScene, oh);
-        AddRaySSDOPasses(graph, lib, oddScene, oh);
+        AddRayGTAOPasses(graph, lib, oddScene, oh);
         graph.AddPass<RayDeferredOpaquePass>("RayDeferredOpaquePass", lib, oddScene, oh);
         AddRaySSSSPasses(graph, lib, oddScene, oh);
         AddRayDeferredTransparentPasses(graph, lib, oddScene, oh);
@@ -199,7 +284,7 @@ int RunStage2Tests(const std::string& mode) {
         host, "stage2", mode,
         {
             {"Pass9:RaySunShadowPass", "sun_shadow.bin", rtShadow, GraphicsFormat::R8Unorm, 0.05},
-            {"Pass10:RaySSDOPass", "ssdo.bin", rtSsdo, GraphicsFormat::Rgba8Unorm, 0.03},
+            {"Pass10:RayGTAOPass", "ssdo.bin", rtGtao, GraphicsFormat::Rgba8Unorm, 0.03},
             {"Pass11:RayDeferredOpaque(Diff)", "deferred_opaque_diff.bin", rtDefDiff,
              GraphicsFormat::Rgba16Float, 0.12},
             {"Pass11:RayDeferredOpaque(Spec)", "deferred_opaque_spec.bin", rtDefSpec,
@@ -210,7 +295,7 @@ int RunStage2Tests(const std::string& mode) {
             {"Pass14:RaySSRPass", "ssr.bin", rtSsr, GraphicsFormat::Rgba16Float, 0.15},
         }));
 
-    for (auto rt : {rtShadow, rtSsdo, rtDefDiff, rtDefSpec, rtSsss, rtDefTr, rtSsr, rtSink})
+    for (auto rt : {rtShadow, rtGtao, rtDefDiff, rtDefSpec, rtSsss, rtDefTr, rtSsr, rtSink})
         Graphics::Destroy(rt);
     Graphics::Destroy(sphere);
     Graphics::Destroy(ground);
