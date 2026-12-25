@@ -42,8 +42,8 @@ void RayForwardBasePass::Execute(RenderGraphContext& context) {
     SetVec4(skyC.param1, skyBands[1][0], skyBands[1][1], skyBands[1][2], 1.0f);
     SetVec4(skyC.param2, skyBands[2][0], skyBands[2][1], skyBands[2][2], 1.0f);
     const float skyMaxRange = scene_.skyboxTexture ? scene_.skyboxMaxRange : 0.0f;
-    SetVec4(skyC.param3, skyMaxRange, scene_.config.skyboxRotation, scene_.config.skyboxExposure,
-            0.0f);
+    SetVec4(skyC.param3, skyMaxRange, scene_.config.skyboxRotation,
+            scene_.config.SkyboxRadianceScale(), float(scene_.skyboxSourceHeight));
     SetVec4(skyC.param4, scene_.camera.tanHalfFovX, scene_.camera.tanHalfFovY, 0.0f, 0.0f);
     UploadConstants(cmd, skyC);
     cmd.SetTexture(0, scene_.skyboxTexture ? scene_.skyboxTexture : lib_.WhiteTexture());
@@ -354,7 +354,8 @@ void RayIBLProbePass::Execute(RenderGraphContext& context) {
     const float skyMaxRange = scene_.skyboxTexture ? scene_.skyboxMaxRange : 0.0f;
     SetVec4(c.param4, scene_.camera.tanHalfFovX, scene_.camera.tanHalfFovY, skyMaxRange,
             scene_.config.skyboxRotation);
-    SetVec4(c.param5, scene_.config.skyboxExposure, 0.0f, 0.0f, 0.0f);
+    SetVec4(c.param5, scene_.config.SkyboxRadianceScale(), float(scene_.skyboxSourceHeight), 0.0f,
+            0.0f);
     UploadConstants(cmd, c);
     cmd.SetTexture(4, scene_.skyboxTexture ? scene_.skyboxTexture : lib_.WhiteTexture());
     cmd.DrawMesh(lib_.FullscreenMesh(), RayIdentityMatrix(), lib_.IBLProbeMat());

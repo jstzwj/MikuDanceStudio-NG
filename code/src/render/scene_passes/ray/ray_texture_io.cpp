@@ -1,6 +1,7 @@
 #include "ray_texture_io.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <fstream>
 #include <sstream>
@@ -42,7 +43,115 @@ void EncodeRgbmPixel(float r, float g, float b, float maxRange, std::uint8_t* ds
     dst[3] = FloatToU8(m);
 }
 
+using Radiance = std::array<float, 3>;
+constexpr float Pi = 3.14159265359f;
+
+// Solid-angle weighted box reduction in linear light. Clip to the exact
+// boundaries of source texels, including odd sizes and non-2:1 inputs.
+std::vector<Radiance> EnvironmentGrid(const LoadedRayImage& image, unsigned width) {
+    const unsigned height = width / 2;
+    const double dx = double(image.width) / width, dy = double(image.height) / height;
+    const double angle = double(Pi) / image.height;
+    const float scale = image.rgbmMaxRange / (255.f * 255.f);
+    std::vector<Radiance> grid(width * height);
+    for (unsigned y = 0; y < height; ++y) {
+        const double top = y * dy, bottom = (y + 1) * dy;
+        const double area = dx * (std::cos(top * angle) - std::cos(bottom * angle));
+        for (unsigned j = unsigned(top); j < bottom && j < image.height; ++j) {
+            const double band = std::cos(std::max(top, double(j)) * angle) -
+                                std::cos(std::min(bottom, double(j + 1)) * angle);
+            for (unsigned x = 0; x < width; ++x) {
+                const double left = x * dx, right = (x + 1) * dx;
+                auto& pixel = grid[y * width + x];
+                for (unsigned i = unsigned(left); i < right && i < image.width; ++i) {
+                    const auto* src = &image.rgba8[4 * (std::size_t(j) * image.width + i)];
+                    const double overlap =
+                        std::min(right, double(i + 1)) - std::max(left, double(i));
+                    const float weight = src[3] * scale * float(band * overlap / area);
+                    for (int c = 0; c < 3; ++c)
+                        pixel[c] += weight * src[c];
+                }
+            }
+        }
+    }
+    return grid;
+}
+
+// Importance-sample GGX half vectors about V=N. Reflection maps them to
+// a distribution proportional to D/4. Only N.L remains in the normalized
+// convolution. Longitude shifts are shared by a whole output row.
+void FilterEnvironmentLevel(LoadedRayImage& image, unsigned row, unsigned width, float rough,
+                            const std::vector<Radiance>& grid) {
+    const float alpha = rough * rough;
+    const unsigned count = width >= 256 ? 128 : width >= 128 ? 256 : 512;
+    const unsigned stride = width * 2;
+    std::vector<Radiance> line(width);
+    for (unsigned y = 0; y < width / 2; ++y) {
+        std::fill(line.begin(), line.end(), Radiance{});
+        const float theta = (y + .5f) * (2.f * Pi / width);
+        const float sinT = std::sin(theta), cosT = std::cos(theta);
+        float total = 0.f;
+        for (unsigned s = 0; s < count; ++s) {
+            // Sample the visible hemisphere only (tan^2(thetaH) <= 1).
+            const float u = (s + .5f) / (count * (1.f + alpha * alpha));
+            const float tanSq = alpha * alpha * u / (1.f - u);
+            const float z = (1.f - tanSq) / (1.f + tanSq);
+            const float radius = std::sqrt(std::max(0.f, 1.f - z * z));
+            const float phi = s * 2.39996323f;
+            const float east = radius * std::sin(phi), south = radius * std::cos(phi);
+            const float longitude = std::atan2(east, z * sinT + south * cosT);
+            const float latitude = std::acos(std::clamp(z * cosT - south * sinT, -1.f, 1.f));
+            const float px = longitude * (width / Pi) + .5f + stride;
+            const float py = std::clamp(latitude * (width / Pi) - .5f, 0.f, float(width - 1));
+            unsigned x0 = unsigned(px) % stride;
+            const auto* a = grid.data() + unsigned(py) * stride;
+            const auto* b = grid.data() + std::min(unsigned(py) + 1, width - 1) * stride;
+            const float fx = px - std::floor(px), fy = py - std::floor(py);
+            total += z;
+            for (auto& v : line) {
+                const unsigned x1 = x0 + 1 == stride ? 0 : x0 + 1;
+                for (int c = 0; c < 3; ++c) {
+                    const float top = a[x0][c] + (a[x1][c] - a[x0][c]) * fx;
+                    const float bottom = b[x0][c] + (b[x1][c] - b[x0][c]) * fx;
+                    v[c] += z * (top + (bottom - top) * fy);
+                }
+                x0 += 2;
+                if (x0 >= stride)
+                    x0 -= stride;
+            }
+        }
+        for (unsigned x = 0; x < width; ++x) {
+            const auto& v = line[x];
+            auto* dst = &image.rgba8[4 * (std::size_t(row + y) * image.width + x)];
+            EncodeRgbmPixel(v[0] / total, v[1] / total, v[2] / total, image.rgbmMaxRange, dst);
+        }
+    }
+}
+
 } // namespace
+
+std::uint32_t PrefilterRayEnvironment(LoadedRayImage& image) {
+    // Keep level zero intact for the sky and traced rays. The six extra
+    // rectangles have heights 4,2,1,1,1,1 units (see ReadEnvironmentLevel).
+    const unsigned unit = std::min(32u, image.width / 8);
+    if (!unit || !image.height || image.height > 16384u - 10 * unit ||
+        !(image.rgbmMaxRange > 0.f) ||
+        image.rgba8.size() != std::size_t(image.width) * image.height * 4)
+        return 0;
+    unsigned row = image.height;
+    image.rgba8.resize(std::size_t(image.width) * (row + 10 * unit) * 4);
+    std::vector<Radiance> grid;
+    for (unsigned level = 1; level <= 6; ++level) {
+        const unsigned width = (8 * unit) >> std::min(level - 1, 2u);
+        if (level <= 3)
+            grid = EnvironmentGrid(image, 2 * width);
+        FilterEnvironmentLevel(image, row, width, level / 6.f, grid);
+        row += width / 2;
+    }
+    const auto original = image.height;
+    image.height = row;
+    return original;
+}
 
 std::filesystem::path ResolveRayTexturePath(const std::string& rawPath,
                                             const std::filesystem::path& baseDir) {
@@ -70,7 +179,8 @@ bool LoadRayEnvironmentImage(const std::filesystem::path& path, LoadedRayImage& 
     if (stbi_is_hdr(utf8.c_str())) {
         float* hdr = stbi_loadf(utf8.c_str(), &w, &h, &ch, 3);
         if (!hdr || w <= 0 || h <= 0) {
-            reason = std::string("hdr_load_failed: ") + (stbi_failure_reason() ? stbi_failure_reason() : "");
+            reason = std::string("hdr_load_failed: ") +
+                     (stbi_failure_reason() ? stbi_failure_reason() : "");
             return false;
         }
         float peak = 1.0f;
@@ -195,7 +305,8 @@ bool LoadRayIesProfileImage(const std::filesystem::path& path, LoadedRayImage& o
     for (int i = 0; i < nVert; ++i) {
         float s = 0.0f;
         for (int h = 0; h < nHoriz; ++h)
-            s += nums[candelaOffset + std::size_t(h) * std::size_t(nVert) + static_cast<std::size_t>(i)];
+            s += nums[candelaOffset + std::size_t(h) * std::size_t(nVert) +
+                      static_cast<std::size_t>(i)];
         s /= float(nHoriz);
         avgCandela[static_cast<std::size_t>(i)] = s;
         if (s > peak)

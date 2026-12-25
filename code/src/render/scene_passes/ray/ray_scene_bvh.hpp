@@ -21,6 +21,7 @@ struct SceneBvh {
     // float4 stream: nodes first, then one float4 per triangle id.
     std::vector<float> data;
     std::uint32_t nodeCount = 0;
+    std::uint32_t firstNonGlassNode = 0;
     std::uint32_t triangleIdOffset = 0; // in float4 units
 };
 
@@ -53,7 +54,80 @@ struct BvhBuildState {
         }
     }
 
-    void Build(std::uint32_t begin, std::uint32_t end) {
+    // Mixed glass scenes contain large walls beside finely tessellated
+    // lenses. Median splits tend to span the room on both sides. Score
+    // candidate planes by the surface area of the resulting child bounds.
+    std::uint32_t SpatialSplit(std::uint32_t begin, std::uint32_t end, const float* lo,
+                               const float* hi) {
+        struct Bin {
+            float low[3]{}, high[3]{};
+            std::uint32_t count = 0;
+
+            void Add(const float* a, const float* b, std::uint32_t n) {
+                if (!n)
+                    return;
+                for (int k = 0; k < 3; ++k) {
+                    low[k] = count ? std::min(low[k], a[k]) : a[k];
+                    high[k] = count ? std::max(high[k], b[k]) : b[k];
+                }
+                count += n;
+            }
+            float Cost() const {
+                const float x = high[0] - low[0], y = high[1] - low[1], z = high[2] - low[2];
+                return float(count) * (x * y + y * z + z * x);
+            }
+        };
+        constexpr int bins = 12;
+        Bin buckets[3][bins];
+        const auto bin = [&](int axis, const float* a, const float* b) {
+            const float mid = 0.5f * (a[axis] + b[axis]);
+            const float span = hi[axis] - lo[axis];
+            if (!(span > 0.f))
+                return 0;
+            const float scaled = (mid - lo[axis]) / span * bins;
+            return scaled > 0.f ? int(std::min(scaled, float(bins - 1))) : 0;
+        };
+        for (auto i = begin; i < end; ++i) {
+            float a[3], b[3];
+            TriangleBounds(order[i], a, b);
+            for (int axis = 0; axis < 3; ++axis)
+                buckets[axis][bin(axis, a, b)].Add(a, b, 1);
+        }
+        float best = std::numeric_limits<float>::max();
+        int splitAxis = -1, splitBin = 0;
+        for (int axis = 0; axis < 3; ++axis) {
+            if (!(hi[axis] > lo[axis]))
+                continue;
+            Bin left, right;
+            float suffix[bins];
+            for (int k = bins - 1; k > 0; --k) {
+                const Bin& cell = buckets[axis][k];
+                right.Add(cell.low, cell.high, cell.count);
+                suffix[k] = right.Cost();
+            }
+            for (int k = 0; k < bins - 1; ++k) {
+                const Bin& cell = buckets[axis][k];
+                left.Add(cell.low, cell.high, cell.count);
+                const float cost = left.Cost() + suffix[k + 1];
+                if (left.count && left.count < end - begin && cost < best) {
+                    best = cost;
+                    splitAxis = axis;
+                    splitBin = k;
+                }
+            }
+        }
+        if (splitAxis == -1)
+            return begin;
+        auto middle =
+            std::partition(order.begin() + begin, order.begin() + end, [&](std::uint32_t id) {
+                float a[3], b[3];
+                TriangleBounds(id, a, b);
+                return bin(splitAxis, a, b) <= splitBin;
+            });
+        return std::uint32_t(middle - order.begin());
+    }
+
+    void Build(std::uint32_t begin, std::uint32_t end, unsigned spatialLevels = 0) {
         const std::uint32_t index = std::uint32_t(nodes.size());
         nodes.emplace_back();
         float boundsMin[3] = {std::numeric_limits<float>::max(), std::numeric_limits<float>::max(),
@@ -97,18 +171,24 @@ struct BvhBuildState {
             if (centroidMax[candidate] - centroidMin[candidate] >
                 centroidMax[axis] - centroidMin[axis])
                 axis = candidate;
-        const std::uint32_t mid = begin + count / 2;
-        std::nth_element(order.begin() + begin, order.begin() + mid, order.begin() + end,
-                         [&](std::uint32_t a, std::uint32_t b) {
-                             float aMin[3], aMax[3], bMin[3], bMax[3];
-                             TriangleBounds(a, aMin, aMax);
-                             TriangleBounds(b, bMin, bMax);
-                             return 0.5f * (aMin[axis] + aMax[axis]) <
-                                    0.5f * (bMin[axis] + bMax[axis]);
-                         });
+        // Limit unbalanced partitions. Coincident centroids also fall
+        // back to the median path, which guarantees forward progress.
+        auto mid = spatialLevels ? SpatialSplit(begin, end, centroidMin, centroidMax) : begin;
+        if (mid == begin || mid == end) {
+            mid = begin + count / 2;
+            std::nth_element(order.begin() + begin, order.begin() + mid, order.begin() + end,
+                             [&](std::uint32_t a, std::uint32_t b) {
+                                 float aMin[3], aMax[3], bMin[3], bMax[3];
+                                 TriangleBounds(a, aMin, aMax);
+                                 TriangleBounds(b, bMin, bMax);
+                                 return 0.5f * (aMin[axis] + aMax[axis]) <
+                                        0.5f * (bMin[axis] + bMax[axis]);
+                             });
+        }
         // Preserve the previous LIFO traversal's right-before-left tie breaking.
-        Build(mid, end);
-        Build(begin, mid);
+        const auto levels = spatialLevels ? spatialLevels - 1 : 0;
+        Build(mid, end, levels);
+        Build(begin, mid, levels);
         nodes[index].firstOrEnd = std::uint32_t(nodes.size());
     }
 };
@@ -116,7 +196,8 @@ struct BvhBuildState {
 } // namespace detail
 
 inline SceneBvh BuildSceneBvh(const std::vector<float>& positions,
-                              const std::vector<std::uint32_t>& indices) {
+                              const std::vector<std::uint32_t>& indices,
+                              const std::vector<std::uint8_t>& glass = {}) {
     SceneBvh result;
     const std::size_t triangleCount = indices.size() / 3;
     if (triangleCount == 0 || positions.size() < 9)
@@ -126,7 +207,20 @@ inline SceneBvh BuildSceneBvh(const std::vector<float>& positions,
     for (std::size_t i = 0; i < triangleCount; ++i)
         state.order[i] = std::uint32_t(i);
     state.nodes.reserve(triangleCount * 2);
-    state.Build(0, std::uint32_t(triangleCount));
+    // Two consecutive preorder trees share one triangle table. Escape links
+    // from the glass tree lead to the non-glass tree. A ray that excludes
+    // glass can start there directly. Refit still visits each node once.
+    std::uint32_t split = 0;
+    if (glass.size() == triangleCount) {
+        const auto middle = std::partition(state.order.begin(), state.order.end(),
+                                           [&](std::uint32_t id) { return glass[id] != 0; });
+        split = static_cast<std::uint32_t>(middle - state.order.begin());
+    }
+    if (split)
+        state.Build(0, split, 24);
+    result.firstNonGlassNode = std::uint32_t(state.nodes.size());
+    if (split < triangleCount)
+        state.Build(split, std::uint32_t(triangleCount), split ? 24 : 0);
     result.nodeCount = std::uint32_t(state.nodes.size());
     result.triangleIdOffset = result.nodeCount * 2;
     result.data.reserve(std::size_t(result.triangleIdOffset) * 4 + state.triangleIds.size() * 4);

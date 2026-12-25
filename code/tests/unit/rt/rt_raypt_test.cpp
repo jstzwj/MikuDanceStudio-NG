@@ -849,6 +849,30 @@ int Run() {
     if (envMad < 1.0)
         return Fail("environment map had no effect on escaped rays");
 
+    // A quarter turn should be identical to shifting the four-column map
+    // by one texel. Scale the texels and intensity inversely as a second
+    // check that the environment is multiplied exactly once.
+    auto& radiance = envScene.environments.front().rgb;
+    for (size_t i = 0; i < radiance.size(); ++i)
+        radiance[i] = float((i / 3) % 4 + 1);
+    envScene.sky.environmentRotation = 1.570796327f;
+    envScene.sky.intensity = .5f;
+    envOptions.samples = 2;
+    std::vector<std::uint8_t> turned, shifted;
+    if (!rt::RenderRtSceneRayPT(envScene, envOptions, backend, turned, envEngine, reason, nullptr))
+        return Fail("rotated environment", reason);
+    for (size_t i = 0; i < radiance.size(); ++i)
+        radiance[i] = .5f * float((i / 3 + 3) % 4 + 1);
+    envScene.sky.environmentRotation = 0.f;
+    envScene.sky.intensity = 1.f;
+    if (!rt::RenderRtSceneRayPT(envScene, envOptions, backend, shifted, envEngine, reason, nullptr))
+        return Fail("shifted environment", reason);
+    double difference = 0;
+    for (size_t i = 0; i < turned.size(); ++i)
+        difference += std::fabs(double(turned[i]) - double(shifted[i]));
+    if (difference > .01 * double(turned.size()))
+        return Fail("environment rotation or radiance scale");
+
     // Stateful preview: accumulate four advances, then rebuild on a camera move.
     if (!rt::CanRenderWithRayPT(refScene, nullptr))
         return Fail("RayPT rejected the plain Cornell scene");

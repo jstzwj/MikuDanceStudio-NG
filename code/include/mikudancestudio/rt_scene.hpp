@@ -96,7 +96,8 @@ struct RtSky {
     Float3 sunColor{1.0f, 0.98f, 0.94f};
     float sunIntensity = 0.0f;
     float sunAngularRadius = 0.0085f; // radians (~0.5 degrees)
-    int environmentTexture = -1;      // reserved for equirect HDR environments
+    int environmentTexture = -1;
+    float environmentRotation = 0.f; // yaw in radians
 };
 
 struct RtScene {

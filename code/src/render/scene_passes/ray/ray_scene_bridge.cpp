@@ -209,7 +209,47 @@ void CullCameraDraws(RaySceneInputs& scene,
 struct CachedDiskTexture {
     TextureHandle handle{};
     float rgbmMaxRange = 0.0f;
+    std::uint32_t sourceHeight = 0;
 };
+
+using EnvironmentCache = std::unordered_map<std::string, CachedDiskTexture>;
+
+// The replay compiler and native renderer own different devices. Build
+// the same atlas once per path in each device's own texture cache.
+void BindEnvironment(RaySceneInputs& scene, EnvironmentCache& cache) {
+    const auto& config = scene.config;
+    if (config.skyboxTexturePath.empty())
+        return;
+    const auto path = ResolveRayTexturePath(config.skyboxTexturePath, config.baseDir);
+    const auto key = path.u8string();
+    auto it = cache.find(key);
+    if (it == cache.end()) {
+        LoadedRayImage image;
+        std::string reason;
+        if (!LoadRayEnvironmentImage(path, image, reason))
+            return;
+        auto sourceHeight = PrefilterRayEnvironment(image);
+        const auto upload = [&](std::uint32_t height) {
+            graphics::TextureDesc desc;
+            desc.width = image.width;
+            desc.height = height;
+            desc.format = GraphicsFormat::Rgba8Unorm;
+            return Graphics::CreateTexture(
+                desc, {image.rgba8.data(), std::size_t(image.width) * height * 4}, reason);
+        };
+        auto handle = upload(image.height);
+        if (!handle && sourceHeight) {
+            handle = upload(sourceHeight);
+            sourceHeight = 0;
+        }
+        if (!handle)
+            return;
+        it = cache.emplace(key, CachedDiskTexture{handle, image.rgbmMaxRange, sourceHeight}).first;
+    }
+    scene.skyboxTexture = it->second.handle;
+    scene.skyboxMaxRange = it->second.rgbmMaxRange;
+    scene.skyboxSourceHeight = it->second.sourceHeight;
+}
 
 // Persistent offline RenderGraph compiler and RayProgramLibrary shared by live
 // editor Viewport and ExportJob frames.
@@ -231,7 +271,7 @@ struct BridgeRuntime {
     std::mutex mutex;
     OfflineRenderGraphCompiler compiler;
     RayProgramLibrary programs;
-    std::unordered_map<std::string, CachedDiskTexture> envCache;
+    EnvironmentCache envCache;
     std::unordered_map<std::string, TextureHandle> tex2dCache;
     std::unordered_map<std::string, TextureHandle> iesCache;
     std::uint32_t taaFrameIndex = 0;
@@ -243,11 +283,17 @@ BridgeRuntime& GetBridgeRuntime() {
     return rt;
 }
 
-bool WantsHybridRt(const RayConfig& cfg) {
+bool WantsHybridRt(const RayConfig& cfg, const render::SceneRenderList& scene) {
     if (!cfg.hybridRtEnabled || std::getenv("MDS_HYBRID_RT_DISABLE") != nullptr)
         return false;
     return (cfg.hybridRtShadows && cfg.enableShadows) || (cfg.hybridRtao && cfg.enableSSDO) ||
-           cfg.hybridSurfelGi || (cfg.hybridSsrPtFallback && cfg.enableSSR);
+           cfg.hybridSurfelGi || (cfg.hybridSsrPtFallback && cfg.enableSSR) ||
+           (cfg.transparentForward &&
+            std::any_of(scene.draws.begin(), scene.draws.end(), [&](const auto& draw) {
+                const float alpha = draw.material.diffuse[3];
+                return alpha > .005f && alpha < .99f && !draw.material.additive &&
+                       ResolveSceneMaterial(draw, cfg).shadingModel == RayShadingModel::Glass;
+            }));
 }
 
 struct HybridReplayTexEntry {
@@ -305,7 +351,7 @@ struct HybridBridgeRuntime {
     std::unordered_map<std::uint64_t, PackedAtlasSlot> cachedAtlasSlots;
     std::unordered_map<std::uint64_t, RayPTMesh> cachedStaticPieces;
     std::unordered_map<std::uint64_t, std::uint64_t> cachedStaticPieceHashes;
-    std::unordered_map<std::string, CachedDiskTexture> envCache;
+    EnvironmentCache envCache;
     std::unordered_map<std::string, TextureHandle> tex2dCache;
     std::unordered_map<std::string, TextureHandle> iesCache;
     std::unordered_map<std::uint64_t, HybridReplayTexEntry> replayTexCache;
@@ -421,6 +467,9 @@ std::uint64_t ComputeSceneGeometryHash(const render::SceneRenderList& sceneList,
     const std::uint64_t count = sceneList.draws.size();
     mixBytes(&count, sizeof(count));
     mixBytes(&cfg.emissionScale, sizeof(cfg.emissionScale));
+    mixBytes(&cfg.packedXMaterials, sizeof(cfg.packedXMaterials));
+    const float glassIor = cfg.glassIorOverride.value_or(0.f);
+    mixBytes(&glassIor, sizeof(glassIor));
     for (const auto& item : sceneList.draws) {
         if (item.vertices) {
             mixBytes(&item.vertices->key.id, sizeof(item.vertices->key.id));
@@ -465,6 +514,7 @@ std::uint64_t ComputeSceneGeometryHash(const render::SceneRenderList& sceneList,
         mixValue(material.shadingModel);
         mixValue(material.albedo);
         mixValue(material.emissiveIntensity);
+        mixValue(material.smoothness);
     }
     return h;
 }
@@ -825,32 +875,6 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
         return h;
     };
 
-    auto getCachedEnv = [&](const std::string& rawPath, float& outMaxRange) -> TextureHandle {
-        outMaxRange = 0.0f;
-        if (rawPath.empty())
-            return {};
-        const auto resolved = ResolveRayTexturePath(rawPath, inConfig.baseDir);
-        const std::string key = resolved.u8string();
-        if (const auto it = rt.envCache.find(key); it != rt.envCache.end()) {
-            outMaxRange = it->second.rgbmMaxRange;
-            return it->second.handle;
-        }
-        LoadedRayImage img;
-        std::string err;
-        if (!LoadRayEnvironmentImage(resolved, img, err))
-            return {};
-        graphics::TextureDesc td;
-        td.width = img.width;
-        td.height = img.height;
-        td.format = GraphicsFormat::Rgba8Unorm;
-        const auto h = Graphics::CreateTexture(td, {img.rgba8.data(), img.rgba8.size()}, err);
-        if (h) {
-            rt.envCache[key] = CachedDiskTexture{h, img.rgbmMaxRange};
-            outMaxRange = img.rgbmMaxRange;
-        }
-        return h;
-    };
-
     auto getCachedIes = [&](const std::string& rawPath) -> TextureHandle {
         if (rawPath.empty())
             return {};
@@ -930,8 +954,7 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
         if (lx * lx + ly * ly + lz * lz > 1e-4f)
             scene.config.sunDirection = RayNormalize3({lx, ly, lz});
     }
-    if (!scene.config.skyboxTexturePath.empty())
-        scene.skyboxTexture = getCachedEnv(scene.config.skyboxTexturePath, scene.skyboxMaxRange);
+    BindEnvironment(scene, rt.envCache);
     if (ViewportDisplayRaySkyAllowed(display, static_cast<bool>(scene.skyboxTexture),
                                      inConfig.skyColorExplicit))
         scene.displaySkyLinear = ViewportDisplayRaySkyLinear(*display);
@@ -1014,12 +1037,25 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
             md.screenUv = item.material.screenUv;
 
         // Keep RT geometry/materials synchronized with resolved PBR & override values.
-        if (rebuildGeometry && !md.additive && alpha >= 0.05f) {
+        const bool glass = md.transparent && md.material.shadingModel == RayShadingModel::Glass;
+        if (rebuildGeometry && !md.additive) {
             RayPTMaterial ptm;
             ptm.albedo = LinearAlbedo(md.material);
+            if (md.material.shadingModel == RayShadingModel::Default) {
+                ptm.metallic = md.material.metalness;
+                // Reference accessories use smoothness as the glossy BSDF
+                // weight. PMX Phong power only sets the highlight width.
+                ptm.smoothness = accessory ? md.material.smoothness : 0.f;
+            }
             if (md.material.shadingModel == RayShadingModel::Emissive) {
                 ptm.emission = md.material.customDataB;
                 ptm.emissionScale = md.material.emissiveIntensity;
+            }
+            if (glass) {
+                ptm.transmission = 1.f;
+                ptm.ior = md.material.glassIor;
+                ptm.roughness = 1.f - md.material.smoothness;
+                ptm.extinction.fill(md.material.glassExtinction);
             }
             ptm.opacity = alpha;
             ptm.alphaCutout = (alpha < 0.99f);
@@ -1075,9 +1111,15 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
             if (isStatic) {
                 mixStatic(&pieceHash, sizeof(pieceHash));
                 mixStatic(ptm.albedo.data(), sizeof(ptm.albedo));
+                mixStatic(&ptm.metallic, sizeof(ptm.metallic));
+                mixStatic(&ptm.smoothness, sizeof(ptm.smoothness));
                 mixStatic(ptm.emission.data(), sizeof(ptm.emission));
                 mixStatic(&ptm.emissionScale, sizeof(ptm.emissionScale));
                 mixStatic(&ptm.opacity, sizeof(ptm.opacity));
+                mixStatic(&ptm.transmission, sizeof(ptm.transmission));
+                mixStatic(&ptm.ior, sizeof(ptm.ior));
+                mixStatic(&ptm.roughness, sizeof(ptm.roughness));
+                mixStatic(ptm.extinction.data(), sizeof(ptm.extinction));
             }
 
             const RayPTMesh* piecePtr = nullptr;
@@ -1466,6 +1508,10 @@ std::array<float, 3> LinearAlbedo(const RayMaterialParams& material) {
     return result;
 }
 
+float DecodeAccessoryIor(float channel) {
+    return std::clamp(1.f + 18.f * channel, 1.f, 2.8f);
+}
+
 RayMaterialParams ResolveSceneMaterial(const render::SceneDrawItem& item, const RayConfig& config) {
     const auto& m = item.material;
     const bool accessory = item.sceneObject >= 257;
@@ -1498,9 +1544,15 @@ RayMaterialParams ResolveSceneMaterial(const render::SceneDrawItem& item, const 
             std::copy_n(m.emissive.data(), 3, out.albedo.begin());
     } else if (glass) {
         out.shadingModel = RayShadingModel::Glass;
-        out.customDataA = .35f;
-        out.metalness = 0;
-        out.specularF0 = {.06f, .06f, .06f};
+        // The accessory importer scales specular RGB by 0.1. The example
+        // encoder stores power = 128 - 512 * perceptual roughness.
+        out.glassIor = config.glassIorOverride.value_or(DecodeAccessoryIor(m.specular[1]));
+        out.glassExtinction = std::max(0.f, m.specular[2] * 200.f);
+        out.smoothness = 1.f - std::clamp((128.f - m.shininess) / 512.f, 0.f, 1.f);
+        out.customDataA = 1.f - 1.f / out.glassIor;
+        out.metalness = 0.f;
+        const float r = (out.glassIor - 1.f) / (out.glassIor + 1.f);
+        out.specularF0.fill(r * r);
     } else if (accessory && !monitor && !m.additive &&
                *std::max_element(m.emissive.begin(), m.emissive.end()) > 0.f) {
         out.shadingModel = RayShadingModel::Emissive;
@@ -1510,6 +1562,13 @@ RayMaterialParams ResolveSceneMaterial(const render::SceneDrawItem& item, const 
             const float v = std::max(0.f, m.emissive[c]);
             out.customDataB[c] = (v >= 1.f ? v : std::pow(v, 2.2f)) / peak;
         }
+    } else if (accessory && config.packedXMaterials && !monitor) {
+        // Packed opaque accessories encode independent smoothness and IOR.
+        // The ordinary Phong conversion above couples power to specular RGB.
+        out.smoothness = std::clamp(m.shininess / 128.f, 0.f, 1.f);
+        const float ior = DecodeAccessoryIor(m.specular[2]);
+        const float r = (ior - 1.f) / (ior + 1.f);
+        out.specularF0.fill(r * r);
     } else if (!accessory && m.diffuse[0] > m.diffuse[2] + .06f && m.diffuse[0] >= .75f &&
                m.diffuse[1] >= .55f && m.diffuse[2] >= .4f && m.shininess <= 15.f) {
         out.shadingModel = RayShadingModel::Skin;
@@ -1536,6 +1595,10 @@ RayMaterialParams ResolveSceneMaterial(const render::SceneDrawItem& item, const 
         if (ov.parallaxScale)
             out.parallaxScale = *ov.parallaxScale;
     });
+    // Only the default model reserves customDataA for the packed BSDF flag.
+    if (accessory && config.packedXMaterials && !monitor && !m.additive &&
+        out.shadingModel == RayShadingModel::Default)
+        out.customDataA = 1.f;
     if (out.shadingModel == RayShadingModel::Emissive && out.customDataB == std::array<float, 3>{})
         out.customDataB = LinearAlbedo(out);
     return out;
@@ -1668,7 +1731,7 @@ bool BuildRaySceneFrame(const render::SceneRenderList& source, const RayConfig& 
     // A switch between live and replay rendering breaks the motion history
     // even if both renders target the same timeline frame.
     thread_local bool previousHybrid = false;
-    if (WantsHybridRt(inConfig)) {
+    if (WantsHybridRt(inConfig, sceneList)) {
         std::string hybridReason;
         if (TryBuildRayHybridSceneFrame(sceneList, inConfig, outFrame, hybridReason, display,
                                         sharedDevice)) {
@@ -1751,32 +1814,6 @@ bool BuildRaySceneFrame(const render::SceneRenderList& source, const RayConfig& 
         return h;
     };
 
-    auto getCachedEnv = [&](const std::string& rawPath, float& outMaxRange) -> TextureHandle {
-        outMaxRange = 0.0f;
-        if (rawPath.empty())
-            return {};
-        const auto resolved = ResolveRayTexturePath(rawPath, inConfig.baseDir);
-        const std::string key = resolved.u8string();
-        if (const auto it = bridge.envCache.find(key); it != bridge.envCache.end()) {
-            outMaxRange = it->second.rgbmMaxRange;
-            return it->second.handle;
-        }
-        LoadedRayImage img;
-        std::string err;
-        if (!LoadRayEnvironmentImage(resolved, img, err))
-            return {};
-        graphics::TextureDesc td;
-        td.width = img.width;
-        td.height = img.height;
-        td.format = GraphicsFormat::Rgba8Unorm;
-        const auto h = Graphics::CreateTexture(td, {img.rgba8.data(), img.rgba8.size()}, err);
-        if (h) {
-            bridge.envCache[key] = CachedDiskTexture{h, img.rgbmMaxRange};
-            outMaxRange = img.rgbmMaxRange;
-        }
-        return h;
-    };
-
     auto getCachedIes = [&](const std::string& rawPath) -> TextureHandle {
         if (rawPath.empty())
             return {};
@@ -1844,9 +1881,7 @@ bool BuildRaySceneFrame(const render::SceneRenderList& source, const RayConfig& 
             scene.config.sunDirection = RayNormalize3({lx, ly, lz});
     }
 
-    if (!scene.config.skyboxTexturePath.empty()) {
-        scene.skyboxTexture = getCachedEnv(scene.config.skyboxTexturePath, scene.skyboxMaxRange);
-    }
+    BindEnvironment(scene, bridge.envCache);
     if (ViewportDisplayRaySkyAllowed(display, static_cast<bool>(scene.skyboxTexture),
                                      inConfig.skyColorExplicit))
         scene.displaySkyLinear = ViewportDisplayRaySkyLinear(*display);

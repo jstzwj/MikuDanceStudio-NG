@@ -28,7 +28,67 @@ int Fail(int line, const char* what) {
             return Fail(__LINE__, #expr);                                                          \
     } while (false)
 
+// RGBM multipliers are independent of color. The same radiance encoded
+// two ways must remain constant even at the seam and the two poles.
+int CheckEnvironmentLevels() {
+    LoadedRayImage map;
+    map.width = 128;
+    map.height = 64;
+    map.rgbmMaxRange = 8.f;
+    map.rgba8.resize(map.width * map.height * 4);
+    for (unsigned i = 0; i < map.width * map.height; ++i) {
+        const unsigned m = i % 2 ? 1 : 2;
+        map.rgba8[i * 4] = std::uint8_t(96 * m);
+        map.rgba8[i * 4 + 1] = std::uint8_t(48 * m);
+        map.rgba8[i * 4 + 2] = std::uint8_t(24 * m);
+        map.rgba8[i * 4 + 3] = std::uint8_t(160 / m);
+    }
+    const auto original = map;
+    CHECK(PrefilterRayEnvironment(map) == original.height);
+    CHECK(map.height == original.height + 160);
+    CHECK(std::equal(original.rgba8.begin(), original.rgba8.end(), map.rgba8.begin()));
+    const auto decode = [&](unsigned row, unsigned x, unsigned c) {
+        const auto* pixel = &map.rgba8[4 * (row * map.width + x)];
+        return float(pixel[c] * pixel[3]) * map.rgbmMaxRange / (255.f * 255.f);
+    };
+    unsigned offset = original.height;
+    for (unsigned h : {64u, 32u, 16u, 16u, 16u, 16u}) {
+        for (unsigned y = 0; y < h; ++y)
+            for (unsigned x = 0; x < 2 * h; ++x)
+                for (unsigned c = 0; c < 3; ++c)
+                    CHECK(std::abs(decode(offset + y, x, c) - decode(0, 0, c)) < .01f);
+        offset += h;
+    }
+    CHECK(offset == map.height);
+
+    // Two equally bright stripes on either side of the +Z wrap.
+    map = original;
+    for (unsigned y = 0; y < map.height; ++y)
+        for (unsigned x = 0; x < map.width; ++x) {
+            const unsigned i = (y * map.width + x) * 4;
+            map.rgba8[i] = x < 4 || x >= map.width - 4 ? 255 : 0;
+            map.rgba8[i + 1] = map.rgba8[i + 2] = 0;
+            map.rgba8[i + 3] = 255;
+        }
+    CHECK(PrefilterRayEnvironment(map) == original.height);
+    offset = original.height;
+    float previous = 8.f;
+    for (unsigned h : {64u, 32u, 16u, 16u, 16u, 16u}) {
+        const auto left = decode(offset + h / 2, 0, 0);
+        const auto right = decode(offset + h / 2, 2 * h - 1, 0);
+        CHECK(std::abs(left - right) < .12f);
+        CHECK(left > decode(offset + h / 2, h, 0) && left < previous);
+        previous = left;
+        offset += h;
+    }
+    // A longitudinal wedge of half-angle pi/16 seen from its center
+    // integrates to sin(pi/16) under the normalized cosine kernel.
+    CHECK(std::abs(previous - 8.f * std::sin(3.14159265f / 16)) < .08f);
+    return 0;
+}
+
 int RunStage3Tests(const std::string& mode) {
+    CHECK(CheckEnvironmentLevels() == 0);
     std::string reason;
     auto hostPtr = GraphicsHost::CreateOffscreen(128, 96, GraphicsDeviceType::Vulkan, reason);
     if (!hostPtr) {
@@ -210,6 +270,8 @@ int RunStage3Tests(const std::string& mode) {
         LoadedRayImage envImg;
         CHECK(LoadRayEnvironmentImage(hdrPath, envImg, reason));
         CHECK(envImg.width == 16 && envImg.height == 8 && envImg.rgbmMaxRange >= 1.5f);
+        const auto sourceRows = PrefilterRayEnvironment(envImg);
+        CHECK(sourceRows == 8 && envImg.height == 28);
         TextureDesc envTd;
         envTd.width = envImg.width;
         envTd.height = envImg.height;
@@ -220,6 +282,7 @@ int RunStage3Tests(const std::string& mode) {
 
         auto hdrSc = scene;
         hdrSc.skyboxTexture = envTex;
+        hdrSc.skyboxSourceHeight = sourceRows;
         hdrSc.skyboxMaxRange = envImg.rgbmMaxRange;
         hdrSc.config.skyboxExposure = 1.2f;
         std::vector<std::uint8_t> hdrOut;

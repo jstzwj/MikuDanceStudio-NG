@@ -76,6 +76,7 @@ struct RayPTSky {
     // Angular radius of the solar disc in radians (RtSky::sunAngularRadius).
     // 0 keeps the delta-light behaviour of earlier builds.
     float sunAngularRadius = 0.0f;
+    float environmentRotation = 0.f;
 };
 
 // Emissive triangle for next-event estimation when the scene provides meshes

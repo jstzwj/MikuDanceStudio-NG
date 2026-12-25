@@ -3,6 +3,7 @@
 // IBL Sky Lighting Probe, Multi-Light Analytic & LTC Area Lights, Volumetric Fog, Outline.
 
 #include "ray_common.hlsli"
+#include "ray_environment.hlsli"
 
 // ============================================================================
 // STAGE 1: Passes 1 - 8
@@ -14,7 +15,7 @@ float4 ForwardSkyPS(FullscreenVSOut i) : SV_TARGET0 {
         float2 ndc = float2(i.uv.x * 2.0f - 1.0f, 1.0f - i.uv.y * 2.0f);
         float3 viewRay = normalize(float3(ndc.x * Param4.x, ndc.y * Param4.y, 1.0f));
         float3 worldRay = normalize(mul(float4(viewRay, 0.0f), MatAux0).xyz);
-        return float4(SampleEquirectHdr(Tex0, worldRay, Param3.x, Param3.y, Param3.z), 1.0f);
+        return float4(SampleEquirectHdr(Tex0, worldRay, Param3.x, Param3.y, Param3.z, uint(Param3.w)), 1.0f);
     }
     float3 zenith = Param0.xyz;
     float3 horizon = Param1.xyz;
@@ -51,8 +52,9 @@ GBufferOut BuildGBufferPixel(MeshVSOut i, bool isAlphaPass) {
     GBufferOut o;
     o.mrt0 = float4(s.albedoSrgb, s.smoothness);
     o.mrt1 = float4(EncodeNormal(s.normal), s.customA);
+    // F0 alone cannot distinguish a dark metal from a dielectric.
     if (s.modelId == SHADINGMODELID_DEFAULT)
-        o.mrt2 = float4(s.f0, 0.0f);
+        o.mrt2 = float4(s.f0, s.glossyWeight);
     else
         o.mrt2 = float4(s.f0.x, s.customB);
     float packedModel = isAlphaPass
@@ -135,37 +137,8 @@ float4 IBLProbeSinglePS(FullscreenVSOut i) : SV_TARGET0 {
     float3 spec;
     float3 F = FresnelSchlick(m.specular, saturate(dot(m.normal, V)));
     if (Param4.z > 0.0f) {
-        // Multi-tap equirectangular HDR IBL diffuse irradiance + roughness-spread specular
-        float maxRange = Param4.z;
-        float rot = Param4.w;
-        float expScale = Param5.x * Param0.w;
-        float3 upRef = abs(worldN.y) < 0.99f ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f);
-        float3 tanX = normalize(cross(upRef, worldN));
-        float3 tanY = cross(worldN, tanX);
-        float3 irr = SampleEquirectHdr(Tex4, worldN, maxRange, rot, 1.0f) * 0.28f;
-        float3 hemiDirs[6] = {
-            normalize(worldN * 0.65f + tanX * 0.75f),
-            normalize(worldN * 0.65f - tanX * 0.75f),
-            normalize(worldN * 0.65f + tanY * 0.75f),
-            normalize(worldN * 0.65f - tanY * 0.75f),
-            normalize(worldN * 0.75f + (tanX + tanY) * 0.45f),
-            normalize(worldN * 0.75f - (tanX + tanY) * 0.45f)
-        };
-        [unroll]
-        for (int k = 0; k < 6; ++k)
-            irr += SampleEquirectHdr(Tex4, hemiDirs[k], maxRange, rot, 1.0f) * 0.12f;
-        diff = irr * expScale * INV_PI;
-
-        float3 rUp = abs(worldR.y) < 0.99f ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f);
-        float3 rX = normalize(cross(rUp, worldR));
-        float3 rY = cross(worldR, rX);
-        float cone = rough * rough * 0.65f;
-        float3 rad = SampleEquirectHdr(Tex4, worldR, maxRange, rot, 1.0f) * 0.40f;
-        rad += SampleEquirectHdr(Tex4, normalize(worldR + rX * cone), maxRange, rot, 1.0f) * 0.15f;
-        rad += SampleEquirectHdr(Tex4, normalize(worldR - rX * cone), maxRange, rot, 1.0f) * 0.15f;
-        rad += SampleEquirectHdr(Tex4, normalize(worldR + rY * cone), maxRange, rot, 1.0f) * 0.15f;
-        rad += SampleEquirectHdr(Tex4, normalize(worldR - rY * cone), maxRange, rot, 1.0f) * 0.15f;
-        spec = rad * expScale * F * (1.0f - rough * 0.45f);
+        SampleEnvironmentLobes(Tex4, Param4.z, Param4.w, Param5.x, uint(Param5.y),
+                               worldN, worldR, rough, F, diff, spec);
     } else {
         diff = EvalSkyIrradiance(worldN) * INV_PI;
         spec = EvalSkyRadiance(worldR, rough) * F * (1.0f - rough * 0.5f);
@@ -287,7 +260,7 @@ float4 MultiLightAlphaPS(FullscreenVSOut i) : SV_TARGET0 {
     float3 viewPos = viewRay * ma.linearDepth;
     float3 d, s;
     EvalAnalyticLight(ma, viewPos, V, d, s);
-    return float4(d * ma.albedo + s, 0.0f);
+    return float4(d * ma.albedo * (1.0f - ma.glossyWeight) + s, 0.0f);
 }
 
 // 7. Volumetric & Atmospheric Fog (Fog/* + PhaseFunctions.fxsub)

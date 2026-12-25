@@ -346,19 +346,20 @@ The converter maps MMD material data to the path-tracer material:
 |---|---|
 | authored accessory diffuse (stored in ambient), or posed model diffuse RGB | albedo |
 | accessory emissive RGB | emission, with a default multiplier of 1 |
-| `shininess / 64` | smoothness |
+| `shininess / 128` with `packed_x_materials = true` | opaque accessory smoothness (otherwise estimated from Phong power and specular color) |
 | authored accessory specular red | metallic |
 | accessory diffuse alpha | surface coverage, multiplied by animated object opacity and texture alpha |
 | non-additive accessory with authored alpha < 0.99 and positive specular G or B | packed dielectric material; object opacity and texture alpha control coverage |
 | accessory dielectric `specular.g * 1.8 + 1` | IOR (glass) |
-| accessory opaque `specular.b * 1.8 + 1` | IOR (dielectric F0) |
-| `1 - shininess / 128` | dielectric roughness |
+| accessory opaque `specular.b * 1.8 + 1` with `packed_x_materials = true` | IOR (dielectric F0) |
+| `clamp((128 - shininess) / 512, 0, 1)` | packed glass roughness |
+| `20 * specular.b` | glass extinction before multiplication by `1 - albedo` |
 
 The example assets follow a small authoring convention so a single text `.x`
-file carries the full material: `power = smoothness * 128`; for opaque
-surfaces `specular.r/g` hold the metallic value and `specular.b` encodes
-`(ior - 1) / 1.8`; for glass `specular.g` encodes the IOR and `specular.b`
-the extinction coefficient / 20. This is documented in `res/examples/RayTracing/README.md`.
+file carries the full material. Opaque surfaces use `power = smoothness * 128`,
+`specular.r/g` for metallic and `specular.b` for `(ior - 1) / 1.8`. Glass uses
+`power = 128 - roughness * 512`, `specular.g` for the packed IOR and
+`specular.b` for the extinction coefficient divided by 20. This is documented in `res/examples/RayTracing/README.md`.
 
 ## Camera
 

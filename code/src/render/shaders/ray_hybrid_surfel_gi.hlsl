@@ -31,9 +31,10 @@ struct SurfelData {
 };
 
 struct SurfelMaterialGpu {
-    float4 albedoOpacity; // rgb = linear albedo, w = opacity
-    float4 emissionFlags; // rgb = linear emission, w = flags (bit0 = atlas, bit1 = alphaCutout)
-    float4 atlasRect;     // xy = normalized offset, zw = normalized scale
+    float4 albedoOpacity; // linear albedo, opacity (roughness for glass)
+    float4 emissionFlags; // linear emission, atlas/cutout flags
+    float4 atlasRect;
+    float4 glass;         // sigma.rgb, IOR (zero for non-glass)
 };
 
 struct HybridGiHistory {
@@ -146,6 +147,31 @@ float CascadeCellSize(float baseCellSize, uint cascade) {
     return baseCellSize * exp2(float(cascade));
 }
 
+// The allocator owns exactly one level. Blend *estimates* within one
+// fine cell either side of a split so different point densities don't
+// control the brightness. Outside that band there is no extra lookup.
+float AdjacentCascade(float distanceToCamera, float start, float baseCellSize, uint level,
+                      out uint other) {
+    float nearSplit = start * exp2(float(level));
+    float cell = CascadeCellSize(baseCellSize, level);
+    other = level;
+    if (level > 0u && distanceToCamera < nearSplit + 0.5f * cell) {
+        other = level - 1u;
+        return 1.0f - smoothstep(nearSplit - 0.5f * cell, nearSplit + 0.5f * cell, distanceToCamera);
+    }
+    float farSplit = 2.0f * nearSplit;
+    if (level < 4u && distanceToCamera > farSplit - cell) {
+        other = level + 1u;
+        return smoothstep(farSplit - cell, farSplit + cell, distanceToCamera);
+    }
+    return 0.0f;
+}
+
+float BlendWeight(float support, float adjacentSupport, float blend) {
+    float w = adjacentSupport * blend;
+    return w / max((1.0f - blend) * support + w, 1e-8f);
+}
+
 uint HashSurfelCell(int3 coord, uint cascade) {
     uint h = (uint(coord.x) * 73856093u) ^ (uint(coord.y) * 19349663u) ^
              (uint(coord.z) * 83492791u) ^ (cascade * 2654435761u);
@@ -157,6 +183,24 @@ uint HashSurfelCell(int3 coord, uint cascade) {
 bool OwnsSurfel(SurfelData s, int3 cell, float cellSize) {
     return abs(s.posRadius.w - 0.95f * cellSize) < 0.001f * cellSize &&
            all(int3(floor(s.posRadius.xyz / cellSize)) == cell);
+}
+
+static const float CACHE_PLANE_RADIUS = 0.15f;
+
+// Share along a common tangent plane. Filling a coverage gap has no center
+// sample to anchor it, so require tighter agreement than cache denoising.
+float CacheNeighborWeight(float3 pos, float3 normal, SurfelData neighbor, float cellSize,
+                          bool repair) {
+    float3 delta = (pos - neighbor.posRadius.xyz) / cellSize;
+    float3 otherNormal = neighbor.normalWeight.xyz;
+    float plane = max(abs(dot(normal, delta)), abs(dot(otherNormal, delta)));
+    float alignment = dot(normal, otherNormal);
+    float normalW = repair ? smoothstep(0.97f, 0.999f, alignment)
+                           : smoothstep(0.90f, 0.99f, alignment);
+    float planeW = repair ? 1.0f - smoothstep(0.005f, 0.03f, plane)
+                          : 1.0f - smoothstep(0.03f, CACHE_PLANE_RADIUS, plane);
+    float spatialW = saturate(1.0f - dot(delta, delta) * 0.25f);
+    return normalW * planeW * spatialW * spatialW;
 }
 
 float SurfelWeight(float3 queryPos, float3 queryNormal, SurfelData s) {
@@ -207,9 +251,11 @@ BIND(2) Texture2D<float4> gGBuffer4 : register(t2);
 BIND(3) RWStructuredBuffer<SurfelData> gSurfelPool : register(u3);
 BIND(4) RWStructuredBuffer<uint> gSurfelStamp : register(u4);
 
-// The upper half of the stamp buffer holds one vote per slot. Refresh beats
-// replacement, and zero means no request. Tile scheduling cannot affect the winner.
-static const uint SURFEL_REFRESH = 0xFFFFFFFFu;
+// One atomic vote per slot. An unrepresented surface can reclaim a
+// redundant pair even when both get refresh requests. Reverse the low
+// 31 bits of the one-based pixel index for deterministic tie breaking.
+// The largest supported 2D texture fits in the remaining 31 bits.
+static const uint SURFEL_REFRESH = 0x80000000u;
 
 void ReadSurfelSurface(int2 p, float depth, out float3 worldPos, out float3 worldN) {
     float3 viewN = DecodeGbufferNormal(gGBuffer2.Load(int3(p, 0)).xyz);
@@ -227,7 +273,7 @@ void ResolveSurfel(uint slot, uint frameStamp) {
         return;
     gSurfelStamp[SURFEL_TOTAL_SLOTS + slot] = 0u;
     if (vote != SURFEL_REFRESH) {
-        uint pixel = reversebits(vote) - 1u;
+        uint pixel = reversebits(vote << 1u) - 1u;
         int2 p = int2(pixel % gDimsFrame.x, pixel / gDimsFrame.x);
         float3 worldPos, worldN;
         ReadSurfelSurface(p, gGBuffer4.Load(int3(p, 0)).x, worldPos, worldN);
@@ -246,6 +292,7 @@ float EvaluateLocalCoverage(float3 worldPos, float3 worldN, uint cellIdx, int3 c
     matchedSlot = 0xFFFFFFFFu;
     float bestCov = 0.0f;
     float covSum = 0.0f;
+    float detail = 0.0f;
     uint baseSlot = cellIdx * SURFEL_SLOTS_PER_CELL;
     [unroll]
     for (uint s = 0u; s < SURFEL_SLOTS_PER_CELL; ++s) {
@@ -256,6 +303,10 @@ float EvaluateLocalCoverage(float3 worldPos, float3 worldN, uint cellIdx, int3 c
         SurfelData sd = gSurfelPool[slot];
         if (!OwnsSurfel(sd, cell, cellSize))
             continue;
+        // Reuse the four resident normals. Curves and creases need
+        // tighter coverage, but flat walls retain the original spacing.
+        // Lighting noise must never trigger a change in the point set.
+        detail = max(detail, 1.0f - dot(worldN, sd.normalWeight.xyz));
         float w = SurfelWeight(worldPos, worldN, sd);
         if (w > 0.0f) {
             covSum += w;
@@ -265,7 +316,8 @@ float EvaluateLocalCoverage(float3 worldPos, float3 worldN, uint cellIdx, int3 c
             }
         }
     }
-    return covSum;
+    // Raise required support from 0.50 to 0.80 (about 10 to 30 degrees).
+    return covSum / (1.0f + 0.6f * smoothstep(0.015f, 0.134f, detail));
 }
 
 [numthreads(8, 8, 1)]
@@ -289,6 +341,9 @@ void RayHybridSurfelAllocateCS(uint3 tid : SV_DispatchThreadID) {
     float lowestCov = 1e9f;
     uint bestPixel = 0u;
     uint bestCellIdx = 0u;
+    float3 bestNormal = 0.0f;
+    int3 bestCell = 0;
+    float bestSize = 0.0f;
 
     [unroll]
     for (uint c = 0u; c < 4u; ++c) {
@@ -320,6 +375,9 @@ void RayHybridSurfelAllocateCS(uint3 tid : SV_DispatchThreadID) {
             lowestCov = cov;
             bestPixel = uint(p.y) * gDimsFrame.x + uint(p.x);
             bestCellIdx = cellIdx;
+            bestNormal = worldN;
+            bestCell = cellCoord;
+            bestSize = cellSize;
             foundCandidate = true;
         }
     }
@@ -340,9 +398,41 @@ void RayHybridSurfelAllocateCS(uint3 tid : SV_DispatchThreadID) {
             victimStamp = stamp;
         }
     }
-    // Reversible priority avoids always favoring the bottom of the viewport.
+    uint vote = reversebits(bestPixel + 1u) >> 1u;
+    if (lowestCov == 0.0f && victimStamp != 0u && frameStamp - victimStamp <= SURFEL_MAX_AGE) {
+        // At a crease, a whole bucket can be refreshed by just one face.
+        // Only reclaim a near-duplicate on the same cell and plane. Never
+        // evict an unrelated hash collision or the last sample of a face.
+        bool represented = false;
+        float bestOverlap = 0.90f;
+        uint donor = 0xFFFFFFFFu;
+        [unroll]
+        for (uint i = 0u; i < SURFEL_SLOTS_PER_CELL; ++i) {
+            SurfelData a = gSurfelPool[baseSlot + i];
+            if (!OwnsSurfel(a, bestCell, bestSize))
+                continue;
+            if (dot(a.normalWeight.xyz, bestNormal) > 0.5f)
+                represented = true;
+            [unroll]
+            for (uint j = i + 1u; j < SURFEL_SLOTS_PER_CELL; ++j) {
+                SurfelData b = gSurfelPool[baseSlot + j];
+                if (!OwnsSurfel(b, bestCell, bestSize))
+                    continue;
+                float overlap = CacheNeighborWeight(a.posRadius.xyz, a.normalWeight.xyz,
+                                                     b, bestSize, true);
+                if (overlap > bestOverlap) {
+                    bestOverlap = overlap;
+                    donor = baseSlot + j;
+                }
+            }
+        }
+        if (!represented && donor != 0xFFFFFFFFu) {
+            vote |= SURFEL_REFRESH;
+            victimSlot = donor;
+        }
+    }
     if (victimSlot != 0xFFFFFFFFu)
-        InterlockedMax(gSurfelStamp[SURFEL_TOTAL_SLOTS + victimSlot], reversebits(bestPixel + 1u));
+        InterlockedMax(gSurfelStamp[SURFEL_TOTAL_SLOTS + victimSlot], vote);
 }
 
 // ============================================================================
@@ -358,14 +448,15 @@ BIND(0) cbuffer SurfelTraceParams : register(b0) {
     float4 gSkyHorizonMax;   // rgb = sky horizon, w = max radiance clamp
     float4 gSkyGroundBias;   // rgb = sky ground, w = ray bias
     uint4 gFrameRayCounts;   // x = frameStamp, y = raysPerSurfel, z = maxHistory, w = materialCount
-    uint4 gBvhInfo;          // x = nodeCount, y = triangleIdOffset, z/w = reserved
+    uint4 gBvhInfo;          // node count, BVH offset, emitter list offset and count
     uint4 gAtlasInfo;        // x = atlasW, y = atlasH, z = atlasEnabled, w = hasAlphaCutout
     float4 gSkyboxInfo;      // x = skyMaxRange (>0 enabled), y = skyRotation, z = skyExposure, w = cascade start
-    uint4 gLightMeta;        // x = activeLightCount, y = time slices, z = warm cache
+    uint4 gLightMeta;        // x = activeLightCount, y = time slices, z = warm cache, w = has glass
     float4 gLightPosRange[4];  // xyz = world pos, w = range
     float4 gLightColorType[4]; // rgb = color * intensity, w = type (0=Point,1=Spot,2=Sphere,3=Rect)
     float4 gLightDirOuter[4];  // xyz = unit world dir, w = outerConeCos
     float4 gLightAux[4];       // x = innerConeCos, y = areaRadius, z = castShadow, w = enabled
+    uint4 gSkyLayout; // x = original environment height, zero without prefiltering
 };
 
 BIND(1) RWStructuredBuffer<SurfelData> gSurfelOut : register(u1);
@@ -435,6 +526,8 @@ bool TestAlphaPass(uint triId, float2 bary) {
     uint flags = uint(mat.emissionFlags.w + 0.5f);
     if ((flags & 2u) == 0u)
         return true;
+    if (mat.glass.w > 0.0f)
+        return true;
     float alpha = mat.albedoOpacity.w;
     if (gAtlasInfo.z != 0u && (flags & 1u) != 0u) {
         uint i0 = gIndices[triId * 3u + 0u];
@@ -446,72 +539,52 @@ bool TestAlphaPass(uint triId, float2 bary) {
                     float2(gPositions[i2].w, gNormals[i2].w) * bary.y;
         alpha *= SampleAtlasAlpha(mat.atlasRect.xy + frac(uv) * mat.atlasRect.zw);
     }
+    // Only an alpha-tested texture uses a binary cutout. Blended surfaces
+    // use coverage sampling so thin layers converge at their authored alpha.
+    if (mat.albedoOpacity.w < 0.99f) {
+        uint seed = PcgHash(triId ^ PcgHash(gFrameRayCounts.x) ^ asuint(bary.x) ^ PcgHash(asuint(bary.y)));
+        return NextFloat01(seed) < alpha;
+    }
     return alpha >= 0.5f;
 }
 
-#if defined(MDS_RAY_QUERY)
-TraceHit TraceClosestHit(float3 origin, float3 direction, float tMin, float tMax) {
-    RayDesc ray;
-    ray.Origin = origin;
-    ray.Direction = direction;
-    ray.TMin = tMin;
-    ray.TMax = tMax;
-    TraceHit res;
-    if (gAtlasInfo.w == 0u) {
-        RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
-        q.TraceRayInline(gTlas, RAY_FLAG_FORCE_OPAQUE, 0xFF, ray);
-        q.Proceed();
-        res.hit = (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT);
-        res.t = res.hit ? q.CommittedRayT() : 0.0f;
-        res.primitive = res.hit ? (q.CommittedInstanceID() + q.CommittedPrimitiveIndex()) : 0u;
-        res.bary = res.hit ? q.CommittedTriangleBarycentrics() : float2(0.0f, 0.0f);
-        return res;
-    }
-    RayQuery<RAY_FLAG_NONE> q;
-    q.TraceRayInline(gTlas, RAY_FLAG_NONE, 0xFF, ray);
-    [loop]
-    while (q.Proceed()) {
-        if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
-            if (TestAlphaPass(q.CandidateInstanceID() + q.CandidatePrimitiveIndex(),
-                              q.CandidateTriangleBarycentrics()))
-                q.CommitNonOpaqueTriangleHit();
+// Both emitter sampling and diffuse transport follow straight segments.
+// Signed optical distances and interface losses commute, so one traversal
+// can integrate every transparent crossing in arbitrary BVH order.
+struct SegmentFilter {
+    float3 opticalDepth;
+    float transmission;
+    float nearest;
+    float farthest;
+};
+
+bool BlocksSegment(uint triId, float2 bary, float distance, float3 dir, inout SegmentFilter filter) {
+    float4 glass = gMaterials[gTriMaterial[triId]].glass;
+    bool blocked = false;
+    if (gLightMeta.w != 0u && glass.w > 0.0f) {
+        // Adjacent triangles sharing an edge can report the same crossing.
+        float epsilon = max(1e-5f, distance * 1e-5f);
+        bool duplicate = filter.farthest > 0.0f && (abs(distance - filter.nearest) <= epsilon ||
+                                                   abs(distance - filter.farthest) <= epsilon);
+        if (!duplicate) {
+            uint start = 3u * triId;
+            float3 n = gNormals[gIndices[start]].xyz * (1.0f - bary.x - bary.y)
+                     + gNormals[gIndices[start + 1u]].xyz * bary.x
+                     + gNormals[gIndices[start + 2u]].xyz * bary.y;
+            float cosine = dot(n, dir) * rsqrt(max(dot(n, n), 1e-10f));
+            float f0 = (glass.w - 1.0f) / (glass.w + 1.0f);
+            filter.transmission *= (1.0f - f0 * f0) * (1.0f - pow(1.0f - saturate(abs(cosine)), 5.0f));
+            filter.opticalDepth += sign(cosine) * distance * glass.rgb;
+            filter.nearest = min(distance, filter.nearest);
+            filter.farthest = max(distance, filter.farthest);
         }
+    } else {
+        blocked = TestAlphaPass(triId, bary);
     }
-    res.hit = (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT);
-    res.t = res.hit ? q.CommittedRayT() : 0.0f;
-    res.primitive = res.hit ? (q.CommittedInstanceID() + q.CommittedPrimitiveIndex()) : 0u;
-    res.bary = res.hit ? q.CommittedTriangleBarycentrics() : float2(0.0f, 0.0f);
-    return res;
+    return blocked;
 }
 
-bool TraceAnyHit(float3 origin, float3 direction, float tMin, float tMax) {
-    RayDesc ray;
-    ray.Origin = origin;
-    ray.Direction = direction;
-    ray.TMin = tMin;
-    ray.TMax = tMax;
-    if (gAtlasInfo.w == 0u) {
-        RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
-        q.TraceRayInline(gTlas, RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH,
-                         0xFF, ray);
-        q.Proceed();
-        return q.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
-    }
-    RayQuery<RAY_FLAG_NONE> q;
-    q.TraceRayInline(gTlas, RAY_FLAG_NONE, 0xFF, ray);
-    [loop]
-    while (q.Proceed()) {
-        if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
-            if (TestAlphaPass(q.CandidateInstanceID() + q.CandidatePrimitiveIndex(),
-                              q.CandidateTriangleBarycentrics())) {
-                q.CommitNonOpaqueTriangleHit();
-                q.Abort();
-            }
-        }
-    }
-    return q.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
-}
-#else
+#if !defined(MDS_RAY_QUERY)
 bool SlabHit(float3 boundsMin, float3 boundsMax, float3 origin, float3 invDir, float tMin,
              float tMax) {
     float3 t0 = (boundsMin - origin) * invDir;
@@ -556,7 +629,8 @@ bool IntersectTriangle(float3 p0, float3 p1, float3 p2, float3 origin, float3 di
     return true;
 }
 
-TraceHit TraceBvh(float3 origin, float3 direction, float tMin, float tMax, bool anyHit) {
+TraceHit TraceBvh(float3 origin, float3 direction, float tMin, float tMax, bool anyHit,
+                  inout SegmentFilter filter) {
     TraceHit res;
     res.hit = false;
     res.t = tMax;
@@ -592,7 +666,7 @@ TraceHit TraceBvh(float3 origin, float3 direction, float tMin, float tMax, bool 
             float2 bary;
             if (IntersectTriangle(gPositions[i0].xyz, gPositions[i1].xyz, gPositions[i2].xyz,
                                   origin, direction, tMin, candT, bary)) {
-                if (gAtlasInfo.w != 0u && !TestAlphaPass(triId, bary))
+                if (gAtlasInfo.w != 0u && !BlocksSegment(triId, bary, candT, direction, filter))
                     continue;
                 bestT = candT;
                 res.hit = true;
@@ -606,56 +680,138 @@ TraceHit TraceBvh(float3 origin, float3 direction, float tMin, float tMax, bool 
     }
     return res;
 }
-
-TraceHit TraceClosestHit(float3 origin, float3 direction, float tMin, float tMax) {
-    return TraceBvh(origin, direction, tMin, tMax, false);
-}
-
-bool TraceAnyHit(float3 origin, float3 direction, float tMin, float tMax) {
-    return TraceBvh(origin, direction, tMin, tMax, true).hit;
-}
 #endif
 
-float3 SampleEquirectHdrSky(float3 worldDir) {
-    uint skyW = 1u;
-    uint skyH = 1u;
-    gSkyboxTex.GetDimensions(skyW, skyH);
-    int w = int(max(skyW, 1u));
-    int h = int(max(skyH, 1u));
-    float angle = gSkyboxInfo.y;
-    float c = cos(angle);
-    float s = sin(angle);
-    float3 d = normalize(worldDir);
-    float3 rd = float3(d.x * c + d.z * s, d.y, -d.x * s + d.z * c);
-    float u = atan2(rd.x, rd.z) * (0.5f * SURFEL_INV_PI) + 0.5f;
-    float v = acos(clamp(rd.y, -1.0f, 1.0f)) * SURFEL_INV_PI;
-    float2 p = float2(frac(u) * float(w), saturate(v) * float(h)) - 0.5f;
-    int2 base = int2(floor(p));
-    float2 f = frac(p);
-    int x0 = (base.x % w + w) % w;
-    int x1 = (x0 + 1) % w;
-    int y0 = clamp(base.y, 0, h - 1);
-    int y1 = clamp(base.y + 1, 0, h - 1);
-    float4 t00 = gSkyboxTex.Load(int3(x0, y0, 0));
-    float4 t10 = gSkyboxTex.Load(int3(x1, y0, 0));
-    float4 t01 = gSkyboxTex.Load(int3(x0, y1, 0));
-    float4 t11 = gSkyboxTex.Load(int3(x1, y1, 0));
-    float3 c00 = t00.rgb * (t00.a * gSkyboxInfo.x);
-    float3 c10 = t10.rgb * (t10.a * gSkyboxInfo.x);
-    float3 c01 = t01.rgb * (t01.a * gSkyboxInfo.x);
-    float3 c11 = t11.rgb * (t11.a * gSkyboxInfo.x);
-    float3 rgb = lerp(lerp(c00, c10, f.x), lerp(c01, c11, f.x), f.y);
-    return rgb * gSkyboxInfo.z * gSkyZenithIbl.w;
+TraceHit TraceSegment(float3 origin, float3 direction, float tMin, float tMax, bool anyHit,
+                      out SegmentFilter filter) {
+    filter = (SegmentFilter)0;
+    filter.transmission = 1.0f;
+    filter.nearest = tMax;
+#if defined(MDS_RAY_QUERY)
+    RayDesc ray;
+    ray.Origin = origin;
+    ray.Direction = direction;
+    ray.TMin = tMin;
+    ray.TMax = tMax;
+    TraceHit res;
+    if (gAtlasInfo.w == 0u && anyHit) {
+        RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
+        q.TraceRayInline(gTlas, RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH,
+                         0xFF, ray);
+        q.Proceed();
+        res = (TraceHit)0;
+        res.hit = q.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+        return res;
+    }
+    if (gAtlasInfo.w == 0u) {
+        RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
+        q.TraceRayInline(gTlas, RAY_FLAG_FORCE_OPAQUE, 0xFF, ray);
+        q.Proceed();
+        res.hit = (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT);
+        res.t = res.hit ? q.CommittedRayT() : 0.0f;
+        res.primitive = res.hit ? (q.CommittedInstanceID() + q.CommittedPrimitiveIndex()) : 0u;
+        res.bary = res.hit ? q.CommittedTriangleBarycentrics() : float2(0.0f, 0.0f);
+        return res;
+    }
+    RayQuery<RAY_FLAG_NONE> q;
+    q.TraceRayInline(gTlas, RAY_FLAG_NONE, 0xFF, ray);
+    [loop]
+    while (q.Proceed()) {
+        if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
+            if (BlocksSegment(q.CandidateInstanceID() + q.CandidatePrimitiveIndex(),
+                              q.CandidateTriangleBarycentrics(), q.CandidateTriangleRayT(),
+                              direction, filter)) {
+                q.CommitNonOpaqueTriangleHit();
+                if (anyHit)
+                    q.Abort();
+            }
+        }
+    }
+    res.hit = (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT);
+    res.t = res.hit ? q.CommittedRayT() : 0.0f;
+    res.primitive = res.hit ? (q.CommittedInstanceID() + q.CommittedPrimitiveIndex()) : 0u;
+    res.bary = res.hit ? q.CommittedTriangleBarycentrics() : float2(0.0f, 0.0f);
+    return res;
+#else
+    return TraceBvh(origin, direction, tMin, tMax, anyHit, filter);
+#endif
 }
+
+float3 SegmentTransmission(SegmentFilter filter) {
+    return filter.transmission * exp(-abs(filter.opticalDepth));
+}
+
+TraceHit TraceDiffuseSegment(float3 origin, float3 direction, float tMin, float tMax,
+                             inout float3 throughput) {
+    SegmentFilter filter;
+    TraceHit hit = TraceSegment(origin, direction, tMin, tMax, false, filter);
+    if (filter.farthest > 0.0f && (!hit.hit || filter.nearest < hit.t)) {
+        // A nearer opaque hit may have tightened tMax after collecting glass
+        // on both sides of it. Only this case needs a clipped second query.
+        if (hit.hit && filter.farthest >= hit.t) {
+            float end = asfloat(asuint(hit.t) - 1u);
+            TraceSegment(origin, direction, tMin, end, true, filter);
+        }
+        throughput *= SegmentTransmission(filter);
+    }
+    return hit;
+}
+
+float3 LightTransmission(float3 origin, float3 dir, float bias, float tMax) {
+    SegmentFilter filter;
+    TraceHit hit = TraceSegment(origin, dir, bias, tMax, true, filter);
+    return hit.hit ? 0.0f : SegmentTransmission(filter);
+}
+
+#include "ray_environment.hlsli"
 
 float3 EvaluateSkyRadiance(float3 dir) {
     if (gSkyboxInfo.x > 0.0f)
-        return SampleEquirectHdrSky(dir);
+        return SampleEquirectHdr(gSkyboxTex, dir, gSkyboxInfo.x, gSkyboxInfo.y, gSkyboxInfo.z, gSkyLayout.x);
     float up = dir.y;
     float3 sky = (up >= 0.0f)
                      ? lerp(gSkyHorizonMax.rgb, gSkyZenithIbl.rgb, pow(saturate(up), 0.6f))
                      : lerp(gSkyHorizonMax.rgb, gSkyGroundBias.rgb, saturate(-up * 2.0f));
     return sky * gSkyZenithIbl.w;
+}
+
+// One resampled HDRI visibility ray per batch. Generate K independent
+// cosine directions and select one proportional to its sky luminance.
+// Relative to a cosine draw its density on the extended sample space
+// (direction and K-1 auxiliary draws) is K * L / sum(L). Balance this
+// against the N ordinary rays. Their complementary weights use the
+// same K-1 independent auxiliaries, without another visibility query.
+static const uint SKY_CANDIDATES = 16u;
+
+float SkyRelativePdf(float luminance, float sum) {
+    return sum > 0.0f ? float(SKY_CANDIDATES) * luminance / sum : 0.0f;
+}
+
+float3 SampleSky(float3 origin, float3 normal, float bias, uint rayCount, uint seed,
+                 out float auxiliary) {
+    auxiliary = 0.0f;
+    float3 selected = 0.0f, selectedDir = normal;
+    float sum = 0.0f;
+    [loop]
+    for (uint i = 0u; i < SKY_CANDIDATES; ++i) {
+        float radial = NextFloat01(seed);
+        float angle = NextFloat01(seed);
+        float3 dir = SampleCosineHemisphere(normal, radial, angle);
+        float3 sky = EvaluateSkyRadiance(dir);
+        float weight = Luminance(sky);
+        auxiliary = sum;
+        sum += weight;
+        if (NextFloat01(seed) * sum < weight) {
+            selected = sky;
+            selectedDir = dir;
+        }
+    }
+    if (sum <= 0.0f)
+        return 0.0f;
+    float ratio = SkyRelativePdf(Luminance(selected), sum);
+    float3 visibility = LightTransmission(origin, selectedDir, bias, 10000.0f);
+    // The caller divides the combined estimator by rayCount.
+    return selected * visibility * (float(rayCount) / (float(rayCount) + ratio));
 }
 
 float3 EvaluateAnalyticLightsAtHit(float3 hitPos, float3 hitN, float3 hitAlbedo, float hitBias) {
@@ -686,45 +842,82 @@ float3 EvaluateAnalyticLightsAtHit(float3 hitPos, float3 hitN, float3 hitAlbedo,
         }
         if (atten <= 1e-5f)
             continue;
+        float3 visibility = 1.0f;
         if (gLightAux[li].z > 0.5f) {
             float tMax = max(dist - hitBias, hitBias);
-            if (TraceAnyHit(hitPos + hitN * hitBias, L, hitBias, tMax))
-                continue;
+            visibility = LightTransmission(hitPos + hitN * hitBias, L, hitBias, tMax);
         }
-        accum += (hitAlbedo * SURFEL_INV_PI) * gLightColorType[li].rgb * nl * atten;
+        accum += visibility * (hitAlbedo * SURFEL_INV_PI) * gLightColorType[li].rgb * nl * atten;
     }
     return accum;
 }
 
-// The trace dispatch reads an immutable input pool. For cache filtering only,
-// exclude the center slot and widen support along the common tangent plane.
-// A bounce lookup still uses the compact reconstruction kernel.
-float CacheNeighborWeight(float3 pos, float3 normal, SurfelData neighbor, float cellSize) {
-    float3 delta = (pos - neighbor.posRadius.xyz) / cellSize;
-    float3 otherNormal = neighbor.normalWeight.xyz;
-    float plane = max(abs(dot(normal, delta)), abs(dot(otherNormal, delta)));
-    float normalW = smoothstep(0.90f, 0.99f, dot(normal, otherNormal));
-    float planeW = 1.0f - smoothstep(0.03f, 0.15f, plane);
-    float spatialW = saturate(1.0f - dot(delta, delta) * 0.25f);
-    return normalW * planeW * spatialW * spatialW;
+// Ratio of the cosine and area sampling densities in solid angle, including
+// the number of samples of each technique. The cross product includes twice
+// the area and the absolute cosine matches the two-sided emission at a hit.
+float CosineToLightPdf(float3 normal, float3 dir, float3 areaVector, float distanceSq,
+                       uint rayCount) {
+    float projectedArea = 0.5f * abs(dot(areaVector, dir));
+    return float(rayCount) * saturate(dot(normal, dir)) * SURFEL_INV_PI *
+           float(gBvhInfo.w) * projectedArea / max(distanceSq, 1e-8f);
 }
 
-float3 LookupSurfelGrid(float3 worldPos, float3 worldN, uint frameStamp, uint excludedSlot,
-                        out float confidence, out float variance) {
+float3 BoundedEmission(SurfelMaterialGpu material) {
+    float3 rgb = max(material.emissionFlags.rgb, 0.0f);
+    return rgb * min(1.0f, max(gSkyHorizonMax.w, 1.0f) / max(Luminance(rgb), 1e-6f));
+}
+
+float3 SampleEmitter(float3 origin, float3 normal, float bias, uint rayCount, uint seed) {
+    if (gBvhInfo.w == 0u)
+        return 0.0f;
+    uint index = min(uint(NextFloat01(seed) * float(gBvhInfo.w)), gBvhInfo.w - 1u);
+    uint tri = gTriMaterial[gBvhInfo.z + index];
+    float3 a = gPositions[gIndices[tri * 3u]].xyz;
+    float3 ab = gPositions[gIndices[tri * 3u + 1u]].xyz - a;
+    float3 ac = gPositions[gIndices[tri * 3u + 2u]].xyz - a;
+    float u = sqrt(NextFloat01(seed));
+    float v = NextFloat01(seed);
+    float2 bary = u * float2(1.0f - v, v);
+    float3 delta = a + ab * bary.x + ac * bary.y - origin;
+    float d2 = dot(delta, delta);
+    if (d2 <= 4.0f * bias * bias || dot(delta, normal) <= 0.0f)
+        return 0.0f;
+    float distance = sqrt(d2);
+    float3 dir = delta / distance;
+    float ratio = CosineToLightPdf(normal, dir, cross(ab, ac), d2, rayCount);
+    if (ratio <= 0.0f || (gAtlasInfo.w != 0u && !TestAlphaPass(tri, bary)))
+        return 0.0f;
+    float3 visibility = LightTransmission(origin, dir, bias, distance * (1.0f - 1e-4f));
+    // The accumulator is divided by rayCount after both MIS contributions.
+    float3 emission = BoundedEmission(gMaterials[gTriMaterial[tri]]);
+    return visibility * emission * (ratio / (1.0f + ratio * ratio));
+}
+
+float3 LookupSurfelGrid(float3 worldPos, float3 worldN, uint cascade, uint frameStamp,
+                        uint excludedSlot, out float confidence, out float variance) {
     bool filterCache = excludedSlot < SURFEL_TOTAL_SLOTS;
     float secondMoment = 0.0f;
-    uint cascade = ComputeSurfelCascade(worldPos, gCamPosCellSize.xyz, gSkyboxInfo.w);
     float cellSize = CascadeCellSize(gCamPosCellSize.w, cascade);
-    int3 baseCell = int3(floor(worldPos / cellSize));
+    // For a secondary hit visit the eight nearest cell centers. The spatial
+    // filter still needs a symmetric neighborhood around the center surfel.
+    float3 coord = worldPos / cellSize;
+    int3 baseCell = int3(floor(coord - (filterCache ? 0.0f : 0.5f)));
+    float planeLimit = CACHE_PLANE_RADIUS + 0.5f * dot(abs(worldN), float3(1, 1, 1));
+    int firstOffset = filterCache ? -1 : 0;
     float3 irradSum = float3(0.0f, 0.0f, 0.0f);
     float wSum = 0.0f;
     [loop]
-    for (int oz = -1; oz <= 1; ++oz) {
+    for (int oz = firstOffset; oz <= 1; ++oz) {
         [loop]
-        for (int oy = -1; oy <= 1; ++oy) {
+        for (int oy = firstOffset; oy <= 1; ++oy) {
             [loop]
-            for (int ox = -1; ox <= 1; ++ox) {
+            for (int ox = firstOffset; ox <= 1; ++ox) {
                 int3 cell = baseCell + int3(ox, oy, oz);
+                // The cache filter vanishes beyond 0.15 cell from the
+                // query plane. Reject the entire bucket using the support
+                // function of its unit cube before any random global loads.
+                if (filterCache && abs(dot(worldN, float3(cell) + 0.5f - coord)) > planeLimit)
+                    continue;
                 uint cellIdx = HashSurfelCell(cell, cascade);
                 uint baseSlot = cellIdx * SURFEL_SLOTS_PER_CELL;
                 [unroll]
@@ -738,7 +931,7 @@ float3 LookupSurfelGrid(float3 worldPos, float3 worldN, uint frameStamp, uint ex
                         continue;
                     if (slot == excludedSlot)
                         continue;
-                    float w = filterCache ? CacheNeighborWeight(worldPos, worldN, sd, cellSize)
+                    float w = filterCache ? CacheNeighborWeight(worldPos, worldN, sd, cellSize, false)
                                           : SurfelWeight(worldPos, worldN, sd);
                     if (w > 0.0f) {
                         irradSum += w * sd.radianceAge.rgb;
@@ -752,12 +945,30 @@ float3 LookupSurfelGrid(float3 worldPos, float3 worldN, uint frameStamp, uint ex
             }
         }
     }
-    confidence = saturate(wSum * 0.5f);
+    confidence = wSum > 1e-4f ? saturate(wSum * 0.5f) : 0.0f;
     float invWeight = (wSum > 1e-4f) ? rcp(wSum) : 0.0f;
     float3 mean = irradSum * invWeight;
     float meanLuma = Luminance(mean);
     variance = max(0.0f, secondMoment * invWeight - meanLuma * meanLuma);
     return mean;
+}
+
+float3 LookupBounce(float3 pos, float3 normal, uint frameStamp, out float support) {
+    uint level = ComputeSurfelCascade(pos, gCamPosCellSize.xyz, gSkyboxInfo.w);
+    uint other;
+    float blend = AdjacentCascade(length(pos - gCamPosCellSize.xyz), gSkyboxInfo.w,
+                                  gCamPosCellSize.w, level, other);
+    float unused;
+    float3 value = LookupSurfelGrid(pos, normal, level, frameStamp, SURFEL_TOTAL_SLOTS, support, unused);
+    if (blend > 0.0f) {
+        float adjacentSupport;
+        float3 adjacent = LookupSurfelGrid(pos, normal, other, frameStamp, SURFEL_TOTAL_SLOTS,
+                                           adjacentSupport, unused);
+        float t = BlendWeight(support, adjacentSupport, blend);
+        value = lerp(value, adjacent, t);
+        support = max(support, adjacentSupport);
+    }
+    return value;
 }
 
 [numthreads(64, 1, 1)]
@@ -795,8 +1006,14 @@ void RayHybridSurfelTraceCS(uint3 tid : SV_DispatchThreadID) {
     float bias = max(gSkyGroundBias.w, s.posRadius.w * 0.03f);
     float3 origin = pos + normal * bias;
 
-    float confidence, variance;
-    float3 neighbors = LookupSurfelGrid(pos, normal, frameStamp, surfelIdx, confidence, variance);
+    float confidence = 0.0f, variance = 0.0f;
+    float3 neighbors = 0.0f;
+    if (gLightMeta.z != 0u) {
+        // Filter history in the allocation grid even after camera motion.
+        float scale = s.posRadius.w / (0.95f * gCamPosCellSize.w);
+        uint level = uint(clamp(round(log2(scale)), 0.0f, 4.0f));
+        neighbors = LookupSurfelGrid(pos, normal, level, frameStamp, surfelIdx, confidence, variance);
+    }
     // Use the same input pool as the spatial filter. Compare both local variance
     // and center residual to the local scale so a bright edge keeps its rays.
     float mean = Luminance(neighbors);
@@ -811,6 +1028,8 @@ void RayHybridSurfelTraceCS(uint3 tid : SV_DispatchThreadID) {
         rayCount = min(32u, rayCount * 2u);
     else if (confidence >= 0.5f && error < tolerance * tolerance)
         rayCount = (rayCount + 1u) / 2u;
+    else if (gBvhInfo.w != 0u && rayCount > 2u && rayCount <= 4u)
+        --rayCount; // Count the explicit emitter sample in small, warm budgets.
 
     // Stratify the cosine disk and rotate a stable per-surfel pattern over
     // time. A small emissive patch should not receive a cluster of rays
@@ -826,7 +1045,12 @@ void RayHybridSurfelTraceCS(uint3 tid : SV_DispatchThreadID) {
     float maxRad = max(gSkyHorizonMax.w, 1.0f);
     uint matCount = max(gFrameRayCounts.w, 1u);
 
-    float3 irradAccum = float3(0.0f, 0.0f, 0.0f);
+    uint pathSeed = PcgHash(surfelIdx + PcgHash(frameStamp));
+    float3 irradAccum = SampleEmitter(origin, normal, bias, rayCount, pathSeed);
+    bool sampleSky = gSkyboxInfo.x > 0.0f && gSkyboxInfo.z > 0.0f;
+    float skyAux = 0.0f;
+    if (sampleSky)
+        irradAccum += SampleSky(origin, normal, bias, rayCount, PcgHash(pathSeed ^ 0x68bc21ebu), skyAux);
     float3 peakEmission = 0;
     float emissionSum = 0;
     [loop]
@@ -834,12 +1058,28 @@ void RayHybridSurfelTraceCS(uint3 tid : SV_DispatchThreadID) {
         float u1 = (float(r) + radialShift) / float(rayCount);
         float u2 = frac(rotation + float(reversebits(r)) * (1.0f / 4294967296.0f));
         float3 dir = SampleCosineHemisphere(normal, u1, u2);
-        TraceHit hit = TraceClosestHit(origin, dir, bias, 10000.0f);
-        float3 li = float3(0.0f, 0.0f, 0.0f);
-        float3 emission = 0;
-        if (!hit.hit) {
-            li = EvaluateSkyRadiance(dir);
-        } else {
+        float3 li = 0.0f;
+        float3 emission = 0.0f;
+        float3 throughput = 1.0f;
+        float3 rayOrigin = origin;
+        float rayBias = bias;
+        // The cache contains camera-visible surfaces. If a diffuse hit has
+        // no history, continue its cosine path once to reach a source or a
+        // cached surface. A covered black surface must stay black.
+        [loop]
+        for (uint segment = 0u; segment < 2u; ++segment) {
+            TraceHit hit = TraceDiffuseSegment(rayOrigin, dir, rayBias, 10000.0f, throughput);
+            if (!hit.hit) {
+                float3 sky = EvaluateSkyRadiance(dir);
+                if (sampleSky && segment == 0u) {
+                    float luma = Luminance(sky);
+                    float ratio = SkyRelativePdf(luma, skyAux + luma);
+                    sky *= float(rayCount) / (float(rayCount) + ratio);
+                }
+                li += throughput * sky;
+                break;
+            }
+
             uint triId = hit.primitive;
             uint i0 = gIndices[triId * 3u + 0u];
             uint i1 = gIndices[triId * 3u + 1u];
@@ -856,7 +1096,7 @@ void RayHybridSurfelTraceCS(uint3 tid : SV_DispatchThreadID) {
             if (dot(hitN, dir) > 0.0f)
                 hitN = -hitN;
 
-            float3 hitPos = origin + dir * hit.t;
+            float3 hitPos = rayOrigin + dir * hit.t;
             uint matIdx = min(gTriMaterial[triId], matCount - 1u);
             SurfelMaterialGpu mat = gMaterials[matIdx];
             float3 hitAlbedo = saturate(mat.albedoOpacity.rgb);
@@ -869,28 +1109,44 @@ void RayHybridSurfelTraceCS(uint3 tid : SV_DispatchThreadID) {
             }
             float hitBias = max(gSkyGroundBias.w, hit.t * 0.002f);
 
-            // 1) Emissive contribution
-            emission = max(mat.emissionFlags.rgb, 0.0f);
-            li += emission;
+            float3 emitted = throughput * BoundedEmission(mat);
+            if (segment == 0u && hit.t > 2.0f * bias && any(emitted > 0.0f)) {
+                float ratio = CosineToLightPdf(normal, dir, cross(p1 - p0, p2 - p0),
+                                               hit.t * hit.t, rayCount);
+                // Complementary power-heuristic weight for the cosine hit.
+                emitted *= 1.0f - rcp(1.0f + ratio * ratio);
+            } else {
+                emission += emitted;
+            }
+            li += emitted;
+            throughput *= hitAlbedo;
+            if (!any(throughput > 0.0f))
+                break;
 
-            // 2) Direct sun bounce (1 shadow ray)
             float nl = dot(hitN, sunDir);
             if (gSunDirIntensity.w > 0.0f && nl > 0.0f) {
-                if (!TraceAnyHit(hitPos + hitN * hitBias, sunDir, hitBias, 10000.0f))
-                    li += (hitAlbedo * SURFEL_INV_PI) * sunRad * nl;
+                float3 visibility = LightTransmission(hitPos + hitN * hitBias, sunDir, hitBias, 10000.0f);
+                li += visibility * throughput * SURFEL_INV_PI * sunRad * nl;
             }
+            li += EvaluateAnalyticLightsAtHit(hitPos, hitN, throughput, hitBias);
 
-            // 3) Analytic local lights (lights[0..3])
-            li += EvaluateAnalyticLightsAtHit(hitPos, hitN, hitAlbedo, hitBias);
-
-            // 4) Recursive multi-bounce diffuse GI via previous-frame surfel grid lookup
-            if (bounceAtten > 0.0f) {
-                float unusedConfidence, unusedVariance;
-                float3 cachedBounce = LookupSurfelGrid(hitPos, hitN, frameStamp,
-                                                      SURFEL_TOTAL_SLOTS, unusedConfidence,
-                                                      unusedVariance);
-                li += hitAlbedo * cachedBounce * bounceAtten;
+            throughput *= bounceAtten;
+            if (!any(throughput > 0.0f))
+                break;
+            float support;
+            float3 cachedBounce = LookupBounce(hitPos, hitN, frameStamp, support);
+            if (support > 0.0f) {
+                li += throughput * cachedBounce;
+                break;
             }
+            if (segment != 0u || gLightMeta.z == 0u)
+                break;
+            rayOrigin = hitPos + hitN * hitBias;
+            rayBias = hitBias;
+            uint continuationSeed = PcgHash(pathSeed ^ (r + 1u));
+            float radial = NextFloat01(continuationSeed);
+            float angle = NextFloat01(continuationSeed);
+            dir = SampleCosineHemisphere(hitN, radial, angle);
         }
         // Firefly clamp
         float lum = Luminance(li);
@@ -902,7 +1158,7 @@ void RayHybridSurfelTraceCS(uint3 tid : SV_DispatchThreadID) {
         irradAccum += max(li * scale, 0.0f);
     }
 
-    // Bound a lone emitter hit relative to the previous irradiance.
+    // Bound a lone emitter hit outside the MIS pair (e.g. a continuation).
     // Repeated hits, cold starts and non-emissive light retain full energy.
     float oldW = s.normalWeight.w;
     float peak = Luminance(peakEmission);
@@ -911,18 +1167,22 @@ void RayHybridSurfelTraceCS(uint3 tid : SV_DispatchThreadID) {
         irradAccum -= peakEmission * saturate(1.0f - limit / max(peak, 1e-6f));
     }
     float3 sampleIrrad = irradAccum / float(rayCount);
-    // Filter the new observation before the EMA, including valid black
-    // neighbors. Lean more on the cache when using a reduced ray count.
-    float shareW = lerp(0.70f, 0.45f, saturate(oldW / 8.0f)) * confidence;
-    if (rayCount < gFrameRayCounts.y)
-        shareW = lerp(shareW, 0.80f * confidence, 0.5f);
-    // Dense ray batches can resolve local color bleeding on their own.
-    float lowSampleWeight = saturate(4.0f / float(gFrameRayCounts.y));
-    sampleIrrad = lerp(sampleIrrad, neighbors, shareW * lowSampleWeight * lowSampleWeight);
+    // Smooth history rather than the new ray batch. Mixing neighbors into
+    // the observation and then applying the EMA attenuates a new bounce twice.
     float maxHist = max(float(gFrameRayCounts.z), 1.0f);
     float newW = min(oldW + 1.0f, maxHist);
-    float alpha = (oldW <= 0.5f) ? 1.0f : max(1.0f / newW, 0.08f);
-    float3 blended = lerp(s.radianceAge.rgb, sampleIrrad, alpha);
+    // Let indirect bounces propagate at full speed while the cache fills.
+    // Mature slots can average more independent batches. Keep the fast
+    // response at discontinuities and when neighboring histories disagree.
+    float slices = float(min(sliceCount, 4u));
+    float settled = smoothstep(8.0f, 16.0f, oldW) *
+                    (1.0f - smoothstep(1.0f, 4.0f, error / (tolerance * tolerance)));
+    float decay = lerp(slices, sqrt(slices), settled);
+    float alpha = max(1.0f / newW, 1.0f - pow(0.92f, decay));
+    float lowSampleWeight = saturate(4.0f / float(gFrameRayCounts.y));
+    float shareW = confidence * lowSampleWeight * lowSampleWeight;
+    float3 history = lerp(s.radianceAge.rgb, neighbors, alpha * shareW);
+    float3 blended = lerp(history, sampleIrrad, alpha);
 
     s.normalWeight = float4(normal, newW);
     s.radianceAge = float4(blended, float(frameStamp));
@@ -949,11 +1209,17 @@ BIND(2) Texture2D<float4> gGBuffer4 : register(t2);
 BIND(3) StructuredBuffer<SurfelData> gSurfelIn : register(t3);
 BIND(4) StructuredBuffer<uint> gSurfelStamp : register(t4);
 BIND(5) IMAGE_FORMAT("rgba16f") RWTexture2D<float4> gRawGiOut : register(u5);
+// The temporal pass overwrites this frame's record. Use its spare word
+// for the fraction of the footprint actually traced in this frame.
+BIND(6) RWStructuredBuffer<HybridGiHistory> gSampleHistory : register(u6);
 
 void AccumulateCascade(float3 worldPos, float3 worldN, uint cascade, float baseCellSize,
-                       uint frameStamp, inout float3 irradSum, inout float wSum) {
+                       uint frameStamp, inout float3 irradSum, inout float wSum,
+                       inout float weightSq, inout float fresh, bool repair = false) {
     float cellSize = CascadeCellSize(baseCellSize, cascade);
-    int3 baseCell = int3(floor(worldPos / cellSize));
+    float3 coord = worldPos / cellSize;
+    int3 baseCell = int3(floor(coord));
+    float planeLimit = 0.03f + 0.5f * dot(abs(worldN), float3(1, 1, 1));
     [loop]
     for (int oz = -1; oz <= 1; ++oz) {
         [loop]
@@ -961,6 +1227,13 @@ void AccumulateCascade(float3 worldPos, float3 worldN, uint cascade, float baseC
             [loop]
             for (int ox = -1; ox <= 1; ++ox) {
                 int3 cell = baseCell + int3(ox, oy, oz);
+                // Reject whole buckets only when no point in the unit
+                // cube can be inside this kernel's support.
+                float3 delta = float3(cell) + 0.5f - coord;
+                float3 nearest = max(abs(delta) - 0.5f, 0.0f);
+                if (repair ? abs(dot(worldN, delta)) > planeLimit
+                           : dot(nearest, nearest) > 0.95f * 0.95f)
+                    continue;
                 uint cellIdx = HashSurfelCell(cell, cascade);
                 uint baseSlot = cellIdx * SURFEL_SLOTS_PER_CELL;
                 [unroll]
@@ -972,15 +1245,58 @@ void AccumulateCascade(float3 worldPos, float3 worldN, uint cascade, float baseC
                     SurfelData sd = gSurfelIn[slot];
                     if (sd.normalWeight.w <= 0.5f || !OwnsSurfel(sd, cell, cellSize))
                         continue;
-                    float w = SurfelWeight(worldPos, worldN, sd);
+                    float w = repair ? CacheNeighborWeight(worldPos, worldN, sd, cellSize, true)
+                                     : SurfelWeight(worldPos, worldN, sd);
                     if (w > 0.0f) {
                         irradSum += w * sd.radianceAge.rgb;
                         wSum += w;
+                        weightSq += w * w;
+                        if (sd.radianceAge.w == float(frameStamp))
+                            fresh += w;
                     }
                 }
             }
         }
     }
+}
+
+struct GiEstimate {
+    float3 rgb;
+    float confidence;
+    float fresh;
+};
+
+GiEstimate GatherLevel(float3 worldPos, float3 worldN, uint cascade, uint frameStamp) {
+    float3 irradSum = float3(0.0f, 0.0f, 0.0f);
+    float wSum = 0.0f;
+    float weightSq = 0.0f, fresh = 0.0f;
+    AccumulateCascade(worldPos, worldN, cascade, gCamPosCellSize.w, frameStamp, irradSum,
+                      wSum, weightSq, fresh);
+    // Effective number of independent donors, (sum w)^2 / sum(w^2).
+    // A single fringe sample should not get the same authority as a
+    // well-covered patch. Reconstruct weak support with coplanar taps.
+    float effective = wSum * wSum / max(weightSq, 1e-8f);
+    float target = lerp(0.75f, 0.5f, saturate(effective - 1.0f));
+    float confidence = saturate(wSum / target);
+    if (wSum < target) {
+        float3 nearby = 0.0f;
+        float support = 0.0f, supportSq = 0.0f, repairFresh = 0.0f;
+        AccumulateCascade(worldPos, worldN, cascade, gCamPosCellSize.w, frameStamp,
+                          nearby, support, supportSq, repairFresh, true);
+        float gain = (target - wSum) / max(target, support);
+        irradSum += nearby * gain;
+        wSum += support * gain;
+        fresh += repairFresh * gain;
+        // Both kernels can visit the same slot. Do not count it twice.
+        float donors = support * support / max(supportSq, 1e-8f);
+        confidence = max(confidence, saturate(support / target) * saturate(0.5f * donors));
+    }
+
+    GiEstimate result;
+    result.rgb = irradSum / max(wSum, 1e-4f);
+    result.confidence = wSum > 1e-4f ? confidence : 0.0f;
+    result.fresh = saturate(fresh / max(wSum, 1e-4f));
+    return result;
 }
 
 [numthreads(8, 8, 1)]
@@ -1009,24 +1325,29 @@ void RayHybridSurfelSampleCS(uint3 tid : SV_DispatchThreadID) {
 
     uint frameStamp = max(gDimsFrame.z, 1u);
     uint cascade = ComputeSurfelCascade(worldPos, gCamPosCellSize.xyz, gCameraFov.z);
-    float3 irradSum = float3(0.0f, 0.0f, 0.0f);
-    float wSum = 0.0f;
-    AccumulateCascade(worldPos, worldN, cascade, gCamPosCellSize.w, frameStamp, irradSum, wSum);
-    // Fallback to next coarser cascade across cascade transitions to avoid sparse gaps.
-    if (wSum < 0.05f && cascade < 4u)
-        AccumulateCascade(worldPos, worldN, cascade + 1u, gCamPosCellSize.w, frameStamp, irradSum,
-                          wSum);
-    if (wSum < 0.05f && cascade > 0u)
-        AccumulateCascade(worldPos, worldN, cascade - 1u, gCamPosCellSize.w, frameStamp, irradSum,
-                          wSum);
-
-    if (wSum > 1e-4f) {
-        float3 irrad = irradSum / wSum;
-        float cov = saturate(wSum * 2.0f);
-        gRawGiOut[p] = float4(clamp(irrad, 0.0f, 65504.0f), cov);
-    } else {
-        gRawGiOut[p] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    GiEstimate result = GatherLevel(worldPos, worldN, cascade, frameStamp);
+    uint other;
+    float blend = AdjacentCascade(length(worldPos - gCamPosCellSize.xyz), gCameraFov.z,
+                                  gCamPosCellSize.w, cascade, other);
+    // Outside the band only query a neighboring level to fill holes
+    // left by camera motion. Try the coarser grid first when available.
+    if (blend == 0.0f && result.confidence == 0.0f) {
+        other = cascade < 4u ? cascade + 1u : cascade - 1u;
+        blend = 1.0f;
     }
+    if (blend > 0.0f) {
+        GiEstimate adjacent = GatherLevel(worldPos, worldN, other, frameStamp);
+        float t = BlendWeight(result.confidence, adjacent.confidence, blend);
+        result.rgb = lerp(result.rgb, adjacent.rgb, t);
+        result.fresh = lerp(result.fresh, adjacent.fresh, t);
+        result.confidence = lerp(result.confidence, adjacent.confidence, t);
+        if (result.confidence == 0.0f && cascade > 0u && cascade < 4u)
+            result = GatherLevel(worldPos, worldN, 2u * cascade - other, frameStamp);
+    }
+    gSampleHistory[tid.y * gDimsFrame.x + tid.x].reserved = asuint(result.fresh);
+    gRawGiOut[p] = result.confidence > 0.0f
+                       ? float4(clamp(result.rgb, 0.0f, 65504.0f), result.confidence)
+                       : 0.0f;
 }
 
 // ============================================================================
@@ -1048,7 +1369,7 @@ BIND(0) cbuffer GiSvgfTemporalParams : register(b0) {
     float4 gPrevViewProjRow2;
     float4 gPrevViewProjRow3;
     float4 gCameraParams;   // x tanHalfFovX, y tanHalfFovY, z depthRel, w normalDot
-    float4 gTemporalParams; // x maxHistory, y alphaMin, z/w reserved
+    float4 gTemporalParams; // x maxHistory, y alphaMin, z time slices
     uint4 gDimsFlags;       // x width, y height, z reuseHistory, w bypassSvgf
 };
 
@@ -1109,6 +1430,7 @@ void RayHybridGiSvgfTemporalCS(uint3 tid : SV_DispatchThreadID) {
         TransformPointRowMajor(viewPos, gViewInvRow0, gViewInvRow1, gViewInvRow2, gViewInvRow3);
     float3 worldN = normalize(TransformDirRowMajor(viewN, gViewInvRow0, gViewInvRow1, gViewInvRow2));
 
+    float fresh = gTemporalParams.z > 1.0f ? asfloat(gCurrGiHistory[idx].reserved) : 1.0f;
     float3 rgb = max(raw.rgb, 0.0f);
     float cov = saturate(raw.a);
     float lum = Luminance(rgb);
@@ -1194,7 +1516,14 @@ void RayHybridGiSvgfTemporalCS(uint3 tid : SV_DispatchThreadID) {
                     oldM2 /= wSum;
                     oldLen /= wSum;
 
-                    if (cov > 0.01f) {
+                    if (cov > 0.01f && fresh == 0.0f && wSum > 0.999f) {
+                        // No new observation. Clamping to the repeated sample
+                        // would keep injecting its error even with zero alpha.
+                        rgb = oldRgb;
+                        m1 = oldM1;
+                        m2 = oldM2;
+                        historyLen = oldLen;
+                    } else if (cov > 0.01f) {
                         // Soft 3x3 neighborhood clamp to avoid stale lighting ghosting.
                         float3 lo = rgb;
                         float3 hi = rgb;
@@ -1229,6 +1558,9 @@ void RayHybridGiSvgfTemporalCS(uint3 tid : SV_DispatchThreadID) {
                         // are weak evidence, particularly along moving silhouettes.
                         float confidence = wSum * saturate(oldCov * 2.0f);
                         float alpha = lerp(1.0f, max(gTemporalParams.y, 1.0f / historyLen), confidence);
+                        // Weight a mixed footprint by the share that changed.
+                        // Preserve the response to disocclusions.
+                        alpha *= lerp(1.0f, saturate(fresh * gTemporalParams.z), wSum);
                         float oldVar = max(0.0f, oldM2 - oldM1 * oldM1);
                         rgb = lerp(oldRgb, rgb, alpha);
                         cov = max(cov, oldCov * 0.75f * wSum);
@@ -1295,7 +1627,7 @@ void RayHybridGiSvgfTemporalCS(uint3 tid : SV_DispatchThreadID) {
     outH.historyLen = historyLen;
     outH.linearDepth = linearDepth;
     outH.packedWorldNormal = PackHalf2(EncodeOctahedral(worldN));
-    outH.reserved = 0u;
+    outH.reserved = asuint(fresh);
     gCurrGiHistory[idx] = outH;
 
     // Negative alpha signals an uncovered pixel so AtrousCS writes cov=0 to gOutputGi.

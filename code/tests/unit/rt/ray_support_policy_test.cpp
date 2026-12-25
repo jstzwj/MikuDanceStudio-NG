@@ -7,6 +7,7 @@
 // materials (native normal + add two-pass) and tint morphs still fall back.
 
 #include "mikudancestudio/ray_config.hpp"
+#include "mikudancestudio/ray_render_passes.hpp"
 #include "mikudancestudio/ray_scene_frame.hpp"
 #include "mikudancestudio/scene_render_list.hpp"
 
@@ -49,6 +50,51 @@ int Run() {
     unsetenv("MDS_RAY_CONFIG");
     unsetenv("MDS_RENDER_PATH");
 #endif
+    // The sphere grid varies one packed .x channel per row. Metalness
+    // and IOR must not alter the authored smoothness.
+    ray::RayConfig packed;
+    CHECK(!packed.packedXMaterials);
+    CHECK(ray::ParseRayConfigText("packed_x_materials = true", packed));
+    ray::RayConfig restored;
+    CHECK(ray::ParseRayConfigText(ray::SerializeRayConfigText(packed), restored));
+    CHECK(restored.packedXMaterials);
+    auto ball = Draw(257u);
+    ball.material.ambient = {1.f, 1.f, 1.f};
+    ball.material.diffuse[3] = 1.f;
+    ball.material.shininess = 64.f;
+    for (float metal : {0.f, .25f, .5f, .75f, 1.f}) {
+        ball.material.specular = {metal * .1f, metal * .1f, .5f / 18.f};
+        const auto surface = ray::ResolveSceneMaterial(ball, restored);
+        CHECK(std::abs(surface.metalness - metal) < 1e-5f);
+        CHECK(surface.smoothness == .5f);
+        CHECK(std::abs(surface.specularF0[0] - .04f) < 1e-5f);
+    }
+    ball.material.specular[2] = .1f;
+    ball.material.shininess = 128.f;
+    const auto mirror = ray::ResolveSceneMaterial(ball, restored);
+    CHECK(mirror.smoothness == 1.f);
+    CHECK(std::abs(mirror.specularF0[0] - std::pow(1.8f / 3.8f, 2.f)) < 1e-5f);
+    CHECK(ray::ResolveSceneMaterial(ball, {}).smoothness < 1.f);
+    ball.material.shininess = 0.f;
+    CHECK(ray::ResolveSceneMaterial(ball, restored).smoothness == 0.f);
+
+    ball.material.objectOpacity = 1.f;
+    ball.material.diffuse[3] = .35f;
+    ball.material.specular = {.004f, .5f / 18.f, .02f};
+    ball.material.shininess = 76.8f;
+    const auto glass = ray::ResolveSceneMaterial(ball, restored);
+    CHECK(glass.shadingModel == ray::RayShadingModel::Glass);
+    CHECK(std::abs(glass.glassIor - 1.5f) < 1e-5f);
+    CHECK(std::abs(glass.specularF0[0] - .04f) < 1e-5f);
+    CHECK(std::abs(glass.smoothness - .9f) < 1e-5f);
+    CHECK(std::abs(glass.glassExtinction - 4.f) < 1e-5f);
+
+    CHECK(ray::ParseRayConfigText("rt_glass_ior = 1.8\nrt_env_intensity = 0.4\nskybox_exposure = 2",
+                                  restored));
+    CHECK(ray::ParseRayConfigText(ray::SerializeRayConfigText(restored), packed));
+    CHECK(std::abs(packed.SkyboxRadianceScale() - .8f) < 1e-5f);
+    CHECK(std::abs(ray::ResolveSceneMaterial(ball, packed).glassIor - 1.8f) < 1e-5f);
+
     // A scene without unsupported material state stays on the Ray path.
     render::SceneRenderList list;
     CHECK(ray::SupportsRayDefault(list));

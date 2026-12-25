@@ -17,7 +17,8 @@ function(mds_ray_spirv name entry profile source_file)
             -T ${profile} -E ${entry} -Ges -Gis -Fo "${output}"
             "${PROJECT_SOURCE_DIR}/code/src/render/shaders/${source_file}"
         COMMAND "${MDS_SPIRV_VAL}" --target-env vulkan1.3 --relax-block-layout "${output}"
-        DEPENDS "${PROJECT_SOURCE_DIR}/code/src/render/shaders/${source_file}"
+        DEPENDS "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_environment.hlsli"
+            "${PROJECT_SOURCE_DIR}/code/src/render/shaders/${source_file}"
             "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_common.hlsli" VERBATIM)
     set(MDS_RAY_SPIRV_MODULES ${MDS_RAY_SPIRV_MODULES} "${name}=${output}" PARENT_SCOPE)
     set(MDS_RAY_SPIRV_FILES ${MDS_RAY_SPIRV_FILES} "${output}" PARENT_SCOPE)
@@ -88,7 +89,8 @@ function(mds_ray_pt_spirv name entry source)
             -T cs_6_5 ${ARGN} -E ${entry} -Ges -Gis -Fo "${output}"
             "${source}"
         COMMAND "${MDS_SPIRV_VAL}" --target-env vulkan1.3 --relax-block-layout "${output}"
-        DEPENDS "${source}"
+        DEPENDS "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_environment.hlsli"
+            "${source}"
                 "${PROJECT_SOURCE_DIR}/code/src/render/shaders/pt_sampling.hlsli"
                 "${PROJECT_SOURCE_DIR}/code/src/render/shaders/reference_spectrum.hlsli"
                 "${PROJECT_SOURCE_DIR}/code/src/render/shaders/reference_sampler.hlsli"
@@ -118,7 +120,9 @@ mds_ray_pt_spirv(ray_hybrid_surfel_sample_cs RayHybridSurfelSampleCS "${MDS_RAY_
 mds_ray_pt_spirv(ray_hybrid_gi_svgf_temporal_cs RayHybridGiSvgfTemporalCS "${MDS_RAY_HYBRID_SURFEL_SHADER}" -DMDS_GI_SVGF_TEMPORAL=1)
 mds_ray_pt_spirv(ray_hybrid_gi_svgf_atrous_cs RayHybridGiSvgfAtrousCS "${MDS_RAY_HYBRID_SURFEL_SHADER}" -DMDS_GI_SVGF_ATROUS=1)
 mds_ray_pt_spirv(ray_hybrid_ssr_pt_query_cs RayHybridSsrPtFallbackCS "${MDS_RAY_HYBRID_SSR_PT_SHADER}" -DMDS_HYBRID_SSR_PT=1 -DMDS_RAY_QUERY=1)
+mds_ray_pt_spirv(ray_hybrid_glass_query_cs RayHybridGlassCS "${MDS_RAY_HYBRID_SSR_PT_SHADER}" -DMDS_HYBRID_SSR_PT=1 -DMDS_HYBRID_GLASS=1 -DMDS_RAY_QUERY=1)
 mds_ray_pt_spirv(ray_hybrid_ssr_pt_bvh_cs RayHybridSsrPtFallbackCS "${MDS_RAY_HYBRID_SSR_PT_SHADER}" -DMDS_HYBRID_SSR_PT=1)
+mds_ray_pt_spirv(ray_hybrid_glass_bvh_cs RayHybridGlassCS "${MDS_RAY_HYBRID_SSR_PT_SHADER}" -DMDS_HYBRID_SSR_PT=1 -DMDS_HYBRID_GLASS=1)
 mds_ray_pt_spirv(ray_hybrid_refl_svgf_temporal_cs RayHybridReflSvgfTemporalCS "${MDS_RAY_HYBRID_SSR_PT_SHADER}" -DMDS_REFL_SVGF_TEMPORAL=1)
 mds_ray_pt_spirv(ray_hybrid_refl_svgf_atrous_cs RayHybridReflSvgfAtrousCS "${MDS_RAY_HYBRID_SSR_PT_SHADER}" -DMDS_REFL_SVGF_ATROUS=1)
 mds_ray_pt_spirv(ray_hiz_cs HiZCS "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_hiz.hlsl")

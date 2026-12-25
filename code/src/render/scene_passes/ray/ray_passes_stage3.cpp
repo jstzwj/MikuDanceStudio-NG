@@ -637,6 +637,15 @@ bool BuildRayPipelineGraph(RenderGraph& graph, const RayProgramLibrary& lib,
     }
 
     // === STAGE 2 (Passes 9 - 14) ===
+    // Depth-tested coverage is also needed when projecting caustic receivers.
+    const bool glass = scene.config.transparentForward && hybridAvailable &&
+                       std::any_of(scene.draws.begin(), scene.draws.end(), [](const auto& draw) {
+                           return draw.cameraVisible && draw.transparent && !draw.additive &&
+                                  draw.mesh && draw.material.shadingModel == RayShadingModel::Glass;
+                       });
+    if (glass)
+        graph.AddPass<RayTransparentForwardPass>("RayGlassMaskPass", lib, scene, handles,
+                                                 RenderGraphTextureHandle{}, true);
     if (useHybridShadow || useHybridRtao) {
         if (!AddRayHybridShadowAoPasses(graph, *imports.hybrid, scene, handles, useHybridShadow,
                                         useHybridRtao))
@@ -679,6 +688,9 @@ bool BuildRayPipelineGraph(RenderGraph& graph, const RayProgramLibrary& lib,
     }
 
     if (scene.config.transparentForward) {
+        if (glass &&
+            !AddRayHybridGlassPass(graph, *imports.hybrid, scene, handles, useHybridSurfelGi))
+            return false;
         AddRayTransparentPasses(graph, lib, scene, handles, imp(imports.deferredTransparentOut));
     } else {
         AddRayDeferredTransparentPasses(graph, lib, scene, handles,
@@ -693,8 +705,11 @@ bool BuildRayPipelineGraph(RenderGraph& graph, const RayProgramLibrary& lib,
                                          ? handles.shadingAfterTransparent
                                          : handles.shadingMap;
             handles.shadingAfterTransparent = baseShading;
+            // The cone tests opaque depth. Reusing foreground glass radiance
+            // at the wall behind it duplicates the silhouette in reflections.
+            const auto traceInput = handles.glassMask ? handles.shadingTemp : baseShading;
             graph.AddPass<RaySSRPass>("RaySSRConeTracePass", lib, scene, handles,
-                                      RaySSRPass::SubStage::ConeTrace, baseShading,
+                                      RaySSRPass::SubStage::ConeTrace, traceInput,
                                       RenderGraphTextureHandle{}, RenderGraphTextureHandle{}, true);
             const auto ssrRaw = handles.shadingAfterSSR;
             if (!AddRayHybridSsrPtPasses(graph, *imports.hybrid, scene, handles, ssrRaw,

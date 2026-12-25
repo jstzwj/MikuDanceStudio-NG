@@ -308,6 +308,7 @@ int RunCornellBoxBackend(GraphicsDeviceType deviceType, const char* label) {
     };
     addDraw(floorMesh, {0.88f, 0.88f, 0.88f});
     addDraw(ceilMesh, {0.88f, 0.88f, 0.88f});
+    const auto backWall = scene.draws.size();
     addDraw(backMesh, {0.88f, 0.88f, 0.88f});
     addDraw(leftMesh, {0.92f, 0.15f, 0.15f});
     addDraw(rightMesh, {0.15f, 0.92f, 0.15f});
@@ -432,6 +433,16 @@ int RunCornellBoxBackend(GraphicsDeviceType deviceType, const char* label) {
     CHECK(label, hybrid.ReadOutputSurfelGi(denoisedGi, reason));
     CHECK(label, denoisedGi.size() == W * H * 4);
     CHECK(label, PatchMeanRgb(denoisedGi, W, centerX, centerY, 3)[0] > 0.0f);
+    hybrid.CommitFrame();
+
+    // With sun, IBL and reflections disabled the only illumination here
+    // is diffuse GI. A fully metallic receiver must reject that term.
+    scene.draws[backWall].material.metalness = 1.0f;
+    CHECK(label, runFrame(stats, finalRgba));
+    CHECK(label, hybrid.ReadOutputSurfelGi(denoisedGi, reason));
+    CHECK(label, PatchMeanRgb(denoisedGi, W, centerX, centerY, 3)[0] > 0.0f);
+    const auto metal = PatchMeanRgba8(finalRgba, W, centerX, centerY, 3);
+    CHECK(label, metal[0] < 2.0f && metal[1] < 2.0f && metal[2] < 2.0f);
     hybrid.CommitFrame();
 
     std::printf("ray_hybrid_surfel_gi[%s]: PASS\n", label);

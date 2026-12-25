@@ -371,6 +371,13 @@ bool ParseRayConfigText(std::string_view text, RayConfig& out, std::string* warn
         } else if (key == "ibl_intensity" || key == "rt_env_intensity") {
             ok = ParseFloat(val, out.iblIntensity);
             out.iblExplicit |= ok;
+        } else if (key == "packed_x_materials") {
+            ok = ParseBool(val, out.packedXMaterials);
+        } else if (key == "rt_glass_ior") {
+            float ior = 0.f;
+            ok = ParseFloat(val, ior) && ior >= 1.f && ior <= 3.f;
+            if (ok)
+                out.glassIorOverride = ior;
         } else if (key == "rt_emission_scale") {
             ok = ParseFloat(val, out.emissionScale);
         } else if (key == "skybox_texture" || key == "skybox_hdr" || key == "rt_env_map")
@@ -757,6 +764,10 @@ std::string SerializeRayConfigText(const RayConfig& c) {
         vec3("ibl_ground_color", c.iblGroundColor);
         o << "ibl_intensity = " << c.iblIntensity << "\n";
     }
+    if (c.glassIorOverride)
+        o << "rt_glass_ior = " << *c.glassIorOverride << "\n";
+    if (c.packedXMaterials)
+        o << "packed_x_materials = true\n";
     o << "rt_emission_scale = " << c.emissionScale << "\n";
     if (!c.skyboxTexturePath.empty())
         o << "skybox_texture = " << c.skyboxTexturePath << "\n";

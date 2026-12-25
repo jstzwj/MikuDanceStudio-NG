@@ -177,12 +177,12 @@ def add_box(mesh, center, half, material, inward=False, uv_scale=1.0, uv_offset=
         else:
             mesh.add_quad(d, c, b, a, tuple(-n for n in normal), list(reversed(uvs)), material)
 
-    quad((x0, y0, z0), (x1, y0, z0), (x1, y0, z1), (x0, y0, z1), (0, 1, 0))
-    quad((x0, y1, z1), (x1, y1, z1), (x1, y1, z0), (x0, y1, z0), (0, -1, 0))
-    quad((x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1), (0, 0, -1))
-    quad((x1, y0, z0), (x0, y0, z0), (x0, y1, z0), (x1, y1, z0), (0, 0, 1))
-    quad((x1, y0, z1), (x1, y0, z0), (x1, y1, z0), (x1, y1, z1), (-1, 0, 0))
-    quad((x0, y0, z0), (x0, y0, z1), (x0, y1, z1), (x0, y1, z0), (1, 0, 0))
+    quad((x0, y0, z0), (x1, y0, z0), (x1, y0, z1), (x0, y0, z1), (0, -1, 0))
+    quad((x0, y1, z1), (x1, y1, z1), (x1, y1, z0), (x0, y1, z0), (0, 1, 0))
+    quad((x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1), (0, 0, 1))
+    quad((x1, y0, z0), (x0, y0, z0), (x0, y1, z0), (x1, y1, z0), (0, 0, -1))
+    quad((x1, y0, z1), (x1, y0, z0), (x1, y1, z0), (x1, y1, z1), (1, 0, 0))
+    quad((x0, y0, z0), (x0, y0, z1), (x0, y1, z1), (x0, y1, z0), (-1, 0, 0))
 
 
 def add_open_room(mesh, half_extents, material, uv_scale=1.0):
@@ -483,7 +483,9 @@ def build_scene1(root, objs):
     with open(os.path.join(root, "01_sphere_grid.rtscene"), "w", encoding="utf-8") as stream:
         stream.write("\n".join(lines) + "\n")
     with open(os.path.join(root, "01_sphere_grid.ray.txt"), "w", encoding="utf-8") as stream:
-        stream.write("""# Unity OpaqueTest: no Light components, the emissive ceiling is the key light.\nrt_camera_eye = 6.47,6.37,0\nrt_camera_target = -2.93,3.07,0\nrt_camera_fov = 60\nrt_emission_scale = 0.7
+        stream.write("""# Unity OpaqueTest: no Light components, the emissive ceiling is the key light.\npacked_x_materials = true\nssr_intensity = 1.0\nrt_camera_eye = 6.47,6.37,0\nrt_camera_target = -2.93,3.07,0\nrt_camera_fov = 60\nrt_emission_scale = 0.7
+enable_fog = false
+shadow_tint = 0, 0, 0
 sun_intensity = 0.0
 sky_zenith_color = 0.82, 0.85, 0.90
 sky_horizon_color = 0.74, 0.77, 0.82
@@ -547,6 +549,8 @@ def build_scene2(root, objs):
         stream.write("\n".join(lines) + "\n")
     with open(os.path.join(root, "02_glass_orbs.ray.txt"), "w", encoding="utf-8") as stream:
         stream.write("""# Unity GlassTest: emissive ceiling only, no Light components.\nrt_camera_eye = 9.45,7.52,0\nrt_camera_target = 0.05,4.22,0\nrt_camera_fov = 60\nrt_emission_scale = 1.0
+enable_fog = false
+shadow_tint = 0, 0, 0
 sun_intensity = 0.0
 sky_zenith_color = 0.82, 0.85, 0.90
 sky_horizon_color = 0.74, 0.77, 0.82
@@ -671,6 +675,8 @@ def build_scene3(root, objs):
         stream.write("\n".join(lines) + "\n")
     with open(os.path.join(root, "03_cornell_box.ray.txt"), "w", encoding="utf-8") as stream:
         stream.write("""# Forest IBL: the box stands in the environment and the ceiling panel lights the interior.\nrt_env_map = env/forest.hdr\nrt_env_intensity = 0.35\nrt_camera_eye = 0,4.6,-13\nrt_camera_target = 0,4.2,0\nrt_camera_fov = 55\nrt_emission_scale = 1.0
+enable_fog = false
+shadow_tint = 0, 0, 0
 sun_intensity = 0.0
 exposure = 1.0
 tonemap_operator = aces

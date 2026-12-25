@@ -910,7 +910,7 @@ bool RayProgramLibrary::Initialize(std::string& reason) {
         auto pTransparentFwd = makeProgram(
             "ray_transparent_forward", "MeshVS", meshVsBytes, true, "TransparentForwardPS",
             MDS_RAY_SPIRV(ray_transparent_forward_ps), kStageVSPS,
-            {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14}, {0, 1, 2}, 1, true, kStagePS);
+            {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}, {0, 1, 2}, 1, true, kStagePS);
         RasterState rTransparent;
         rTransparent.depthTest = true;
         rTransparent.depthWrite = false;
@@ -944,7 +944,7 @@ bool RayProgramLibrary::Initialize(std::string& reason) {
 
         auto pSsrComb = makeProgram("ray_ssr_combine", "FullscreenVS", fsVsBytes, false,
                                     "SSRCombinePS", MDS_RAY_SPIRV(ray_ssr_combine_ps), kStagePS,
-                                    {0, 1, 2, 3, 4, 5, 6}, {0, 1}, 1);
+                                    {0, 1, 2, 3, 4, 5, 6, 7, 8, 9}, {0, 1}, 1);
         matSSRCombine_ = makeMat(pSsrComb, FullscreenRaster());
     }
 

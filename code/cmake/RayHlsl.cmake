@@ -21,7 +21,8 @@ add_custom_command(OUTPUT "${MDS_RAY_HLSL_HEADER}"
         "ray_stage1_hlsl=${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_stage1.hlsl"
         "ray_stage2_hlsl=${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_stage2.hlsl"
         "ray_stage3_hlsl=${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_stage3.hlsl"
-    DEPENDS "${PROJECT_SOURCE_DIR}/code/tools/build/embed_hlsl.py" "${MDS_RAY_HLSL_COMMON}"
+    DEPENDS "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_environment.hlsli"
+        "${PROJECT_SOURCE_DIR}/code/tools/build/embed_hlsl.py" "${MDS_RAY_HLSL_COMMON}"
         ${MDS_RAY_HLSL_SOURCES} VERBATIM)
 
 set(MDS_RAY_PT_PREVIEW_SHADER "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_pt_preview_denoise.hlsl")
@@ -40,6 +41,7 @@ add_custom_command(OUTPUT "${MDS_RAY_PT_PREVIEW_HLSL_HEADER}"
         "ray_hybrid_rt=${MDS_RAY_HYBRID_RT_SHADER}"
         "ray_hybrid_surfel_gi=${MDS_RAY_HYBRID_SURFEL_SHADER}"
         "ray_hybrid_ssr_pt=${MDS_RAY_HYBRID_SSR_PT_SHADER}"
-    DEPENDS "${PROJECT_SOURCE_DIR}/code/tools/build/embed_hlsl.py" "${MDS_RAY_PT_PREVIEW_SHADER}"
+    DEPENDS "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_environment.hlsli"
+        "${PROJECT_SOURCE_DIR}/code/tools/build/embed_hlsl.py" "${MDS_RAY_PT_PREVIEW_SHADER}"
         "${MDS_RAY_PT_PREVIEW_SVGF_SHADER}" "${MDS_RAY_HYBRID_RT_SHADER}"
         "${MDS_RAY_HYBRID_SURFEL_SHADER}" "${MDS_RAY_HYBRID_SSR_PT_SHADER}" VERBATIM)

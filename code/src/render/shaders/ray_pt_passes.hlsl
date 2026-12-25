@@ -60,7 +60,7 @@ BIND(2) cbuffer RayPTParams : register(b2) {
     float4 gCamUpWidth;     // xyz up, w = width
     float4 gCamForwardHeight; // xyz forward, w = height
     float4 gSkyZenith;      // rgb zenith, w intensity
-    float4 gSkyHorizon;     // rgb horizon
+    float4 gSkyHorizon;     // rgb horizon, w environment rotation
     float4 gSkyGround;      // rgb ground
     float4 gSunDir;         // xyz toward sun, w intensity
     float4 gSunColor;       // rgb color, w exposure
@@ -104,6 +104,7 @@ BIND(7) StructuredBuffer<uint> gTriMaterial : register(t7);
 BIND(8) StructuredBuffer<float4> gMaterials : register(t8);
 
 #include "pt_sampling.hlsli"
+#include "ray_environment.hlsli"
 #include "reference_spectrum.hlsli"
 #include "reference_sampler.hlsli"
 
@@ -300,8 +301,7 @@ float FresnelDielectricExact(float n1, float n2, float3 incident, float3 normal)
 float3 SkyRadiance(float3 direction) {
     float3 d = normalize(direction);
     if (gEnvInfo.x != 0u) {
-        const float2 uv = float2(atan2(d.x, -d.z) / (2.0 * PT_PI) + 0.5,
-                                 0.5 - asin(clamp(d.y, -1.0, 1.0)) / PT_PI);
+        const float2 uv = RayEnvironmentUv(d, gSkyHorizon.w);
         const int width = int(gEnvInfo.y);
         const int height = int(gEnvInfo.z);
         const float fx = frac(uv.x) * float(width) - 0.5;

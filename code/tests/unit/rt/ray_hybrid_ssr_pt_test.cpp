@@ -457,6 +457,20 @@ int RunBackend(GraphicsDeviceType devType, const char* label) {
     CHECK(label, glossyRight[0] > glossyRight[1] * 2.0f);
     CHECK(label, svgfGlossyStd <= rawGlossyStd + 0.01f);
 
+    // Half-resolution upsampling must not consume the only spatial filter
+    // in the performance preset. Check both signal extents and the offscreen hit.
+    ApplyHybridQuality(glossyScene.config, mikudancestudio::HybridRtQuality::Performance);
+    hybrid.ResetHistory();
+    CHECK(label, runFrame(glossyScene, &hybrid, hybridStats, glossyRgba));
+    CHECK(label, hybrid.ActiveReflAtrousIterations() == 2u);
+    CHECK(label, hybrid.ReadRawReflection(rawGlossy, reason));
+    CHECK(label, rawGlossy.size() == ((W + 1) / 2) * ((H + 1) / 2) * 4);
+    CHECK(label, hybrid.ReadOutputReflection(svgfGlossy, reason));
+    CHECK(label, svgfGlossy.size() == W * H * 4);
+    const auto halfRight = PatchMeanRgb(svgfGlossy, W, rightX, rightY, 2);
+    CHECK(label, halfRight[0] > halfRight[1] * 2.0f);
+    hybrid.CommitFrame();
+
     Graphics::Destroy(rtFinal);
     Graphics::Destroy(floorMesh);
     Graphics::Destroy(blueMesh);

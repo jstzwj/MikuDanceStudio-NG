@@ -13,7 +13,9 @@ typedef unsigned char BYTE;
 #include "ray_hybrid_shadow_ao_bvh_dxil.hpp"
 #include "ray_hybrid_shadow_ao_query_cs.hpp"
 #include "ray_hybrid_ssr_pt_bvh_dxil.hpp"
+#include "ray_hybrid_glass_bvh_dxil.hpp"
 #include "ray_hybrid_ssr_pt_query_cs.hpp"
+#include "ray_hybrid_glass_query_cs.hpp"
 #include "ray_hybrid_surfel_allocate_dxil.hpp"
 #include "ray_hybrid_surfel_sample_dxil.hpp"
 #include "ray_hybrid_surfel_trace_bvh_dxil.hpp"
@@ -32,6 +34,7 @@ typedef unsigned char BYTE;
 #include "ray_hybrid_refl_svgf_temporal_dxbc.hpp"
 #include "ray_hybrid_shadow_ao_bvh_dxbc.hpp"
 #include "ray_hybrid_ssr_pt_bvh_dxbc.hpp"
+#include "ray_hybrid_glass_bvh_dxbc.hpp"
 #include "ray_hybrid_surfel_allocate_dxbc.hpp"
 #include "ray_hybrid_surfel_sample_dxbc.hpp"
 #include "ray_hybrid_surfel_trace_bvh_dxbc.hpp"
@@ -130,8 +133,84 @@ struct alignas(16) SurfelMaterialGpu {
     float albedoOpacity[4]{0.8f, 0.8f, 0.8f, 1.0f};
     float emissionFlags[4]{0.0f, 0.0f, 0.0f, 0.0f};
     float atlasRect[4]{0.0f, 0.0f, 1.0f, 1.0f};
+    float glass[4]{}; // RGB absorption per world unit, IOR (zero for non-glass)
 };
-static_assert(sizeof(SurfelMaterialGpu) == 48, "SurfelMaterialGpu must match HLSL layout");
+static_assert(sizeof(SurfelMaterialGpu) == 64, "SurfelMaterialGpu must match HLSL layout");
+
+SurfelMaterialGpu PackLightingMaterial(const RayPTMaterial& m, bool atlasEnabled) {
+    SurfelMaterialGpu gpu{};
+    const bool glass = m.transmission > 0.5f;
+    const bool cutout = glass || m.alphaCutout || m.opacity < 0.99f;
+    // Preserve the metallic tint when approximating secondary glossy hits
+    // with the irradiance grid. Only the diffuse fraction of a dielectric
+    // returns its base color at the next bounce (see PtBsdf).
+    const float dielectricGloss =
+        (1.f - std::clamp(m.metallic, 0.f, 1.f)) * std::clamp(m.smoothness, 0.f, 1.f);
+    for (int i = 0; i < 3; ++i) {
+        gpu.albedoOpacity[i] = std::clamp(m.albedo[i], 0.f, 1.f);
+        gpu.emissionFlags[i] = (std::max)(m.emission[i] * m.emissionScale, 0.f);
+        if (glass)
+            gpu.glass[i] = (1.f - gpu.albedoOpacity[i]) * (std::max)(0.f, m.extinction[i]);
+        else
+            gpu.albedoOpacity[i] *= 1.f - dielectricGloss;
+    }
+    // Dielectric interfaces have full coverage. Reuse their unused opacity
+    // component for roughness while keeping the absorption spectrum intact.
+    gpu.albedoOpacity[3] = std::clamp(glass ? m.roughness : m.opacity, 0.f, 1.f);
+    gpu.emissionFlags[3] = float((atlasEnabled && m.atlas ? 1u : 0u) | (cutout ? 2u : 0u));
+    gpu.glass[3] = glass ? std::clamp(m.ior, 1.f, 3.f) : 0.f;
+    std::copy_n(m.atlasRect.data(), 4, gpu.atlasRect);
+    return gpu;
+}
+
+std::uint32_t TriangleMaterial(const RayPTMesh& mesh, std::size_t i, std::uint32_t count) {
+    return mesh.triangleMaterial.size() == mesh.indices.size() / 3
+               ? (std::min)(mesh.triangleMaterial[i], count - 1u)
+               : 0u;
+}
+
+// Glass uses one of the sixteen D3D binding slots for the previous frame.
+// Append the material IDs to its existing index stream so it needs only
+// one SRV for both lookups. Other passes still read the original prefix.
+graphics::GraphicsBufferHandle CreateHybridIndices(const RayPTMesh& mesh, bool glass,
+                                                   std::uint32_t materialCount,
+                                                   std::string& reason) {
+    std::vector<std::uint32_t> combined;
+    if (glass) {
+        const auto count = mesh.indices.size() / 3;
+        combined.reserve(mesh.indices.size() + count);
+        combined.insert(combined.end(), mesh.indices.begin(), mesh.indices.end());
+        for (std::size_t i = 0; i < count; ++i)
+            combined.push_back(TriangleMaterial(mesh, i, materialCount));
+    }
+    const auto& data = glass ? combined : mesh.indices;
+    const auto bytes = data.size() * sizeof(std::uint32_t);
+    graphics::BufferDesc desc{graphics::BufferUsage::Structured, bytes, false};
+    desc.stride = sizeof(std::uint32_t);
+    return graphics::Graphics::CreateBuffer(desc, {data.data(), bytes}, reason);
+}
+
+// Keep the per-triangle material table at its usual offsets. The tail lists
+// emissive primitives for next-event estimation. Indices survive a BVH refit
+// and the shader fetches the current vertex positions for animated lights.
+graphics::GraphicsBufferHandle
+CreateTriangleMaterialBuffer(const RayPTMesh& mesh, const std::vector<SurfelMaterialGpu>& materials,
+                             std::uint32_t& emitterCount, std::string& reason) {
+    const auto triangleCount = mesh.indices.size() / 3;
+    std::vector<std::uint32_t> table(triangleCount);
+    for (std::size_t i = 0; i < triangleCount; ++i) {
+        const auto id = TriangleMaterial(mesh, i, static_cast<std::uint32_t>(materials.size()));
+        table[i] = id;
+        const auto& emission = materials[id].emissionFlags;
+        if (emission[0] > 0.f || emission[1] > 0.f || emission[2] > 0.f)
+            table.push_back(static_cast<std::uint32_t>(i));
+    }
+    emitterCount = static_cast<std::uint32_t>(table.size() - triangleCount);
+    const auto bytes = table.size() * sizeof(std::uint32_t);
+    graphics::BufferDesc desc{graphics::BufferUsage::Structured, bytes, false};
+    desc.stride = sizeof(std::uint32_t);
+    return graphics::Graphics::CreateBuffer(desc, {table.data(), bytes}, reason);
+}
 
 struct alignas(16) HybridGiHistoryGpu {
     std::uint32_t rgbRG = 0u;
@@ -173,8 +252,9 @@ struct alignas(16) SurfelTraceParamsGpu {
     float lightColorType[4][4]{};
     float lightDirOuter[4][4]{};
     float lightAux[4][4]{};
+    std::uint32_t skyLayout[4]{};
 };
-static_assert(sizeof(SurfelTraceParamsGpu) == 432, "SurfelTraceParamsGpu must match HLSL cbuffer");
+static_assert(sizeof(SurfelTraceParamsGpu) == 448, "SurfelTraceParamsGpu must match HLSL cbuffer");
 
 struct alignas(16) SurfelSampleParamsGpu {
     float viewInvRow0[4]{};
@@ -221,8 +301,9 @@ struct alignas(16) SsrPtParamsGpu {
     float lightColorType[4][4]{};
     float lightDirOuter[4][4]{};
     float lightAux[4][4]{};
+    std::uint32_t skyLayout[4]{};
 };
-static_assert(sizeof(SsrPtParamsGpu) == 512, "SsrPtParamsGpu must match HLSL cbuffer");
+static_assert(sizeof(SsrPtParamsGpu) == 528, "SsrPtParamsGpu must match HLSL cbuffer");
 
 struct alignas(16) ReflSvgfTemporalParamsGpu {
     float viewInvRow0[4]{};
@@ -418,7 +499,9 @@ graphics::ComputeProgramHandle CreateShadowAoProgram(bool useRayQuery, std::stri
         AddBinding(desc, graphics::ShaderBindingKind::AccelerationStructure, 4);
     else
         AddBinding(desc, graphics::ShaderBindingKind::StorageBuffer, 4, 0, true);
-    AddBinding(desc, graphics::ShaderBindingKind::StorageBuffer, 5, 0, true);
+    AddBinding(desc, graphics::ShaderBindingKind::StorageBuffer, 5, 0, false);
+    AddBinding(desc, graphics::ShaderBindingKind::StorageBuffer, 11, 0, true);
+    AddBinding(desc, graphics::ShaderBindingKind::Texture, 12);
     AddBinding(desc, graphics::ShaderBindingKind::StorageBuffer, 6, 0, true);
     AddBinding(desc, graphics::ShaderBindingKind::StorageBuffer, 7, 0, true);
     AddBinding(desc, graphics::ShaderBindingKind::StorageBuffer, 8, 0, true);
@@ -457,12 +540,13 @@ graphics::ComputeProgramHandle CreateSvgfTemporalProgram(std::string& reason) {
                sizeof(HybridSvgfTemporalParamsGpu));
     AddBinding(desc, graphics::ShaderBindingKind::Texture, 1);
     AddBinding(desc, graphics::ShaderBindingKind::Texture, 2);
-    AddBinding(desc, graphics::ShaderBindingKind::Texture, 3);
+    AddBinding(desc, graphics::ShaderBindingKind::StorageBuffer, 3, 0, false);
     AddBinding(desc, graphics::ShaderBindingKind::StorageBuffer, 4, 0, true);
     AddBinding(desc, graphics::ShaderBindingKind::StorageBuffer, 5, 0, false);
     AddBinding(desc, graphics::ShaderBindingKind::StorageTexture, 6);
     AddBinding(desc, graphics::ShaderBindingKind::StorageTexture, 7);
     AddBinding(desc, graphics::ShaderBindingKind::Texture, 8);
+    AddBinding(desc, graphics::ShaderBindingKind::Texture, 9);
     return graphics::Graphics::CreateComputeProgram(desc, reason);
 }
 
@@ -500,6 +584,7 @@ graphics::ComputeProgramHandle CreateSvgfAtrousProgram(std::string& reason) {
     AddBinding(desc, graphics::ShaderBindingKind::StorageTexture, 5);
     AddBinding(desc, graphics::ShaderBindingKind::StorageTexture, 6);
     AddBinding(desc, graphics::ShaderBindingKind::StorageTexture, 7);
+    AddBinding(desc, graphics::ShaderBindingKind::StorageBuffer, 8, 0, true);
     return graphics::Graphics::CreateComputeProgram(desc, reason);
 }
 
@@ -639,6 +724,7 @@ graphics::ComputeProgramHandle CreateSurfelSampleProgram(std::string& reason) {
     AddBinding(desc, graphics::ShaderBindingKind::StorageBuffer, 3, 0, true);
     AddBinding(desc, graphics::ShaderBindingKind::StorageBuffer, 4, 0, true);
     AddBinding(desc, graphics::ShaderBindingKind::StorageTexture, 5);
+    AddBinding(desc, graphics::ShaderBindingKind::StorageBuffer, 6);
     return graphics::Graphics::CreateComputeProgram(desc, reason);
 }
 
@@ -717,44 +803,60 @@ graphics::ComputeProgramHandle CreateGiSvgfAtrousProgram(std::string& reason) {
     return graphics::Graphics::CreateComputeProgram(desc, reason);
 }
 
-graphics::ComputeProgramHandle CreateSsrPtProgram(bool useRayQuery, std::string& reason) {
+graphics::ComputeProgramHandle CreateSsrPtProgram(bool useRayQuery, std::string& reason,
+                                                  bool glass = false) {
     graphics::ComputeProgramDesc desc;
-    desc.name = useRayQuery ? "ray_hybrid_ssr_pt_query" : "ray_hybrid_ssr_pt_bvh";
-    desc.entry = "RayHybridSsrPtFallbackCS";
+    desc.name = glass ? "ray_hybrid_glass"
+                      : (useRayQuery ? "ray_hybrid_ssr_pt_query" : "ray_hybrid_ssr_pt_bvh");
+    desc.entry = glass ? "RayHybridGlassCS" : "RayHybridSsrPtFallbackCS";
     if (!useRayQuery) {
         desc.hlsl = "#define MDS_HYBRID_SSR_PT 1\n";
+        if (glass)
+            desc.hlsl += "#define MDS_HYBRID_GLASS 1\n";
         desc.hlsl.append(reinterpret_cast<const char*>(rhi::hlsl::ray_hybrid_ssr_pt),
                          rhi::hlsl::ray_hybrid_ssr_pt_size);
     }
+    const auto setBinary = [](auto& target, const auto& blob) {
+        const auto* bytes = reinterpret_cast<const std::uint8_t*>(blob);
+        target.assign(bytes, bytes + sizeof(blob));
+    };
 #if defined(MIKUDANCESTUDIO_RAY_DXBC)
     if (!useRayQuery &&
         graphics::SystemInfo::Current().deviceType == graphics::GraphicsDeviceType::Direct3D11) {
-        desc.dxbc.assign(ray_hybrid_ssr_pt_bvh_dxbc,
-                         ray_hybrid_ssr_pt_bvh_dxbc + sizeof(ray_hybrid_ssr_pt_bvh_dxbc));
+        if (glass)
+            setBinary(desc.dxbc, ray_hybrid_glass_bvh_dxbc);
+        else
+            setBinary(desc.dxbc, ray_hybrid_ssr_pt_bvh_dxbc);
         desc.hlsl.clear();
     }
 #endif
 #if defined(MIKUDANCESTUDIO_RAY_DXIL)
     if (graphics::SystemInfo::Current().deviceType == graphics::GraphicsDeviceType::Direct3D12) {
         if (useRayQuery) {
-            desc.dxil.assign(ray_hybrid_ssr_pt_query_cs,
-                             ray_hybrid_ssr_pt_query_cs + sizeof(ray_hybrid_ssr_pt_query_cs));
+            if (glass)
+                setBinary(desc.dxil, ray_hybrid_glass_query_cs);
+            else
+                setBinary(desc.dxil, ray_hybrid_ssr_pt_query_cs);
         } else {
-            desc.dxil.assign(ray_hybrid_ssr_pt_bvh_dxil,
-                             ray_hybrid_ssr_pt_bvh_dxil + sizeof(ray_hybrid_ssr_pt_bvh_dxil));
+            if (glass)
+                setBinary(desc.dxil, ray_hybrid_glass_bvh_dxil);
+            else
+                setBinary(desc.dxil, ray_hybrid_ssr_pt_bvh_dxil);
             desc.hlsl.clear();
         }
     }
 #endif
 #if defined(MIKUDANCESTUDIO_RAY_SPIRV)
     if (useRayQuery) {
-        const auto* bytes =
-            reinterpret_cast<const std::uint8_t*>(rhi::spirv::ray_hybrid_ssr_pt_query_cs);
-        desc.spirv.assign(bytes, bytes + sizeof(rhi::spirv::ray_hybrid_ssr_pt_query_cs));
+        if (glass)
+            setBinary(desc.spirv, rhi::spirv::ray_hybrid_glass_query_cs);
+        else
+            setBinary(desc.spirv, rhi::spirv::ray_hybrid_ssr_pt_query_cs);
     } else {
-        const auto* bytes =
-            reinterpret_cast<const std::uint8_t*>(rhi::spirv::ray_hybrid_ssr_pt_bvh_cs);
-        desc.spirv.assign(bytes, bytes + sizeof(rhi::spirv::ray_hybrid_ssr_pt_bvh_cs));
+        if (glass)
+            setBinary(desc.spirv, rhi::spirv::ray_hybrid_glass_bvh_cs);
+        else
+            setBinary(desc.spirv, rhi::spirv::ray_hybrid_ssr_pt_bvh_cs);
     }
 #endif
     AddBinding(desc, graphics::ShaderBindingKind::Constants, 0, sizeof(SsrPtParamsGpu));
@@ -770,7 +872,10 @@ graphics::ComputeProgramHandle CreateSsrPtProgram(bool useRayQuery, std::string&
     AddBinding(desc, graphics::ShaderBindingKind::StorageBuffer, 7, 0, true);
     AddBinding(desc, graphics::ShaderBindingKind::StorageBuffer, 8, 0, true);
     AddBinding(desc, graphics::ShaderBindingKind::StorageBuffer, 9, 0, true);
-    AddBinding(desc, graphics::ShaderBindingKind::StorageBuffer, 10, 0, true);
+    if (glass)
+        AddBinding(desc, graphics::ShaderBindingKind::Texture, 10);
+    else
+        AddBinding(desc, graphics::ShaderBindingKind::StorageBuffer, 10, 0, true);
     AddBinding(desc, graphics::ShaderBindingKind::StorageBuffer, 11, 0, true);
     AddBinding(desc, graphics::ShaderBindingKind::StorageBuffer, 12, 0, true);
     AddBinding(desc, graphics::ShaderBindingKind::StorageBuffer, 13, 0, true);
@@ -884,7 +989,9 @@ void PackVertices(const RayPTMesh& mesh, std::vector<float>& pos4, std::vector<f
 bool SameLightingMaterial(const RayPTMaterial& a, const RayPTMaterial& b) {
     return a.albedo == b.albedo && a.opacity == b.opacity && a.emission == b.emission &&
            a.emissionScale == b.emissionScale && a.atlas == b.atlas &&
-           a.alphaCutout == b.alphaCutout && a.atlasRect == b.atlasRect;
+           a.alphaCutout == b.alphaCutout && a.atlasRect == b.atlasRect &&
+           a.transmission == b.transmission && a.ior == b.ior && a.roughness == b.roughness &&
+           a.extinction == b.extinction && a.smoothness == b.smoothness && a.metallic == b.metallic;
 }
 
 } // namespace
@@ -1014,6 +1121,49 @@ struct RayHybridRtResources::GeometryCache {
     std::vector<float> positions, normals;
 };
 
+// Refracted endpoints have no single opaque motion vector. Reuse only
+// across identical camera, geometry and lighting inputs. In particular a
+// topology-preserving refit can move an offscreen object in a reflection.
+struct RayHybridRtResources::GlassHistory {
+    graphics::ComputeTextureHandle images[2]{};
+    std::uint32_t previous = 0;
+    bool valid = false;
+    bool prepared = false;
+    bool reuse = false;
+    struct Key {
+        SsrPtParamsGpu params{};
+        graphics::Matrix4x4 projection{};
+        graphics::TextureHandle sky{};
+    } last, pending;
+
+    void Prepare(const SsrPtParamsGpu& params, const RaySceneInputs& scene, bool allow) {
+        pending = {params, scene.camera.proj, scene.skyboxTexture};
+        pending.params.dimsFrame[2] = 0;  // frame index
+        pending.params.bvhMatInfo[3] = 0; // surfel update stamp
+        reuse =
+            allow && valid && pending.sky.value == last.sky.value &&
+            std::memcmp(&pending.params, &last.params, sizeof(params)) == 0 &&
+            std::memcmp(pending.projection.m, last.projection.m, sizeof(pending.projection.m)) == 0;
+    }
+
+    void Invalidate() { valid = prepared = reuse = false; }
+};
+
+graphics::ComputeTextureHandle RayHybridRtResources::GlassTexture() const {
+    if (!glassHistory_)
+        return {};
+    return glassHistory_->images[glassHistory_->previous ^ std::uint32_t(glassHistory_->prepared)];
+}
+
+graphics::ComputeTextureHandle RayHybridRtResources::PreviousGlassTexture() const {
+    return glassHistory_ ? glassHistory_->images[glassHistory_->previous]
+                         : graphics::ComputeTextureHandle{};
+}
+
+bool RayHybridRtResources::ReusingGlass() const {
+    return glassHistory_ && glassHistory_->prepared && glassHistory_->reuse;
+}
+
 RayHybridRtResources::RayHybridRtResources() = default;
 
 RayHybridRtResources::~RayHybridRtResources() {
@@ -1038,6 +1188,8 @@ void RayHybridRtResources::ClearAlbedoAtlas() {
 }
 
 void RayHybridRtResources::ReleaseGeometry(bool keepStaticBlas, bool keepAtlas) {
+    if (glassHistory_)
+        glassHistory_->Invalidate();
     geometryCache_.reset();
     if (tlas_) {
         graphics::Graphics::Destroy(tlas_);
@@ -1082,8 +1234,10 @@ void RayHybridRtResources::ReleaseGeometry(bool keepStaticBlas, bool keepAtlas) 
     usesRayQuery_ = false;
     hasAlphaCutout_ = false;
     bvhNodeCount_ = 0;
+    firstNonGlassNode_ = 0;
     bvhTriangleOffset_ = 0;
     triangleCount_ = 0;
+    emitterTriangleCount_ = 0;
     materialCount_ = 0;
 }
 
@@ -1096,7 +1250,9 @@ void RayHybridRtResources::ReleaseRenderTargets() {
     }
     shadowAoProgramIsRayQuery_ = false;
 
-    for (auto* buf : {&shadowAoParams_, &svgfTemporalParams_}) {
+    glassLightCapacity_ = 0;
+    hasFocusHistory_ = false;
+    for (auto* buf : {&shadowAoParams_, &svgfTemporalParams_, &glassLight_, &glassClearParams_}) {
         if (*buf) {
             graphics::Graphics::Destroy(*buf);
             *buf = {};
@@ -1173,7 +1329,8 @@ void RayHybridRtResources::ReleaseSurfelGiResources() {
 }
 
 void RayHybridRtResources::ReleaseSsrPtResources() {
-    for (auto* prog : {&ssrPtProgram_, &reflSvgfTemporalProgram_, &reflSvgfAtrousProgram_}) {
+    for (auto* prog :
+         {&glassProgram_, &ssrPtProgram_, &reflSvgfTemporalProgram_, &reflSvgfAtrousProgram_}) {
         if (*prog) {
             graphics::Graphics::Destroy(*prog);
             *prog = {};
@@ -1200,6 +1357,12 @@ void RayHybridRtResources::ReleaseSsrPtResources() {
             buf = {};
         }
     }
+    if (glassHistory_) {
+        for (auto image : glassHistory_->images)
+            if (image)
+                graphics::Graphics::Destroy(image);
+        glassHistory_.reset();
+    }
     for (auto* tex :
          {&rawReflection_, &reflAtrousPing_[0], &reflAtrousPing_[1], &outputReflection_}) {
         if (*tex) {
@@ -1221,7 +1384,10 @@ void RayHybridRtResources::Release() {
 }
 
 void RayHybridRtResources::ResetHistory() {
+    if (glassHistory_)
+        glassHistory_->Invalidate();
     hasHistory_ = false;
+    hasFocusHistory_ = false;
     hasGiHistory_ = false;
     hasReflHistory_ = false;
     shadowAoPrepared_ = false;
@@ -1324,29 +1490,14 @@ bool RayHybridRtResources::BuildMergedGeometry(const RayPTMesh& mesh, std::strin
     if (materials && !materials->empty()) {
         gpuMaterials.reserve(materials->size());
         for (const auto& m : *materials) {
-            SurfelMaterialGpu gm{};
-            gm.albedoOpacity[0] = std::clamp(m.albedo[0], 0.0f, 1.0f);
-            gm.albedoOpacity[1] = std::clamp(m.albedo[1], 0.0f, 1.0f);
-            gm.albedoOpacity[2] = std::clamp(m.albedo[2], 0.0f, 1.0f);
-            gm.albedoOpacity[3] = std::clamp(m.opacity, 0.0f, 1.0f);
-            gm.emissionFlags[0] = (std::max)(m.emission[0] * m.emissionScale, 0.0f);
-            gm.emissionFlags[1] = (std::max)(m.emission[1] * m.emissionScale, 0.0f);
-            gm.emissionFlags[2] = (std::max)(m.emission[2] * m.emissionScale, 0.0f);
-            const bool hasAtlas = atlasEnabled_ && m.atlas;
-            const bool cutout = m.alphaCutout || (m.opacity < 0.99f);
-            const std::uint32_t flags = (hasAtlas ? 1u : 0u) | (cutout ? 2u : 0u);
-            gm.emissionFlags[3] = static_cast<float>(flags);
-            gm.atlasRect[0] = m.atlasRect[0];
-            gm.atlasRect[1] = m.atlasRect[1];
-            gm.atlasRect[2] = m.atlasRect[2];
-            gm.atlasRect[3] = m.atlasRect[3];
-            if (cutout)
-                hasAlphaCutout_ = true;
-            gpuMaterials.push_back(gm);
+            gpuMaterials.push_back(PackLightingMaterial(m, atlasEnabled_));
+            hasAlphaCutout_ |= (std::uint32_t(gpuMaterials.back().emissionFlags[3]) & 2u) != 0;
         }
     } else {
         gpuMaterials.push_back(SurfelMaterialGpu{});
     }
+    hasGlass_ = std::any_of(gpuMaterials.begin(), gpuMaterials.end(),
+                            [](const auto& m) { return m.glass[3] > 0.f; });
     materialCount_ = static_cast<std::uint32_t>(gpuMaterials.size());
 
     if (usesRayQuery_) {
@@ -1370,7 +1521,14 @@ bool RayHybridRtResources::BuildMergedGeometry(const RayPTMesh& mesh, std::strin
             return false;
         }
     } else {
-        SceneBvh bvh = BuildSceneBvh(mesh.positions, mesh.indices);
+        std::vector<std::uint8_t> glass;
+        if (hasGlass_) {
+            glass.resize(triCount);
+            for (std::size_t i = 0; i < triCount; ++i)
+                glass[i] = gpuMaterials[TriangleMaterial(mesh, i, materialCount_)].glass[3] > 0.f;
+        }
+        SceneBvh bvh = BuildSceneBvh(mesh.positions, mesh.indices, glass);
+        firstNonGlassNode_ = bvh.firstNonGlassNode;
         if (bvh.data.empty() || bvh.nodeCount == 0u) {
             reason = "hybrid_rt_bvh_build_failed";
             ReleaseGeometry();
@@ -1415,27 +1573,14 @@ bool RayHybridRtResources::BuildMergedGeometry(const RayPTMesh& mesh, std::strin
         return false;
     }
 
-    graphics::BufferDesc idxDesc{graphics::BufferUsage::Structured,
-                                 mesh.indices.size() * sizeof(std::uint32_t), false};
-    idxDesc.stride = sizeof(std::uint32_t);
-    indicesBuffer_ = graphics::Graphics::CreateBuffer(
-        idxDesc, {mesh.indices.data(), mesh.indices.size() * sizeof(std::uint32_t)}, reason);
+    indicesBuffer_ = CreateHybridIndices(mesh, hasGlass_, materialCount_, reason);
     if (!indicesBuffer_) {
         ReleaseGeometry();
         return false;
     }
 
-    std::vector<std::uint32_t> triMats(triCount, 0u);
-    if (mesh.triangleMaterial.size() == triCount) {
-        for (std::size_t t = 0; t < triCount; ++t)
-            triMats[t] = (std::min)(mesh.triangleMaterial[t], materialCount_ - 1u);
-    }
-
-    graphics::BufferDesc triMatDesc{graphics::BufferUsage::Structured,
-                                    triMats.size() * sizeof(std::uint32_t), false};
-    triMatDesc.stride = sizeof(std::uint32_t);
-    triMaterialBuffer_ = graphics::Graphics::CreateBuffer(
-        triMatDesc, {triMats.data(), triMats.size() * sizeof(std::uint32_t)}, reason);
+    triMaterialBuffer_ =
+        CreateTriangleMaterialBuffer(mesh, gpuMaterials, emitterTriangleCount_, reason);
     if (!triMaterialBuffer_) {
         ReleaseGeometry();
         return false;
@@ -1557,6 +1702,8 @@ bool RayHybridRtResources::BuildGeometrySplit(const RayPTMesh& staticMesh,
                    previous->materials.end(), SameLightingMaterial);
     if (continuing && !wantRayQuery) {
         auto& cache = *geometryCache_;
+        if (glassHistory_)
+            glassHistory_->Invalidate();
         RefitSceneBvh(cache.bvh, merged.positions, merged.indices);
         PackVertices(merged, cache.positions, cache.normals);
         const auto upload = [&](graphics::GraphicsBufferHandle handle,
@@ -1595,7 +1742,7 @@ bool RayHybridRtResources::BuildGeometrySplit(const RayPTMesh& staticMesh,
 
     auto hasCutout = [](const std::vector<RayPTMaterial>& mats) {
         for (const auto& m : mats) {
-            if (m.alphaCutout || m.opacity < 0.99f)
+            if (m.transmission > 0.5f || m.alphaCutout || m.opacity < 0.99f)
                 return true;
         }
         return false;
@@ -1687,26 +1834,12 @@ bool RayHybridRtResources::BuildGeometrySplit(const RayPTMesh& staticMesh,
     std::vector<SurfelMaterialGpu> gpuMaterials;
     hasAlphaCutout_ = staticHasAlphaCutout_ || dynCutout;
     gpuMaterials.reserve(mergedMats.size());
-    for (const auto& m : mergedMats) {
-        SurfelMaterialGpu gm{};
-        gm.albedoOpacity[0] = std::clamp(m.albedo[0], 0.0f, 1.0f);
-        gm.albedoOpacity[1] = std::clamp(m.albedo[1], 0.0f, 1.0f);
-        gm.albedoOpacity[2] = std::clamp(m.albedo[2], 0.0f, 1.0f);
-        gm.albedoOpacity[3] = std::clamp(m.opacity, 0.0f, 1.0f);
-        gm.emissionFlags[0] = (std::max)(m.emission[0] * m.emissionScale, 0.0f);
-        gm.emissionFlags[1] = (std::max)(m.emission[1] * m.emissionScale, 0.0f);
-        gm.emissionFlags[2] = (std::max)(m.emission[2] * m.emissionScale, 0.0f);
-        const bool hasAtlas = atlasEnabled_ && m.atlas;
-        const bool cutout = m.alphaCutout || (m.opacity < 0.99f);
-        gm.emissionFlags[3] = static_cast<float>((hasAtlas ? 1u : 0u) | (cutout ? 2u : 0u));
-        gm.atlasRect[0] = m.atlasRect[0];
-        gm.atlasRect[1] = m.atlasRect[1];
-        gm.atlasRect[2] = m.atlasRect[2];
-        gm.atlasRect[3] = m.atlasRect[3];
-        gpuMaterials.push_back(gm);
-    }
+    for (const auto& m : mergedMats)
+        gpuMaterials.push_back(PackLightingMaterial(m, atlasEnabled_));
     if (gpuMaterials.empty())
         gpuMaterials.push_back(SurfelMaterialGpu{});
+    hasGlass_ = std::any_of(gpuMaterials.begin(), gpuMaterials.end(),
+                            [](const auto& m) { return m.glass[3] > 0.f; });
     materialCount_ = static_cast<std::uint32_t>(gpuMaterials.size());
 
     std::vector<float> pos4, norm4;
@@ -1721,18 +1854,9 @@ bool RayHybridRtResources::BuildGeometrySplit(const RayPTMesh& staticMesh,
     normDesc.stride = 16u;
     normalsBuffer_ = graphics::Graphics::CreateBuffer(
         normDesc, {norm4.data(), norm4.size() * sizeof(float)}, reason);
-    graphics::BufferDesc idxDesc{graphics::BufferUsage::Structured,
-                                 merged.indices.size() * sizeof(std::uint32_t), false};
-    idxDesc.stride = sizeof(std::uint32_t);
-    indicesBuffer_ = graphics::Graphics::CreateBuffer(
-        idxDesc, {merged.indices.data(), merged.indices.size() * sizeof(std::uint32_t)}, reason);
-    graphics::BufferDesc triMatDesc{graphics::BufferUsage::Structured,
-                                    merged.triangleMaterial.size() * sizeof(std::uint32_t), false};
-    triMatDesc.stride = sizeof(std::uint32_t);
-    triMaterialBuffer_ = graphics::Graphics::CreateBuffer(
-        triMatDesc,
-        {merged.triangleMaterial.data(), merged.triangleMaterial.size() * sizeof(std::uint32_t)},
-        reason);
+    indicesBuffer_ = CreateHybridIndices(merged, hasGlass_, materialCount_, reason);
+    triMaterialBuffer_ =
+        CreateTriangleMaterialBuffer(merged, gpuMaterials, emitterTriangleCount_, reason);
     graphics::BufferDesc matDesc{graphics::BufferUsage::Structured,
                                  gpuMaterials.size() * sizeof(SurfelMaterialGpu), false};
     matDesc.stride = sizeof(SurfelMaterialGpu);
@@ -1829,6 +1953,10 @@ bool RayHybridRtResources::EnsureSurfelGiPrograms(std::string& reason) {
 }
 
 bool RayHybridRtResources::EnsureSsrPtPrograms(std::string& reason) {
+    if (glassProgram_ && ssrPtProgramIsRayQuery_ != usesRayQuery_) {
+        graphics::Graphics::Destroy(glassProgram_);
+        glassProgram_ = {};
+    }
     if (!ssrPtProgram_ || ssrPtProgramIsRayQuery_ != usesRayQuery_) {
         if (ssrPtProgram_) {
             graphics::Graphics::Destroy(ssrPtProgram_);
@@ -2072,6 +2200,61 @@ bool RayHybridRtResources::EnsureSurfelGiResources(std::uint32_t width, std::uin
     return true;
 }
 
+bool RayHybridRtResources::CreateSpecularInputs(std::string& reason) {
+    const SsrPtParamsGpu initSsr{};
+    ssrPtParams_ =
+        graphics::Graphics::CreateBuffer({graphics::BufferUsage::Constant, sizeof(initSsr), true},
+                                         {&initSsr, sizeof(initSsr)}, reason);
+    if (!ssrPtParams_)
+        return false;
+    // 1-element dummy SurfelGI buffers bound when SurfelGI is disabled.
+    const SurfelDataGpu dummySurfel{};
+    graphics::BufferDesc dsd{graphics::BufferUsage::Structured, sizeof(dummySurfel), false};
+    dsd.stride = sizeof(SurfelDataGpu);
+    dummySurfelPool_ =
+        graphics::Graphics::CreateBuffer(dsd, {&dummySurfel, sizeof(dummySurfel)}, reason);
+    const std::uint32_t dummyStamp = 0u;
+    graphics::BufferDesc dst{graphics::BufferUsage::Structured, sizeof(dummyStamp), false};
+    dst.stride = sizeof(std::uint32_t);
+    dummySurfelStamp_ =
+        graphics::Graphics::CreateBuffer(dst, {&dummyStamp, sizeof(dummyStamp)}, reason);
+    return dummySurfelPool_ && dummySurfelStamp_;
+}
+
+bool RayHybridRtResources::EnsureGlassResources(std::uint32_t width, std::uint32_t height,
+                                                std::string& reason) {
+    if (!HasGeometry() || !width || !height) {
+        reason = "hybrid_glass_requires_trace_resources";
+        return false;
+    }
+    // When reflections are disabled, skip SSR programs, history buffers and
+    // the wavelet chain. Glass only needs the shared tracing inputs.
+    if (reflWidth_ != width || reflHeight_ != height || ssrPtProgramIsRayQuery_ != usesRayQuery_) {
+        ReleaseSsrPtResources();
+        if (!CreateSpecularInputs(reason)) {
+            ReleaseSsrPtResources();
+            return false;
+        }
+        reflWidth_ = reflTraceWidth_ = width;
+        reflHeight_ = reflTraceHeight_ = height;
+        ssrPtProgramIsRayQuery_ = usesRayQuery_;
+    }
+    if (!glassProgram_)
+        glassProgram_ = CreateSsrPtProgram(usesRayQuery_, reason, true);
+    if (!glassProgram_)
+        return false;
+    if (!glassHistory_)
+        glassHistory_ = std::make_unique<GlassHistory>();
+    for (auto& image : glassHistory_->images) {
+        if (!image)
+            image = graphics::Graphics::CreateComputeTexture(
+                {reflWidth_, reflHeight_, graphics::GraphicsFormat::Rgba16Float}, reason);
+        if (!image)
+            return false;
+    }
+    return true;
+}
+
 bool RayHybridRtResources::EnsureSsrPtResources(std::uint32_t width, std::uint32_t height,
                                                 std::string& reason, bool halfRes) {
     reason.clear();
@@ -2089,20 +2272,16 @@ bool RayHybridRtResources::EnsureSsrPtResources(std::uint32_t width, std::uint32
     }
 
     ReleaseSsrPtResources();
-    if (!EnsureSsrPtPrograms(reason)) {
+    if (!EnsureSsrPtPrograms(reason) || !CreateSpecularInputs(reason)) {
         ReleaseSsrPtResources();
         return false;
     }
 
-    const SsrPtParamsGpu initSsr{};
-    ssrPtParams_ =
-        graphics::Graphics::CreateBuffer({graphics::BufferUsage::Constant, sizeof(initSsr), true},
-                                         {&initSsr, sizeof(initSsr)}, reason);
     const ReflSvgfTemporalParamsGpu initTemp{};
     reflSvgfTemporalParams_ =
         graphics::Graphics::CreateBuffer({graphics::BufferUsage::Constant, sizeof(initTemp), true},
                                          {&initTemp, sizeof(initTemp)}, reason);
-    if (!ssrPtParams_ || !reflSvgfTemporalParams_) {
+    if (!reflSvgfTemporalParams_) {
         ReleaseSsrPtResources();
         return false;
     }
@@ -2130,22 +2309,6 @@ bool RayHybridRtResources::EnsureSsrPtResources(std::uint32_t width, std::uint32
             ReleaseSsrPtResources();
             return false;
         }
-    }
-
-    // 1-element dummy SurfelGI buffers bound when SurfelGI is disabled.
-    const SurfelDataGpu dummySurfel{};
-    graphics::BufferDesc dsd{graphics::BufferUsage::Structured, sizeof(dummySurfel), false};
-    dsd.stride = sizeof(SurfelDataGpu);
-    dummySurfelPool_ =
-        graphics::Graphics::CreateBuffer(dsd, {&dummySurfel, sizeof(dummySurfel)}, reason);
-    const std::uint32_t dummyStamp = 0u;
-    graphics::BufferDesc dst{graphics::BufferUsage::Structured, sizeof(dummyStamp), false};
-    dst.stride = sizeof(std::uint32_t);
-    dummySurfelStamp_ =
-        graphics::Graphics::CreateBuffer(dst, {&dummyStamp, sizeof(dummyStamp)}, reason);
-    if (!dummySurfelPool_ || !dummySurfelStamp_) {
-        ReleaseSsrPtResources();
-        return false;
     }
 
     const graphics::ComputeTextureDesc traceDesc{traceW, traceH,
@@ -2184,7 +2347,7 @@ bool RayHybridRtResources::Build(const RayPTMesh& mesh, std::uint32_t width, std
 
 bool RayHybridRtResources::UpdateParams(const RaySceneInputs& scene, bool traceShadows,
                                         bool traceAo, std::string& reason, bool allowHistory,
-                                        bool hasMotionVectors) {
+                                        bool hasMotionVectors, bool hasGlassMask) {
     shadowAoPrepared_ = false;
     if (!Valid() || scene.width != width_ || scene.height != height_) {
         reason = "hybrid_rt_resources_not_ready";
@@ -2216,6 +2379,7 @@ bool RayHybridRtResources::UpdateParams(const RaySceneInputs& scene, bool traceS
     pShadow.aoScale[0] = std::clamp(scene.config.hybridRtaoIntensity, 0.05f, 4.0f);
     pShadow.aoScale[1] = float(std::clamp(scene.config.hybridShadowSamples, 1u, 16u));
     pShadow.aoScale[2] = float(std::clamp(scene.config.hybridRtaoSamples, 1u, 32u));
+    pShadow.aoScale[3] = hasGlassMask ? 1.f : 0.f;
     pShadow.dimsFlags[0] = traceWidth_;
     pShadow.dimsFlags[1] = traceHeight_;
     pShadow.dimsFlags[2] = frameIndex_;
@@ -2223,6 +2387,39 @@ bool RayHybridRtResources::UpdateParams(const RaySceneInputs& scene, bool traceS
     pShadow.bvhInfo[0] = bvhNodeCount_;
     pShadow.bvhInfo[1] = bvhTriangleOffset_;
     pShadow.bvhInfo[2] = (std::max)(materialCount_, 1u);
+    // Chroma is kept separate from scalar SVGF moments and the bent AO normal.
+    const bool glassLight = traceShadows && hasGlass_;
+    focusSunlight_ = glassLight && scene.config.sunIntensity > 0.f;
+    pShadow.bvhInfo[3] = (glassLight ? 1u : 0u) | (focusSunlight_ ? 2u : 0u);
+    if (focusSunlight_ && !glassClearParams_) {
+        // The trace dimensions remain fixed for the lifetime of these targets.
+        HybridShadowAoParamsGpu clear{};
+        clear.dimsFlags[0] = traceWidth_;
+        clear.dimsFlags[1] = traceHeight_;
+        clear.dimsFlags[3] = 4u;
+        glassClearParams_ =
+            graphics::Graphics::CreateBuffer({graphics::BufferUsage::Constant, sizeof(clear), true},
+                                             {&clear, sizeof(clear)}, reason);
+        if (!glassClearParams_)
+            return false;
+    }
+    // Two uint2 records per raw pixel, plus two disjoint FP16 RGBA history
+    // planes only when focusing. At most 32 B/pixel, like the SVGF history.
+    const std::size_t count =
+        glassLight ? std::size_t(traceWidth_) * traceHeight_ * (focusSunlight_ ? 4u : 2u) : 1u;
+    if (count > glassLightCapacity_) {
+        graphics::BufferDesc desc{graphics::BufferUsage::Structured, count * 8u, false};
+        desc.stride = 8;
+        desc.preferDeviceLocal = true;
+        auto buffer = graphics::Graphics::CreateBuffer(desc, {}, reason);
+        if (!buffer)
+            return false;
+        if (glassLight_)
+            graphics::Graphics::Destroy(glassLight_);
+        glassLight_ = buffer;
+        glassLightCapacity_ = count;
+        hasFocusHistory_ = false;
+    }
     pShadow.atlasInfo[0] = atlasWidth_;
     pShadow.atlasInfo[1] = atlasHeight_;
     pShadow.atlasInfo[2] = atlasEnabled_ ? 1u : 0u;
@@ -2258,7 +2455,12 @@ bool RayHybridRtResources::UpdateParams(const RaySceneInputs& scene, bool traceS
     pTemp.dimsFlags[0] = traceWidth_;
     pTemp.dimsFlags[1] = traceHeight_;
     pTemp.dimsFlags[2] = reuseHistory ? 1u : 0u;
-    pTemp.dimsFlags[3] = (useSvgf ? 0u : 1u) | (hasMotionVectors ? 2u : 0u);
+    pendingSun_ = {sunDirW[0], sunDirW[1], sunDirW[2], pShadow.sunDirRadius[3]};
+    const bool reuseFocus =
+        focusSunlight_ && reuseHistory && hasFocusHistory_ && pendingSun_ == previousSun_;
+    pTemp.dimsFlags[3] = (useSvgf ? 0u : 1u) | (hasMotionVectors ? 2u : 0u) |
+                         (focusSunlight_ ? 4u : 0u) | (historyIndex_ << 3u) |
+                         (reuseFocus ? 16u : 0u);
     if (!graphics::Graphics::WriteBuffer(svgfTemporalParams_, {&pTemp, sizeof(pTemp)}, reason))
         return false;
 
@@ -2273,7 +2475,8 @@ bool RayHybridRtResources::UpdateParams(const RaySceneInputs& scene, bool traceS
         pAtrous.dimsStep[0] = upsample ? width_ : traceWidth_;
         pAtrous.dimsStep[1] = upsample ? height_ : traceHeight_;
         pAtrous.dimsStep[2] = useSvgf ? (1u << iter) : 0u;
-        pAtrous.dimsStep[3] = isFinal ? 1u : 0u;
+        pAtrous.dimsStep[3] =
+            isFinal ? (1u | (pShadow.bvhInfo[3] << 1u) | (historyIndex_ << 3u)) : 0u;
         pAtrous.phiParams[0] = std::clamp(scene.config.hybridSvgfPhiColor, 0.1f, 64.0f);
         pAtrous.phiParams[1] = std::clamp(scene.config.hybridSvgfPhiNormal, 1.0f, 256.0f);
         pAtrous.phiParams[2] = std::clamp(scene.config.hybridSvgfPhiDepth, 0.05f, 32.0f);
@@ -2358,18 +2561,22 @@ bool RayHybridRtResources::UpdateSurfelGiParams(const RaySceneInputs& scene, std
     pTrace.frameRayCounts[3] = (std::max)(materialCount_, 1u);
     pTrace.bvhInfo[0] = bvhNodeCount_;
     pTrace.bvhInfo[1] = bvhTriangleOffset_;
+    pTrace.bvhInfo[2] = triangleCount_;
+    pTrace.bvhInfo[3] = emitterTriangleCount_;
     pTrace.atlasInfo[0] = atlasWidth_;
     pTrace.atlasInfo[1] = atlasHeight_;
     pTrace.atlasInfo[2] = atlasEnabled_ ? 1u : 0u;
     pTrace.atlasInfo[3] = hasAlphaCutout_ ? 1u : 0u;
     pTrace.skyboxInfo[0] = scene.skyboxTexture ? (std::max)(scene.skyboxMaxRange, 0.0f) : 0.0f;
+    pTrace.skyLayout[0] = scene.skyboxSourceHeight;
     pTrace.skyboxInfo[1] = scene.config.skyboxRotation;
     pTrace.skyboxInfo[3] = pAlloc.cameraFov[2];
-    pTrace.skyboxInfo[2] = (std::max)(scene.config.skyboxExposure, 0.0f);
+    pTrace.skyboxInfo[2] = scene.config.SkyboxRadianceScale();
     FillHybridAnalyticLights(scene, pTrace.lightMeta, pTrace.lightPosRange, pTrace.lightColorType,
                              pTrace.lightDirOuter, pTrace.lightAux);
     pTrace.lightMeta[1] = std::clamp(scene.config.hybridSurfelTimeSlice, 1u, 8u);
-    pTrace.lightMeta[2] = hasGiHistory_ && frameIndex_ >= 2u ? 1u : 0u;
+    pTrace.lightMeta[2] = hasGiHistory_ && frameIndex_ >= 1u ? 1u : 0u;
+    pTrace.lightMeta[3] = hasGlass_ ? 1u : 0u;
     if (!graphics::Graphics::WriteBuffer(surfelTraceParams_, {&pTrace, sizeof(pTrace)}, reason))
         return false;
 
@@ -2415,6 +2622,7 @@ bool RayHybridRtResources::UpdateSurfelGiParams(const RaySceneInputs& scene, std
     pGiTemp.cameraParams[3] = std::clamp(scene.config.svgfNormalDot, 0.5f, 0.999f);
     pGiTemp.temporalParams[0] = float(std::clamp(scene.config.hybridSvgfMaxHistory, 1u, 64u));
     pGiTemp.temporalParams[1] = std::clamp(scene.config.hybridSvgfTemporalAlpha, 0.01f, 1.0f);
+    pGiTemp.temporalParams[2] = float(pTrace.lightMeta[1]);
     pGiTemp.dimsFlags[0] = giTraceWidth_;
     pGiTemp.dimsFlags[1] = giTraceHeight_;
     pGiTemp.dimsFlags[2] = reuseHistory ? 1u : 0u;
@@ -2456,9 +2664,15 @@ bool RayHybridRtResources::UpdateSurfelGiParams(const RaySceneInputs& scene, std
 
 bool RayHybridRtResources::UpdateSsrPtParams(const RaySceneInputs& scene, bool useSurfelGi,
                                              std::string& reason, bool allowHistory,
-                                             bool hasMotionVectors) {
+                                             bool hasMotionVectors, bool glassOnly,
+                                             bool traceGlass) {
     reflPrepared_ = false;
-    if (!SsrPtValid() || scene.width != reflWidth_ || scene.height != reflHeight_) {
+    if (glassHistory_)
+        glassHistory_->prepared = false;
+    const bool ready = glassOnly
+                           ? (HasGeometry() && glassProgram_ && GlassTexture() && ssrPtParams_)
+                           : SsrPtValid();
+    if (!ready || scene.width != reflWidth_ || scene.height != reflHeight_) {
         reason = "hybrid_ssr_pt_not_ready";
         return false;
     }
@@ -2517,13 +2731,34 @@ bool RayHybridRtResources::UpdateSsrPtParams(const RaySceneInputs& scene, bool u
     pSsr.atlasInfo[2] = atlasEnabled_ ? 1u : 0u;
     pSsr.atlasInfo[3] = hasAlphaCutout_ ? 1u : 0u;
     pSsr.skyboxInfo[0] = scene.skyboxTexture ? (std::max)(scene.skyboxMaxRange, 0.0f) : 0.0f;
+    pSsr.skyLayout[0] = scene.skyboxSourceHeight;
     pSsr.skyboxInfo[1] = scene.config.skyboxRotation;
     pSsr.skyboxInfo[3] = SurfelCascadeStart(cellSize, scene.camera.tanHalfFovY);
-    pSsr.skyboxInfo[2] = (std::max)(scene.config.skyboxExposure, 0.0f);
+    pSsr.skyboxInfo[2] = scene.config.SkyboxRadianceScale();
     FillHybridAnalyticLights(scene, pSsr.lightMeta, pSsr.lightPosRange, pSsr.lightColorType,
                              pSsr.lightDirOuter, pSsr.lightAux);
+    pSsr.lightMeta[1] = hasGlass_ ? triangleCount_ * 3u : 0u;
+    pSsr.lightMeta[2] = firstNonGlassNode_;
+    const bool glass = traceGlass || glassOnly;
+    if (glass) {
+        if (!glassHistory_ || !glassProgram_ || !glassHistory_->images[0] ||
+            !glassHistory_->images[1]) {
+            reason = "hybrid_glass_not_ready";
+            return false;
+        }
+        glassHistory_->Prepare(pSsr, scene, allowHistory && scene.config.hybridSvgf);
+        if (glassHistory_->reuse)
+            pSsr.dimsFrame[3] |= 4u;
+    }
     if (!graphics::Graphics::WriteBuffer(ssrPtParams_, {&pSsr, sizeof(pSsr)}, reason))
         return false;
+    if (glassOnly) {
+        pendingView_ = view;
+        pendingViewProj_ = currViewProj;
+        glassHistory_->prepared = true;
+        hasReflHistory_ = false;
+        return true;
+    }
 
     const bool useSvgf = scene.config.hybridSvgf;
     const bool reuseHistory = useSvgf && allowHistory && hasReflHistory_;
@@ -2559,9 +2794,12 @@ bool RayHybridRtResources::UpdateSsrPtParams(const RaySceneInputs& scene, bool u
     if (!graphics::Graphics::WriteBuffer(reflSvgfTemporalParams_, {&pTemp, sizeof(pTemp)}, reason))
         return false;
 
-    const std::uint32_t iterations =
-        useSvgf ? std::clamp(scene.config.hybridSvgfAtrousIterations, 1u, kMaxAtrousIterations)
-                : 1u;
+    // The half-resolution resolve only interpolates. Keep the requested
+    // wavelet scales even on the one-iteration performance preset.
+    const auto scales =
+        std::clamp(scene.config.hybridSvgfAtrousIterations, 1u, kMaxAtrousIterations);
+    const auto iterations =
+        useSvgf ? std::min(scales + (reflHalfRes_ ? 1u : 0u), kMaxAtrousIterations) : 1u;
     activeReflAtrousIterations_ = iterations;
     for (std::uint32_t iter = 0; iter < iterations; ++iter) {
         const bool isFinal = (iter + 1u == iterations);
@@ -2582,18 +2820,33 @@ bool RayHybridRtResources::UpdateSsrPtParams(const RaySceneInputs& scene, bool u
 
     pendingView_ = view;
     pendingViewProj_ = currViewProj;
+    if (glass)
+        glassHistory_->prepared = true;
     reflPrepared_ = true;
     reason.clear();
     return true;
 }
 
 void RayHybridRtResources::CommitFrame() {
-    if (!shadowAoPrepared_ && !surfelGiPrepared_ && !reflPrepared_)
+    const bool glass = glassHistory_ && glassHistory_->prepared;
+    if (glassHistory_) {
+        glassHistory_->valid = glass;
+        if (glass) {
+            glassHistory_->previous ^= 1u;
+            glassHistory_->last = glassHistory_->pending;
+            glassHistory_->prepared = false;
+        }
+    }
+    if (!shadowAoPrepared_ && !surfelGiPrepared_ && !reflPrepared_ && !glass)
         return;
     if (shadowAoPrepared_) {
         historyIndex_ ^= 1u;
         hasHistory_ = true;
+        previousSun_ = pendingSun_;
+        hasFocusHistory_ = focusSunlight_;
         shadowAoPrepared_ = false;
+    } else {
+        hasFocusHistory_ = false;
     }
     if (surfelGiPrepared_) {
         surfelPoolIndex_ ^= 1u;
@@ -2636,7 +2889,8 @@ bool RayHybridRtResources::ReadOutputSurfelGi(std::vector<float>& outRgba,
 
 bool RayHybridRtResources::ReadRawReflection(std::vector<float>& outRgba,
                                              std::string& reason) const {
-    return ReadRgba16FloatTexture(rawReflection_, reflWidth_, reflHeight_, outRgba, reason);
+    return ReadRgba16FloatTexture(rawReflection_, reflTraceWidth_, reflTraceHeight_, outRgba,
+                                  reason);
 }
 
 bool RayHybridRtResources::ReadOutputReflection(std::vector<float>& outRgba,
@@ -2655,21 +2909,25 @@ RayHybridShadowAoPass::RayHybridShadowAoPass(
     graphics::RenderGraphBufferHandle positionsBuf, graphics::RenderGraphBufferHandle normalsBuf,
     graphics::RenderGraphBufferHandle indicesBuf, graphics::RenderGraphBufferHandle triMaterialBuf,
     graphics::RenderGraphBufferHandle materialsBuf, graphics::TextureHandle albedoAtlasTex,
-    graphics::ComputeTextureHandle rawOutput)
+    graphics::ComputeTextureHandle rawOutput, graphics::RenderGraphBufferHandle glassLight,
+    graphics::RenderGraphTextureHandle glassMask, bool clear)
     : resources_(resources), gbufferNormal_(gbufferNormal), gbufferDepth_(gbufferDepth),
       paramsBuf_(paramsBuf), tlas_(tlas), bvhBuf_(bvhBuf), positionsBuf_(positionsBuf),
       normalsBuf_(normalsBuf), indicesBuf_(indicesBuf), triMaterialBuf_(triMaterialBuf),
-      materialsBuf_(materialsBuf), albedoAtlasTex_(albedoAtlasTex), rawOutput_(rawOutput) {
+      materialsBuf_(materialsBuf), albedoAtlasTex_(albedoAtlasTex), rawOutput_(rawOutput),
+      glassLight_(glassLight), glassMask_(glassMask), clear_(clear) {
 }
 
 void RayHybridShadowAoPass::Setup(graphics::RenderGraphPassBuilder& builder) {
-    builder.SetName("RayHybridShadowAoPass");
+    builder.SetName(clear_ ? "RayHybridClearGlassLightPass" : "RayHybridShadowAoPass");
     graphics::RenderGraphComputeBindings bindings;
     bindings.buffers.push_back({0, paramsBuf_});
     bindings.graphRenderTextures.push_back({1, gbufferNormal_});
     bindings.graphRenderTextures.push_back({2, gbufferDepth_});
     bindings.graphStorageTextures.push_back({3, rawOutput_});
-    bindings.buffers.push_back({5, positionsBuf_});
+    bindings.buffers.push_back({5, glassLight_});
+    bindings.graphRenderTextures.push_back({12, glassMask_ ? glassMask_ : gbufferDepth_});
+    bindings.buffers.push_back({11, positionsBuf_});
     bindings.buffers.push_back({6, normalsBuf_});
     bindings.buffers.push_back({7, indicesBuf_});
     bindings.buffers.push_back({8, triMaterialBuf_});
@@ -2695,11 +2953,11 @@ RayHybridSvgfTemporalPass::RayHybridSvgfTemporalPass(
     graphics::RenderGraphTextureHandle motionVectors, graphics::RenderGraphBufferHandle paramsBuf,
     graphics::RenderGraphBufferHandle prevHistory, graphics::RenderGraphBufferHandle currHistory,
     graphics::ComputeTextureHandle rawShadowAo, graphics::ComputeTextureHandle atrousInit,
-    graphics::ComputeTextureHandle bentNormalOut)
+    graphics::ComputeTextureHandle bentNormalOut, graphics::RenderGraphBufferHandle glassLight)
     : resources_(resources), gbufferNormal_(gbufferNormal), gbufferDepth_(gbufferDepth),
       motionVectors_(motionVectors), paramsBuf_(paramsBuf), prevHistory_(prevHistory),
       currHistory_(currHistory), rawShadowAo_(rawShadowAo), atrousInit_(atrousInit),
-      bentNormalOut_(bentNormalOut) {
+      bentNormalOut_(bentNormalOut), glassLight_(glassLight) {
 }
 
 void RayHybridSvgfTemporalPass::Setup(graphics::RenderGraphPassBuilder& builder) {
@@ -2708,12 +2966,13 @@ void RayHybridSvgfTemporalPass::Setup(graphics::RenderGraphPassBuilder& builder)
     bindings.buffers.push_back({0, paramsBuf_});
     bindings.graphRenderTextures.push_back({1, gbufferNormal_});
     bindings.graphRenderTextures.push_back({2, gbufferDepth_});
-    bindings.graphSampledComputeTextures.push_back({3, rawShadowAo_});
+    bindings.buffers.push_back({3, glassLight_});
     bindings.buffers.push_back({4, prevHistory_});
     bindings.buffers.push_back({5, currHistory_});
     bindings.graphStorageTextures.push_back({6, atrousInit_});
     bindings.graphStorageTextures.push_back({7, bentNormalOut_});
     bindings.graphRenderTextures.push_back({8, motionVectors_});
+    bindings.graphSampledComputeTextures.push_back({9, rawShadowAo_});
     builder.DispatchCompute(resources_.SvgfTemporalProgram(), bindings,
                             GroupCount(resources_.TraceWidth()),
                             GroupCount(resources_.TraceHeight()), 1);
@@ -2727,11 +2986,12 @@ RayHybridSvgfAtrousPass::RayHybridSvgfAtrousPass(
     graphics::RenderGraphTextureHandle gbufferDepth, graphics::RenderGraphBufferHandle paramsBuf,
     graphics::ComputeTextureHandle atrousIn, graphics::ComputeTextureHandle bentNormalIn,
     graphics::ComputeTextureHandle atrousOut, graphics::ComputeTextureHandle outputShadow,
-    graphics::ComputeTextureHandle outputSsdo, bool isFinalPass)
+    graphics::ComputeTextureHandle outputSsdo, graphics::RenderGraphBufferHandle glassLight,
+    bool isFinalPass)
     : resources_(resources), gbufferNormal_(gbufferNormal), gbufferDepth_(gbufferDepth),
       paramsBuf_(paramsBuf), atrousIn_(atrousIn), bentNormalIn_(bentNormalIn),
       atrousOut_(atrousOut), outputShadow_(outputShadow), outputSsdo_(outputSsdo),
-      isFinalPass_(isFinalPass) {
+      glassLight_(glassLight), isFinalPass_(isFinalPass) {
 }
 
 void RayHybridSvgfAtrousPass::Setup(graphics::RenderGraphPassBuilder& builder) {
@@ -2744,6 +3004,7 @@ void RayHybridSvgfAtrousPass::Setup(graphics::RenderGraphPassBuilder& builder) {
     bindings.graphStorageTextures.push_back({5, atrousOut_});
     bindings.graphStorageTextures.push_back({6, outputShadow_});
     bindings.graphStorageTextures.push_back({7, outputSsdo_});
+    bindings.buffers.push_back({8, glassLight_});
     const std::uint32_t dw = isFinalPass_ ? resources_.Width() : resources_.TraceWidth();
     const std::uint32_t dh = isFinalPass_ ? resources_.Height() : resources_.TraceHeight();
     builder.DispatchCompute(resources_.SvgfAtrousProgram(), bindings, GroupCount(dw),
@@ -2766,7 +3027,8 @@ bool AddRayHybridShadowAoPasses(graphics::RenderGraph& graph, RayHybridRtResourc
         return false;
     }
     const bool hasMv = bool(handles.motionVectorMap);
-    if (!resources.UpdateParams(scene, traceShadows, traceAo, localReason, true, hasMv)) {
+    if (!resources.UpdateParams(scene, traceShadows, traceAo, localReason, true, hasMv,
+                                bool(handles.glassMask))) {
         if (reason)
             *reason = localReason;
         return false;
@@ -2776,6 +3038,7 @@ bool AddRayHybridShadowAoPasses(graphics::RenderGraph& graph, RayHybridRtResourc
     const auto gGb4 = handles.gbufferOpaque[3];
     const auto gMv = hasMv ? handles.motionVectorMap : gGb4;
     const auto gRaw = graph.ImportComputeTexture(resources.RawShadowAoTexture());
+    const auto gGlassLight = graph.ImportBuffer(resources.GlassLightBuffer());
     const auto gBent = graph.ImportComputeTexture(resources.BentNormalTexture());
     const auto gPing0 = graph.ImportComputeTexture(resources.AtrousTexture(0));
     const auto gPing1 = graph.ImportComputeTexture(resources.AtrousTexture(1));
@@ -2801,13 +3064,19 @@ bool AddRayHybridShadowAoPasses(graphics::RenderGraph& graph, RayHybridRtResourc
     else
         gBvh = graph.ImportBuffer(resources.BvhBuffer());
 
+    if (auto clear = resources.GlassClearParamsBuffer()) {
+        graph.AddPass<RayHybridShadowAoPass>("RayHybridClearGlassLightPass", resources, gGb2, gGb4,
+                                             graph.ImportBuffer(clear), gTlas, gBvh, gPos, gNorm,
+                                             gIdx, gTriMat, gMats, gAtlas, gRaw, gGlassLight,
+                                             handles.glassMask, true);
+    }
     graph.AddPass<RayHybridShadowAoPass>("RayHybridShadowAoPass", resources, gGb2, gGb4,
                                          gShadowParams, gTlas, gBvh, gPos, gNorm, gIdx, gTriMat,
-                                         gMats, gAtlas, gRaw);
+                                         gMats, gAtlas, gRaw, gGlassLight, handles.glassMask);
 
     graph.AddPass<RayHybridSvgfTemporalPass>("RayHybridSvgfTemporalPass", resources, gGb2, gGb4,
                                              gMv, gTemporalParams, gPrevHist, gCurrHist, gRaw,
-                                             gPing0, gBent);
+                                             gPing0, gBent, gGlassLight);
 
     const std::uint32_t iterations = resources.ActiveAtrousIterations();
     for (std::uint32_t iter = 0; iter < iterations; ++iter) {
@@ -2816,7 +3085,7 @@ bool AddRayHybridShadowAoPasses(graphics::RenderGraph& graph, RayHybridRtResourc
         const auto outTex = (iter & 1u) == 0u ? gPing1 : gPing0;
         graph.AddPass<RayHybridSvgfAtrousPass>(
             "RayHybridSvgfAtrousPass" + std::to_string(iter), resources, gGb2, gGb4, gAtrousParams,
-            inTex, gBent, outTex, gOutShadow, gOutSsdo, iter + 1u == iterations);
+            inTex, gBent, outTex, gOutShadow, gOutSsdo, gGlassLight, iter + 1u == iterations);
     }
 
     if (traceShadows)
@@ -2909,9 +3178,10 @@ RayHybridSurfelSamplePass::RayHybridSurfelSamplePass(
     const RayHybridRtResources& resources, graphics::RenderGraphTextureHandle gbufferNormal,
     graphics::RenderGraphTextureHandle gbufferDepth, graphics::RenderGraphBufferHandle paramsBuf,
     graphics::RenderGraphBufferHandle surfelIn, graphics::RenderGraphBufferHandle surfelStamp,
-    graphics::ComputeTextureHandle rawGiOut)
+    graphics::ComputeTextureHandle rawGiOut, graphics::RenderGraphBufferHandle currHistory)
     : resources_(resources), gbufferNormal_(gbufferNormal), gbufferDepth_(gbufferDepth),
-      paramsBuf_(paramsBuf), surfelIn_(surfelIn), surfelStamp_(surfelStamp), rawGiOut_(rawGiOut) {
+      paramsBuf_(paramsBuf), surfelIn_(surfelIn), surfelStamp_(surfelStamp), rawGiOut_(rawGiOut),
+      currHistory_(currHistory) {
 }
 
 void RayHybridSurfelSamplePass::Setup(graphics::RenderGraphPassBuilder& builder) {
@@ -2923,6 +3193,7 @@ void RayHybridSurfelSamplePass::Setup(graphics::RenderGraphPassBuilder& builder)
     bindings.buffers.push_back({3, surfelIn_});
     bindings.buffers.push_back({4, surfelStamp_});
     bindings.graphStorageTextures.push_back({5, rawGiOut_});
+    bindings.buffers.push_back({6, currHistory_});
     builder.DispatchCompute(resources_.SurfelSampleProgram(), bindings,
                             GroupCount(resources_.GiTraceWidth()),
                             GroupCount(resources_.GiTraceHeight()), 1);
@@ -3056,7 +3327,7 @@ bool AddRayHybridSurfelGiPasses(graphics::RenderGraph& graph, RayHybridRtResourc
 
     // 3. Smoothly gather world-space surfels from gPoolOut into screen-space HDR irradiance.
     graph.AddPass<RayHybridSurfelSamplePass>("RayHybridSurfelSamplePass", resources, gGb2, gGb4,
-                                             gSampleParams, gPoolOut, gStamp, gRawGi);
+                                             gSampleParams, gPoolOut, gStamp, gRawGi, gCurrHist);
 
     // 4. GI SVGF Temporal reprojection + moments + variance bootstrap.
     graph.AddPass<RayHybridGiSvgfTemporalPass>("RayHybridGiSvgfTemporalPass", resources, gGb2, gGb4,
@@ -3092,17 +3363,19 @@ RayHybridSsrPtFallbackPass::RayHybridSsrPtFallbackPass(
     graphics::RenderGraphBufferHandle indicesBuf, graphics::RenderGraphBufferHandle triMaterialBuf,
     graphics::RenderGraphBufferHandle materialsBuf, graphics::RenderGraphBufferHandle surfelGridBuf,
     graphics::RenderGraphBufferHandle surfelStampBuf, graphics::TextureHandle albedoAtlasTex,
-    graphics::TextureHandle skyboxTex, graphics::ComputeTextureHandle rawReflOut)
+    graphics::TextureHandle skyboxTex, graphics::ComputeTextureHandle rawReflOut, bool glass,
+    graphics::ComputeTextureHandle previousGlass)
     : resources_(resources), gbufferAlbedo_(gbufferAlbedo), gbufferNormal_(gbufferNormal),
       gbufferDepth_(gbufferDepth), ssrRaw_(ssrRaw), paramsBuf_(paramsBuf), tlas_(tlas),
       bvhBuf_(bvhBuf), positionsBuf_(positionsBuf), normalsBuf_(normalsBuf),
       indicesBuf_(indicesBuf), triMaterialBuf_(triMaterialBuf), materialsBuf_(materialsBuf),
       surfelGridBuf_(surfelGridBuf), surfelStampBuf_(surfelStampBuf),
-      albedoAtlasTex_(albedoAtlasTex), skyboxTex_(skyboxTex), rawReflOut_(rawReflOut) {
+      albedoAtlasTex_(albedoAtlasTex), skyboxTex_(skyboxTex), rawReflOut_(rawReflOut),
+      glass_(glass), previousGlass_(previousGlass) {
 }
 
 void RayHybridSsrPtFallbackPass::Setup(graphics::RenderGraphPassBuilder& builder) {
-    builder.SetName("RayHybridSsrPtFallbackPass");
+    builder.SetName(glass_ ? "RayHybridGlassPass" : "RayHybridSsrPtFallbackPass");
     graphics::RenderGraphComputeBindings bindings;
     bindings.buffers.push_back({0, paramsBuf_});
     bindings.graphStorageTextures.push_back({1, rawReflOut_});
@@ -3113,20 +3386,27 @@ void RayHybridSsrPtFallbackPass::Setup(graphics::RenderGraphPassBuilder& builder
     bindings.buffers.push_back({7, positionsBuf_});
     bindings.buffers.push_back({8, normalsBuf_});
     bindings.buffers.push_back({9, indicesBuf_});
-    bindings.buffers.push_back({10, triMaterialBuf_});
+    if (glass_)
+        bindings.graphSampledComputeTextures.push_back({10, previousGlass_});
+    else
+        bindings.buffers.push_back({10, triMaterialBuf_});
     bindings.buffers.push_back({11, materialsBuf_});
     bindings.buffers.push_back({12, surfelGridBuf_});
     bindings.buffers.push_back({13, surfelStampBuf_});
     bindings.graphTextures.push_back({14, albedoAtlasTex_});
     bindings.graphTextures.push_back({15, skyboxTex_});
-    const std::uint32_t gx = GroupCount(resources_.ReflTraceWidth());
-    const std::uint32_t gy = GroupCount(resources_.ReflTraceHeight());
+    const auto program = glass_ ? resources_.GlassProgram() : resources_.SsrPtProgram();
+    const auto tile = glass_ && resources_.ReusingGlass() ? 16u : 8u;
+    const std::uint32_t gx =
+        GroupCount(glass_ ? resources_.ReflWidth() : resources_.ReflTraceWidth(), tile);
+    const std::uint32_t gy =
+        GroupCount(glass_ ? resources_.ReflHeight() : resources_.ReflTraceHeight(), tile);
     if (resources_.UsesRayQuery()) {
         bindings.accelerationStructures.push_back({6, tlas_});
-        builder.DispatchRayQuery(resources_.SsrPtProgram(), bindings, gx, gy, 1);
+        builder.DispatchRayQuery(program, bindings, gx, gy, 1);
     } else {
         bindings.buffers.push_back({6, bvhBuf_});
-        builder.DispatchCompute(resources_.SsrPtProgram(), bindings, gx, gy, 1);
+        builder.DispatchCompute(program, bindings, gx, gy, 1);
     }
 }
 
@@ -3195,34 +3475,16 @@ void RayHybridReflSvgfAtrousPass::Setup(graphics::RenderGraphPassBuilder& builde
 void RayHybridReflSvgfAtrousPass::Execute(graphics::RenderGraphContext&) {
 }
 
-bool AddRayHybridSsrPtPasses(graphics::RenderGraph& graph, RayHybridRtResources& resources,
-                             const RaySceneInputs& scene, RayGraphHandles& handles,
-                             graphics::RenderGraphTextureHandle ssrRaw, bool useSurfelGi,
-                             std::string* reason) {
-    std::string localReason;
-    if (!resources.EnsureSsrPtResources(scene.width, scene.height, localReason,
-                                        scene.config.hybridHalfRes)) {
-        if (reason)
-            *reason = localReason;
-        return false;
-    }
-    const bool hasMv = bool(handles.motionVectorMap);
-    if (!resources.UpdateSsrPtParams(scene, useSurfelGi, localReason, true, hasMv)) {
-        if (reason)
-            *reason = localReason;
-        return false;
-    }
-
-    const auto gGb1 = handles.gbufferOpaque[0];
+// Both specular paths share the current geometry, lights and irradiance grid.
+// The glass variant receives the opaque radiance and visibility mask instead of SSR.
+static void AddSpecularTrace(graphics::RenderGraph& graph, RayHybridRtResources& resources,
+                             const RaySceneInputs& scene, const RayGraphHandles& handles,
+                             graphics::RenderGraphTextureHandle input, bool useSurfelGi,
+                             bool glass) {
+    const auto gSsrParams = graph.ImportBuffer(resources.SsrPtParamsBuffer());
+    const auto gGb1 = glass ? handles.shadingTemp : handles.gbufferOpaque[0];
     const auto gGb2 = handles.gbufferOpaque[1];
     const auto gGb4 = handles.gbufferOpaque[3];
-    const auto gMv = hasMv ? handles.motionVectorMap : gGb4;
-
-    const auto gSsrParams = graph.ImportBuffer(resources.SsrPtParamsBuffer());
-    const auto gTempParams = graph.ImportBuffer(resources.ReflSvgfTemporalParamsBuffer());
-    const auto gPrevHist = graph.ImportBuffer(resources.PrevReflHistoryBuffer());
-    const auto gCurrHist = graph.ImportBuffer(resources.CurrReflHistoryBuffer());
-
     const auto gPositions = graph.ImportBuffer(resources.PositionsBuffer());
     const auto gNormals = graph.ImportBuffer(resources.NormalsBuffer());
     const auto gIndices = graph.ImportBuffer(resources.IndicesBuffer());
@@ -3245,15 +3507,68 @@ bool AddRayHybridSsrPtPasses(graphics::RenderGraph& graph, RayHybridRtResources&
     else
         gBvh = graph.ImportBuffer(resources.BvhBuffer());
 
+    const auto output = graph.ImportComputeTexture(glass ? resources.GlassTexture()
+                                                         : resources.RawReflectionTexture());
+    graph.AddPass<RayHybridSsrPtFallbackPass>(
+        glass ? "RayHybridGlassPass" : "RayHybridSsrPtFallbackPass", resources, gGb1, gGb2, gGb4,
+        input, gSsrParams, gTlas, gBvh, gPositions, gNormals, gIndices, gTriMat, gMaterials,
+        gSurfelGrid, gSurfelStamp, gAtlas, gSkybox, output, glass,
+        glass ? graph.ImportComputeTexture(resources.PreviousGlassTexture())
+              : graphics::ComputeTextureHandle{});
+}
+
+bool AddRayHybridGlassPass(graphics::RenderGraph& graph, RayHybridRtResources& resources,
+                           const RaySceneInputs& scene, RayGraphHandles& handles,
+                           bool useSurfelGi) {
+    std::string reason;
+    const bool reflections = scene.config.enableSSR && scene.config.hybridSsrPtFallback;
+    if (reflections && !resources.EnsureSsrPtResources(scene.width, scene.height, reason,
+                                                       scene.config.hybridHalfRes))
+        return false;
+    if (!resources.EnsureGlassResources(scene.width, scene.height, reason) ||
+        !resources.UpdateSsrPtParams(scene, useSurfelGi, reason, true,
+                                     bool(handles.motionVectorMap), !reflections, true))
+        return false;
+    AddSpecularTrace(graph, resources, scene, handles, handles.glassMask, useSurfelGi, true);
+    handles.hybridGlassTex = resources.GlassTexture();
+    return true;
+}
+
+bool AddRayHybridSsrPtPasses(graphics::RenderGraph& graph, RayHybridRtResources& resources,
+                             const RaySceneInputs& scene, RayGraphHandles& handles,
+                             graphics::RenderGraphTextureHandle ssrRaw, bool useSurfelGi,
+                             std::string* reason) {
+    std::string localReason;
+    if (!handles.hybridGlassTex &&
+        !resources.EnsureSsrPtResources(scene.width, scene.height, localReason,
+                                        scene.config.hybridHalfRes)) {
+        if (reason)
+            *reason = localReason;
+        return false;
+    }
+    const bool hasMv = bool(handles.motionVectorMap);
+    if (!handles.hybridGlassTex &&
+        !resources.UpdateSsrPtParams(scene, useSurfelGi, localReason, true, hasMv)) {
+        if (reason)
+            *reason = localReason;
+        return false;
+    }
+
+    const auto gGb1 = handles.gbufferOpaque[0];
+    const auto gGb2 = handles.gbufferOpaque[1];
+    const auto gGb4 = handles.gbufferOpaque[3];
+    const auto gMv = hasMv ? handles.motionVectorMap : gGb4;
+
+    const auto gTempParams = graph.ImportBuffer(resources.ReflSvgfTemporalParamsBuffer());
+    const auto gPrevHist = graph.ImportBuffer(resources.PrevReflHistoryBuffer());
+    const auto gCurrHist = graph.ImportBuffer(resources.CurrReflHistoryBuffer());
+
     const auto gRawRefl = graph.ImportComputeTexture(resources.RawReflectionTexture());
     const auto gPing0 = graph.ImportComputeTexture(resources.ReflAtrousTexture(0));
     const auto gPing1 = graph.ImportComputeTexture(resources.ReflAtrousTexture(1));
     const auto gOutRefl = graph.ImportComputeTexture(resources.OutputReflectionTexture());
 
-    graph.AddPass<RayHybridSsrPtFallbackPass>("RayHybridSsrPtFallbackPass", resources, gGb1, gGb2,
-                                              gGb4, ssrRaw, gSsrParams, gTlas, gBvh, gPositions,
-                                              gNormals, gIndices, gTriMat, gMaterials, gSurfelGrid,
-                                              gSurfelStamp, gAtlas, gSkybox, gRawRefl);
+    AddSpecularTrace(graph, resources, scene, handles, ssrRaw, useSurfelGi, false);
 
     graph.AddPass<RayHybridReflSvgfTemporalPass>("RayHybridReflSvgfTemporalPass", resources, gGb1,
                                                  gGb2, gGb4, gMv, gTempParams, gPrevHist, gCurrHist,

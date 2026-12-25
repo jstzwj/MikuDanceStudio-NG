@@ -196,7 +196,8 @@ Image TraceShadow(RayHybridRtResources& rt) {
         RenderGraphAccelerationStructureHandle{}, g.Buffer(rt.BvhBuffer()),
         g.Buffer(rt.PositionsBuffer()), g.Buffer(rt.NormalsBuffer()), g.Buffer(rt.IndicesBuffer()),
         g.Buffer(rt.TriMaterialBuffer()), g.Buffer(rt.MaterialsBuffer()),
-        g.graph.ImportTexture(rt.AlbedoAtlasTexture()), g.Texture(rt.RawShadowAoTexture()));
+        g.graph.ImportTexture(rt.AlbedoAtlasTexture()), g.Texture(rt.RawShadowAoTexture()),
+        g.Buffer(rt.GlassLightBuffer()));
     g.Run();
     return ReadTexture(rt.RawShadowAoTexture(), rt.TraceWidth(), rt.TraceHeight());
 }
@@ -214,8 +215,58 @@ Image CheckShadow(RayHybridRtResources& rt, const std::string& prefix) {
 
 // The legacy stage uses light sheets with opacity exactly at the cutout
 // threshold. Only opaque emitters should occlude the ambient hemisphere.
+// The projected edge of the half-plane bisects each disk in the center
+// column. Verify the actual rays before SVGF can mask sampling bias.
+void CheckSoftShadow() {
+    auto scene = Plane();
+    scene.camera.view = Translation(1.f / Size, 0, 0);
+    scene.camera.viewInverse = Translation(-1.f / Size, 0, 0);
+    scene.config.hybridSunAngularRadius = .12f;
+    scene.config.hybridShadowSamples = 1;
+    scene.config.hybridRtaoSamples = 4;
+    scene.config.hybridRtaoRadius = 2.f;
+    RayHybridRtResources rt;
+    Build(rt, scene);
+    std::array<float, Size> visible{};
+    constexpr int frames = 16;
+    for (int frame = 0; frame < frames; ++frame) {
+        Prepare(rt, scene);
+        const auto raw = TraceShadow(rt);
+        for (unsigned y = 0; y < Size; ++y) {
+            const auto center = y * Size + Size / 2;
+            Require(raw[center - 3][0] == 0.f && raw[center + 3][0] == 1.f,
+                    "soft shadow exceeded disk");
+            const auto sample = raw[center][0];
+            Require(sample == 0.f || sample == 1.f, "single shadow ray was filtered");
+            visible[y] += sample;
+        }
+        if (!frame) {
+            scene.config.hybridShadowSamples = 16;
+            Prepare(rt, scene);
+            const auto multi = TraceShadow(rt);
+            for (unsigned i = 0; i < Pixels; ++i) {
+                if (i % Size == Size / 2)
+                    Require(std::abs(multi[i][0] - .5f) <= 1.f / 16.f, "multi-ray penumbra bias");
+                for (unsigned c = 1; c < 4; ++c)
+                    Require(multi[i][c] == raw[i][c], "changing shadow rays perturbed RTAO");
+            }
+            scene.config.hybridShadowSamples = 1;
+        }
+        rt.CommitFrame();
+    }
+    for (float count : visible)
+        Require(std::abs(count - .5f * frames) <= 2.f, "single-ray penumbra did not converge");
+}
+
 void CheckEmitterCoverage() {
     auto scene = Plane();
+    for (float opacity : {.49f, .5f, .51f}) {
+        RayHybridRtResources rt;
+        Build(rt, scene, opacity);
+        const auto sheet = TraceShadow(rt);
+        Require(std::abs(sheet[Size * Size / 2 + 4][0] - (1.f - opacity)) < .001f,
+                "blended sheet crossed an alpha threshold");
+    }
     scene.config.hybridRtaoRadius = 2.0f;
     scene.config.hybridRtaoSamples = 8;
     for (float opacity : {0.5f, 1.0f}) {
@@ -232,9 +283,11 @@ void CheckEmitterCoverage() {
     }
 }
 
-Image TraceReflection(RayHybridRtResources& rt, bool hit) {
-    FlatGraph g;
-    auto material = g.Clear("mirror", {0, 0, 0, 1});
+Image TraceReflection(RayHybridRtResources& rt, bool hit, bool glass = false,
+                      float opaqueBlue = 0.f) {
+    const auto output = glass ? rt.GlassTexture() : rt.RawReflectionTexture();
+    FlatGraph g(glass ? rt.ReflWidth() : Size, glass ? rt.ReflHeight() : Size);
+    auto material = g.Clear("mirror", {0, 0, opaqueBlue, 1});
     auto ssr = g.Clear("SSR", {0.25f, 0.75f, 0.5f, hit ? 1.f : 0.f});
     g.graph.AddPass<RayHybridSsrPtFallbackPass>(
         "reflection", rt, material, g.normal, g.depth, ssr, g.Buffer(rt.SsrPtParamsBuffer()),
@@ -243,9 +296,374 @@ Image TraceReflection(RayHybridRtResources& rt, bool hit) {
         g.Buffer(rt.TriMaterialBuffer()), g.Buffer(rt.MaterialsBuffer()),
         g.Buffer(rt.DummySurfelPoolBuffer()), g.Buffer(rt.DummySurfelStampBuffer()),
         g.graph.ImportTexture(rt.AlbedoAtlasTexture()),
-        g.graph.ImportTexture(rt.DummyWhiteTexture()), g.Texture(rt.RawReflectionTexture()));
+        g.graph.ImportTexture(rt.DummyWhiteTexture()), g.Texture(output), glass,
+        glass ? g.Texture(rt.PreviousGlassTexture()) : ComputeTextureHandle{});
     g.Run();
-    return ReadTexture(rt.RawReflectionTexture());
+    return ReadTexture(output, g.width, g.height);
+}
+
+// A unit-thick parallel slab under uniform radiance has a known optical path.
+// Blue has no absorption and must conserve energy across both interfaces.
+void CheckGlass() {
+    RayPTMesh mesh;
+    mesh.positions = {-5, -5, .5f,  5, -5, .5f,  5, 5, .5f,  -5, 5, .5f,
+                      -5, -5, 1.5f, 5, -5, 1.5f, 5, 5, 1.5f, -5, 5, 1.5f};
+    mesh.normals = {0, 0, -1, 0, 0, -1, 0, 0, -1, 0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1};
+    mesh.indices = {0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7};
+    mesh.triangleMaterial = {0, 0, 0, 0};
+    // At x/z = 7.5/32 the ray reaches x = 0.492 without refraction. Snell's
+    // law displaces the exit point so the ray hits this narrow strip at 0.412.
+    mesh.positions.insert(mesh.positions.end(),
+                          {.39f, -1, 2.1f, .435f, -1, 2.1f, .435f, 1, 2.1f, .39f, 1, 2.1f});
+    mesh.normals.insert(mesh.normals.end(), {0, 0, -1, 0, 0, -1, 0, 0, -1, 0, 0, -1});
+    mesh.indices.insert(mesh.indices.end(), {8, 10, 9, 8, 11, 10});
+    mesh.triangleMaterial.insert(mesh.triangleMaterial.end(), {1, 1});
+    std::vector<RayPTMaterial> materials(2);
+    materials[1].albedo.fill(0.f);
+    materials[1].emission = {0.f, 0.f, 2.f};
+    auto& slab = materials.front();
+    slab.albedo = {0.f, .5f, 1.f};
+    slab.transmission = 1.f;
+    slab.opacity = .35f;
+    slab.roughness = 0.f;
+    slab.ior = 1.5f;
+    slab.extinction.fill(2.f);
+    RayHybridRtResources rt;
+    auto scene = Plane();
+    std::string reason;
+    Require(rt.Build(mesh, Size, Size, reason, RayPTTraversal::ComputeBvh, &materials), reason);
+    Require(rt.EnsureGlassResources(Size, Size, reason), reason);
+    Require(!rt.SsrPtValid(), "glass allocated reflection history");
+    Require(rt.UpdateSsrPtParams(scene, false, reason, true, false, true), reason);
+    const auto standalone = TraceReflection(rt, true, true);
+    Require(rt.EnsureSsrPtResources(Size, Size, reason, true), reason);
+    Require(rt.EnsureGlassResources(Size, Size, reason), reason);
+    Require(rt.UpdateSsrPtParams(scene, false, reason, true, false, false, true), reason);
+    for (const auto& pixel : TraceReflection(rt, false, true))
+        Require(pixel == Pixel{}, "glass outside mask");
+    const auto glass = TraceReflection(rt, true, true);
+    Require(glass == standalone, "half-resolution SSR changed glass");
+    const auto center = (Size / 2) * Size + Size / 2;
+    Require(glass[center][3] == 1.f, "glass coverage");
+    Require(glass[center + 7][2] > 1.8f && glass[center + 6][2] < .8f, "slab refraction");
+    constexpr float f = .04f;
+    for (int i = 0; i < 3; ++i) {
+        const float a = std::exp(-2.f * (1.f - slab.albedo[i]));
+        // Sum the geometric series of internal round trips.
+        const float energy = f + (1.f - f) * (1.f - f) * a / (1.f - f * a);
+        Require(std::abs(glass[center][i] - Sky[i] * energy) < .002f, "glass transmission");
+    }
+    // A stationary frame copies three lanes of every quad. Losing coverage
+    // must clear all four, and restoring it must fit 256 rays in one group.
+    // No SSR history or shadow/AO pass participates in these frames.
+    {
+        RayHybridRtResources history;
+        auto still = Plane();
+        Require(history.BuildGeometrySplit({}, {}, 17, mesh, materials, true, reason,
+                                           RayPTTraversal::ComputeBvh),
+                reason);
+        Require(history.EnsureGlassResources(Size, Size, reason), reason);
+        float opaqueBlue = 0.f;
+        auto render = [&](bool mask, bool expectedReuse, bool allow = true) {
+            Require(history.UpdateSsrPtParams(still, false, reason, allow, false, true), reason);
+            Require(history.ReusingGlass() == expectedReuse, "glass history validity");
+            const auto current = history.GlassTexture();
+            Require(current.value != history.PreviousGlassTexture().value, "aliased glass history");
+            auto image = TraceReflection(history, mask, true, opaqueBlue);
+            history.CommitFrame();
+            Require(history.GlassTexture().value == current.value,
+                    "wrong glass output after commit");
+            return image;
+        };
+        Require(render(true, false) == glass, "cold glass frame");
+        for (int i = 0; i < 4; ++i)
+            Require(render(true, true) == glass, "glass refresh phase");
+        Require(render(false, true) == Image(Pixels), "glass mask retained stale history");
+        Require(render(true, true) == glass, "glass queue lost disoccluded pixels");
+        Require(render(true, false, false) == glass, "glass history bypass");
+        still.camera.viewInverse = Translation(.1f, 0, 0);
+        const auto pan = render(true, false);
+        Require(pan != glass && render(true, true) == pan, "glass camera motion");
+        still.camera.viewInverse = RayIdentityMatrix();
+        Require(render(true, false) == glass, "glass stop after pan");
+        still.config.skyZenithColor = still.config.skyHorizonColor =
+            still.config.skyGroundColor = {.25f, .25f, .25f};
+        const auto changed = render(true, false);
+        Require(changed != glass && render(true, true) == changed, "glass lighting invalidation");
+        auto moved = mesh;
+        for (int i = 8; i < 12; ++i)
+            moved.positions[3 * i] += .2f;
+        Require(history.BuildGeometrySplit({}, {}, 17, moved, materials, false, reason,
+                                           RayPTTraversal::ComputeBvh),
+                reason);
+        const auto refit = render(true, false);
+        Require(refit != changed && render(true, true) == refit, "glass BVH refit");
+        history.ResetHistory();
+        Require(render(true, false) == refit, "glass reset");
+        still.config.hybridSvgf = false;
+        Require(render(true, false) == refit, "glass temporal disabled");
+        still.config.hybridSvgf = true;
+        still.width = Size - 1;
+        still.height = Size - 3;
+        Require(history.EnsureGlassResources(still.width, still.height, reason), reason);
+        const auto resized = render(true, false);
+        for (const auto& pixel : resized)
+            Require(pixel[3] == 1.f, "partial glass tile");
+        Require(render(true, true) == resized, "partial glass refresh");
+
+        // Broaden the emitter into an opaque receiver at the fixture's
+        // G-buffer depth. Varying its radiance distinguishes a true 1/4
+        // refresh from both a frozen frame and a full retrace.
+        auto receiver = mesh;
+        for (int i = 8; i < 12; ++i) {
+            receiver.positions[i * 3] = (i == 8 || i == 11) ? -2.f : 2.f;
+            receiver.positions[i * 3 + 2] = 2.f;
+        }
+        // Include off-axis geometry in both BVH trees to force splits.
+        // Interleave triangle materials to catch lost primitive IDs.
+        for (unsigned i = 0; i < 8; ++i) {
+            const auto base = std::uint32_t(receiver.positions.size() / 3);
+            const float x = 10.f + i;
+            receiver.positions.insert(receiver.positions.end(), {x, 0, 0, x, 1, 0, x, 0, 1});
+            receiver.normals.insert(receiver.normals.end(), {1, 0, 0, 1, 0, 0, 1, 0, 0});
+            receiver.indices.insert(receiver.indices.end(), {base, base + 1, base + 2});
+            receiver.triangleMaterial.push_back(i & 1);
+        }
+        Require(history.BuildGeometrySplit({}, {}, 17, receiver, materials, false, reason,
+                                           RayPTTraversal::ComputeBvh),
+                reason);
+        history.ResetHistory();
+        auto previous = render(true, false);
+        for (unsigned phase = 1; phase <= 4; ++phase) {
+            opaqueBlue = .25f * phase;
+            auto current = render(true, true);
+            for (unsigned y = 10; y < 18; ++y) {
+                for (unsigned x = 10; x < 18; ++x) {
+                    const auto pixel = y * still.width + x;
+                    const bool refresh = ((x & 1u) + 2u * (y & 1u)) == (phase & 3u);
+                    Require(refresh ? current[pixel][2] > previous[pixel][2] + .15f
+                                    : current[pixel] == previous[pixel],
+                            "incorrect quad refresh");
+                }
+            }
+            previous = current;
+        }
+    }
+
+    Require(rt.UpdateParams(scene, true, false, reason), reason);
+    const auto shadow = TraceShadow(rt);
+    const float visibility =
+        (1.f - f) * (1.f - f) * (.2126f * std::exp(-2.f) + .7152f * std::exp(-1.f) + .0722f);
+    Require(std::abs(shadow[center][0] - visibility) < .002f, "glass shadow");
+
+    {
+        auto contact = Plane();
+        contact.config.hybridRtaoSamples = 32;
+        contact.config.hybridRtaoRadius = 2.f;
+        Require(rt.UpdateParams(contact, false, true, reason), reason);
+        const auto occlusion = TraceShadow(rt)[center][1];
+        Require(occlusion > .15f && occlusion < .68f, "glass ambient contact");
+    }
+
+    // Include the entire SVGF and half-resolution resolve. Hue should
+    // survive separately from the scalar variance and the AO normal.
+    for (bool half : {false, true}) {
+        scene.config.hybridHalfRes = half;
+        FlatGraph g;
+        RayGraphHandles handles;
+        handles.gbufferOpaque[1] = g.normal;
+        handles.gbufferOpaque[3] = g.depth;
+        Require(AddRayHybridShadowAoPasses(g.graph, rt, scene, handles, true, false, &reason),
+                reason);
+        Execute(g.graph);
+        const auto rgb = ReadTexture(rt.OutputShadowTexture())[center + 4];
+        for (int c = 0; c < 3; ++c) {
+            const float expected = (1.f - f) * (1.f - f) * std::exp(-2.f * (1.f - slab.albedo[c]));
+            Require(std::abs(rgb[c] - expected) < .015f, "colored glass shadow");
+        }
+    }
+
+    // Opposing curved faces should move power toward the optical axis
+    // without creating light, or accumulating last frame's splats.
+    {
+        auto lens = mesh;
+        for (int i = 0; i < 8; ++i) {
+            lens.normals[3 * i] = .5f * lens.positions[3 * i];
+            lens.normals[3 * i + 1] = .5f * lens.positions[3 * i + 1];
+        }
+        auto lit = Plane();
+        lit.config.sunIntensity = 1;
+        lit.config.hybridHalfRes = false;
+        lit.config.hybridSvgf = false;
+        RayHybridRtResources focus;
+        Require(focus.Build(lens, Size, Size, reason, RayPTTraversal::ComputeBvh, &materials),
+                reason);
+        float previous = 0.f;
+        for (int frame = 0; frame < 3; ++frame) {
+            FlatGraph g;
+            RayGraphHandles handles;
+            if (frame == 2)
+                handles.glassMask = g.Clear("covered", {1, 1, 1, 1});
+            handles.gbufferOpaque[1] = g.normal;
+            handles.gbufferOpaque[3] = g.depth;
+            Require(AddRayHybridShadowAoPasses(g.graph, focus, lit, handles, true, false, &reason),
+                    reason);
+            Execute(g.graph);
+            const auto image = ReadTexture(focus.OutputShadowTexture());
+            const float peak = image[center][2];
+            if (frame == 2) {
+                Require(peak < .1f, "projected focus reused through camera-side glass");
+                continue;
+            }
+            float flux = 0.f;
+            for (const auto& pixel : image)
+                flux += pixel[2];
+            Require(peak > 1.2f && image[center][0] < .25f * peak,
+                    "caustic concentration and tint");
+            Require(flux > .6f * image.size() && flux < 1.01f * image.size(), "caustic flux");
+            Require(!frame || previous == peak, "caustic frame reset");
+            previous = peak;
+        }
+
+        // A finite solar disk varies the splats each frame. Compare the
+        // same sequence with and without feedback on a stationary receiver.
+        lit.config.hybridSunAngularRadius = .08f;
+        lit.config.hybridSvgfAtrousIterations = 1;
+        auto run = [&](bool temporal) {
+            lit.config.hybridSvgf = temporal;
+            focus.ResetHistory();
+            lit.config.sunDirection = {0, 0, -1};
+            std::array<float, Pixels> previousFlux{};
+            double delta = 0, sum = 0;
+            for (unsigned frame = 0; frame <= 20; ++frame) {
+                FlatGraph g;
+                RayGraphHandles handles;
+                if (frame == 17)
+                    handles.motionVectorMap = g.Clear("pan", {1.f / Size, 0, 2, 1});
+                if (frame == 18)
+                    handles.motionVectorMap = g.Clear("invalid", {0, 0, 0, 0});
+                if (frame == 19)
+                    lit.config.sunDirection = {.01f, 0, -1};
+                if (frame == 20)
+                    handles.glassMask = g.Clear("covered", {1, 1, 1, 1});
+                handles.gbufferOpaque[1] = g.normal;
+                handles.gbufferOpaque[3] = g.depth;
+                Require(
+                    AddRayHybridShadowAoPasses(g.graph, focus, lit, handles, true, false, &reason),
+                    reason);
+                Execute(g.graph);
+                focus.CommitFrame();
+                // Isolate flux from direct visibility, which also varies over
+                // the solar disk. History alternates after each committed frame.
+                const auto light = ReadBuffer<std::uint16_t>(focus.GlassLightBuffer(), 16 * Pixels);
+                const auto* plane = light.data() + (3 - (frame & 1)) * 4 * Pixels;
+                float maxLen = 0;
+                for (int i = 0; i < Pixels; ++i) {
+                    const float blue = HalfToFloat(plane[4 * i + 2]);
+                    const float len = HalfToFloat(plane[4 * i + 3]);
+                    maxLen = std::max(maxLen, len);
+                    Require(std::isfinite(blue) && blue >= 0 && blue <= 4.f, "invalid flux");
+                    if (frame >= 6 && frame < 17) {
+                        sum += blue;
+                        delta += std::abs(blue - previousFlux[i]);
+                    }
+                    if (frame == 20)
+                        Require(blue == 0.f, "caustic history behind a new glass surface");
+                    previousFlux[i] = blue;
+                }
+                if (temporal && frame == 17)
+                    Require(maxLen > 1.f && maxLen <= 3.f, "moving focus confidence");
+                if (!temporal || frame == 18 || frame == 19)
+                    Require(maxLen <= 1.f, "caustic history survived invalid reprojection");
+                if (frame == 16 && temporal)
+                    Require(maxLen > 6.f && maxLen <= 12.f, "invalid caustic history length");
+            }
+            return std::array<double, 2>{delta, sum};
+        };
+        const auto raw = run(false);
+        const auto stable = run(true);
+        std::printf("caustic delta %.3f -> %.3f, flux %.3f -> %.3f\n", raw[0], stable[0], raw[1],
+                    stable[1]);
+        Require(raw[0] > .1 && stable[0] < .6 * raw[0], "caustic history did not reduce noise");
+        Require(std::abs(stable[1] - raw[1]) < .1 * raw[1], "caustic history changed flux");
+    }
+
+    auto traceSlab = [&]() {
+        Require(rt.Build(mesh, Size, Size, reason, RayPTTraversal::ComputeBvh, &materials), reason);
+        Require(rt.EnsureGlassResources(Size, Size, reason), reason);
+        Require(rt.UpdateSsrPtParams(scene, false, reason, true, false, true), reason);
+        return TraceReflection(rt, true, true);
+    };
+    auto traceCenter = [&]() { return traceSlab()[center]; };
+    // With no surfel cache, a white Lambertian endpoint under uniform
+    // radiance must return the same radiance as a miss.
+    materials[1].emission.fill(0.f);
+    materials[1].albedo.fill(1.f);
+    for (int i = 8; i < 12; ++i)
+        mesh.positions[3 * i] -= .37f;
+    const auto white = traceCenter();
+    for (int c = 0; c < 3; ++c)
+        Require(std::abs(white[c] - glass[center][c]) < .002f, "uncached sky radiance");
+    materials[1].albedo.fill(0.f);
+    materials[1].emission = {0.f, 0.f, 2.f};
+    for (int i = 8; i < 12; ++i)
+        mesh.positions[3 * i] += .37f;
+
+    // A narrow emitter invisible to both the primary reflection and the
+    // transmitted ray. Two internal reflections shift the ray laterally by
+    // two more slab traversals. Only the second-order return can hit it.
+    {
+        const auto saved = mesh;
+        slab.ior = 2.f;
+        materials[1].emission = {0, 0, 16};
+        constexpr float slope = 7.5f / Size;
+        const float sinT = slope / (slab.ior * std::sqrt(1.f + slope * slope));
+        const float x = 1.1f * slope + 3.f * sinT / std::sqrt(1.f - sinT * sinT);
+        for (int i = 8; i < 12; ++i)
+            mesh.positions[3 * i] = x + (i == 8 || i == 11 ? -.012f : .012f);
+        const auto second = traceSlab();
+        const float contrast = second[center + 7][2] - second[center + 6][2];
+        const float f0 = 1.f / 9.f;
+        const float expected = (16.f - Sky[2]) * (1.f - f0) * (1.f - f0) * f0 * f0;
+        Require(std::abs(contrast - expected) < .004f, "second internal reflection missed emitter");
+        mesh = saved;
+        slab.ior = 1.5f;
+        materials[1].emission = {0, 0, 2};
+    }
+
+    // A 60-degree exit tilt exceeds the critical angle for IOR 1.5.
+    // The reflected ray must hit the strip on the opposite side.
+    const auto parallel = mesh;
+    for (int i = 4; i < 8; ++i) {
+        mesh.normals[3 * i] = .8660254f;
+        mesh.normals[3 * i + 2] = .5f;
+    }
+    for (int i = 8; i < 12; ++i)
+        mesh.positions[3 * i] = i == 8 || i == 11 ? -1.5f : -.7f;
+    Require(traceCenter()[2] > 1.8f, "total internal reflection");
+
+    // An index-matched, clear insert replaces the middle half of the
+    // absorbing medium. Both outer quarters must still attenuate.
+    mesh = parallel;
+    auto insert = slab;
+    insert.extinction.fill(0.f);
+    materials.push_back(insert);
+    for (int i = 0; i < 8; ++i) {
+        mesh.positions.insert(
+            mesh.positions.end(),
+            {parallel.positions[3 * i], parallel.positions[3 * i + 1], i < 4 ? .75f : 1.25f});
+        mesh.normals.insert(mesh.normals.end(), {0.f, 0.f, i < 4 ? -1.f : 1.f});
+    }
+    for (int i = 0; i < 12; ++i)
+        mesh.indices.push_back(parallel.indices[i] + 12);
+    mesh.triangleMaterial.insert(mesh.triangleMaterial.end(), 4, 2);
+    const auto layered = traceCenter();
+    for (int c = 0; c < 3; ++c) {
+        const float a = std::exp(-1.f * (1.f - materials[0].albedo[c]));
+        // Sum the geometric series of internal round trips.
+        const float energy = f + (1.f - f) * (1.f - f) * a / (1.f - f * a);
+        Require(std::abs(layered[c] - Sky[c] * energy) < .002f, "nested absorption");
+    }
 }
 
 Image CheckReflection(RayHybridRtResources& rt, const std::string& prefix) {
@@ -275,10 +693,10 @@ struct Surfel {
 static_assert(sizeof(Surfel) == 48);
 constexpr unsigned Slots = RayHybridRtResources::kSurfelTotalSlots;
 
-unsigned PlaneCell(const Pixel& p) {
-    const auto coord = [](float x) { return unsigned(int(std::floor(x / CellSize))); };
-    const unsigned hash =
-        coord(p[0]) * 73856093u ^ coord(p[1]) * 19349663u ^ coord(p[2]) * 83492791u;
+unsigned PlaneCell(const Pixel& p, float size = CellSize, unsigned level = 0) {
+    const auto coord = [size](float x) { return unsigned(int(std::floor(x / size))); };
+    const unsigned hash = coord(p[0]) * 73856093u ^ coord(p[1]) * 19349663u ^
+                          coord(p[2]) * 83492791u ^ level * 2654435761u;
     const unsigned state = hash * 747796405u + 2891336453u;
     const unsigned word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
     return ((word >> 22u) ^ word) & (RayHybridRtResources::kSurfelHashCells - 1u);
@@ -303,15 +721,42 @@ Image Gather(const std::vector<Surfel>& active) {
     for (int i = 0; i < Pixels; ++i) {
         const float x = 2.f * (i % Size + 0.5f) / Size - 1;
         const float y = 1 - 2.f * (i / Size + 0.5f) / Size;
-        float total = 0;
+        float total = 0, weightSq = 0, supportSq = 0;
+        Pixel nearby{};
+        float support = 0;
         for (const auto& s : active) {
             const auto& p = s.positionRadius;
             const float distance = std::hypot(x - p[0], y - p[1]) / p[3];
             const float u = (std::max)(0.f, 1.f - distance * distance);
             const float weight = u * u * (3 - 2 * u);
             total += weight;
+            weightSq += weight * weight;
             for (int c = 0; c < 3; ++c)
                 expected[i][c] += weight * s.radianceAge[c];
+
+            // All donors in this fixture lie on the same plane. The wider
+            // kernel is limited to the 3x3 adjacent cells even at a collision.
+            if (std::abs(std::floor(x / CellSize) - std::floor(p[0] / CellSize)) > 1 ||
+                std::abs(std::floor(y / CellSize) - std::floor(p[1] / CellSize)) > 1)
+                continue;
+            const float radius = std::hypot(x - p[0], y - p[1]) / (2 * CellSize);
+            const float taper = (std::max)(0.f, 1.f - radius * radius);
+            support += taper * taper;
+            supportSq += taper * taper * taper * taper;
+            for (int c = 0; c < 3; ++c)
+                nearby[c] += taper * taper * s.radianceAge[c];
+        }
+        const float effective = total * total / (std::max)(1.e-8f, weightSq);
+        const float target = .75f - .25f * std::clamp(effective - 1.f, 0.f, 1.f);
+        float confidence = (std::min)(total / target, 1.f);
+        if (total < target) {
+            const float donors = support * support / (std::max)(1.e-8f, supportSq);
+            const float repair = (std::min)(1.f, support / target) * (std::min)(1.f, .5f * donors);
+            confidence = (std::max)(confidence, repair);
+            const float deficit = (target - total) / (std::max)(target, support);
+            total += support * deficit;
+            for (int c = 0; c < 3; ++c)
+                expected[i][c] += nearby[c] * deficit;
         }
         if (total <= 1.e-4f) {
             expected[i] = {};
@@ -319,7 +764,7 @@ Image Gather(const std::vector<Surfel>& active) {
         }
         for (int c = 0; c < 3; ++c)
             expected[i][c] /= total;
-        expected[i][3] = (std::min)(2 * total, 1.f);
+        expected[i][3] = confidence;
     }
     return expected;
 }
@@ -343,7 +788,7 @@ Image SampleGi(RayHybridRtResources& rt) {
         g.graph.AddPass<RayHybridSurfelSamplePass>(
             "sample", rt, g.normal, g.depth, g.Buffer(rt.SurfelSampleParamsBuffer()),
             g.Buffer(rt.SurfelPoolOutBuffer()), g.Buffer(rt.SurfelStampBuffer()),
-            g.Texture(rt.RawSurfelGiTexture()));
+            g.Texture(rt.RawSurfelGiTexture()), g.Buffer(rt.CurrGiHistoryBuffer()));
         g.Run();
     }
     return ReadTexture(rt.RawSurfelGiTexture());
@@ -453,15 +898,8 @@ void CheckExpiry(RayHybridRtResources& rt, const RaySceneInputs& scene) {
     std::printf("[PASS] expired surfels invalidated and %u slots recycled\n", recycled);
 }
 
-// (-1,-1,4) and (1,1,4) share a bucket. Seed both and a distinct center
-// sample so a duplicate visit changes the normalized color deterministically.
-void CheckHashCollision(RayHybridRtResources& rt, const std::string& prefix) {
-    const std::vector<Surfel> active = {
-        {{-0.0625f, -0.0625f, 2, 0.475f}, {0, 0, -1, 1}, {1, 0, 0, 1}},
-        {{0.5625f, 0.5625f, 2, 0.475f}, {0, 0, -1, 1}, {0, 1, 0, 1}},
-        {{0.1875f, 0.1875f, 2, 0.475f}, {0, 0, -1, 1}, {0, 0, 1, 1}}};
-    Require(PlaneCell(active[0].positionRadius) == PlaneCell(active[1].positionRadius),
-            "collision fixture no longer shares a bucket");
+void SeedSurfels(RayHybridRtResources& rt, const std::vector<Surfel>& active) {
+    Require(active.size() <= RayHybridRtResources::kSurfelSlotsPerCell, "too many seeded surfels");
     auto stamps = ReadBuffer<unsigned>(rt.SurfelStampBuffer(), Slots);
     const auto stamp = *std::max_element(stamps.begin(), stamps.end());
     std::fill(stamps.begin(), stamps.end(), 0u);
@@ -479,9 +917,169 @@ void CheckHashCollision(RayHybridRtResources& rt, const std::string& prefix) {
     Require(Graphics::WriteBuffer(rt.SurfelStampBuffer(),
                                   {stamps.data(), stamps.size() * sizeof(unsigned)}, reason),
             reason);
+}
+
+// (-1,-1,4) and (1,1,4) share a bucket. Seed both and a distinct center
+// sample so a duplicate visit changes the normalized color deterministically.
+void CheckHashCollision(RayHybridRtResources& rt, const std::string& prefix) {
+    const std::vector<Surfel> active = {
+        {{-0.0625f, -0.0625f, 2, 0.475f}, {0, 0, -1, 1}, {1, 0, 0, 1}},
+        {{0.5625f, 0.5625f, 2, 0.475f}, {0, 0, -1, 1}, {0, 1, 0, 1}},
+        {{0.1875f, 0.1875f, 2, 0.475f}, {0, 0, -1, 1}, {0, 0, 1, 1}}};
+    Require(PlaneCell(active[0].positionRadius) == PlaneCell(active[1].positionRadius),
+            "collision fixture no longer shares a bucket");
+    SeedSurfels(rt, active);
     Require(
         Compare(prefix + "surfel_collision", Size, Gather(active), SampleGi(rt), 0.002f, 0.0006),
         "surfel collision changed weights");
+}
+
+// A fully refreshed bucket has three side-wall donors, two nearly
+// identical, and an unrelated collision. The visible plane must obtain
+// a slot even though equal timestamps prevent ordinary LRU replacement.
+void CheckSurfelAllocationPressure() {
+    RayHybridRtResources rt;
+    Build(rt, Plane());
+    AllocateSurfels(rt);
+    auto stamps = ReadBuffer<unsigned>(rt.SurfelStampBuffer(), Slots);
+    const auto stamp = *std::max_element(stamps.begin(), stamps.end());
+    std::fill(stamps.begin(), stamps.end(), 0u);
+    std::vector<Surfel> pool(Slots);
+    const Pixel collision{-.125f, -.125f, 2, .475f};
+    const auto base = PlaneCell(collision) * RayHybridRtResources::kSurfelSlotsPerCell;
+    Require(PlaneCell({.55f, .55f, 2, 0}) == PlaneCell(collision), "missing test collision");
+    pool[base] = {collision, {0, 1, 0, 1}, {0, 1, 0, 1}};
+    for (int i = 1; i <= 3; i++)
+        pool[base + i] = {
+            {.625f, i == 1 ? .95f : .55f + .01f * i, 2, .475f}, {1, 0, 0, 1}, {1, 0, 0, 1}};
+    std::fill_n(stamps.begin() + base, 4, stamp);
+    std::string reason;
+    Require(Graphics::WriteBuffer(rt.SurfelPoolInBuffer(),
+                                  {pool.data(), pool.size() * sizeof(Surfel)}, reason),
+            reason);
+    Require(Graphics::WriteBuffer(rt.SurfelStampBuffer(),
+                                  {stamps.data(), stamps.size() * sizeof(unsigned)}, reason),
+            reason);
+    AllocateSurfels(rt);
+    const auto resolved = ReadBuffer<Surfel>(rt.SurfelPoolInBuffer(), Slots);
+    Require(resolved[base].positionRadius == collision, "lost unrelated surfel");
+    Require(resolved[base + 1].positionRadius == pool[base + 1].positionRadius,
+            "lost separated surfel");
+    Require(resolved[base + 2].normalWeight[2] + resolved[base + 3].normalWeight[2] == -1.f,
+            "coplanar duplicates starved a missing surface");
+}
+
+void CheckSurfelCrease(RayHybridRtResources& rt) {
+    // Center lies just outside the compact discs. The red side wall and
+    // green parallel surface share the blue ceiling's bucket.
+    const Surfel wall{{0.5625f, 0, 2, 0.475f}, {0, 1, 0, 1}, {1, 0, 0, 1}};
+    const Surfel offset{{0.5625f, 0, 2.0625f, 0.475f}, {0, 0, -1, 1}, {0, 1, 0, 1}};
+    const Surfel ceiling{{0.5625f, 0, 2, 0.475f}, {0, 0, -1, 1}, {0, 0, 1, 1}};
+    constexpr int center = (Size / 2) * Size + Size / 2;
+    SeedSurfels(rt, {wall, offset});
+    Require(SampleGi(rt)[center] == Pixel{}, "GI leaked from a different plane");
+    SeedSurfels(rt, {wall, offset, ceiling});
+    const auto repaired = SampleGi(rt)[center];
+    Require(repaired[3] > 0.01f && repaired[0] == 0 && repaired[1] == 0 && repaired[2] > 0.99f,
+            "GI gap at a crease must use only coplanar light");
+}
+
+// Trace one fresh receiver at z=2 after the two bootstrap frames. The
+// facing panel starts outside the camera's surfel grid.
+Pixel TraceIndirectPlane(float halfExtent, bool emissive, const RayPTMaterial* blocker = nullptr) {
+    auto scene = Plane();
+    scene.config.hybridSurfelRaysPerSurfel = 1;
+    scene.config.iblIntensity = emissive ? 0.f : 1.f;
+
+    RayPTMesh mesh;
+    auto quad = [&](float z, float r, unsigned material) {
+        const auto base = static_cast<unsigned>(mesh.positions.size() / 3);
+        mesh.positions.insert(mesh.positions.end(), {-r, -r, z, r, -r, z, r, r, z, -r, r, z});
+        mesh.normals.insert(mesh.normals.end(), {0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1});
+        mesh.indices.insert(mesh.indices.end(),
+                            {base, base + 1, base + 2, base, base + 2, base + 3});
+        mesh.triangleMaterial.insert(mesh.triangleMaterial.end(), 2, material);
+    };
+    std::vector<RayPTMaterial> materials(2);
+    materials[0].albedo = {0, 0, 0};
+    materials[1].albedo = {.5f, .25f, .125f};
+    if (emissive) {
+        materials[1].emission = {1, 1, 1};
+        materials[1].albedo = {0, 0, 0};
+    }
+    if (blocker) {
+        materials[0] = *blocker;
+        quad(1.75f, 100.f, 0);
+        quad(1.25f, 100.f, 0);
+        for (int i = 4; i < 8; ++i)
+            mesh.normals[3 * i + 2] = -1.f;
+    }
+    quad(emissive ? 1.f : 1.9f, halfExtent, 1);
+
+    RayHybridRtResources rt;
+    std::string reason;
+    Require(rt.Build(mesh, Size, Size, reason, RayPTTraversal::ComputeBvh, &materials), reason);
+    Require(rt.EnsureSurfelGiResources(Size, Size, reason), reason);
+    const Surfel receiver{{0, 0, 2, 0.475f}, {0, 0, -1, 0}, {}};
+    for (int frame = 0; frame < 2; ++frame) {
+        Require(rt.UpdateSurfelGiParams(scene, reason), reason);
+        AllocateSurfels(rt);
+        SeedSurfels(rt, {receiver});
+        rt.CommitFrame();
+    }
+    Require(rt.UpdateSurfelGiParams(scene, reason), reason);
+    TraceSurfels(rt);
+    const auto slot =
+        PlaneCell(receiver.positionRadius) * RayHybridRtResources::kSurfelSlotsPerCell;
+    const auto result = ReadBuffer<Surfel>(rt.SurfelPoolOutBuffer(), Slots)[slot].radianceAge;
+    if (!emissive) {
+        // Repeat with a valid black cache entry on the opposing surface.
+        // Its zero irradiance must suppress the extra sky path.
+        const Surfel black{{0, 0, 1.9f, 0.475f}, {0, 0, 1, 1}, {}};
+        SeedSurfels(rt, {receiver, black});
+        rt.CommitFrame();
+        Require(rt.UpdateSurfelGiParams(scene, reason), reason);
+        TraceSurfels(rt);
+        const auto covered = ReadBuffer<Surfel>(rt.SurfelPoolOutBuffer(), Slots)[slot].radianceAge;
+        Require(covered[0] == 0.f && covered[1] == 0.f && covered[2] == 0.f,
+                "black cache entry treated as missing coverage");
+    }
+    return result;
+}
+
+void CheckIndirectLighting() {
+    // A small square subtends approximately A / d^2 steradians. Even a
+    // single cosine sample should recover its energy via the light sample.
+    const auto lit = TraceIndirectPlane(.05f, true);
+    const float expected = .01f / (3.14159265f * .98f * .98f);
+    Require(std::abs(lit[0] - expected) < .02f * expected, "small area light energy");
+    RayPTMaterial blocker;
+    blocker.albedo.fill(0.f);
+    const auto blocked = TraceIndirectPlane(.05f, true, &blocker);
+    Require(blocked[0] == 0.f, "area light leaked through an occluder");
+
+    blocker.albedo = {0.f, .5f, 1.f};
+    blocker.transmission = 1.f;
+    blocker.opacity = .35f;
+    blocker.ior = 1.5f;
+    blocker.extinction.fill(2.f);
+    const auto tinted = TraceIndirectPlane(.05f, true, &blocker);
+    for (int c = 0; c < 3; ++c) {
+        const float energy = .96f * .96f * std::exp(blocker.albedo[c] - 1.f);
+        Require(std::abs(tinted[c] / lit[c] - energy) < .01f, "area light glass attenuation");
+    }
+
+    // The second segment sees a uniform sky. There is no direct sky path.
+    const auto bounced = TraceIndirectPlane(100.f, false);
+    // The glass is behind this diffuse panel. Traversal order must not
+    // let its attenuation reach the receiver, even in a shared BVH leaf.
+    const auto hidden = TraceIndirectPlane(100.f, false, &blocker);
+    for (int c = 0; c < 3; ++c)
+        Require(std::abs(hidden[c] - bounced[c]) < 1.e-4f, "glass behind diffuse hit leaked");
+    const Pixel albedo{.5f, .25f, .125f, 1.f};
+    for (int c = 0; c < 3; ++c)
+        Require(std::abs(bounced[c] - .95f * albedo[c] * Sky[c]) < 1.e-4f,
+                "uncovered diffuse bounce lost or duplicated sky energy");
 }
 
 enum class Signal {
@@ -516,7 +1114,7 @@ std::vector<History> RunTemporal(RayHybridRtResources& rt, const Chain& chain, C
         g.graph.AddPass<RayHybridSvgfTemporalPass>(
             "shadow temporal", rt, g.normal, g.depth, mv, g.Buffer(rt.SvgfTemporalParamsBuffer()),
             g.Buffer(rt.PrevHistoryBuffer()), history, g.Texture(rt.RawShadowAoTexture()), dest,
-            g.Texture(rt.BentNormalTexture()));
+            g.Texture(rt.BentNormalTexture()), g.Buffer(rt.GlassLightBuffer()));
         break;
     case Signal::Gi:
         g.graph.AddPass<RayHybridGiSvgfTemporalPass>(
@@ -532,6 +1130,174 @@ std::vector<History> RunTemporal(RayHybridRtResources& rt, const Chain& chain, C
     }
     g.Run();
     return ReadBuffer<History>(chain.history, chain.raw.size());
+}
+
+// A centered donor covers every pixel in its cell at the flat-wall
+// threshold. Adding an orthogonal face to the cell contributes no light
+// to the plane, but should trigger extra sampling near its edges.
+void CheckSurfelDensity() {
+    RayHybridRtResources rt;
+    Build(rt, Plane());
+    AllocateSurfels(rt);
+    auto stamps = ReadBuffer<unsigned>(rt.SurfelStampBuffer(), Slots);
+    const auto stamp = *std::max_element(stamps.begin(), stamps.end());
+    const auto extra = [&](bool crease) {
+        std::fill(stamps.begin(), stamps.end(), 0u);
+        std::vector<Surfel> pool(Slots);
+        for (int y = -2; y < 2; ++y) {
+            for (int x = -2; x < 2; ++x) {
+                const Pixel pos{(x + .5f) * CellSize, (y + .5f) * CellSize, 2.f, .475f};
+                const auto base = PlaneCell(pos) * RayHybridRtResources::kSurfelSlotsPerCell;
+                const auto end = base + RayHybridRtResources::kSurfelSlotsPerCell;
+                auto slot = base;
+                while (slot < end && stamps[slot] != 0)
+                    ++slot;
+                Require(slot + unsigned(crease) < end, "density fixture hash overflow");
+                stamps[slot] = stamp;
+                pool[slot] = {pos, {0, 0, -1, 1}, {}};
+                if (crease) {
+                    stamps[slot + 1] = stamp;
+                    pool[slot + 1] = {pos, {0, 1, 0, 1}, {}};
+                }
+            }
+        }
+        std::string reason;
+        Require(Graphics::WriteBuffer(rt.SurfelPoolInBuffer(),
+                                      {pool.data(), pool.size() * sizeof(Surfel)}, reason),
+                reason);
+        Require(Graphics::WriteBuffer(rt.SurfelStampBuffer(),
+                                      {stamps.data(), stamps.size() * sizeof(unsigned)}, reason),
+                reason);
+        AllocateSurfels(rt);
+        const auto result = ReadBuffer<unsigned>(rt.SurfelStampBuffer(), Slots);
+        return std::count(result.begin(), result.end(), stamp) -
+               std::count(stamps.begin(), stamps.end(), stamp);
+    };
+    Require(extra(false) == 0, "flat GI surface overallocated");
+    Require(extra(true) > 0, "GI density did not respond to a crease");
+}
+
+// Move the first cascade split across a fixed receiver. Two red fine
+// donors and one blue coarse donor must give equal energy at the split,
+// independent of the number of donors. Check both sides and a missing grid.
+void CheckCascadeBlend() {
+    constexpr float size = 5.f / 64.f;
+    auto scene = Plane();
+    scene.config.hybridSurfelCellSize = size;
+    RayHybridRtResources rt;
+    Build(rt, scene);
+    AllocateSurfels(rt);
+    auto stamps = ReadBuffer<unsigned>(rt.SurfelStampBuffer(), Slots);
+    const auto stamp = *std::max_element(stamps.begin(), stamps.end());
+    std::fill(stamps.begin(), stamps.end(), 0u);
+    std::vector<Surfel> pool(Slots);
+    const auto seed = [&](unsigned level, unsigned offset, float dx, Pixel value) {
+        const float cell = size * float(1u << level);
+        const Pixel pos{.53125f + dx, -.024f, 2.f, .95f * cell};
+        const auto slot =
+            PlaneCell(pos, cell, level) * RayHybridRtResources::kSurfelSlotsPerCell + offset;
+        pool[slot] = {pos, {0, 0, -1, 4}, value};
+        stamps[slot] = stamp;
+        return slot;
+    };
+    seed(0, 0, 0, {1, 0, 0, 1});
+    seed(0, 1, -.005f, {1, 0, 0, 1});
+    const auto coarse = seed(1, 2, 0, {0, 0, 1, 1});
+    std::string reason;
+    Require(Graphics::WriteBuffer(rt.SurfelPoolOutBuffer(),
+                                  {pool.data(), pool.size() * sizeof(Surfel)}, reason),
+            reason);
+    const auto upload = [&] {
+        Require(Graphics::WriteBuffer(rt.SurfelStampBuffer(),
+                                      {stamps.data(), stamps.size() * sizeof(unsigned)}, reason),
+                reason);
+    };
+    upload();
+    constexpr unsigned pixel = Size / 2 * Size + 24;
+    for (float fov : {.36f, .37f, .3775f, .385f, .395f}) {
+        scene.camera.tanHalfFovY = fov;
+        Prepare(rt, scene);
+        const auto rgb = SampleGi(rt)[pixel];
+        const float dist = std::hypot(2.f, .53125f, .0625f * fov);
+        const float split = (std::max)(2.f, 10.f * size / fov);
+        const float u = std::clamp(.5f + (dist - split) / (2.f * size), 0.f, 1.f);
+        const float expected = u * u * (3.f - 2.f * u);
+        std::printf("GI cascade split=%.4f expected blue=%.5f actual=%.5f energy=%.5f\n", split,
+                    expected, rgb[2], rgb[0] + rgb[2]);
+        Require(std::abs(rgb[2] - expected) < .002f && std::abs(rgb[0] + rgb[2] - 1.f) < .002f &&
+                    rgb[1] == 0.f && rgb[3] > .99f,
+                "GI cascade discontinuity or energy mismatch");
+    }
+    stamps[coarse] = 0;
+    upload();
+    Require(SampleGi(rt)[pixel][0] > .99f, "GI dropped the only available cascade");
+}
+
+void CheckGiRefresh() {
+    auto scene = Plane();
+    scene.config.hybridSurfelTimeSlice = 4;
+    RayHybridRtResources rt;
+    Build(rt, scene);
+    AllocateSurfels(rt);
+    const auto stamps = ReadBuffer<unsigned>(rt.SurfelStampBuffer(), Slots);
+    const auto first = *std::max_element(stamps.begin(), stamps.end());
+    const auto center = Size / 2 * Size + Size / 2;
+    const auto draw = [&](unsigned age, float light) {
+        Prepare(rt, scene);
+        const Surfel receiver{{.03125f, -.03125f, 2, .475f},
+                              {0, 0, -1, 4},
+                              {light, light, light, float(first + age)}};
+        SeedSurfels(rt, {receiver});
+        const auto raw = SampleGi(rt);
+        const Chain chain{
+            Signal::Gi, "refresh", raw, {rt.GiAtrousTexture(0)}, rt.CurrGiHistoryBuffer()};
+        const auto history = RunTemporal(rt, chain, {0, 0, 2, 1});
+        const auto value = ReadTexture(rt.GiAtrousTexture(0))[center];
+        rt.CommitFrame();
+        return std::make_pair(history[center].length, value[0]);
+    };
+    Require(draw(0, .25f).first == 1.f, "cold GI observation");
+    const auto updated = draw(1, .375f);
+    Require(updated.first == 2.f && updated.second > .25f && updated.second < .375f,
+            "new GI observation did not contribute");
+    for (int i = 0; i < 3; ++i)
+        Require(draw(1, .375f) == updated, "repeated GI observation changed history");
+    Require(draw(5, .375f).first == 3.f, "equal radiance with fresh timestamp was ignored");
+}
+
+// A white RGBM sky and a receiver facing away from all geometry have
+// constant incident radiance. MIS must neither lose nor duplicate energy.
+void CheckGiEnvironment() {
+    RayHybridRtResources rt;
+    auto scene = Plane();
+    Build(rt, scene);
+    scene.skyboxTexture = rt.DummyWhiteTexture();
+    scene.skyboxMaxRange = .625f;
+    scene.config.hybridSurfelRaysPerSurfel = 4;
+    scene.config.iblIntensity = 1.f;
+    scene.config.skyboxExposure = 1.f;
+    Prepare(rt, scene);
+    AllocateSurfels(rt);
+    const auto stamps = ReadBuffer<unsigned>(rt.SurfelStampBuffer(), Slots);
+    const auto stamp = *std::max_element(stamps.begin(), stamps.end());
+    const Surfel receiver{{0, 0, 2, .475f}, {0, 0, 1, 0}, {}};
+    std::vector<Surfel> pool(Slots);
+    const auto slot =
+        PlaneCell(receiver.positionRadius) * RayHybridRtResources::kSurfelSlotsPerCell;
+    pool[slot] = receiver;
+    std::vector<unsigned> live(Slots);
+    live[slot] = stamp;
+    std::string reason;
+    Require(Graphics::WriteBuffer(rt.SurfelPoolInBuffer(),
+                                  {pool.data(), pool.size() * sizeof(Surfel)}, reason),
+            reason);
+    Require(Graphics::WriteBuffer(rt.SurfelStampBuffer(),
+                                  {live.data(), live.size() * sizeof(unsigned)}, reason),
+            reason);
+    TraceSurfels(rt);
+    const auto result = ReadBuffer<Surfel>(rt.SurfelPoolOutBuffer(), Slots)[slot].radianceAge;
+    for (int c = 0; c < 3; ++c)
+        Require(std::abs(result[c] - .625f) < .001f, "constant HDR environment energy");
 }
 
 void CheckHalfResolution(unsigned width, unsigned height) {
@@ -569,7 +1335,7 @@ void CheckHalfResolution(unsigned width, unsigned height) {
         "half resolution resolve", rt, g.normal, g.depth, g.Buffer(rt.SvgfAtrousParamsBuffer(0)),
         g.Texture(rt.AtrousTexture(0)), g.Texture(rt.BentNormalTexture()),
         g.Texture(rt.AtrousTexture(1)), g.Texture(rt.OutputShadowTexture()),
-        g.Texture(rt.OutputSsdoTexture()), true);
+        g.Texture(rt.OutputSsdoTexture()), g.Buffer(rt.GlassLightBuffer()), true);
     g.Run();
     const auto shadow = ReadTexture(rt.OutputShadowTexture(), width, height);
     const auto ao = ReadTexture(rt.OutputSsdoTexture(), width, height);
@@ -740,7 +1506,7 @@ Image Atrous(RayHybridRtResources& rt, const Chain& chain, unsigned iteration) {
         g.graph.AddPass<RayHybridSvgfAtrousPass>(
             "shadow wavelet", rt, g.normal, g.depth, g.Buffer(rt.SvgfAtrousParamsBuffer(iteration)),
             input, g.Texture(rt.BentNormalTexture()), output, g.Texture(rt.OutputShadowTexture()),
-            g.Texture(rt.OutputSsdoTexture()), final);
+            g.Texture(rt.OutputSsdoTexture()), g.Buffer(rt.GlassLightBuffer()), final);
         break;
     case Signal::Gi:
         g.graph.AddPass<RayHybridGiSvgfAtrousPass>(
@@ -905,7 +1671,10 @@ int main(int argc, char** argv) {
         }
         const auto prefix = backend + "/";
         CheckMotion(*host, prefix);
+        CheckSoftShadow();
         CheckEmitterCoverage();
+        CheckGlass();
+        CheckIndirectLighting();
         CheckHalfResolution(Size, Size);
         CheckHalfResolution(Size - 1, Size - 3);
         CheckAnimation(prefix);
@@ -942,6 +1711,12 @@ int main(int argc, char** argv) {
         }
         CheckExpiry(rt, scene);
         CheckHashCollision(rt, prefix);
+        CheckSurfelCrease(rt);
+        CheckSurfelAllocationPressure();
+        CheckSurfelDensity();
+        CheckCascadeBlend();
+        CheckGiRefresh();
+        CheckGiEnvironment();
     } catch (const std::exception& e) {
         std::fprintf(stderr, "[FAIL] %s: %s\n", backend.c_str(), e.what());
         return 1;

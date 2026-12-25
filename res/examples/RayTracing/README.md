@@ -23,6 +23,10 @@ out/build/mds_rt_render res/examples/RayTracing/01_sphere_grid.pmm out.png \
 The rendered stills `01_sphere_grid.png`, `02_glass_orbs.png` and
 `03_cornell_box.png` are checked in for comparison.
 
+All four previews disable fog and set the additive
+shadow tint to zero in their `.ray.txt` files. This makes the indirect light
+on the steps, pedestals and back wall easier to compare with the path tracer.
+
 ## Cornell lighting variants
 
 The Cornell box ships in two versions so the reference lighting and the MMD main
@@ -73,29 +77,55 @@ uses a small, documented encoding that `mds_rt_render` decodes:
 | `.x` field | Meaning for the path tracer |
 |---|---|
 | `faceColor` | albedo and coverage; on a non-additive accessory, authored alpha < 0.99 with positive packed IOR or absorption channel marks glass |
-| `power` | `smoothness * 128` (glass: `1 - roughness * 512`) |
+| `power` | `smoothness * 128` (glass: `128 - roughness * 512`) |
 | `specular.r/g` (opaque) | metallic amount |
 | `specular.b` (opaque) | `(ior - 1) / 1.8` |
 | `specular.g` (glass) | `(ior - 1) / 1.8` |
 | `specular.b` (glass) | extinction coefficient / 20 |
 
-The sphere grid follows `OpaqueTest.unity`: the near row is
-`Smoothness1..5`, the middle row `Matallic1..5` and the far row `IOR1..5`,
-all white. The far row sweeps the opaque dielectric IOR from 1.0 to 2.8, which
-drives the Fresnel F0 used by the specular lobe (the Unity `_Metallic 0.5`
-value would wash that out, so the row is authored as a dielectric).
+The sphere grid uses white spheres. In the front view, each row varies one
+parameter from left to right.
 
-The raster Ray-MMD preview now decodes the same encoding for X accessories:
-`ray_scene_bridge` undoes the importer's 0.1 colour scale, derives metalness
-from the specular channel, and marks low-alpha accessories as glass. Quad
-winding is authored to match the supplied normals so the room interior survives
-the raster back-face culling. Use `mds_rt_render --raster` to reproduce the
-editor preview offline. Metal spheres use gold/copper/chrome tints so they read
-as metal under the editor's flat IBL as well as in the path-traced stills.
+| Row | Metalness | Smoothness | IOR |
+|---|---|---|---|
+| Top (far) | 0, 0.25, 0.5, 0.75, 1 | 0.5 | 1.5 |
+| Middle | 0.5 | 0, 0.25, 0.5, 0.75, 1 | 1.5 |
+| Bottom (near) | 0.5 | 0.5 | 1, 1.5, 2, 2.5, 2.8 |
 
-The glass scene uses a light grey checker (`checker_light.png`) to match the
-reference room tone; the frosted row also scatters diffusely (probability grows
-with roughness) so rough spheres render milky instead of clear.
+The scene sidecar enables `packed_x_materials = true` for both Ray-MMD
+and the path tracer. This decodes power and IOR independently for opaque
+accessories. Other scenes use the Phong conversion by default. The grid
+sets `ssr_intensity = 1.0` so valid Hybrid RT reflections fully replace
+the environment probe's specular term. The rightmost sphere in the middle
+row should reflect a sharper checker pattern than the rough metal above it.
+
+The glass scene uses a light grey checker (`checker_light.png`). Compare the
+roughness, IOR and absorption rows from top to bottom. With Hybrid RT and
+forward transparency, `RayGlassMaskPass` marks the visible glass pixels.
+`RayHybridGlassPass` traces them at full resolution, even with half-resolution
+SSR or SSR disabled. It uses the scene BVH, opaque lighting and Surfel GI.
+
+The Hybrid RT preview follows up to twelve intersections and keeps a stack
+of four material IDs. Use distinct materials for nested solids. Refraction,
+total internal reflection and Beer–Lambert absorption follow the ray through
+the interfaces. Secondary internal reflections reuse the outer reflection
+with return-path absorption. An optional `rt_glass_ior` in [1, 3] overrides
+the packed IOR in both the preview and the path tracer.
+
+In the main-light Cornell scene, look for colored shadows and concentrated
+light near the glass rod. The preview redistributes deflected sunlight using
+a paraxial lens approximation on directly visible receivers. It rejects
+samples across depth or normal discontinuities and behind the glass mask.
+This prevents a small projected highlight from filling a refracted image.
+Offscreen receivers, strongly bent paths and caustics from the ceiling
+panel require the path tracer. Surfel GI
+estimates colored transmission along straight segments through at most
+eight interfaces. Check the floor under the colored slabs with the sun off.
+
+For an HDR environment, `skybox_rotation` is in radians. The longitude seam
+is at +Z and positive rotation subtracts from the lookup longitude. Radiance
+is scaled by `skybox_exposure` times `ibl_intensity` (alias `rt_env_intensity`).
+The separate camera `exposure` applies to the image after lighting.
 
 ## GPU rendering
 

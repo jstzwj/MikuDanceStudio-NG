@@ -127,10 +127,16 @@ struct RayConfig {
     std::array<float, 3> iblGroundColor{0.44f, 0.42f, 0.46f};
     float iblIntensity = 1.6f;
     bool iblExplicit = false;
+    // Opt in to the PBR power/specular encoding used by generated .x scenes.
+    bool packedXMaterials = false;
     float emissionScale = 1.f;
     std::string skyboxTexturePath;
     float skyboxRotation = 0.0f;
     float skyboxExposure = 1.0f;
+    float SkyboxRadianceScale() const {
+        return skyboxExposure > 0.f && iblIntensity > 0.f ? skyboxExposure * iblIntensity : 0.f;
+    }
+    std::optional<float> glassIorOverride;
 
     // PSSM Cascaded Sun Shadows
     std::uint32_t shadowMapSize = 1024;

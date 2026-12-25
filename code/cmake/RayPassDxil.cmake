@@ -22,7 +22,7 @@ if(ray_dxil_compiler)
         add_custom_command(OUTPUT "${output}"
             COMMAND "${ray_dxil_compiler}" -T ${MDS_RAY_DXIL_TARGET} ${ARGN} -E ${entry} -Fh "${output}"
                 -Vn "${name}" "${source}"
-            DEPENDS "${source}" VERBATIM)
+            DEPENDS "${source}" "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_environment.hlsli" VERBATIM)
         set(MDS_RAY_DXIL_FILES ${MDS_RAY_DXIL_FILES} "${output}" PARENT_SCOPE)
     endfunction()
 
@@ -36,6 +36,8 @@ if(ray_dxil_compiler)
         "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_hybrid_surfel_gi.hlsl" -DMDS_SURFEL_TRACE=1 -DMDS_RAY_QUERY=1)
     mds_ray_dxil_flags(ray_hybrid_ssr_pt_query_cs RayHybridSsrPtFallbackCS
         "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_hybrid_ssr_pt.hlsl" -DMDS_HYBRID_SSR_PT=1 -DMDS_RAY_QUERY=1)
+    mds_ray_dxil_flags(ray_hybrid_glass_query_cs RayHybridGlassCS
+        "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_hybrid_ssr_pt.hlsl" -DMDS_HYBRID_SSR_PT=1 -DMDS_HYBRID_GLASS=1 -DMDS_RAY_QUERY=1)
     # Compute-BVH path for D3D12: precompile the same entry with DXC so the
     # runtime never has to feed this large kernel through D3DCompile.
     set(MDS_RAY_DXIL_TARGET cs_6_0)
@@ -59,6 +61,8 @@ if(ray_dxil_compiler)
         "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_hybrid_surfel_gi.hlsl" -DMDS_GI_SVGF_ATROUS=1)
     mds_ray_dxil_flags(ray_hybrid_ssr_pt_bvh_dxil RayHybridSsrPtFallbackCS
         "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_hybrid_ssr_pt.hlsl" -DMDS_HYBRID_SSR_PT=1)
+    mds_ray_dxil_flags(ray_hybrid_glass_bvh_dxil RayHybridGlassCS
+        "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_hybrid_ssr_pt.hlsl" -DMDS_HYBRID_SSR_PT=1 -DMDS_HYBRID_GLASS=1)
     mds_ray_dxil_flags(ray_hybrid_refl_svgf_temporal_dxil RayHybridReflSvgfTemporalCS
         "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_hybrid_ssr_pt.hlsl" -DMDS_REFL_SVGF_TEMPORAL=1)
     mds_ray_dxil_flags(ray_hybrid_refl_svgf_atrous_dxil RayHybridReflSvgfAtrousCS
@@ -75,6 +79,7 @@ if(ray_dxil_compiler)
             "ray_pt_compute_cs=${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_pt_passes.hlsl"
         DEPENDS "${PROJECT_SOURCE_DIR}/code/tools/build/embed_hlsl.py"
             "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_pt_passes.hlsl"
+            "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_environment.hlsli"
             "${PROJECT_SOURCE_DIR}/code/src/render/shaders/pt_sampling.hlsli"
             "${PROJECT_SOURCE_DIR}/code/src/render/shaders/reference_spectrum.hlsli"
             "${PROJECT_SOURCE_DIR}/code/src/render/shaders/reference_sampler.hlsli"
@@ -96,6 +101,7 @@ if(ray_dxil_compiler)
                 /Vn ray_pt_compute_dxbc /Fh "${ray_pt_compute_dxbc}"
                 "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_pt_passes.hlsl"
             DEPENDS "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_pt_passes.hlsl"
+                "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_environment.hlsli"
                 "${PROJECT_SOURCE_DIR}/code/src/render/shaders/pt_sampling.hlsli"
                 "${PROJECT_SOURCE_DIR}/code/src/render/shaders/reference_spectrum.hlsli"
                 "${PROJECT_SOURCE_DIR}/code/src/render/shaders/reference_sampler.hlsli"
@@ -112,7 +118,7 @@ if(ray_dxil_compiler)
                 COMMAND "${ray_fxc}" /nologo /T cs_5_0 /O3 ${ARGN} /E ${entry}
                     /I "${PROJECT_SOURCE_DIR}/code/src/render/shaders"
                     /Vn "${name}" /Fh "${output}" "${source}"
-                DEPENDS "${source}" VERBATIM)
+                DEPENDS "${source}" "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_environment.hlsli" VERBATIM)
             set(MDS_RAY_DXBC_FILES ${MDS_RAY_DXBC_FILES} "${output}" PARENT_SCOPE)
         endfunction()
 
@@ -134,6 +140,8 @@ if(ray_dxil_compiler)
             "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_hybrid_surfel_gi.hlsl" /D MDS_GI_SVGF_ATROUS=1)
         mds_ray_dxbc(ray_hybrid_ssr_pt_bvh_dxbc RayHybridSsrPtFallbackCS
             "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_hybrid_ssr_pt.hlsl" /D MDS_HYBRID_SSR_PT=1)
+        mds_ray_dxbc(ray_hybrid_glass_bvh_dxbc RayHybridGlassCS
+            "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_hybrid_ssr_pt.hlsl" /D MDS_HYBRID_SSR_PT=1 /D MDS_HYBRID_GLASS=1)
         mds_ray_dxbc(ray_hybrid_refl_svgf_temporal_dxbc RayHybridReflSvgfTemporalCS
             "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_hybrid_ssr_pt.hlsl" /D MDS_REFL_SVGF_TEMPORAL=1)
         mds_ray_dxbc(ray_hybrid_refl_svgf_atrous_dxbc RayHybridReflSvgfAtrousCS

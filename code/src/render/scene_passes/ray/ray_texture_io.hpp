@@ -22,6 +22,10 @@ struct LoadedRayImage {
 bool LoadRayEnvironmentImage(const std::filesystem::path& path, LoadedRayImage& out,
                              std::string& reason);
 
+// Append GGX-filtered rows for IBL. Returns the original height for the
+// shader, or zero if the texture must be kept as a standalone image.
+std::uint32_t PrefilterRayEnvironment(LoadedRayImage& image);
+
 // Load a 2D material texture (.png/.jpg/.bmp/.tga/.hdr) as RGBA8.
 bool LoadRayTextureImage(const std::filesystem::path& path, LoadedRayImage& out,
                          std::string& reason);

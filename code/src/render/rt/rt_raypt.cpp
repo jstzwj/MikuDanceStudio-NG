@@ -428,6 +428,7 @@ int RenderScene(const RtScene& scene, const RtRenderOptions& options,
     sky.zenith = scene.sky.zenith;
     sky.horizon = scene.sky.horizon;
     sky.ground = scene.sky.ground;
+    sky.environmentRotation = scene.sky.environmentRotation;
     if (!scene.useSky) {
         // No sky: the legacy worker returns the flat background colour, which the
         // gradient reproduces when all three bands share it.
@@ -961,6 +962,7 @@ bool AdvanceRayPTPreviewImpl(RayPTPreview& preview, const RtScene* newScene,
         state.sky.zenith = newScene->sky.zenith;
         state.sky.horizon = newScene->sky.horizon;
         state.sky.ground = newScene->sky.ground;
+        state.sky.environmentRotation = newScene->sky.environmentRotation;
         if (!newScene->useSky) {
             state.sky.zenith = newScene->backgroundColor;
             state.sky.horizon = newScene->backgroundColor;

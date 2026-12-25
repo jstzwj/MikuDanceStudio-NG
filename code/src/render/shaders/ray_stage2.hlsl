@@ -3,6 +3,7 @@
 // Deferred Opaque Shading, SSSS, Deferred Transparent & Outline Composite, SSR.
 
 #include "ray_common.hlsli"
+#include "ray_environment.hlsli"
 
 // ============================================================================
 // STAGE 2: Passes 9 - 14
@@ -417,6 +418,40 @@ void SampleIBLYcbcr(Texture2D envTex, float2 uv, float2 texelSize, out float3 di
     spec = DecodeYcbcrColor(ys);
 }
 
+// Both the lighting pass and reflection replacement need exactly the
+// same attenuated probe contribution.
+float SunVisibility(float3 transmission) {
+    return saturate(dot(transmission, float3(0.2126f, 0.7152f, 0.0722f)));
+}
+
+float EnvironmentShadow(float3 normal, float3 light, float shadow, float strength) {
+    return lerp(1.0f, min(shadow, saturate(dot(normal, light) * 3.0f)), strength);
+}
+
+float3 ProbeSpecular(MaterialParam m, float3 V, float ao, float envShadow, float3 radiance) {
+    float visibility = SpecularOcclusion(abs(dot(m.normal, V)) + 1e-5f, ao, m.smoothness);
+    return radiance * visibility * (envShadow * envShadow * envShadow);
+}
+
+// Surfel irradiance already contains broad visibility. Keep the extra
+// occlusion at contacts relative to the surrounding denoised AO field.
+float GiContactVisibility(float2 uv, float visibility, float depth) {
+    // Accentuate local occlusion on this surface. Exclude sky and unrelated
+    // layers, which would otherwise leave a dark halo on thin silhouettes.
+    float2 offset = 3.0f * ViewportParams.xy;
+    const float2 axes[4] = {float2(-1, 0), float2(1, 0), float2(0, -1), float2(0, 1)};
+    float delta = 0.0f, weights = 0.0f;
+    [unroll]
+    for (int k = 0; k < 4; ++k) {
+        float2 q = uv + axes[k] * offset;
+        float z = Tex3.SampleLevel(SampPoint, q, 0).x;
+        float w = 1.0f - smoothstep(0.01f, 0.05f, abs(z - depth) / max(depth, 1e-4f));
+        delta += w * (Tex5.SampleLevel(SampPoint, q, 0).w - visibility);
+        weights += w;
+    }
+    return saturate(1.0f - delta / max(weights, 1.0f));
+}
+
 // 11. Deferred Opaque Shading (Shader/ShadingMaterials.fxsub)
 struct DeferredOpaqueOut {
     float4 irradOrLit : SV_TARGET0;
@@ -442,7 +477,8 @@ DeferredOpaqueOut DeferredOpaquePS(FullscreenVSOut i) {
     float3 V = normalize(-float3(ndc.x * Param2.x, ndc.y * Param2.y, 1.0f));
     float3 L = normalize(Param0.xyz);
 
-    float shadow = Tex4.SampleLevel(SampPoint, i.uv, 0).r;
+    float3 visibility = Tex4.SampleLevel(SampPoint, i.uv, 0).rgb;
+    float shadow = Param3.w > 0.5f ? SunVisibility(visibility) : visibility.r;
     float4 ssdoSample = Tex5.SampleLevel(SampPoint, i.uv, 0);
     float3 bentN = normalize(ssdoSample.xyz * 2.0f - 1.0f);
     float ssao = min(ssdoSample.w, m.visibility);
@@ -452,25 +488,31 @@ DeferredOpaqueOut DeferredOpaquePS(FullscreenVSOut i) {
     float3 sunDiff, sunSpec;
     EvaluateSurfaceBRDF(m, m.normal, L, V, sunShadow, sunDiff, sunSpec);
     float3 sunColor = Param1.rgb * Param0.w;
+    if (Param3.w > 0.5f && sunShadow > 1e-5f)
+        sunColor *= visibility / sunShadow;
     float3 diffuse = sunDiff * sunColor + Param3.rgb * (1.0f - sunShadow);
     float3 specular = sunSpec * sunColor;
 
     float3 iblDiff, iblSpec;
     SampleIBLYcbcr(Tex6, i.uv, ViewportParams.xy, iblDiff, iblSpec);
-    float envShadow = lerp(1.0f, min(shadow, saturate(dot(m.normal, L) * 3.0f)), Param1.w);
+    float envShadow = EnvironmentShadow(m.normal, L, shadow, Param1.w);
     if (Param4.z > 0.5f) {
         float4 giSample = Tex9.SampleLevel(SampPoint, i.uv, 0);
         float3 surfelDiff = max(giSample.rgb, 0.0f) * Param4.x;
         float cov = saturate(giSample.a);
-        diffuse += lerp(iblDiff * ssao * envShadow, surfelDiff * ssao, cov);
+        float giVisibility = min(m.visibility, GiContactVisibility(i.uv, ssdoSample.w, gb4.x));
+        diffuse += lerp(iblDiff * ssao * envShadow, surfelDiff * giVisibility, cov);
     } else {
         diffuse += iblDiff * ssao * envShadow;
     }
-    specular += iblSpec * SpecularOcclusion(abs(dot(m.normal, V)) + 1e-5f, ssao, m.smoothness) * (envShadow * envShadow * envShadow);
+    specular += ProbeSpecular(m, V, ssao, envShadow, iblSpec);
 
     diffuse += Tex7.SampleLevel(SampPoint, i.uv, 0).rgb;
     specular += Tex8.SampleLevel(SampPoint, i.uv, 0).rgb;
 
+    // Apply the diffuse energy split once, including the SSSS path where
+    // the base color is multiplied in a later pass.
+    diffuse *= 1.0f - m.glossyWeight;
     bool splitSSSS = Param2.w > 0.5f;
     if (splitSSSS) {
         float skinDepth = (m.lightModel == SHADINGMODELID_SKIN || m.lightModel == SHADINGMODELID_SUBSURFACE) ? m.linearDepth : 0.0f;
@@ -563,6 +605,7 @@ float4 DeferredTransparentPS(FullscreenVSOut i) : SV_TARGET0 {
         float shadow = Tex8.SampleLevel(SampPoint, i.uv, 0).r;
         float3 sunD, sunS;
         EvaluateSurfaceBRDF(ma, ma.normal, L, V, shadow, sunD, sunS);
+        ma.albedo *= 1.0f - ma.glossyWeight;
         float3 alphaLit = (sunD * ma.albedo + sunS) * (Param1.rgb * Param0.w);
         float3 iblD, iblS;
         SampleIBLYcbcr(Tex9, i.uv, ViewportParams.xy, iblD, iblS);
@@ -629,6 +672,11 @@ float4 SSRConeTracePS(FullscreenVSOut i) : SV_TARGET0 {
 
     MaterialParam m;
     DecodeGbuffer(gb1, gb2, gb3, gb4, m);
+    // A broad, weak dielectric lobe is already integrated by the probe.
+    // A negative confidence leaves that contribution intact at the resolve.
+    if (Param1.z > 0.5f && m.smoothness < 0.5f && m.glossyWeight < 0.1f &&
+        max(m.specular.r, max(m.specular.g, m.specular.b)) < 0.08f)
+        return float4(0, 0, 0, -1);
     float2 ndc = float2(i.uv.x * 2.0f - 1.0f, 1.0f - i.uv.y * 2.0f);
     float3 viewPos = float3(ndc.x * Param1.x, ndc.y * Param1.y, 1.0f) * m.linearDepth;
     float3 V = normalize(-viewPos);
@@ -645,6 +693,7 @@ float4 SSRConeTracePS(FullscreenVSOut i) : SV_TARGET0 {
     bool found = false;
     float2 hitUv = 0.0f;
     float hitStepFrac = 1.0f;
+    float hitDistance = 0.0f;
 
     [loop]
     for (int s = 1; s <= 24; ++s) {
@@ -691,6 +740,7 @@ float4 SSRConeTracePS(FullscreenVSOut i) : SV_TARGET0 {
                     found = true;
                     hitUv = bestUv;
                     hitStepFrac = (float)s / 24.0f;
+                    hitDistance = length(hi - viewPos) / finalSceneZ;
                     break;
                 }
             }
@@ -708,8 +758,30 @@ float4 SSRConeTracePS(FullscreenVSOut i) : SV_TARGET0 {
     float confidence = saturate(edgeFade * distFade * viewFacingFade);
     float3 hitColor = max(Tex0.SampleLevel(SampLinear, hitUv, 0).rgb, 0.0f);
 
-    if (hybridMaskMode)
+    if (hybridMaskMode) {
+        // Project the GGX cone onto the hit plane. Beyond the support of
+        // this cross filter, hand the lobe to the stochastic PT estimate.
+        float rough = 1.0f - saturate(m.smoothness);
+        float radius = rough * rough * hitDistance * 0.5f * ViewportParams.w / max(Param1.y, 1e-4f);
+        confidence *= 1.0f - smoothstep(2.0f, 10.0f, radius);
+        if (confidence > 0.0f && radius > 0.5f) {
+            float depth = Tex4.SampleLevel(SampPoint, hitUv, 0).x;
+            float weights = 2.0f;
+            hitColor *= weights;
+            const float2 taps[4] = {float2(-1, 0), float2(1, 0), float2(0, 1), float2(0, -1)};
+            [unroll]
+            for (int k = 0; k < 4; ++k) {
+                float2 uv = hitUv + taps[k] * min(radius, 4.0f) * ViewportParams.xy;
+                float z = Tex4.SampleLevel(SampPoint, uv, 0).x;
+                float w = saturate(1.0f - abs(z - depth) / max(depth * 0.05f, 1e-4f));
+                hitColor += w * max(Tex0.SampleLevel(SampLinear, uv, 0).rgb, 0.0f);
+                weights += w;
+            }
+            hitColor /= weights;
+            confidence *= weights / 6.0f;
+        }
         return float4(hitColor, confidence);
+    }
 
     float3 F = FresnelSchlick(m.specular, saturate(dot(m.normal, V)));
     return float4(hitColor * F, confidence * m.smoothness * Param0.w);
@@ -727,12 +799,15 @@ float4 GaussianBlurPS(FullscreenVSOut i) : SV_TARGET0 {
 
 float4 SSRCombinePS(FullscreenVSOut i) : SV_TARGET0 {
     float4 base = Tex0.SampleLevel(SampPoint, i.uv, 0);
+    // Opaque G-buffer normals and Fresnel are behind the glass.
+    if (Param2.y > 0.5f && Tex9.SampleLevel(SampPoint, i.uv, 0).a > 0.5f)
+        return base;
     if (Param0.w > 0.5f) {
         float4 gb1 = Tex3.SampleLevel(SampPoint, i.uv, 0);
         float4 gb2 = Tex4.SampleLevel(SampPoint, i.uv, 0);
         float4 gb3 = Tex5.SampleLevel(SampPoint, i.uv, 0);
         float4 gb4 = Tex6.SampleLevel(SampPoint, i.uv, 0);
-        if (gb4.x <= 0.0f)
+        if (gb4.x <= 0.0f || gb1.w < Param1.w)
             return base;
         float4 refl = Tex1.SampleLevel(SampPoint, i.uv, 0);
         if (refl.a <= 0.001f)
@@ -746,10 +821,19 @@ float4 SSRCombinePS(FullscreenVSOut i) : SV_TARGET0 {
         float NoV = saturate(dot(m.normal, V));
         float3 maxSpec = max(float3(1.0f - rough, 1.0f - rough, 1.0f - rough), m.specular);
         float3 F = m.specular + (maxSpec - m.specular) * pow5(saturate(1.0f - NoV));
-        float weight = saturate(refl.a * m.smoothness * Param0.x);
-        float3 blendFactor = saturate(F * weight);
-        float3 specRefl = max(refl.rgb, 0.0f) * (1.0f - rough * 0.35f);
-        return float4(base.rgb * (1.0f - blendFactor) + specRefl * blendFactor, base.a);
+        // Replace only the prefiltered environment specular. The traced
+        // signal is incoming radiance, already sampled with the material's
+        // roughness. Direct lights and diffuse GI must survive the resolve.
+        float3 unused, iblSpec;
+        SampleIBLYcbcr(Tex2, i.uv, ViewportParams.xy, unused, iblSpec);
+        float3 transmission = Tex7.SampleLevel(SampPoint, i.uv, 0).rgb;
+        float shadow = Param2.z > 0.5f ? SunVisibility(transmission) : transmission.r;
+        float ao = min(Tex8.SampleLevel(SampPoint, i.uv, 0).a, m.visibility);
+        float envShadow = EnvironmentShadow(m.normal, Param1.xyz, shadow, Param2.x);
+        float3 probe = ProbeSpecular(m, V, ao, envShadow, iblSpec);
+        float3 traced = max(refl.rgb, 0.0f) * F;
+        float weight = saturate(refl.a * Param0.x);
+        return float4(base.rgb + (traced - min(base.rgb, probe)) * weight, base.a);
     }
     float smoothness = Tex3.SampleLevel(SampPoint, i.uv, 0).w;
     float4 ssrSharp = Tex1.SampleLevel(SampLinear, i.uv, 0);
@@ -884,11 +968,19 @@ void EvalForwardLight(MaterialParam m, float3 viewPos, float3 worldPos, float3 V
 
 float4 TransparentForwardPS(MeshVSOut i) : SV_TARGET0 {
     const SurfaceSample s = SampleSurface(i, true);
+    if (s.modelId == SHADINGMODELID_GLASS && TransparentMisc.w > 0.5f) {
+        if (TransparentMisc.w < 1.5f)
+            return 1.0f;
+        float4 traced = Tex15.Load(int3(int2(i.pos.xy), 0));
+        if (traced.a > 0.5f)
+            return traced;
+    }
     if (Param5.z > 0.5f && s.modelId == SHADINGMODELID_DEFAULT)
         return float4(srgb2linear(s.albedoSrgb) * s.alpha, 0.0f);
 
     MaterialParam m;
-    m.albedo = srgb2linear(s.albedoSrgb);
+    m.glossyWeight = s.modelId == SHADINGMODELID_DEFAULT ? s.glossyWeight : 0.0f;
+    m.albedo = srgb2linear(s.albedoSrgb) * (1.0f - m.glossyWeight);
     m.specular = s.f0;
     m.normal = s.normal;
     m.smoothness = s.smoothness;
@@ -923,34 +1015,8 @@ float4 TransparentForwardPS(MeshVSOut i) : SV_TARGET0 {
     float3 F = FresnelSchlick(m.specular, saturate(dot(m.normal, V)));
     float3 iblDiff, iblSpec;
     if (SkyParams.x > 0.0f) {
-        float3 upRef = abs(worldN.y) < 0.99f ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f);
-        float3 tanX = normalize(cross(upRef, worldN));
-        float3 tanY = cross(worldN, tanX);
-        float3 irr = SampleEquirectHdr(Tex11, worldN, SkyParams.x, SkyParams.y, 1.0f) * 0.28f;
-        irr += SampleEquirectHdr(Tex11, normalize(worldN * 0.65f + tanX * 0.75f), SkyParams.x,
-                                 SkyParams.y, 1.0f) * 0.12f;
-        irr += SampleEquirectHdr(Tex11, normalize(worldN * 0.65f - tanX * 0.75f), SkyParams.x,
-                                 SkyParams.y, 1.0f) * 0.12f;
-        irr += SampleEquirectHdr(Tex11, normalize(worldN * 0.65f + tanY * 0.75f), SkyParams.x,
-                                 SkyParams.y, 1.0f) * 0.12f;
-        irr += SampleEquirectHdr(Tex11, normalize(worldN * 0.65f - tanY * 0.75f), SkyParams.x,
-                                 SkyParams.y, 1.0f) * 0.12f;
-        iblDiff = irr * SkyParams.z * INV_PI;
-
-        float3 rUp = abs(worldR.y) < 0.99f ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f);
-        float3 rX = normalize(cross(rUp, worldR));
-        float3 rY = cross(worldR, rX);
-        float cone = rough * rough * 0.65f;
-        float3 rad = SampleEquirectHdr(Tex11, worldR, SkyParams.x, SkyParams.y, 1.0f) * 0.40f;
-        rad += SampleEquirectHdr(Tex11, normalize(worldR + rX * cone), SkyParams.x, SkyParams.y,
-                                 1.0f) * 0.15f;
-        rad += SampleEquirectHdr(Tex11, normalize(worldR - rX * cone), SkyParams.x, SkyParams.y,
-                                 1.0f) * 0.15f;
-        rad += SampleEquirectHdr(Tex11, normalize(worldR + rY * cone), SkyParams.x, SkyParams.y,
-                                 1.0f) * 0.15f;
-        rad += SampleEquirectHdr(Tex11, normalize(worldR - rY * cone), SkyParams.x, SkyParams.y,
-                                 1.0f) * 0.15f;
-        iblSpec = rad * SkyParams.z * F * (1.0f - rough * 0.45f);
+        SampleEnvironmentLobes(Tex11, SkyParams.x, SkyParams.y, SkyParams.z, uint(SkyParams.w),
+                               worldN, worldR, rough, F, iblDiff, iblSpec);
     } else {
         iblDiff = ForwardSkyIrradiance(worldN) * INV_PI;
         iblSpec = ForwardSkyRadiance(worldR, rough) * F * (1.0f - rough * 0.5f);
@@ -974,7 +1040,7 @@ float4 TransparentForwardPS(MeshVSOut i) : SV_TARGET0 {
     if (Param5.z > 0.5f)
         return float4(color * alpha, 0.0f);
     if (m.lightModel == SHADINGMODELID_GLASS) {
-        float2 refUv = saturate(i.uv + m.normal.xy * m.customDataA * 0.04f);
+        float2 refUv = saturate(i.pos.xy * ViewportParams.xy + m.normal.xy * m.customDataA * 0.04f);
         float3 background = Tex12.SampleLevel(SampLinear, refUv, 0).rgb +
                             Tex13.SampleLevel(SampLinear, refUv, 0).rgb;
         float3 dielectric = max(0.02f, m.albedo);
@@ -1003,7 +1069,8 @@ float4 TransparentCompositePS(FullscreenVSOut i) : SV_TARGET0 {
     int opModel = (int)floor(gb4.w + 1e-4f);
     float3 emissive0 = (gb4.x > 0.0f && opModel == SHADINGMODELID_EMISSIVE) ? (gb3.yzw * gb4.y)
                                                                            : 0.0f;
-    color += emissive0;
+    // A traced endpoint already contains the emission behind the glass.
+    color += emissive0 * (1.0f - saturate(trans.a));
 
     if (Param2.z > 0.5f) {
         float4 fog = Tex5.SampleLevel(SampPoint, i.uv, 0);

@@ -81,11 +81,11 @@ Float3 SampleTexture(const RtScene& scene, int texture, float u, float v) {
     return Lerp(Lerp(c00, c10, tx), Lerp(c01, c11, tx), ty);
 }
 
-Float3 SampleEnvMap(const RtEnvMap& env, const Float3& d) {
+Float3 SampleEnvMap(const RtEnvMap& env, const Float3& d, float rotation) {
     if (env.width == 0 || env.height == 0 || env.rgb.empty())
         return {0.0f, 0.0f, 0.0f};
     // Equirectangular mapping: +Z is the seam, +Y is the zenith.
-    float u = 0.5f + std::atan2(d[0], -d[2]) / (2.0f * kPi);
+    float u = 0.5f + (std::atan2(d[0], -d[2]) - rotation) / (2.0f * kPi);
     u -= std::floor(u);
     const float v = std::clamp(0.5f - std::asin(std::clamp(d[1], -1.0f, 1.0f)) / kPi, 0.0f, 1.0f);
     const float x = u * float(env.width) - 0.5f;
@@ -116,7 +116,8 @@ Float3 SampleSky(const RtScene& scene, const Float3& direction) {
     const Float3 d = Normalize(direction);
     if (sky.environmentTexture >= 0 &&
         std::size_t(sky.environmentTexture) < scene.environments.size()) {
-        Float3 env = SampleEnvMap(scene.environments[std::size_t(sky.environmentTexture)], d);
+        Float3 env = SampleEnvMap(scene.environments[std::size_t(sky.environmentTexture)], d,
+                                  sky.environmentRotation);
         return Mul(env, sky.intensity);
     }
     // Directional sun light is handled by next-event estimation in the path

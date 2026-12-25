@@ -51,7 +51,7 @@ cbuffer RayFrameConstants : register(b1) {
     float4 LightFlags[4];        // x = enabled/shadow, y = IES present, z = shadow bias, w = texel
     row_major float4x4 LightShadowViewProj;
     float4 LightShadowParams;    // x = has shadow, y = bias, z = texel, w = unused
-    float4 TransparentMisc;      // x = tanHalfFovX, y = tanHalfFovY, z = fog enabled, w = unused
+    float4 TransparentMisc;      // x = tanHalfFovX, y = tanHalfFovY, z = fog enabled, w = glass mode (1 mask, 2 traced)
 };
 
 Texture2D Tex0 : register(t0);
@@ -158,6 +158,7 @@ float3 DecodeNormal(float3 enc) {
 }
 
 struct MaterialParam {
+    float glossyWeight;
     float3 normal;
     float3 albedo;
     float3 specular;
@@ -173,6 +174,7 @@ struct MaterialParam {
 void DecodeGbuffer(float4 buffer1, float4 buffer2, float4 buffer3, float4 buffer4, out MaterialParam material) {
     material.albedo = srgb2linear(buffer1.xyz);
     material.specular = buffer3.xyz;
+    material.glossyWeight = saturate(buffer3.w);
     material.normal = DecodeNormal(buffer2.xyz);
     material.smoothness = buffer1.w;
     material.customDataA = buffer2.w;
@@ -185,6 +187,7 @@ void DecodeGbuffer(float4 buffer1, float4 buffer2, float4 buffer3, float4 buffer
         material.lightModel = SHADINGMODELID_DEFAULT;
     if (material.lightModel != SHADINGMODELID_DEFAULT) {
         material.specular = buffer3.xxx;
+        material.glossyWeight = 0.0f;
         material.customDataB = buffer3.yzw;
         if (material.lightModel == SHADINGMODELID_EMISSIVE)
             material.customDataA = buffer4.y;
@@ -273,24 +276,6 @@ struct MeshVSOut {
     float2 uv : TEXCOORD3;
 };
 
-float3 RotateDirY(float3 d, float angle) {
-    float c = cos(angle);
-    float s = sin(angle);
-    return float3(d.x * c + d.z * s, d.y, -d.x * s + d.z * c);
-}
-
-float2 DirToEquirectUv(float3 d) {
-    float u = atan2(d.x, d.z) * (0.5f * INV_PI) + 0.5f;
-    float v = acos(clamp(d.y, -1.0f, 1.0f)) * INV_PI;
-    return float2(u, v);
-}
-
-float3 SampleEquirectHdr(Texture2D envTex, float3 worldDir, float maxRange, float rotation, float exposure) {
-    float3 rd = RotateDirY(normalize(worldDir), rotation);
-    float4 rgbm = envTex.SampleLevel(SampLinearWrap, DirToEquirectUv(rd), 0);
-    return rgbm.rgb * (rgbm.a * maxRange) * exposure;
-}
-
 // Screen-space cotangent frame (Mikkelsen / Christian Schuler) for TBN normal & parallax mapping
 // Works on every PMD/PMX mesh without requiring precomputed vertex tangents.
 float3x3 ComputeCotangentFrame(float3 N, float3 p, float2 uv) {
@@ -334,7 +319,7 @@ struct SurfaceSample {
     float3 f0;
     float3 customB;
     float smoothness;
-    float metalness;
+    float glossyWeight;
     float customA;
     float emissiveIntensity;
     float visibility;
@@ -389,14 +374,20 @@ SurfaceSample SampleSurface(MeshVSOut i, bool isAlphaPass) {
         float rSample = Tex2.SampleLevel(SampLinearWrap, uv, 0).r;
         s.smoothness = saturate(1.0f - rSample);
     }
-    s.metalness = saturate(Param1.y);
+    float metalness = saturate(Param1.y);
     if (Param4.z > 0.5f) {
-        s.metalness = saturate(Tex3.SampleLevel(SampLinearWrap, uv, 0).r);
+        metalness = saturate(Tex3.SampleLevel(SampLinearWrap, uv, 0).r);
     }
     s.customA = saturate(Param1.z);
     s.modelId = (int)(Param1.w + 0.5f);
     float3 linearAlbedo = srgb2linear(s.albedoSrgb);
-    s.f0 = lerp(Param2.rgb, linearAlbedo, s.metalness);
+    // Packed .x materials use the same three-way mixture as MakeBsdf:
+    // diffuse dielectric, glossy dielectric and conductor. Ordinary MMD
+    // materials use the metalness workflow with a separate dielectric F0.
+    bool packed = s.modelId == SHADINGMODELID_DEFAULT && s.customA > 0.5f;
+    float dielectricGloss = packed ? s.smoothness : 1.0f;
+    s.glossyWeight = packed ? lerp(metalness, 1.0f, s.smoothness) : metalness;
+    s.f0 = lerp(Param2.rgb * dielectricGloss, linearAlbedo, metalness);
     s.emissiveIntensity = Param2.w;
     s.customB = Param3.yzw;
     if (Param5.x > 0.5f) {

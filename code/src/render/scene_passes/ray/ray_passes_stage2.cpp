@@ -533,7 +533,15 @@ void RaySSRPass::Setup(RenderGraphPassBuilder& builder) {
     } else {
         builder.SetName("RaySSRCombinePass");
         builder.ReadTexture(handles_.shadingAfterTransparent);
-        if (!hybridMode_ || !handles_.hybridReflectionTex) {
+        if (handles_.glassMask)
+            builder.ReadTexture(handles_.glassMask);
+        if (hybridMode_ && handles_.hybridReflectionTex) {
+            builder.ReadTexture(handles_.envLight);
+            if (!handles_.hybridShadowTex)
+                builder.ReadTexture(handles_.shadowMap);
+            if (!handles_.hybridSsdoTex)
+                builder.ReadTexture(handles_.ssdoMap);
+        } else {
             if (inputA_)
                 builder.ReadTexture(inputA_);
             if (inputB_)
@@ -585,14 +593,34 @@ void RaySSRPass::Execute(RenderGraphContext& context) {
         SetViewportConstants(c, scene_.width, scene_.height);
         SetVec4(c.param0, scene_.config.ssrIntensity, scene_.camera.tanHalfFovX,
                 scene_.camera.tanHalfFovY, useHybridRefl ? 1.0f : 0.0f);
+        const auto sunDirW = RayNormalize3(scene_.config.sunDirection);
+        const auto sunDirV = RayNormalize3(RayTransformDir(sunDirW, scene_.camera.view));
+        SetVec4(c.param1, sunDirV[0], sunDirV[1], sunDirV[2], scene_.config.ssrMinSmoothness);
+        c.param2[0] = scene_.config.envShadowStrength;
+        c.param2[1] = handles_.glassMask ? 1.f : 0.f;
+        c.param2[2] = handles_.hybridShadowTex ? 1.f : 0.f;
         UploadConstants(cmd, c);
         cmd.SetTexture(0, context.ResolveSampled(handles_.shadingAfterTransparent));
+        if (handles_.glassMask)
+            cmd.SetTexture(9, context.ResolveSampled(handles_.glassMask));
+        else
+            cmd.SetTexture(9, lib_.WhiteTexture());
         if (useHybridRefl) {
             cmd.SetTexture(1, handles_.hybridReflectionTex);
-            cmd.SetTexture(2, lib_.WhiteTexture());
+            cmd.SetTexture(2, context.ResolveSampled(handles_.envLight));
+            if (handles_.hybridShadowTex)
+                cmd.SetTexture(7, handles_.hybridShadowTex);
+            else
+                cmd.SetTexture(7, context.ResolveSampled(handles_.shadowMap));
+            if (handles_.hybridSsdoTex)
+                cmd.SetTexture(8, handles_.hybridSsdoTex);
+            else
+                cmd.SetTexture(8, context.ResolveSampled(handles_.ssdoMap));
         } else {
             cmd.SetTexture(1, context.ResolveSampled(inputA_));
             cmd.SetTexture(2, context.ResolveSampled(inputB_));
+            cmd.SetTexture(7, lib_.WhiteTexture());
+            cmd.SetTexture(8, lib_.WhiteTexture());
         }
         for (std::uint32_t i = 0; i < 4; ++i)
             cmd.SetTexture(3 + i, context.ResolveSampled(handles_.gbufferOpaque[i]));
@@ -625,13 +653,16 @@ void AddRaySSRPasses(RenderGraph& graph, const RayProgramLibrary& lib, const Ray
 RayTransparentForwardPass::RayTransparentForwardPass(const RayProgramLibrary& lib,
                                                      const RaySceneInputs& scene,
                                                      RayGraphHandles& handles,
-                                                     RenderGraphTextureHandle outputTarget)
-    : lib_(lib), scene_(scene), handles_(handles), outputTarget_(outputTarget) {
+                                                     RenderGraphTextureHandle outputTarget,
+                                                     bool glassMaskOnly)
+    : lib_(lib), scene_(scene), handles_(handles), outputTarget_(outputTarget),
+      glassMaskOnly_(glassMaskOnly) {
 }
 
 void RayTransparentForwardPass::Setup(RenderGraphPassBuilder& builder) {
-    builder.SetName("RayTransparentForwardPass");
-    builder.ReadTexture(handles_.shadingTemp);
+    builder.SetName(glassMaskOnly_ ? "RayGlassMaskPass" : "RayTransparentForwardPass");
+    if (!glassMaskOnly_)
+        builder.ReadTexture(handles_.shadingTemp);
     builder.ReadTexture(handles_.scnMap);
     if (handles_.pssm[0])
         for (int i = 0; i < 4; ++i)
@@ -641,10 +672,10 @@ void RayTransparentForwardPass::Setup(RenderGraphPassBuilder& builder) {
     if (handles_.depthMain)
         builder.UseDepthBuffer(handles_.depthMain, LoadOp::Load, StoreOp::Store, 1.0f, 0);
 
-    handles_.transparentColor = EnsureColor(builder, outputTarget_, scene_.width, scene_.height,
-                                            GraphicsFormat::Rgba16Float);
-    builder.UseColorBuffer(handles_.transparentColor, 0, LoadOp::Clear, StoreOp::Store,
-                           Color{0, 0, 0, 0});
+    auto& output = glassMaskOnly_ ? handles_.glassMask : handles_.transparentColor;
+    output = EnsureColor(builder, outputTarget_, scene_.width, scene_.height,
+                         GraphicsFormat::Rgba16Float);
+    builder.UseColorBuffer(output, 0, LoadOp::Clear, StoreOp::Store, Color{0, 0, 0, 0});
 }
 
 void RayTransparentForwardPass::Execute(RenderGraphContext& context) {
@@ -681,15 +712,16 @@ void RayTransparentForwardPass::Execute(RenderGraphContext& context) {
     SetVec4(fc.skyGround, scene_.config.skyGroundColor[0], scene_.config.skyGroundColor[1],
             scene_.config.skyGroundColor[2], 0.0f);
     const float skyMaxRange = scene_.skyboxTexture ? scene_.skyboxMaxRange : 0.0f;
-    SetVec4(fc.skyParams, skyMaxRange, scene_.config.skyboxRotation, scene_.config.skyboxExposure,
-            0.0f);
+    SetVec4(fc.skyParams, skyMaxRange, scene_.config.skyboxRotation,
+            scene_.config.SkyboxRadianceScale(), float(scene_.skyboxSourceHeight));
     SetVec4(fc.fogParams, scene_.config.fogDensity, scene_.config.fogHeightFalloff,
             scene_.config.fogBaseHeight, scene_.config.fogMaxDistance);
     SetVec4(fc.fogColor, scene_.config.fogColor[0], scene_.config.fogColor[1],
             scene_.config.fogColor[2], scene_.config.fogMieStrength);
     SetVec4(fc.fogSun, sunDirW[0], sunDirW[1], sunDirW[2], scene_.config.fogMieG);
     SetVec4(fc.transparentMisc, scene_.camera.tanHalfFovX, scene_.camera.tanHalfFovY,
-            scene_.config.enableFog ? 1.0f : 0.0f, 0.0f);
+            scene_.config.enableFog ? 1.0f : 0.0f,
+            glassMaskOnly_ ? 1.f : (handles_.hybridGlassTex ? 2.f : 0.f));
 
     struct ActiveLight {
         RayAnalyticLight light;
@@ -757,7 +789,14 @@ void RayTransparentForwardPass::Execute(RenderGraphContext& context) {
         cmd.SetTexture(10, lib_.WhiteTexture());
     cmd.SetTexture(11, scene_.skyboxTexture ? scene_.skyboxTexture : lib_.WhiteTexture());
     cmd.SetTexture(12, context.ResolveSampled(handles_.scnMap));
-    cmd.SetTexture(13, context.ResolveSampled(handles_.shadingTemp));
+    if (glassMaskOnly_)
+        cmd.SetTexture(13, lib_.WhiteTexture());
+    else
+        cmd.SetTexture(13, context.ResolveSampled(handles_.shadingTemp));
+    if (!glassMaskOnly_ && handles_.hybridGlassTex)
+        cmd.SetTexture(15, handles_.hybridGlassTex);
+    else
+        cmd.SetTexture(15, lib_.WhiteTexture());
 
     // Back-to-front order so overlapping transparent layers composite over the
     // spans already written to the coverage target.
@@ -765,6 +804,8 @@ void RayTransparentForwardPass::Execute(RenderGraphContext& context) {
     order.reserve(scene_.draws.size());
     for (std::size_t i = 0; i < scene_.draws.size(); ++i) {
         const auto& d = scene_.draws[i];
+        if (glassMaskOnly_ && d.material.shadingModel != RayShadingModel::Glass)
+            continue;
         if (!d.cameraVisible || (!d.transparent && !d.albedoTexture) || !d.mesh)
             continue;
         order.push_back(i);

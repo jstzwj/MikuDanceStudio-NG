@@ -77,6 +77,8 @@ struct RayMaterialParams {
     float emissiveIntensity = 0.0f;
     float ssaoVisibility = 1.0f;
     std::array<float, 3> customDataB{0.0f, 0.0f, 0.0f}; // SSS tint, cloth fuzz, emissive color
+    float glassIor = 1.5f;
+    float glassExtinction = 0.8f;
     float matcapIntensity = 0.0f;
     bool castShadow = true;
     bool drawOutline = false;
@@ -159,6 +161,8 @@ struct RaySceneInputs {
     // Optional equirectangular RGBM HDR environment map texture + maxRange (> 0 enables HDR skybox/IBL).
     graphics::TextureHandle skyboxTexture{};
     float skyboxMaxRange = 0.0f;
+    // Source rows above the GGX atlas. Zero for a standalone environment texture.
+    std::uint32_t skyboxSourceHeight = 0;
     // Optional per-light IES angular profile LUT textures (indexed parallel to config.lights[0..3]).
     std::array<graphics::TextureHandle, 4> lightIesTextures{};
     std::uint32_t lightShadowMapSize = 512;
@@ -347,6 +351,8 @@ struct RayGraphHandles {
     graphics::ComputeTextureHandle hybridSsdoTex{};
     graphics::ComputeTextureHandle hybridGiTex{};
     graphics::ComputeTextureHandle hybridReflectionTex{};
+    graphics::ComputeTextureHandle hybridGlassTex{};
+    graphics::RenderGraphTextureHandle glassMask{};
     graphics::RenderGraphTextureHandle shadingTemp{};
     graphics::RenderGraphTextureHandle shadingSpec{};
     graphics::RenderGraphTextureHandle transparentColor{};
@@ -676,7 +682,8 @@ class RayTransparentForwardPass final : public graphics::RenderGraphPass {
 public:
     RayTransparentForwardPass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
                               RayGraphHandles& handles,
-                              graphics::RenderGraphTextureHandle outputTarget = {});
+                              graphics::RenderGraphTextureHandle outputTarget = {},
+                              bool glassMaskOnly = false);
     void Setup(graphics::RenderGraphPassBuilder& builder) override;
     void Execute(graphics::RenderGraphContext& context) override;
 
@@ -685,6 +692,7 @@ private:
     const RaySceneInputs& scene_;
     RayGraphHandles& handles_;
     graphics::RenderGraphTextureHandle outputTarget_{};
+    bool glassMaskOnly_;
 };
 
 // Resolves the forward transparent target over the shaded opaque scene, then

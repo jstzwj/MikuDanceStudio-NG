@@ -64,6 +64,8 @@ public:
     bool EnsureSsrPtResources(std::uint32_t width, std::uint32_t height, std::string& reason,
                               bool halfRes = false);
 
+    bool EnsureGlassResources(std::uint32_t width, std::uint32_t height, std::string& reason);
+
     // Convenience helper: BuildGeometry + EnsureRenderTargets in one call.
     bool Build(const RayPTMesh& mesh, std::uint32_t width, std::uint32_t height,
                std::string& reason, RayPTTraversal traversal = RayPTTraversal::Auto,
@@ -71,11 +73,13 @@ public:
 
     // Upload per-frame parameters before graph execution.
     bool UpdateParams(const RaySceneInputs& scene, bool traceShadows, bool traceAo,
-                      std::string& reason, bool allowHistory = true, bool hasMotionVectors = false);
+                      std::string& reason, bool allowHistory = true, bool hasMotionVectors = false,
+                      bool hasGlassMask = false);
     bool UpdateSurfelGiParams(const RaySceneInputs& scene, std::string& reason,
                               bool allowHistory = true, bool hasMotionVectors = false);
     bool UpdateSsrPtParams(const RaySceneInputs& scene, bool useSurfelGi, std::string& reason,
-                           bool allowHistory = true, bool hasMotionVectors = false);
+                           bool allowHistory = true, bool hasMotionVectors = false,
+                           bool glassOnly = false, bool traceGlass = false);
 
     // Advance temporal ping-pong states and record previous camera matrices after Execute().
     void CommitFrame();
@@ -161,6 +165,10 @@ public:
     graphics::GraphicsBufferHandle CurrHistoryBuffer() const {
         return historyBuffers_[historyIndex_ ^ 1u];
     }
+    graphics::GraphicsBufferHandle GlassClearParamsBuffer() const {
+        return focusSunlight_ ? glassClearParams_ : graphics::GraphicsBufferHandle{};
+    }
+    graphics::GraphicsBufferHandle GlassLightBuffer() const { return glassLight_; }
     graphics::ComputeTextureHandle RawShadowAoTexture() const { return rawShadowAo_; }
     graphics::ComputeTextureHandle BentNormalTexture() const { return bentNormalTex_; }
     graphics::ComputeTextureHandle AtrousTexture(std::uint32_t index) const {
@@ -234,6 +242,10 @@ public:
         return reflAtrousPing_[index & 1u];
     }
     graphics::ComputeTextureHandle OutputReflectionTexture() const { return outputReflection_; }
+    graphics::ComputeProgramHandle GlassProgram() const { return glassProgram_; }
+    graphics::ComputeTextureHandle GlassTexture() const;
+    graphics::ComputeTextureHandle PreviousGlassTexture() const;
+    bool ReusingGlass() const;
     graphics::ComputeProgramHandle SsrPtProgram() const { return ssrPtProgram_; }
     graphics::ComputeProgramHandle ReflSvgfTemporalProgram() const {
         return reflSvgfTemporalProgram_;
@@ -250,6 +262,7 @@ private:
     bool EnsurePrograms(std::string& reason);
     bool EnsureSurfelGiPrograms(std::string& reason);
     bool EnsureSsrPtPrograms(std::string& reason);
+    bool CreateSpecularInputs(std::string& reason);
     bool BuildMergedGeometry(const RayPTMesh& mesh, std::string& reason, RayPTTraversal traversal,
                              const std::vector<RayPTMaterial>* materials, bool continuing);
     void ReleaseGeometry(bool keepStaticBlas = false, bool keepAtlas = false);
@@ -263,14 +276,17 @@ private:
     bool usesRayQuery_ = false;
     bool atlasEnabled_ = false;
     bool hasAlphaCutout_ = false;
+    bool hasGlass_ = false;
     std::uint32_t atlasWidth_ = 1;
     std::uint32_t atlasHeight_ = 1;
     std::vector<std::uint8_t> stagedAtlasRgba_;
     std::uint32_t stagedAtlasWidth_ = 0;
     std::uint32_t stagedAtlasHeight_ = 0;
     std::uint32_t bvhNodeCount_ = 0;
+    std::uint32_t firstNonGlassNode_ = 0;
     std::uint32_t bvhTriangleOffset_ = 0;
     std::uint32_t triangleCount_ = 0;
+    std::uint32_t emitterTriangleCount_ = 0;
     std::uint32_t materialCount_ = 0;
     std::uint64_t cachedStaticKey_ = 0;
     bool staticHasAlphaCutout_ = false;
@@ -315,6 +331,13 @@ private:
     std::array<graphics::GraphicsBufferHandle, kMaxAtrousIterations> svgfAtrousParams_{};
     std::array<graphics::GraphicsBufferHandle, 2> historyBuffers_{};
 
+    graphics::GraphicsBufferHandle glassLight_{};
+    graphics::GraphicsBufferHandle glassClearParams_{};
+    bool focusSunlight_ = false;
+    bool hasFocusHistory_ = false;
+    std::array<float, 4> pendingSun_{};
+    std::array<float, 4> previousSun_{};
+    std::size_t glassLightCapacity_ = 0;
     graphics::ComputeTextureHandle rawShadowAo_{};
     graphics::ComputeTextureHandle bentNormalTex_{};
     std::array<graphics::ComputeTextureHandle, 2> atrousPing_{};
@@ -367,6 +390,9 @@ private:
     bool hasReflHistory_ = false;
     bool reflPrepared_ = false;
 
+    graphics::ComputeProgramHandle glassProgram_{};
+    struct GlassHistory;
+    std::unique_ptr<GlassHistory> glassHistory_;
     graphics::ComputeProgramHandle ssrPtProgram_{};
     bool ssrPtProgramIsRayQuery_ = false;
     graphics::ComputeProgramHandle reflSvgfTemporalProgram_{};
@@ -399,7 +425,8 @@ public:
         graphics::RenderGraphBufferHandle normalsBuf, graphics::RenderGraphBufferHandle indicesBuf,
         graphics::RenderGraphBufferHandle triMaterialBuf,
         graphics::RenderGraphBufferHandle materialsBuf, graphics::TextureHandle albedoAtlasTex,
-        graphics::ComputeTextureHandle rawOutput);
+        graphics::ComputeTextureHandle rawOutput, graphics::RenderGraphBufferHandle glassLight,
+        graphics::RenderGraphTextureHandle glassMask = {}, bool clear = false);
     void Setup(graphics::RenderGraphPassBuilder& builder) override;
     void Execute(graphics::RenderGraphContext& context) override;
 
@@ -417,6 +444,9 @@ private:
     graphics::RenderGraphBufferHandle materialsBuf_{};
     graphics::TextureHandle albedoAtlasTex_{};
     graphics::ComputeTextureHandle rawOutput_{};
+    graphics::RenderGraphBufferHandle glassLight_{};
+    graphics::RenderGraphTextureHandle glassMask_{};
+    bool clear_ = false;
 };
 
 class RayHybridSvgfTemporalPass final : public graphics::RenderGraphPass {
@@ -427,7 +457,8 @@ public:
         graphics::RenderGraphTextureHandle motionVectors,
         graphics::RenderGraphBufferHandle paramsBuf, graphics::RenderGraphBufferHandle prevHistory,
         graphics::RenderGraphBufferHandle currHistory, graphics::ComputeTextureHandle rawShadowAo,
-        graphics::ComputeTextureHandle atrousInit, graphics::ComputeTextureHandle bentNormalOut);
+        graphics::ComputeTextureHandle atrousInit, graphics::ComputeTextureHandle bentNormalOut,
+        graphics::RenderGraphBufferHandle glassLight);
     void Setup(graphics::RenderGraphPassBuilder& builder) override;
     void Execute(graphics::RenderGraphContext& context) override;
 
@@ -442,19 +473,18 @@ private:
     graphics::ComputeTextureHandle rawShadowAo_{};
     graphics::ComputeTextureHandle atrousInit_{};
     graphics::ComputeTextureHandle bentNormalOut_{};
+    graphics::RenderGraphBufferHandle glassLight_{};
 };
 
 class RayHybridSvgfAtrousPass final : public graphics::RenderGraphPass {
 public:
-    RayHybridSvgfAtrousPass(const RayHybridRtResources& resources,
-                            graphics::RenderGraphTextureHandle gbufferNormal,
-                            graphics::RenderGraphTextureHandle gbufferDepth,
-                            graphics::RenderGraphBufferHandle paramsBuf,
-                            graphics::ComputeTextureHandle atrousIn,
-                            graphics::ComputeTextureHandle bentNormalIn,
-                            graphics::ComputeTextureHandle atrousOut,
-                            graphics::ComputeTextureHandle outputShadow,
-                            graphics::ComputeTextureHandle outputSsdo, bool isFinalPass = false);
+    RayHybridSvgfAtrousPass(
+        const RayHybridRtResources& resources, graphics::RenderGraphTextureHandle gbufferNormal,
+        graphics::RenderGraphTextureHandle gbufferDepth,
+        graphics::RenderGraphBufferHandle paramsBuf, graphics::ComputeTextureHandle atrousIn,
+        graphics::ComputeTextureHandle bentNormalIn, graphics::ComputeTextureHandle atrousOut,
+        graphics::ComputeTextureHandle outputShadow, graphics::ComputeTextureHandle outputSsdo,
+        graphics::RenderGraphBufferHandle glassLight, bool isFinalPass = false);
     void Setup(graphics::RenderGraphPassBuilder& builder) override;
     void Execute(graphics::RenderGraphContext& context) override;
 
@@ -468,6 +498,7 @@ private:
     graphics::ComputeTextureHandle atrousOut_{};
     graphics::ComputeTextureHandle outputShadow_{};
     graphics::ComputeTextureHandle outputSsdo_{};
+    graphics::RenderGraphBufferHandle glassLight_{};
     bool isFinalPass_ = false;
 };
 
@@ -540,7 +571,8 @@ public:
                               graphics::RenderGraphBufferHandle paramsBuf,
                               graphics::RenderGraphBufferHandle surfelIn,
                               graphics::RenderGraphBufferHandle surfelStamp,
-                              graphics::ComputeTextureHandle rawGiOut);
+                              graphics::ComputeTextureHandle rawGiOut,
+                              graphics::RenderGraphBufferHandle currHistory);
     void Setup(graphics::RenderGraphPassBuilder& builder) override;
     void Execute(graphics::RenderGraphContext& context) override;
 
@@ -552,6 +584,7 @@ private:
     graphics::RenderGraphBufferHandle surfelIn_{};
     graphics::RenderGraphBufferHandle surfelStamp_{};
     graphics::ComputeTextureHandle rawGiOut_{};
+    graphics::RenderGraphBufferHandle currHistory_{};
 };
 
 class RayHybridGiSvgfTemporalPass final : public graphics::RenderGraphPass {
@@ -625,7 +658,8 @@ public:
         graphics::RenderGraphBufferHandle materialsBuf,
         graphics::RenderGraphBufferHandle surfelGridBuf,
         graphics::RenderGraphBufferHandle surfelStampBuf, graphics::TextureHandle albedoAtlasTex,
-        graphics::TextureHandle skyboxTex, graphics::ComputeTextureHandle rawReflOut);
+        graphics::TextureHandle skyboxTex, graphics::ComputeTextureHandle rawReflOut,
+        bool glass = false, graphics::ComputeTextureHandle previousGlass = {});
     void Setup(graphics::RenderGraphPassBuilder& builder) override;
     void Execute(graphics::RenderGraphContext& context) override;
 
@@ -648,6 +682,8 @@ private:
     graphics::TextureHandle albedoAtlasTex_{};
     graphics::TextureHandle skyboxTex_{};
     graphics::ComputeTextureHandle rawReflOut_{};
+    bool glass_;
+    graphics::ComputeTextureHandle previousGlass_{};
 };
 
 class RayHybridReflSvgfTemporalPass final : public graphics::RenderGraphPass {
@@ -703,6 +739,9 @@ private:
     graphics::ComputeTextureHandle outputRefl_{};
     bool isFinalPass_ = false;
 };
+
+bool AddRayHybridGlassPass(graphics::RenderGraph& graph, RayHybridRtResources& resources,
+                           const RaySceneInputs& scene, RayGraphHandles& handles, bool useSurfelGi);
 
 bool AddRayHybridSsrPtPasses(graphics::RenderGraph& graph, RayHybridRtResources& resources,
                              const RaySceneInputs& scene, RayGraphHandles& handles,

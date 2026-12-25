@@ -169,6 +169,9 @@ rt::RtMaterial ReferenceMaterial(const SceneDrawItem& item, const ray::RayConfig
     rt::RtMaterial out;
     out.albedo = ray::LinearAlbedo(surface);
     out.metallic = surface.metalness;
+    if (accessory && config.packedXMaterials && !m.additive && m.screenUv[0] <= 0.f &&
+        surface.shadingModel == ray::RayShadingModel::Default)
+        out.ior = ray::DecodeAccessoryIor(m.specular[2]);
     out.smoothness = surface.smoothness;
     out.opacity = surface.albedo[3];
     if (surface.shadingModel == ray::RayShadingModel::Emissive) {
@@ -186,16 +189,11 @@ rt::RtMaterial ReferenceMaterial(const SceneDrawItem& item, const ray::RayConfig
     if (surface.shadingModel == ray::RayShadingModel::Glass && !out.additive) {
         out.transmission = out.smoothness = 1.f;
         out.metallic = 0;
-        if (accessory) {
-            // The reference .x convention packs IOR and absorption in specular G/B.
+        if (accessory)
             out.opacity = std::clamp(m.objectOpacity, 0.f, 1.f);
-            out.roughness = std::clamp(1.f - m.shininess / 128.f, 0.f, .35f);
-            out.ior = std::clamp(1.f + 18.f * m.specular[1], 1.f, 2.8f);
-            out.extinction.fill(std::max(0.f, m.specular[2] * 200.f));
-        } else {
-            out.roughness = 1.f - surface.smoothness;
-            out.extinction.fill(.8f);
-        }
+        out.roughness = 1.f - surface.smoothness;
+        out.ior = surface.glassIor;
+        out.extinction.fill(surface.glassExtinction);
     }
     return out;
 }
@@ -393,7 +391,9 @@ bool BuildReferenceScene(const SceneRenderList& list, const ray::RayConfig& inpu
     scene.sky.zenith = config.skyZenithColor;
     scene.sky.horizon = config.skyHorizonColor;
     scene.sky.ground = config.skyGroundColor;
-    scene.sky.intensity = config.iblIntensity;
+    scene.sky.intensity =
+        config.skyboxTexturePath.empty() ? config.iblIntensity : config.SkyboxRadianceScale();
+    scene.sky.environmentRotation = config.skyboxRotation;
     scene.sky.sunIntensity = config.sunIntensity;
     scene.sky.sunColor = config.sunColor;
     scene.sky.sunDirection = ReferenceSunDirection(list, undoOrbit);

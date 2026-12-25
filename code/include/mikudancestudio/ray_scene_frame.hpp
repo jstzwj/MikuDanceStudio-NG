@@ -19,6 +19,8 @@ struct RayMaterialParams;
 // specialize their lighting and transport.
 void ApplySceneLight(const render::SceneLightSnapshot& light, RayConfig& config);
 RayMaterialParams ResolveSceneMaterial(const render::SceneDrawItem& item, const RayConfig& config);
+// The .x importer scales the encoded specular channels by 0.1.
+float DecodeAccessoryIor(float channel);
 std::array<float, 3> LinearAlbedo(const RayMaterialParams& material);
 
 // Rows contain a pixel guard, three projected vertices per occluder, then

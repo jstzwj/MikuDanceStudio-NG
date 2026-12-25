@@ -722,6 +722,7 @@ bool RayPTSceneResources::UpdateParamsInternal(const RayPTCamera& camera, const 
     params.skyHorizon[0] = sky.horizon[0];
     params.skyHorizon[1] = sky.horizon[1];
     params.skyHorizon[2] = sky.horizon[2];
+    params.skyHorizon[3] = sky.environmentRotation;
     params.skyGround[0] = sky.ground[0];
     params.skyGround[1] = sky.ground[1];
     params.skyGround[2] = sky.ground[2];
