@@ -141,7 +141,9 @@ BIND(4) StructuredBuffer<float4> gBvh : register(t4);
 BIND(5) RWStructuredBuffer<uint2> gGlassLight : register(u5);
 BIND(12) Texture2D<float4> gGlassMask : register(t12);
 BIND(11) StructuredBuffer<float4> gPositions : register(t11); // xyz = pos, w = uv.x
-BIND(6) StructuredBuffer<float4> gNormals : register(t6);   // xyz = normal, w = uv.y
+// The second wavelet target is free between tracing and temporal resolve.
+BIND(6) IMAGE_FORMAT("rgba16f") RWTexture2D<float4> gShadowGuide : register(u6);
+BIND(13) StructuredBuffer<float4> gNormals : register(t13);   // xyz = normal, w = uv.y
 BIND(7) StructuredBuffer<uint> gIndices : register(t7);
 BIND(8) StructuredBuffer<uint> gTriMaterial : register(t8);
 BIND(9) StructuredBuffer<SurfelMaterialGpu> gMaterials : register(t9);
@@ -295,7 +297,9 @@ bool BlocksRay(uint triId, float2 bary, float distance, float3 dir, bool ambient
 }
 
 #if defined(MDS_RAY_QUERY)
-float3 TraceVisibility(float3 origin, float3 direction, float tMin, float tMax, bool ambient, float3 receiverN) {
+float3 TraceVisibility(float3 origin, float3 direction, float tMin, float tMax, bool ambient, float3 receiverN,
+                       out float blocker) {
+    blocker = 0.0f;
     GlassShadow glass = (GlassShadow)0;
     glass.transmission = 1.0f;
     RayDesc ray;
@@ -309,7 +313,10 @@ float3 TraceVisibility(float3 origin, float3 direction, float tMin, float tMax, 
                              RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH,
                              0xFF, ray);
         query.Proceed();
-        return query.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? 0.0f : 1.0f;
+        if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
+            return 1.0f;
+        blocker = query.CommittedRayT();
+        return 0.0f;
     }
     RayQuery<RAY_FLAG_NONE> query;
     query.TraceRayInline(gTlas, RAY_FLAG_NONE, 0xFF, ray);
@@ -324,8 +331,10 @@ float3 TraceVisibility(float3 origin, float3 direction, float tMin, float tMax, 
             }
         }
     }
-    if (query.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
+    if (query.CommittedStatus() == COMMITTED_TRIANGLE_HIT) {
+        blocker = query.CommittedRayT();
         return 0.0f;
+    }
     return SunTransmission(glass, direction, origin - receiverN * tMin, receiverN);
 }
 #else
@@ -374,7 +383,9 @@ bool IntersectTriangleAny(float3 p0, float3 p1, float3 p2, float3 origin, float3
     return true;
 }
 
-float3 TraceVisibility(float3 origin, float3 direction, float tMin, float tMax, bool ambient, float3 receiverN) {
+float3 TraceVisibility(float3 origin, float3 direction, float tMin, float tMax, bool ambient, float3 receiverN,
+                       out float blocker) {
+    blocker = 0.0f;
     GlassShadow glass = (GlassShadow)0;
     glass.transmission = 1.0f;
     float3 safeDir = float3(
@@ -405,8 +416,10 @@ float3 TraceVisibility(float3 origin, float3 direction, float tMin, float tMax, 
             float distance;
             if (IntersectTriangleAny(gPositions[i0].xyz, gPositions[i1].xyz, gPositions[i2].xyz,
                                      origin, direction, tMin, tMax, bary, distance)) {
-                if (gAtlasInfo.w == 0u || BlocksRay(triId, bary, distance, direction, ambient, glass))
+                if (gAtlasInfo.w == 0u || BlocksRay(triId, bary, distance, direction, ambient, glass)) {
+                    blocker = distance;
                     return 0.0f;
+                }
             }
         }
     }
@@ -461,6 +474,7 @@ void RayHybridShadowAoCS(uint3 tid : SV_DispatchThreadID) {
     if (linearDepth <= 0.0f) {
         if (gBvhInfo.w != 0u)
             gGlassLight[2u * (tid.y * gDimsFlags.x + tid.x) + 1u].y = 0u;
+        gShadowGuide[p] = 0.0f;
         gRawShadowAo[p] = float4(1.0f, 1.0f, 0.0f, 0.0f);
         return;
     }
@@ -471,10 +485,8 @@ void RayHybridShadowAoCS(uint3 tid : SV_DispatchThreadID) {
         TransformPointRowMajor(viewPos, gViewInvRow0, gViewInvRow1, gViewInvRow2, gViewInvRow3);
     float3 worldN = normalize(TransformDirRowMajor(viewN, gViewInvRow0, gViewInvRow1, gViewInvRow2));
 
-    float bias = max(gCameraAo.w, linearDepth * 0.002f);
-    float3 origin = worldPos + worldN * bias;
-
     float3 shadow = 1.0f;
+    float contact = 0.0f;
     bool traceShadows = (gDimsFlags.w & 1u) != 0u;
     if (traceShadows) {
         float3 sunDir = normalize(gSunDirRadius.xyz);
@@ -482,17 +494,24 @@ void RayHybridShadowAoCS(uint3 tid : SV_DispatchThreadID) {
             shadow = 0.0f;
         } else {
             uint samples = max(1u, uint(gAoScale.y + 0.5f));
+            // AO's world-space radius bias can skip an entire contact
+            // shadow. Bound the sun offset by receiver depth precision.
+            float sunBias = max(1e-5f, linearDepth * 0.0006f);
+            float3 sunOrigin = worldPos + worldN * sunBias;
+            float footprint = 2.0f * linearDepth * gCameraAo.y / float(gDimsFlags.y);
+            float pixelRadius = tan(gSunDirRadius.w) / max(footprint, 1e-6f);
             float3 unoccluded = 0.0f;
             // R2 rotation (1/g, 1/g^2, plastic constant g) on the light disk.
             // 32-bit fixed-point increments avoid a short frame wrap.
-            uint shift = PcgHash((tid.x >> 1u) + PcgHash((tid.y >> 1u) + 173u));
+            uint shift = PcgHash((tid.x >> 2u) + PcgHash((tid.y >> 2u) + 173u));
             uint2 phase = uint2(shift, PcgHash(shift)) +
                           gDimsFlags.z * uint2(0xc13fa9a9u, 0x91e10da5u);
-            // Interleave quarter turns across a 2x2 footprint. Opposite
-            // directions share a radius, the second pair shifts by half
-            // the disk area. The per-quad shift breaks up repeating tiles.
-            phase.x += tid.y << 31u;
-            phase.y += (tid.x << 31u) + ((tid.y & 1u) << 30u);
+            // Opposite directions within each pair, quarter turns across
+            // rows. Stagger the four pairs of rows by 1/8 of the disk area
+            // and 3/16 of a turn so each 4x4 tile covers all azimuth bins.
+            uint quad = ((tid.x >> 1u) & 1u) | (tid.y & 2u);
+            phase.x += (tid.y << 31u) + (quad << 29u);
+            phase.y += (tid.x << 31u) + ((tid.y & 1u) << 30u) + ((quad * 3u) << 28u);
             float2 rotation = float2(phase >> 8u) * (1.0f / 16777216.0f);
             [loop]
             for (uint s = 0u; s < samples; ++s) {
@@ -500,10 +519,18 @@ void RayHybridShadowAoCS(uint3 tid : SV_DispatchThreadID) {
                 float u1 = frac(rotation.x + float(s) / float(samples));
                 float u2 = frac(rotation.y + float(reversebits(s)) * (1.0f / 4294967296.0f));
                 float3 rayDir = SampleConeDirection(sunDir, gSunDirRadius.w, u1, u2);
-                if (dot(worldN, rayDir) > 0.0f)
-                    unoccluded += TraceVisibility(origin, rayDir, bias, 10000.0f, false, worldN);
+                if (dot(worldN, rayDir) > 0.0f) {
+                    float blocker;
+                    unoccluded += TraceVisibility(sunOrigin, rayDir, sunBias, 10000.0f, false,
+                                                  worldN, blocker);
+                    // Any-hit distance gives an upper bound on the nearest
+                    // opaque blocker's penumbra. Ignore transparent segments.
+                    if (blocker > 0.0f && gSunDirRadius.w > 1e-5f)
+                        contact += 1.0f - smoothstep(0.35f, 1.15f, blocker * pixelRadius);
+                }
             }
             shadow = unoccluded / float(samples);
+            contact /= float(samples);
         }
     }
 
@@ -513,6 +540,12 @@ void RayHybridShadowAoCS(uint3 tid : SV_DispatchThreadID) {
     if (traceAo) {
         uint samples = max(1u, uint(gAoScale.z + 0.5f));
         float aoRadius = max(gCameraAo.z, 0.05f);
+        // Only the normal component of FP16 depth error can put the
+        // receiver below its surface. At grazing angles a full depth
+        // offset can land inside the blocker itself.
+        float depthError = abs(dot(viewPos, viewN)) * 0.0006f;
+        float bias = max(depthError, min(gCameraAo.w, 0.002f * aoRadius));
+        float3 origin = worldPos + worldN * bias;
         float unoccluded = 0.0f;
         float3 bentW = float3(0.0f, 0.0f, 0.0f);
         // A per-pixel shift of the two-dimensional R2 sequence keeps short
@@ -528,7 +561,8 @@ void RayHybridShadowAoCS(uint3 tid : SV_DispatchThreadID) {
             float u1 = samples == 1u ? phase.x : (float(s) + NextFloat01(seed)) / float(samples);
             float u2 = samples == 1u ? phase.y : NextFloat01(seed);
             float3 rayDir = SampleCosineHemisphere(worldN, u1, u2);
-            float3 trans = TraceVisibility(origin, rayDir, bias, aoRadius, true, worldN);
+            float unused;
+            float3 trans = TraceVisibility(origin, rayDir, 1e-5f, aoRadius, true, worldN, unused);
             float visibility = dot(trans, float3(0.2126f, 0.7152f, 0.0722f));
             unoccluded += visibility;
             bentW += visibility * rayDir;
@@ -550,6 +584,7 @@ void RayHybridShadowAoCS(uint3 tid : SV_DispatchThreadID) {
         gGlassLight[2u * (tid.y * gDimsFlags.x + tid.x) + 1u].y = packed;
     }
     float luminance = dot(shadow, float3(0.2126f, 0.7152f, 0.0722f));
+    gShadowGuide[p] = float4(contact, 0, 0, 0);
     gRawShadowAo[p] = float4(luminance, ao, octBent.x, octBent.y);
 }
 
@@ -572,7 +607,7 @@ BIND(0) cbuffer HybridSvgfTemporalParams : register(b0) {
     float4 gPrevViewProjRow2;
     float4 gPrevViewProjRow3;
     float4 gCameraParams;   // x tanHalfFovX, y tanHalfFovY, z depthRel, w normalDot
-    float4 gTemporalParams; // x maxHistory, y alphaMin, z AO sample count
+    float4 gTemporalParams; // x maxHistory, y alphaMin, z AO samples, w soft sun samples (0 = hard/off)
     uint4 gDimsFlags;       // xy size, z reuseHistory, w bits: bypass, motion, focus, read plane, reuse focus
 };
 
@@ -585,6 +620,7 @@ BIND(6) IMAGE_FORMAT("rgba16f") RWTexture2D<float4> gAtrousInit : register(u6);
 BIND(7) IMAGE_FORMAT("rgba16f") RWTexture2D<float4> gBentNormalOut : register(u7);
 BIND(8) Texture2D<float4> gMotionVectors : register(t8);
 BIND(9) Texture2D<float4> gRawShadowAo : register(t9);
+BIND(10) Texture2D<float4> gShadowGuide : register(t10);
 
 // The raw splats and both history planes share one allocation. Only the
 // two interleaved raw records are cleared each frame. Temporal threads
@@ -665,7 +701,7 @@ void RayHybridSvgfTemporalCS(uint3 tid : SV_DispatchThreadID) {
             gGlassLight[currFocus] = 0u;
         gCurrHistory[idx] = emptyH;
         gAtrousInit[p] = float4(1.0f, 1.0f, 0.0f, 0.0f);
-        gBentNormalOut[p] = float4(0.5f, 0.5f, 1.0f, 1.0f);
+        gBentNormalOut[p] = float4(0.5f, 0.5f, 1.0f, 0.0f);
         return;
     }
 
@@ -676,6 +712,7 @@ void RayHybridSvgfTemporalCS(uint3 tid : SV_DispatchThreadID) {
     float3 worldN = normalize(TransformDirRowMajor(viewN, gViewInvRow0, gViewInvRow1, gViewInvRow2));
     float3 rawBentV = DecodeOctahedral(raw.ba);
 
+    float contact = gShadowGuide.Load(int3(p, 0)).r;
     float shadow = saturate(raw.r);
     float ao = saturate(raw.g);
     float shadowM2 = shadow * shadow;
@@ -808,6 +845,7 @@ void RayHybridSvgfTemporalCS(uint3 tid : SV_DispatchThreadID) {
                     float sMin = shadow, sMax = shadow;
                     float aMin = ao, aMax = ao;
                     float support = 1.0f;
+                    float2 localMoments = float2(shadow, shadowM2);
                     [unroll]
                     for (int ny = -1; ny <= 1; ++ny) {
                         [unroll]
@@ -830,8 +868,24 @@ void RayHybridSvgfTemporalCS(uint3 tid : SV_DispatchThreadID) {
                             aMin = min(aMin, qRaw.g);
                             aMax = max(aMax, qRaw.g);
                             support += 1.0f;
+                            contact = max(contact, gShadowGuide.Load(int3(q, 0)).r);
+                            localMoments += float2(qRaw.r, qRaw.r * qRaw.r);
                         }
                     }
+                    float oldSVar = max(0.0f, oldShadowM2 - oldShadow * oldShadow);
+                    // A receiver can be still while its shadow moves. Compare
+                    // the reprojected visibility with a patch of independent
+                    // observations, not the binary result of a single ray.
+                    localMoments /= support;
+                    float error = abs(localMoments.x - oldShadow);
+                    float confidence = sqrt(min(4.0f, gTemporalParams.w) * support / 9.0f);
+                    float mismatch = error * confidence;
+                    // Fractional reprojection across a stationary penumbra
+                    // already mixes samples. Require stronger evidence of a
+                    // change there, and reduce noise in the new observation.
+                    float travel = saturate(length(prevCoord - float2(p)) * 3.0f);
+                    float reactive = lerp(smoothstep(0.26f, 0.48f, mismatch),
+                                          smoothstep(0.62f, 1.0f, mismatch), travel);
                     const float slack = 0.08f;
                     oldShadow = clamp(oldShadow, saturate(sMin - slack), saturate(sMax + slack));
                     // One-bit AO is a Bernoulli observation. With few compatible
@@ -845,11 +899,18 @@ void RayHybridSvgfTemporalCS(uint3 tid : SV_DispatchThreadID) {
                     oldLen *= saturate(2.0f * wSum);
                     historyLen = min(oldLen + 1.0f, max(gTemporalParams.x, 1.0f));
                     float alpha = max(gTemporalParams.y, 1.0f / historyLen);
-                    float oldSVar = max(0.0f, oldShadowM2 - oldShadow * oldShadow);
                     float oldAVar = max(0.0f, oldAoM2 - oldAo * oldAo);
-                    shadow = lerp(oldShadow, shadow, alpha);
+                    // Contact edges need a fast response but no patch blur.
+                    // Keep AO and bent normals on their original history.
+                    float edgeChange = contact * smoothstep(0.23f, 0.45f, error);
+                    float shadowAlpha = lerp(alpha, 1.0f, max(reactive, edgeChange));
+                    float spatial = max(reactive, 0.45f * travel) * (1.0f - contact);
+                    spatial = gTemporalParams.w > 0.0f ? spatial : 0.0f;
+                    shadowM2 = lerp(shadowM2, localMoments.y, spatial);
+                    shadow = lerp(shadow, localMoments.x, spatial);
+                    shadow = lerp(oldShadow, shadow, shadowAlpha);
                     ao = lerp(oldAo, ao, alpha);
-                    shadowM2 = lerp(oldShadow * oldShadow + oldSVar, shadowM2, alpha);
+                    shadowM2 = lerp(oldShadow * oldShadow + oldSVar, shadowM2, shadowAlpha);
                     aoM2 = lerp(oldAo * oldAo + oldAVar, aoM2, alpha);
                     float3 mixedBent = lerp(oldBentV, rawBentV, alpha);
                     bentV = (dot(mixedBent, mixedBent) > 1e-6f) ? normalize(mixedBent) : rawBentV;
@@ -925,7 +986,7 @@ void RayHybridSvgfTemporalCS(uint3 tid : SV_DispatchThreadID) {
     gCurrHistory[idx] = outH;
 
     gAtrousInit[p] = float4(shadow, ao, shadowVar, aoVar);
-    gBentNormalOut[p] = float4(bentV * 0.5f + 0.5f, ao);
+    gBentNormalOut[p] = float4(bentV * 0.5f + 0.5f, contact);
 }
 
 // ============================================================================
@@ -935,7 +996,7 @@ void RayHybridSvgfTemporalCS(uint3 tid : SV_DispatchThreadID) {
 
 BIND(0) cbuffer HybridSvgfAtrousParams : register(b0) {
     uint4 gDimsStep;  // xy size, z stepSize (0 = copy), w bits: final, colored, focus, read plane
-    float4 gPhiParams; // x phiColor, y phiNormal, z phiDepth, w reserved
+    float4 gPhiParams; // xyz color, normal, depth. w 0 hard/off, 1 soft, 2 upsample
 };
 
 BIND(1) Texture2D<float4> gGBuffer2 : register(t1);
@@ -973,7 +1034,7 @@ void RayHybridSvgfAtrousCS(uint3 tid : SV_DispatchThreadID) {
         return;
 
     int2 p = int2(tid.xy);
-    // Final bilateral upsample path when gPhiParams.w > 1.5 (half-res -> full-res).
+    // Final bilateral upsample (half-res -> full-res).
     if (gPhiParams.w > 1.5f) {
         float centerDepth = gGBuffer4.Load(int3(p, 0)).x;
         if (centerDepth <= 0.0f) {
@@ -1019,7 +1080,12 @@ void RayHybridSvgfAtrousCS(uint3 tid : SV_DispatchThreadID) {
                 float aoNormal = pow(alignment, phiNormal * 0.125f);
                 float shadowNormal = aoNormal * aoNormal;
                 shadowNormal *= shadowNormal;
-                float w = bw * shadowNormal * exp(-dz);
+                float4 bentContact = gBentNormalIn.Load(int3(tap, 0));
+                // Tighten the tent around the traced texel at contacts.
+                // Midpoints retain symmetric support on both sides.
+                float2 tight = saturate(tent - 0.5f);
+                float sw = lerp(bw, tight.x * tight.y * 2.25f, 0.65f * bentContact.w);
+                float w = sw * shadowNormal * exp(-dz);
                 float wa = bw * aoNormal * exp(-12.0f * dz);
                 float4 val = gAtrousIn.Load(int3(tap, 0));
                 if (w > 1e-5f) {
@@ -1029,7 +1095,7 @@ void RayHybridSvgfAtrousCS(uint3 tid : SV_DispatchThreadID) {
                 if (wa > 1e-5f) {
                     aoWeight += wa;
                     aSum += wa * val.g;
-                    bentSum += wa * gBentNormalIn.Load(int3(tap, 0)).xyz;
+                    bentSum += wa * bentContact.xyz;
                 }
             }
         }
@@ -1078,6 +1144,7 @@ void RayHybridSvgfAtrousCS(uint3 tid : SV_DispatchThreadID) {
     static const float kGauss[3] = {0.25f, 0.5f, 0.25f};
     float2 filtVar = float2(0.0f, 0.0f);
     float varW = 0.0f;
+    float2 gradient = 0.0f;
     [unroll]
     for (int vy = -1; vy <= 1; ++vy) {
         [unroll]
@@ -1086,7 +1153,9 @@ void RayHybridSvgfAtrousCS(uint3 tid : SV_DispatchThreadID) {
             if (!InBounds(q))
                 continue;
             float w = kGauss[vx + 1] * kGauss[vy + 1];
-            filtVar += w * max(gAtrousIn.Load(int3(q, 0)).ba, 0.0f);
+            float4 guide = gAtrousIn.Load(int3(q, 0));
+            filtVar += w * max(guide.ba, 0.0f);
+            gradient += w * float2(vx, vy) * (guide.r - center.r);
             varW += w;
         }
     }
@@ -1100,6 +1169,9 @@ void RayHybridSvgfAtrousCS(uint3 tid : SV_DispatchThreadID) {
     float sigmaS = phiColor * sqrt(max(filtVar.x, 1e-4f)) + 1e-3f;
     float sigmaA = phiColor * sqrt(max(filtVar.y, 1e-4f)) + 1e-3f;
 
+    // Reuse the variance taps to find the penumbra normal. In flat
+    // regions the regularizer smoothly returns to an isotropic kernel.
+    float2 axis = gradient * rsqrt(dot(gradient, gradient) + 0.001f);
     float sumS = center.r;
     float sumA = center.g;
     float sumVarS = center.b;
@@ -1130,11 +1202,17 @@ void RayHybridSvgfAtrousCS(uint3 tid : SV_DispatchThreadID) {
             float wz = exp(-abs(centerDepth - qDepth) / depthScale);
             float wGeom = h * wn * wz;
 
-            float ws = wGeom * exp(-abs(center.r - qVal.r) / sigmaS);
+            float ws = (1.0f - 0.8f * bentIn.w) * wGeom * exp(-abs(center.r - qVal.r) / sigmaS);
             // Match the stricter layer separation of the AO resolve. The
             // normal term is softer to retain support along curved strands.
             float wa = h * sqrt(wn) * wz * wz * wz * exp(-abs(center.g - qVal.g) / sigmaA);
 
+            // Average along the edge in the first wavelet pass only.
+            if (stepSize == 1 && gPhiParams.w > 0.5f) {
+                float across = dot(axis, float2(dx, dy));
+                ws *= lerp(1.0f, 4.0f * exp(-1.1f * across * across),
+                           saturate(dot(axis, axis) - bentIn.w));
+            }
             sumS += ws * qVal.r;
             sumA += wa * qVal.g;
             sumVarS += ws * ws * max(qVal.b, 0.0f);

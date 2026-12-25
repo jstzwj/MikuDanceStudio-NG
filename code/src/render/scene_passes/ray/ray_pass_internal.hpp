@@ -42,6 +42,40 @@ EnsureColor(graphics::RenderGraphPassBuilder& builder,
     return overrideOut ? overrideOut : builder.CreateTransientTexture(ColorDesc(w, h, fmt));
 }
 
+// Both lighting paths and the shadow atlas must assign the same tile to each
+// caster. The source index stays uncompressed for the per-light IES table.
+inline std::uint32_t ShadowFaceCount(const RayAnalyticLight& light) {
+    return light.type == RayLightType::Spot ? 1u : 6u;
+}
+
+template <typename F> void ForEachActiveLight(const RaySceneInputs& scene, F visitor) {
+    const bool extra = !scene.extraLights.empty();
+    const auto count = extra ? scene.extraLights.size() : scene.config.lights.size();
+    std::uint32_t tile = 0;
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto& light = extra ? scene.extraLights[i] : scene.config.lights[i];
+        if (!light.enabled || light.intensity <= 0.0f)
+            continue;
+        visitor(light, i, tile);
+        if (light.castShadow)
+            tile += ShadowFaceCount(light);
+    }
+}
+
+// A standalone lighting pass can run without a preceding AO pass.
+// Its neutral fallback still allows baked material occlusion.
+inline void BindVisibility(graphics::RenderGraphContext& context, std::uint32_t slot,
+                           graphics::RenderGraphTextureHandle ao,
+                           graphics::ComputeTextureHandle traced, graphics::TextureHandle white) {
+    auto& cmd = context.Commands();
+    if (traced)
+        cmd.SetTexture(slot, traced);
+    else if (ao)
+        cmd.SetTexture(slot, context.ResolveSampled(ao));
+    else
+        cmd.SetTexture(slot, white);
+}
+
 inline void SetViewportConstants(RayPassConstants& c, std::uint32_t w, std::uint32_t h) {
     const float fw = static_cast<float>(w ? w : 1u);
     const float fh = static_cast<float>(h ? h : 1u);

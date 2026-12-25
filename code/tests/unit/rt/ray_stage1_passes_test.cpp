@@ -478,6 +478,38 @@ int RunStage1UnitAndABTests(const std::string& mode) {
         return 1;
     }
     CHECK(runA == runB);
+    {
+        const auto savedConfig = scene.config;
+        const auto savedLights = scene.extraLights;
+        // E/pi for a uniform dome is its radiance. The probe packs sqrt(Y)
+        // in FP16, so 0.25 linear must yield 0.5 (0x3800) on every receiver.
+        scene.config.iblSkyColor = scene.config.iblGroundColor = {0.5f, 0.5f, 0.5f};
+        scene.config.iblIntensity = 0.5f;
+        auto panel = savedLights.back();
+        panel.type = RayLightType::RectArea;
+        panel.rectHalfHeight = 0.0f;
+        scene.extraLights = {panel};
+        RenderTargetReadback probe, dark, lit;
+        CHECK(runStage1Graph(runB));
+        CHECK(host.ReadTarget(rtIbl, probe, reason) && host.ReadTarget(rtMlDiff, dark, reason));
+        unsigned receivers = 0;
+        for (std::size_t i = 0; i + 8 <= probe.bytes.size(); i += 8) {
+            std::uint16_t y;
+            std::memcpy(&y, &probe.bytes[i], sizeof(y));
+            if (y != 0) {
+                CHECK(y >= 0x37ff && y <= 0x3801);
+                ++receivers;
+            }
+        }
+        CHECK(receivers > 0);
+        CHECK(std::all_of(dark.bytes.begin(), dark.bytes.end(), [](auto b) { return b == 0; }));
+        scene.extraLights.front().rectHalfHeight = 1.0f;
+        CHECK(runStage1Graph(runB) && host.ReadTarget(rtMlDiff, lit, reason));
+        CHECK(lit.bytes != dark.bytes);
+        scene.config = savedConfig;
+        scene.extraLights = savedLights;
+        CHECK(runStage1Graph(runB));
+    }
     // A PMX sphere map modulates albedo, independently of alpha coverage.
     // A zero weight must reproduce the original pixels for both blend modes.
     {

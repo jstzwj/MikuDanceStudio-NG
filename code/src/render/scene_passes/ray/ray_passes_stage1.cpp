@@ -2,6 +2,7 @@
 #include "ray_pass_internal.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <string>
 
 namespace mikudancestudio::ray {
@@ -38,7 +39,8 @@ void RayForwardBasePass::Execute(RenderGraphContext& context) {
     skyC.matAux0 = scene_.camera.viewInverse;
     SetViewportConstants(skyC, scene_.width, scene_.height);
     const auto skyBands = RayForwardSkyColors(scene_);
-    SetVec4(skyC.param0, skyBands[0][0], skyBands[0][1], skyBands[0][2], 1.0f);
+    SetVec4(skyC.param0, skyBands[0][0], skyBands[0][1], skyBands[0][2],
+            scene_.displaySkyLinear ? 1.f : (std::max)(0.f, scene_.config.iblIntensity));
     SetVec4(skyC.param1, skyBands[1][0], skyBands[1][1], skyBands[1][2], 1.0f);
     SetVec4(skyC.param2, skyBands[2][0], skyBands[2][1], skyBands[2][2], 1.0f);
     const float skyMaxRange = scene_.skyboxTexture ? scene_.skyboxMaxRange : 0.0f;
@@ -322,8 +324,6 @@ void RayIBLProbePass::Setup(RenderGraphPassBuilder& builder) {
     const auto& gb = alphaLayer_ ? handles_.gbufferAlpha : handles_.gbufferOpaque;
     for (std::uint32_t i = 0; i < 4; ++i)
         builder.ReadTexture(gb[i]);
-    if (handles_.lightShadowMap)
-        builder.ReadTexture(handles_.lightShadowMap);
     auto out = EnsureColor(builder, outputTarget_, scene_.width, scene_.height,
                            GraphicsFormat::Rgba16Float);
     if (alphaLayer_)
@@ -340,17 +340,13 @@ void RayIBLProbePass::Execute(RenderGraphContext& context) {
     for (std::uint32_t i = 0; i < 4; ++i)
         cmd.SetTexture(i, context.ResolveSampled(gb[i]));
 
-    const auto sunDirW = RayNormalize3(scene_.config.sunDirection);
     RayPassConstants c{};
     c.matAux0 = scene_.camera.viewInverse;
     SetViewportConstants(c, scene_.width, scene_.height);
-    SetVec4(c.param0, scene_.config.iblSkyColor[0], scene_.config.iblSkyColor[1],
-            scene_.config.iblSkyColor[2], scene_.config.iblIntensity);
-    SetVec4(c.param1, scene_.config.iblGroundColor[0], scene_.config.iblGroundColor[1],
-            scene_.config.iblGroundColor[2], 0.0f);
-    SetVec4(c.param2, sunDirW[0], sunDirW[1], sunDirW[2], 0.0f);
-    SetVec4(c.param3, scene_.config.sunColor[0], scene_.config.sunColor[1],
-            scene_.config.sunColor[2], 0.0f);
+    const auto sky = scene_.config.LightingSkyColors();
+    SetVec4(c.param0, sky[0][0], sky[0][1], sky[0][2], (std::max)(0.f, scene_.config.iblIntensity));
+    SetVec4(c.param1, sky[1][0], sky[1][1], sky[1][2], 0.0f);
+    SetVec4(c.param2, sky[2][0], sky[2][1], sky[2][2], 0.0f);
     const float skyMaxRange = scene_.skyboxTexture ? scene_.skyboxMaxRange : 0.0f;
     SetVec4(c.param4, scene_.camera.tanHalfFovX, scene_.camera.tanHalfFovY, skyMaxRange,
             scene_.config.skyboxRotation);
@@ -366,43 +362,73 @@ void RayIBLProbePass::Execute(RenderGraphContext& context) {
 // ============================================================================
 
 RayLightShadowPass::RayLightShadowPass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
+                                       RayGraphHandles& handles,
+                                       std::vector<RayAnalyticLight> casters)
+    : lib_(lib), scene_(scene), handles_(handles), casters_(std::move(casters)) {
+}
+
+RayLightShadowPass::RayLightShadowPass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
                                        RayGraphHandles& handles, const RayAnalyticLight& light,
                                        RenderGraphTextureHandle outputTarget)
-    : lib_(lib), scene_(scene), handles_(handles), light_(light), outputTarget_(outputTarget) {
+    : lib_(lib), scene_(scene), handles_(handles), casters_{light}, singleProjection_(true),
+      outputTarget_(outputTarget) {
 }
 
 void RayLightShadowPass::Setup(RenderGraphPassBuilder& builder) {
     builder.SetName("RayLightShadowPass");
-    const std::uint32_t sz = scene_.lightShadowMapSize ? scene_.lightShadowMapSize : 512u;
-    handles_.lightShadowMap = EnsureColor(builder, outputTarget_, sz, sz, GraphicsFormat::R32Float);
-    auto depth = builder.CreateTransientTexture(DepthDesc(sz, sz));
+    std::uint32_t tiles = 0;
+    for (const auto& light : casters_)
+        tiles += singleProjection_ ? 1u : ShadowFaceCount(light);
+    columns_ = (std::max)(1u, static_cast<std::uint32_t>(std::ceil(std::sqrt(tiles))));
+    const auto rows = (std::max)(1u, (tiles + columns_ - 1) / columns_);
+    const auto requested = scene_.lightShadowMapSize ? scene_.lightShadowMapSize : 512u;
+    const auto sz = singleProjection_ ? requested : (std::min)(requested, 4096u / columns_);
+    handles_.lightShadowTileSize = singleProjection_ ? 0u : sz;
+    handles_.lightShadowMap =
+        EnsureColor(builder, outputTarget_, columns_ * sz, rows * sz, GraphicsFormat::R32Float);
+    auto depth = builder.CreateTransientTexture(DepthDesc(columns_ * sz, rows * sz));
     builder.UseColorBuffer(handles_.lightShadowMap, 0, LoadOp::Clear, StoreOp::Store,
                            Color{0, 0, 0, 0});
     builder.UseDepthBuffer(depth, LoadOp::Clear, StoreOp::Discard, 1.0f, 0);
 }
 
 void RayLightShadowPass::Execute(RenderGraphContext& context) {
-    Matrix4x4 lView{}, lProj{}, lVP{};
-    if (!RayComputeAnalyticLightShadowMatrix(light_, lView, lProj, lVP))
-        return;
     auto& cmd = context.Commands();
-    const std::uint32_t sz = scene_.lightShadowMapSize ? scene_.lightShadowMapSize : 512u;
-    const float farZ = (std::max)(light_.range, 2.0f);
-    cmd.SetViewport(Viewport{0, 0, sz, sz, 0.0f, 1.0f});
-    for (const auto& draw : scene_.draws) {
-        const bool ditherTransparent = draw.transparent && scene_.config.shadowAlphaTransparent;
-        if ((draw.transparent && !ditherTransparent) || !draw.material.castShadow || !draw.mesh)
-            continue;
-        RayPassConstants c{};
-        c.matWorld = draw.world;
-        c.matView = lView;
-        c.matProj = lProj;
-        SetViewportConstants(c, sz, sz);
-        const bool dither = scene_.config.shadowAlphaDither || ditherTransparent;
-        SetVec4(c.param0, 0.25f, farZ, dither ? 1.0f : 0.0f, draw.material.albedo[3]);
-        UploadConstants(cmd, c);
-        cmd.SetTexture(0, draw.albedoTexture ? draw.albedoTexture : lib_.WhiteTexture());
-        cmd.DrawMesh(draw.mesh, draw.world, lib_.PSSMCascadeMat());
+    const auto sz = singleProjection_
+                        ? (scene_.lightShadowMapSize ? scene_.lightShadowMapSize : 512u)
+                        : handles_.lightShadowTileSize;
+    std::uint32_t tile = 0;
+    for (auto light : casters_) {
+        const auto faces = singleProjection_ ? 1u : ShadowFaceCount(light);
+        const float farZ = (std::max)(light.range, 2.0f);
+        for (std::uint32_t face = 0; face < faces; ++face, ++tile) {
+            if (faces == 6) {
+                light.worldDirection = {};
+                light.worldDirection[face / 2] = face % 2 ? -1.0f : 1.0f;
+            }
+            Matrix4x4 lView{}, lProj{}, lVP{};
+            if (!RayComputeAnalyticLightShadowMatrix(light, lView, lProj, lVP))
+                continue;
+            cmd.SetViewport(
+                Viewport{(tile % columns_) * sz, (tile / columns_) * sz, sz, sz, 0.0f, 1.0f});
+            for (const auto& draw : scene_.draws) {
+                const bool ditherTransparent =
+                    draw.transparent && scene_.config.shadowAlphaTransparent;
+                if ((draw.transparent && !ditherTransparent) || !draw.material.castShadow ||
+                    !draw.mesh)
+                    continue;
+                RayPassConstants c{};
+                c.matWorld = draw.world;
+                c.matView = lView;
+                c.matProj = lProj;
+                SetViewportConstants(c, sz, sz);
+                const bool dither = scene_.config.shadowAlphaDither || ditherTransparent;
+                SetVec4(c.param0, 0.25f, farZ, dither ? 1.0f : 0.0f, draw.material.albedo[3]);
+                UploadConstants(cmd, c);
+                cmd.SetTexture(0, draw.albedoTexture ? draw.albedoTexture : lib_.WhiteTexture());
+                cmd.DrawMesh(draw.mesh, draw.world, lib_.PSSMCascadeMat());
+            }
+        }
     }
 }
 
@@ -423,6 +449,11 @@ void RayMultiLightPass::Setup(RenderGraphPassBuilder& builder) {
     const auto& gb = alphaLayer_ ? handles_.gbufferAlpha : handles_.gbufferOpaque;
     for (std::uint32_t i = 0; i < 4; ++i)
         builder.ReadTexture(gb[i]);
+    ao_ = handles_.ssdoMap;
+    if (ao_ && !handles_.hybridSsdoTex)
+        builder.ReadTexture(ao_);
+    if (alphaLayer_)
+        builder.ReadTexture(handles_.gbufferOpaque[3]);
     if (handles_.lightShadowMap)
         builder.ReadTexture(handles_.lightShadowMap);
     if (!alphaLayer_) {
@@ -443,73 +474,42 @@ void RayMultiLightPass::Setup(RenderGraphPassBuilder& builder) {
 }
 
 void RayMultiLightPass::Execute(RenderGraphContext& context) {
-    struct ActiveEntry {
-        RayAnalyticLight light;
-        TextureHandle iesTex{};
-    };
-    std::vector<ActiveEntry> activeLights;
-    if (!scene_.extraLights.empty()) {
-        for (std::size_t idx = 0; idx < scene_.extraLights.size(); ++idx) {
-            const auto& l = scene_.extraLights[idx];
-            if (l.enabled && l.intensity > 0.0f) {
-                TextureHandle ies = idx < scene_.lightIesTextures.size()
-                                        ? scene_.lightIesTextures[idx]
-                                        : TextureHandle{};
-                activeLights.push_back({l, ies});
-            }
-        }
-    } else {
-        for (std::size_t idx = 0; idx < scene_.config.lights.size(); ++idx) {
-            const auto& l = scene_.config.lights[idx];
-            if (l.enabled && l.intensity > 0.0f) {
-                activeLights.push_back({l, scene_.lightIesTextures[idx]});
-            }
-        }
-    }
-    if (activeLights.empty())
-        return;
-
     auto& cmd = context.Commands();
     cmd.SetViewport(Viewport{0, 0, scene_.width, scene_.height, 0.0f, 1.0f});
     const auto& gb = alphaLayer_ ? handles_.gbufferAlpha : handles_.gbufferOpaque;
     for (std::uint32_t i = 0; i < 4; ++i)
         cmd.SetTexture(i, context.ResolveSampled(gb[i]));
 
+    BindVisibility(context, 4, ao_, handles_.hybridSsdoTex, lib_.WhiteTexture());
+    if (alphaLayer_)
+        cmd.SetTexture(7, context.ResolveSampled(handles_.gbufferOpaque[3]));
     const auto mat = alphaLayer_ ? lib_.MultiLightAlphaMat() : lib_.MultiLightOpaqueMat();
-    const std::uint32_t lShSize = scene_.lightShadowMapSize ? scene_.lightShadowMapSize : 512u;
-    bool shadowConsumed = false;
-    for (const auto& entry : activeLights) {
-        const auto& l = entry.light;
+    ForEachActiveLight(scene_, [&](const auto& l, std::size_t index, std::uint32_t tile) {
+        const auto ies = index < scene_.lightIesTextures.size() ? scene_.lightIesTextures[index]
+                                                                : TextureHandle{};
         const auto posV = RayTransformPoint(l.worldPosition, scene_.camera.view);
         const auto dirV = RayNormalize3(RayTransformDir(l.worldDirection, scene_.camera.view));
         RayPassConstants c{};
         c.matAux0 = scene_.camera.viewInverse;
-        bool useLightShadow = false;
-        if (l.castShadow && handles_.lightShadowMap && !shadowConsumed) {
-            Matrix4x4 lv{}, lp{}, lvp{};
-            if (RayComputeAnalyticLightShadowMatrix(l, lv, lp, lvp)) {
-                c.matAux1 = lvp;
-                useLightShadow = true;
-                shadowConsumed = true;
-            }
-        }
+        const auto size = handles_.lightShadowTileSize;
+        const bool useLightShadow = handles_.lightShadowMap && l.castShadow && (size || !tile);
         SetViewportConstants(c, scene_.width, scene_.height);
         SetVec4(c.param0, posV[0], posV[1], posV[2], l.range);
         SetVec4(c.param1, l.color[0] * l.intensity, l.color[1] * l.intensity,
                 l.color[2] * l.intensity, static_cast<float>(static_cast<int>(l.type)));
         SetVec4(c.param2, dirV[0], dirV[1], dirV[2], l.outerConeCos);
         SetVec4(c.param3, l.areaRadius, l.rectHalfHeight, l.innerConeCos, l.iesStrength);
-        SetVec4(c.param4, scene_.camera.tanHalfFovX, scene_.camera.tanHalfFovY, 0.0f, 0.0f);
-        SetVec4(c.param5, useLightShadow ? 1.0f : 0.0f, entry.iesTex ? 1.0f : 0.0f, l.shadowBias,
-                1.0f / float(lShSize));
+        SetVec4(c.param4, scene_.camera.tanHalfFovX, scene_.camera.tanHalfFovY, float(tile), 0.0f);
+        SetVec4(c.param5, useLightShadow ? 1.0f : 0.0f, ies ? 1.0f : 0.0f, l.shadowBias,
+                float(size));
         UploadConstants(cmd, c);
         if (useLightShadow)
             cmd.SetTexture(5, context.ResolveSampled(handles_.lightShadowMap));
         else
             cmd.SetTexture(5, lib_.WhiteTexture());
-        cmd.SetTexture(6, entry.iesTex ? entry.iesTex : lib_.WhiteTexture());
+        cmd.SetTexture(6, ies ? ies : lib_.WhiteTexture());
         cmd.DrawMesh(lib_.FullscreenMesh(), RayIdentityMatrix(), mat);
-    }
+    });
 }
 
 // ============================================================================

@@ -422,7 +422,7 @@ void FillHybridAnalyticLights(const RaySceneInputs& scene, std::uint32_t lightMe
         aux[i][0] = std::clamp(l.innerConeCos, dirOuter[i][3], 1.0f);
         aux[i][1] = (std::max)(l.areaRadius, 0.0f);
         aux[i][2] = l.castShadow ? 1.0f : 0.0f;
-        aux[i][3] = 1.0f;
+        aux[i][3] = (std::max)(l.rectHalfHeight, 0.0f);
     };
     if (!scene.extraLights.empty()) {
         for (const auto& l : scene.extraLights)
@@ -502,7 +502,8 @@ graphics::ComputeProgramHandle CreateShadowAoProgram(bool useRayQuery, std::stri
     AddBinding(desc, graphics::ShaderBindingKind::StorageBuffer, 5, 0, false);
     AddBinding(desc, graphics::ShaderBindingKind::StorageBuffer, 11, 0, true);
     AddBinding(desc, graphics::ShaderBindingKind::Texture, 12);
-    AddBinding(desc, graphics::ShaderBindingKind::StorageBuffer, 6, 0, true);
+    AddBinding(desc, graphics::ShaderBindingKind::StorageTexture, 6);
+    AddBinding(desc, graphics::ShaderBindingKind::StorageBuffer, 13, 0, true);
     AddBinding(desc, graphics::ShaderBindingKind::StorageBuffer, 7, 0, true);
     AddBinding(desc, graphics::ShaderBindingKind::StorageBuffer, 8, 0, true);
     AddBinding(desc, graphics::ShaderBindingKind::StorageBuffer, 9, 0, true);
@@ -547,6 +548,7 @@ graphics::ComputeProgramHandle CreateSvgfTemporalProgram(std::string& reason) {
     AddBinding(desc, graphics::ShaderBindingKind::StorageTexture, 7);
     AddBinding(desc, graphics::ShaderBindingKind::Texture, 8);
     AddBinding(desc, graphics::ShaderBindingKind::Texture, 9);
+    AddBinding(desc, graphics::ShaderBindingKind::Texture, 10);
     return graphics::Graphics::CreateComputeProgram(desc, reason);
 }
 
@@ -2452,6 +2454,8 @@ bool RayHybridRtResources::UpdateParams(const RaySceneInputs& scene, bool traceS
     pTemp.temporalParams[0] = float(std::clamp(scene.config.hybridSvgfMaxHistory, 1u, 64u));
     pTemp.temporalParams[1] = std::clamp(scene.config.hybridSvgfTemporalAlpha, 0.01f, 1.0f);
     pTemp.temporalParams[2] = pShadow.aoScale[2];
+    const bool softSun = traceShadows && pShadow.sunDirRadius[3] > 1e-5f;
+    pTemp.temporalParams[3] = softSun ? pShadow.aoScale[1] : 0.f;
     pTemp.dimsFlags[0] = traceWidth_;
     pTemp.dimsFlags[1] = traceHeight_;
     pTemp.dimsFlags[2] = reuseHistory ? 1u : 0u;
@@ -2480,7 +2484,7 @@ bool RayHybridRtResources::UpdateParams(const RaySceneInputs& scene, bool traceS
         pAtrous.phiParams[0] = std::clamp(scene.config.hybridSvgfPhiColor, 0.1f, 64.0f);
         pAtrous.phiParams[1] = std::clamp(scene.config.hybridSvgfPhiNormal, 1.0f, 256.0f);
         pAtrous.phiParams[2] = std::clamp(scene.config.hybridSvgfPhiDepth, 0.05f, 32.0f);
-        pAtrous.phiParams[3] = upsample ? 2.0f : 1.0f;
+        pAtrous.phiParams[3] = upsample ? 2.0f : (softSun ? 1.0f : 0.0f);
         if (!graphics::Graphics::WriteBuffer(svgfAtrousParams_[iter], {&pAtrous, sizeof(pAtrous)},
                                              reason))
             return false;
@@ -2543,17 +2547,14 @@ bool RayHybridRtResources::UpdateSurfelGiParams(const RaySceneInputs& scene, std
     pTrace.sunColorBounce[1] = scene.config.sunColor[1];
     pTrace.sunColorBounce[2] = scene.config.sunColor[2];
     pTrace.sunColorBounce[3] = 0.95f;
-    pTrace.skyZenithIbl[0] = scene.config.skyZenithColor[0];
-    pTrace.skyZenithIbl[1] = scene.config.skyZenithColor[1];
-    pTrace.skyZenithIbl[2] = scene.config.skyZenithColor[2];
+    const auto sky = scene.config.LightingSkyColors();
+    for (int i = 0; i < 3; ++i) {
+        pTrace.skyZenithIbl[i] = sky[0][i];
+        pTrace.skyHorizonMax[i] = sky[1][i];
+        pTrace.skyGroundBias[i] = sky[2][i];
+    }
     pTrace.skyZenithIbl[3] = (std::max)(scene.config.iblIntensity, 0.0f);
-    pTrace.skyHorizonMax[0] = scene.config.skyHorizonColor[0];
-    pTrace.skyHorizonMax[1] = scene.config.skyHorizonColor[1];
-    pTrace.skyHorizonMax[2] = scene.config.skyHorizonColor[2];
     pTrace.skyHorizonMax[3] = std::clamp(scene.config.hybridSurfelMaxRadiance, 1.0f, 100.0f);
-    pTrace.skyGroundBias[0] = scene.config.skyGroundColor[0];
-    pTrace.skyGroundBias[1] = scene.config.skyGroundColor[1];
-    pTrace.skyGroundBias[2] = scene.config.skyGroundColor[2];
     pTrace.skyGroundBias[3] = std::clamp(scene.config.hybridRtaoBias, 0.001f, 0.5f);
     pTrace.frameRayCounts[0] = surfelFrameStamp_;
     pTrace.frameRayCounts[1] = std::clamp(scene.config.hybridSurfelRaysPerSurfel, 1u, 32u);
@@ -2702,17 +2703,14 @@ bool RayHybridRtResources::UpdateSsrPtParams(const RaySceneInputs& scene, bool u
     pSsr.sunColorBounce[1] = scene.config.sunColor[1];
     pSsr.sunColorBounce[2] = scene.config.sunColor[2];
     pSsr.sunColorBounce[3] = surfelReady ? 0.95f : 0.0f;
-    pSsr.skyZenithIbl[0] = scene.config.skyZenithColor[0];
-    pSsr.skyZenithIbl[1] = scene.config.skyZenithColor[1];
-    pSsr.skyZenithIbl[2] = scene.config.skyZenithColor[2];
+    const auto sky = scene.config.LightingSkyColors();
+    for (int i = 0; i < 3; ++i) {
+        pSsr.skyZenithIbl[i] = sky[0][i];
+        pSsr.skyHorizonMax[i] = sky[1][i];
+        pSsr.skyGroundBias[i] = sky[2][i];
+    }
     pSsr.skyZenithIbl[3] = (std::max)(scene.config.iblIntensity, 0.0f);
-    pSsr.skyHorizonMax[0] = scene.config.skyHorizonColor[0];
-    pSsr.skyHorizonMax[1] = scene.config.skyHorizonColor[1];
-    pSsr.skyHorizonMax[2] = scene.config.skyHorizonColor[2];
     pSsr.skyHorizonMax[3] = std::clamp(scene.config.hybridSsrMaxRadiance, 1.0f, 1000.0f);
-    pSsr.skyGroundBias[0] = scene.config.skyGroundColor[0];
-    pSsr.skyGroundBias[1] = scene.config.skyGroundColor[1];
-    pSsr.skyGroundBias[2] = scene.config.skyGroundColor[2];
     pSsr.skyGroundBias[3] = std::clamp(scene.config.hybridRtaoBias, 0.001f, 0.5f);
     pSsr.cameraSsr[0] = scene.camera.tanHalfFovX;
     pSsr.cameraSsr[1] = scene.camera.tanHalfFovY;
@@ -2909,13 +2907,14 @@ RayHybridShadowAoPass::RayHybridShadowAoPass(
     graphics::RenderGraphBufferHandle positionsBuf, graphics::RenderGraphBufferHandle normalsBuf,
     graphics::RenderGraphBufferHandle indicesBuf, graphics::RenderGraphBufferHandle triMaterialBuf,
     graphics::RenderGraphBufferHandle materialsBuf, graphics::TextureHandle albedoAtlasTex,
-    graphics::ComputeTextureHandle rawOutput, graphics::RenderGraphBufferHandle glassLight,
-    graphics::RenderGraphTextureHandle glassMask, bool clear)
+    graphics::ComputeTextureHandle rawOutput, graphics::ComputeTextureHandle shadowGuide,
+    graphics::RenderGraphBufferHandle glassLight, graphics::RenderGraphTextureHandle glassMask,
+    bool clear)
     : resources_(resources), gbufferNormal_(gbufferNormal), gbufferDepth_(gbufferDepth),
       paramsBuf_(paramsBuf), tlas_(tlas), bvhBuf_(bvhBuf), positionsBuf_(positionsBuf),
       normalsBuf_(normalsBuf), indicesBuf_(indicesBuf), triMaterialBuf_(triMaterialBuf),
       materialsBuf_(materialsBuf), albedoAtlasTex_(albedoAtlasTex), rawOutput_(rawOutput),
-      glassLight_(glassLight), glassMask_(glassMask), clear_(clear) {
+      shadowGuide_(shadowGuide), glassLight_(glassLight), glassMask_(glassMask), clear_(clear) {
 }
 
 void RayHybridShadowAoPass::Setup(graphics::RenderGraphPassBuilder& builder) {
@@ -2928,7 +2927,8 @@ void RayHybridShadowAoPass::Setup(graphics::RenderGraphPassBuilder& builder) {
     bindings.buffers.push_back({5, glassLight_});
     bindings.graphRenderTextures.push_back({12, glassMask_ ? glassMask_ : gbufferDepth_});
     bindings.buffers.push_back({11, positionsBuf_});
-    bindings.buffers.push_back({6, normalsBuf_});
+    bindings.graphStorageTextures.push_back({6, shadowGuide_});
+    bindings.buffers.push_back({13, normalsBuf_});
     bindings.buffers.push_back({7, indicesBuf_});
     bindings.buffers.push_back({8, triMaterialBuf_});
     bindings.buffers.push_back({9, materialsBuf_});
@@ -2952,12 +2952,13 @@ RayHybridSvgfTemporalPass::RayHybridSvgfTemporalPass(
     graphics::RenderGraphTextureHandle gbufferDepth,
     graphics::RenderGraphTextureHandle motionVectors, graphics::RenderGraphBufferHandle paramsBuf,
     graphics::RenderGraphBufferHandle prevHistory, graphics::RenderGraphBufferHandle currHistory,
-    graphics::ComputeTextureHandle rawShadowAo, graphics::ComputeTextureHandle atrousInit,
-    graphics::ComputeTextureHandle bentNormalOut, graphics::RenderGraphBufferHandle glassLight)
+    graphics::ComputeTextureHandle rawShadowAo, graphics::ComputeTextureHandle shadowGuide,
+    graphics::ComputeTextureHandle atrousInit, graphics::ComputeTextureHandle bentNormalOut,
+    graphics::RenderGraphBufferHandle glassLight)
     : resources_(resources), gbufferNormal_(gbufferNormal), gbufferDepth_(gbufferDepth),
       motionVectors_(motionVectors), paramsBuf_(paramsBuf), prevHistory_(prevHistory),
-      currHistory_(currHistory), rawShadowAo_(rawShadowAo), atrousInit_(atrousInit),
-      bentNormalOut_(bentNormalOut), glassLight_(glassLight) {
+      currHistory_(currHistory), rawShadowAo_(rawShadowAo), shadowGuide_(shadowGuide),
+      atrousInit_(atrousInit), bentNormalOut_(bentNormalOut), glassLight_(glassLight) {
 }
 
 void RayHybridSvgfTemporalPass::Setup(graphics::RenderGraphPassBuilder& builder) {
@@ -2973,6 +2974,7 @@ void RayHybridSvgfTemporalPass::Setup(graphics::RenderGraphPassBuilder& builder)
     bindings.graphStorageTextures.push_back({7, bentNormalOut_});
     bindings.graphRenderTextures.push_back({8, motionVectors_});
     bindings.graphSampledComputeTextures.push_back({9, rawShadowAo_});
+    bindings.graphSampledComputeTextures.push_back({10, shadowGuide_});
     builder.DispatchCompute(resources_.SvgfTemporalProgram(), bindings,
                             GroupCount(resources_.TraceWidth()),
                             GroupCount(resources_.TraceHeight()), 1);
@@ -3041,6 +3043,8 @@ bool AddRayHybridShadowAoPasses(graphics::RenderGraph& graph, RayHybridRtResourc
     const auto gGlassLight = graph.ImportBuffer(resources.GlassLightBuffer());
     const auto gBent = graph.ImportComputeTexture(resources.BentNormalTexture());
     const auto gPing0 = graph.ImportComputeTexture(resources.AtrousTexture(0));
+    // The second wavelet target is unused until temporal reconstruction
+    // finishes. Carry the blocker footprint there without an extra allocation.
     const auto gPing1 = graph.ImportComputeTexture(resources.AtrousTexture(1));
     const auto gOutShadow = graph.ImportComputeTexture(resources.OutputShadowTexture());
     const auto gOutSsdo = graph.ImportComputeTexture(resources.OutputSsdoTexture());
@@ -3067,16 +3071,16 @@ bool AddRayHybridShadowAoPasses(graphics::RenderGraph& graph, RayHybridRtResourc
     if (auto clear = resources.GlassClearParamsBuffer()) {
         graph.AddPass<RayHybridShadowAoPass>("RayHybridClearGlassLightPass", resources, gGb2, gGb4,
                                              graph.ImportBuffer(clear), gTlas, gBvh, gPos, gNorm,
-                                             gIdx, gTriMat, gMats, gAtlas, gRaw, gGlassLight,
-                                             handles.glassMask, true);
+                                             gIdx, gTriMat, gMats, gAtlas, gRaw, gPing1,
+                                             gGlassLight, handles.glassMask, true);
     }
-    graph.AddPass<RayHybridShadowAoPass>("RayHybridShadowAoPass", resources, gGb2, gGb4,
-                                         gShadowParams, gTlas, gBvh, gPos, gNorm, gIdx, gTriMat,
-                                         gMats, gAtlas, gRaw, gGlassLight, handles.glassMask);
+    graph.AddPass<RayHybridShadowAoPass>(
+        "RayHybridShadowAoPass", resources, gGb2, gGb4, gShadowParams, gTlas, gBvh, gPos, gNorm,
+        gIdx, gTriMat, gMats, gAtlas, gRaw, gPing1, gGlassLight, handles.glassMask);
 
     graph.AddPass<RayHybridSvgfTemporalPass>("RayHybridSvgfTemporalPass", resources, gGb2, gGb4,
                                              gMv, gTemporalParams, gPrevHist, gCurrHist, gRaw,
-                                             gPing0, gBent, gGlassLight);
+                                             gPing1, gPing0, gBent, gGlassLight);
 
     const std::uint32_t iterations = resources.ActiveAtrousIterations();
     for (std::uint32_t iter = 0; iter < iterations; ++iter) {

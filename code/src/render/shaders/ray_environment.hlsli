@@ -1,3 +1,31 @@
+// Same radiance function as the reference path tracer. The display backdrop
+// may override its colours without changing lighting.
+float3 AnalyticSky(float y, float4 zenith, float3 horizon, float3 ground) {
+    float3 radiance = y >= 0.0f ? lerp(horizon, zenith.rgb, pow(saturate(y), 0.55f))
+                                : lerp(horizon, ground, pow(saturate(-y), 0.45f));
+    return radiance * zenith.w;
+}
+
+// Cosine convolution E/pi of the two power gradients above. For l=0,1,2,4
+// use (2l+1) * integral_0^1(t^p P_l(t)) * integral_0^1(t P_l(t)).
+// A constant environment returns exactly its radiance for every normal.
+float3 AnalyticDiffuse(float ny, float4 zenith, float3 horizon, float3 ground) {
+    float y2 = ny * ny;
+    float p2 = 1.5f * y2 - 0.5f;
+    float p4 = (4.375f * y2 - 3.75f) * y2 + 0.375f;
+    float top = max(0.0f, 0.32258065f + 0.39215686f * ny + 0.06247160f * p2 + 0.00489642f * p4);
+    float bottom = max(0.0f, 0.34482759f - 0.40816327f * ny + 0.05622189f * p2 + 0.00479691f * p4);
+    return (horizon + top * (zenith.rgb - horizon) + bottom * (ground - horizon)) * zenith.w;
+}
+
+void AnalyticLobes(float4 zenith, float3 horizon, float3 ground, float3 N, float3 R,
+                   float rough, float3 F, out float3 diff, out float3 spec) {
+    diff = AnalyticDiffuse(N.y, zenith, horizon, ground);
+    float3 sharp = AnalyticSky(R.y, zenith, horizon, ground);
+    float3 wide = AnalyticDiffuse(R.y, zenith, horizon, ground);
+    spec = lerp(sharp, wide, rough * rough) * F * (1.0f - rough * 0.45f);
+}
+
 // Right-handed equirectangular map on MMD world directions. +Z is the seam.
 // Positive Y rotation moves the lookup toward negative longitude.
 float2 RayEnvironmentUv(float3 worldDir, float rotation) {
@@ -63,16 +91,10 @@ float3 ReadEnvironmentLevel(Texture2D<float4> env, float2 uv, uint sourceHeight,
 
 // With V=N and alpha=1 the GGX prefilter is the normalized cosine integral.
 float3 SampleEnvironmentDiffuse(Texture2D<float4> env, float3 worldN, float maxRange,
-                                float rotation, float exposure, uint sourceHeight) {
-    return ReadEnvironmentLevel(env, RayEnvironmentUv(worldN, rotation), sourceHeight, 6u)
-           * maxRange * exposure;
-}
-
-// Standalone textures supplied directly by callers have no filtered
-// levels. Keep the original quadrature for those and for upload fallback.
-void SampleStandaloneLobes(Texture2D<float4> env, float maxRange, float rot, float expScale,
-                           float3 worldN, float3 worldR, float rough, float3 F,
-                           out float3 diff, out float3 spec) {
+                                float rot, float expScale, uint sourceHeight) {
+    if (sourceHeight > 0u)
+        return ReadEnvironmentLevel(env, RayEnvironmentUv(worldN, rot), sourceHeight, 6u)
+               * maxRange * expScale;
     float3 upRef = abs(worldN.y) < 0.99f ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f);
     float3 tanX = normalize(cross(upRef, worldN));
     float3 tanY = cross(worldN, tanX);
@@ -88,7 +110,15 @@ void SampleStandaloneLobes(Texture2D<float4> env, float maxRange, float rot, flo
     [unroll]
     for (int k = 0; k < 6; ++k)
         irr += SampleEquirectHdr(env, hemiDirs[k], maxRange, rot, 1.0f, 0u) * 0.12f;
-    diff = irr * expScale;
+    return irr * expScale;
+}
+
+// Standalone textures supplied directly by callers have no filtered
+// levels. Keep the original quadrature for those and for upload fallback.
+void SampleStandaloneLobes(Texture2D<float4> env, float maxRange, float rot, float expScale,
+                           float3 worldN, float3 worldR, float rough, float3 F,
+                           out float3 diff, out float3 spec) {
+    diff = SampleEnvironmentDiffuse(env, worldN, maxRange, rot, expScale, 0u);
 
     float3 rUp = abs(worldR.y) < 0.99f ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f);
     float3 rX = normalize(cross(rUp, worldR));

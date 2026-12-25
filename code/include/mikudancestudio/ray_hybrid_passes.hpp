@@ -425,7 +425,8 @@ public:
         graphics::RenderGraphBufferHandle normalsBuf, graphics::RenderGraphBufferHandle indicesBuf,
         graphics::RenderGraphBufferHandle triMaterialBuf,
         graphics::RenderGraphBufferHandle materialsBuf, graphics::TextureHandle albedoAtlasTex,
-        graphics::ComputeTextureHandle rawOutput, graphics::RenderGraphBufferHandle glassLight,
+        graphics::ComputeTextureHandle rawOutput, graphics::ComputeTextureHandle shadowGuide,
+        graphics::RenderGraphBufferHandle glassLight,
         graphics::RenderGraphTextureHandle glassMask = {}, bool clear = false);
     void Setup(graphics::RenderGraphPassBuilder& builder) override;
     void Execute(graphics::RenderGraphContext& context) override;
@@ -444,6 +445,7 @@ private:
     graphics::RenderGraphBufferHandle materialsBuf_{};
     graphics::TextureHandle albedoAtlasTex_{};
     graphics::ComputeTextureHandle rawOutput_{};
+    graphics::ComputeTextureHandle shadowGuide_{};
     graphics::RenderGraphBufferHandle glassLight_{};
     graphics::RenderGraphTextureHandle glassMask_{};
     bool clear_ = false;
@@ -457,8 +459,8 @@ public:
         graphics::RenderGraphTextureHandle motionVectors,
         graphics::RenderGraphBufferHandle paramsBuf, graphics::RenderGraphBufferHandle prevHistory,
         graphics::RenderGraphBufferHandle currHistory, graphics::ComputeTextureHandle rawShadowAo,
-        graphics::ComputeTextureHandle atrousInit, graphics::ComputeTextureHandle bentNormalOut,
-        graphics::RenderGraphBufferHandle glassLight);
+        graphics::ComputeTextureHandle shadowGuide, graphics::ComputeTextureHandle atrousInit,
+        graphics::ComputeTextureHandle bentNormalOut, graphics::RenderGraphBufferHandle glassLight);
     void Setup(graphics::RenderGraphPassBuilder& builder) override;
     void Execute(graphics::RenderGraphContext& context) override;
 
@@ -471,6 +473,7 @@ private:
     graphics::RenderGraphBufferHandle prevHistory_{};
     graphics::RenderGraphBufferHandle currHistory_{};
     graphics::ComputeTextureHandle rawShadowAo_{};
+    graphics::ComputeTextureHandle shadowGuide_{};
     graphics::ComputeTextureHandle atrousInit_{};
     graphics::ComputeTextureHandle bentNormalOut_{};
     graphics::RenderGraphBufferHandle glassLight_{};

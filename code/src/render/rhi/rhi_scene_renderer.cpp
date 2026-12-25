@@ -110,6 +110,7 @@ struct SceneRenderer::Impl {
     std::size_t replayBudget = 0;
     std::size_t targetBudget = 0;
     std::uint64_t poolEpoch = 0;
+    std::optional<HistoryDesc> offscreenOutput;
     Device* device;
     const std::uint64_t owner = detail::NextDeviceIdentity();
     std::uint64_t generation = 0;
@@ -539,6 +540,11 @@ ModelReplayResult SceneRenderer::PrepareImpl(std::uint64_t id, const ModelReplay
         outputTarget.width = 1;
         outputTarget.height = 1;
         outputTarget.samples = 1;
+    } else if (frame && !frame->finalColor && impl->offscreenOutput) {
+        // An intermediate submission only writes explicit attachments. Its
+        // largest texture is not a request to resize the legacy output. Such
+        // a resize waits for idle and invalidates the pool on every segment.
+        outputTarget = *impl->offscreenOutput;
     } else if (frame && frame->finalColor)
         for (const auto& t : frame->targets)
             if (t.id == frame->finalColor) {
@@ -548,6 +554,10 @@ ModelReplayResult SceneRenderer::PrepareImpl(std::uint64_t id, const ModelReplay
     if (!(output == FrameOutput::Offscreen ? d.EnsureModelTarget(outputTarget)
                                            : d.EnsurePresentationTarget(outputTarget)))
         return {false, 0, 0, "target_prepare_failed"};
+    if (output != FrameOutput::Offscreen || !frame || frame->shadowOnly)
+        impl->offscreenOutput.reset();
+    else if (frame->finalColor)
+        impl->offscreenOutput = outputTarget;
     if (d.Status().epoch != before.epoch)
         ++impl->stats.targetRebuilds;
     if (impl->targetBudget && impl->poolEpoch != d.Status().epoch) {
@@ -989,6 +999,7 @@ bool SceneRenderer::Detach(std::uint32_t timeout) {
     impl->TrimTargets(0);
     impl->TrimReplay(0);
     impl->poolEpoch = 0;
+    impl->offscreenOutput.reset();
     impl->residentCopies.clear();
     bool released = true;
     for (auto& s : impl->scenes) {

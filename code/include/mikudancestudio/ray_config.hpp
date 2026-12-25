@@ -63,6 +63,8 @@ struct RayAnalyticLight {
     float range = 20.0f;
     float innerConeCos = 0.90f;
     float outerConeCos = 0.70f;
+    // Finite lights use emitted radiance. The radius is the sphere radius
+    // or the half width of a two-sided panel normal to worldDirection.
     float areaRadius = 0.5f;
     float rectHalfHeight = 0.5f;
     float iesStrength = 0.0f;
@@ -127,6 +129,9 @@ struct RayConfig {
     std::array<float, 3> iblGroundColor{0.44f, 0.42f, 0.46f};
     float iblIntensity = 1.6f;
     bool iblExplicit = false;
+    bool iblColorsExplicit = false;
+    bool HasIblColors() const;
+    std::array<std::array<float, 3>, 3> LightingSkyColors() const;
     // Opt in to the PBR power/specular encoding used by generated .x scenes.
     bool packedXMaterials = false;
     float emissionScale = 1.f;

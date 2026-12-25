@@ -18,6 +18,7 @@ function(mds_ray_spirv name entry profile source_file)
             "${PROJECT_SOURCE_DIR}/code/src/render/shaders/${source_file}"
         COMMAND "${MDS_SPIRV_VAL}" --target-env vulkan1.3 --relax-block-layout "${output}"
         DEPENDS "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_environment.hlsli"
+                "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_analytic_light.hlsli"
             "${PROJECT_SOURCE_DIR}/code/src/render/shaders/${source_file}"
             "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_common.hlsli" VERBATIM)
     set(MDS_RAY_SPIRV_MODULES ${MDS_RAY_SPIRV_MODULES} "${name}=${output}" PARENT_SCOPE)
@@ -90,6 +91,7 @@ function(mds_ray_pt_spirv name entry source)
             "${source}"
         COMMAND "${MDS_SPIRV_VAL}" --target-env vulkan1.3 --relax-block-layout "${output}"
         DEPENDS "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_environment.hlsli"
+                "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_analytic_light.hlsli"
             "${source}"
                 "${PROJECT_SOURCE_DIR}/code/src/render/shaders/pt_sampling.hlsli"
                 "${PROJECT_SOURCE_DIR}/code/src/render/shaders/reference_spectrum.hlsli"

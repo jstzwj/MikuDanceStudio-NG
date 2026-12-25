@@ -365,9 +365,11 @@ bool ParseRayConfigText(std::string_view text, RayConfig& out, std::string* warn
         } else if (key == "ibl_sky_color") {
             ok = ParseFloatArray(val, out.iblSkyColor);
             out.iblExplicit |= ok;
+            out.iblColorsExplicit |= ok;
         } else if (key == "ibl_ground_color") {
             ok = ParseFloatArray(val, out.iblGroundColor);
             out.iblExplicit |= ok;
+            out.iblColorsExplicit |= ok;
         } else if (key == "ibl_intensity" || key == "rt_env_intensity") {
             ok = ParseFloat(val, out.iblIntensity);
             out.iblExplicit |= ok;
@@ -719,6 +721,22 @@ bool LoadRayConfigForScene(const std::filesystem::path& scenePath, RayConfig& ou
     return false;
 }
 
+bool RayConfig::HasIblColors() const {
+    static const RayConfig defaults;
+    return iblColorsExplicit || iblSkyColor != defaults.iblSkyColor ||
+           iblGroundColor != defaults.iblGroundColor;
+}
+
+std::array<std::array<float, 3>, 3> RayConfig::LightingSkyColors() const {
+    if (!HasIblColors())
+        return {skyZenithColor, skyHorizonColor, skyGroundColor};
+    // Legacy two-colour probes supply the endpoints, including programmatic overrides.
+    std::array<float, 3> horizon{};
+    for (std::size_t i = 0; i < 3; ++i)
+        horizon[i] = 0.5f * (iblSkyColor[i] + iblGroundColor[i]);
+    return {iblSkyColor, horizon, iblGroundColor};
+}
+
 std::string SerializeRayConfigText(const RayConfig& c) {
     std::ostringstream o;
     o << std::fixed << std::setprecision(4);
@@ -758,10 +776,11 @@ std::string SerializeRayConfigText(const RayConfig& c) {
         vec3("sky_horizon_color", c.skyHorizonColor);
         vec3("sky_ground_color", c.skyGroundColor);
     }
-    if (c.iblExplicit || c.iblSkyColor != defaults.iblSkyColor ||
-        c.iblGroundColor != defaults.iblGroundColor || c.iblIntensity != defaults.iblIntensity) {
+    if (c.HasIblColors()) {
         vec3("ibl_sky_color", c.iblSkyColor);
         vec3("ibl_ground_color", c.iblGroundColor);
+    }
+    if (c.iblExplicit || c.HasIblColors() || c.iblIntensity != defaults.iblIntensity) {
         o << "ibl_intensity = " << c.iblIntensity << "\n";
     }
     if (c.glassIorOverride)

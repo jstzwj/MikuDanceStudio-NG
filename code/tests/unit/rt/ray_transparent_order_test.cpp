@@ -175,15 +175,20 @@ int Run() {
     CHECK(render(MakeScene(W, H, {}), emptyImg));
     CHECK(render(MakeScene(W, H, {glow}), additiveImg));
     CHECK(render(MakeScene(W, H, {blend}), blendImg));
+    // Read the actual RGBA16F channels. Comparing individual bytes can
+    // report a decrease whenever the mantissa wraps into the exponent.
+    CHECK(emptyImg.size() == std::size_t(W) * H * 8);
+    CHECK(additiveImg.size() == emptyImg.size() && blendImg.size() == emptyImg.size());
     const auto pixel = [](const std::vector<std::uint8_t>& img, std::size_t p) {
-        return std::array<int, 4>{img[p * 4], img[p * 4 + 1], img[p * 4 + 2], img[p * 4 + 3]};
+        std::uint16_t rgba[4];
+        std::memcpy(rgba, &img[p * sizeof(rgba)], sizeof(rgba));
+        return std::array<float, 3>{HalfToFloat(rgba[0]), HalfToFloat(rgba[1]),
+                                    HalfToFloat(rgba[2])};
     };
-    // Probe the pixel the additive glow affects most; the quad need not cover
-    // the image centre at this camera framing.
     std::size_t probe = 0;
-    int bestDelta = -1;
+    float bestDelta = -1.0f;
     for (std::size_t p = 0; p < std::size_t(W) * H; ++p) {
-        const int delta = int(additiveImg[p * 4]) - int(emptyImg[p * 4]);
+        const auto delta = pixel(additiveImg, p)[0] - pixel(emptyImg, p)[0];
         if (delta > bestDelta) {
             bestDelta = delta;
             probe = p;
@@ -191,8 +196,8 @@ int Run() {
     }
     const auto base = pixel(emptyImg, probe), added = pixel(additiveImg, probe),
                blended = pixel(blendImg, probe);
-    std::printf("  additive probe: base R=%d G=%d B=%d / added R=%d G=%d B=%d / "
-                "blend R=%d G=%d B=%d\n",
+    std::printf("  additive probe: base %.4f %.4f %.4f / added %.4f %.4f %.4f / "
+                "blend %.4f %.4f %.4f\n",
                 base[0], base[1], base[2], added[0], added[1], added[2], blended[0], blended[1],
                 blended[2]);
     // The glow adds red without dimming the green/blue background.

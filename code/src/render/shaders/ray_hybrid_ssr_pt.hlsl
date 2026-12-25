@@ -479,8 +479,8 @@ float SurfelWeight(float3 queryPos, float3 queryNormal, SurfelData s) {
     return spatialW * normalW * planeW;
 }
 
-bool LookupSurfelGi(float3 worldPos, float3 worldN, uint frameStamp, out float3 irradiance) {
-    uint cascade = ComputeSurfelCascade(worldPos, gCamPosCellSize.xyz, gSkyboxInfo.w);
+bool LookupSurfelLevel(float3 worldPos, float3 worldN, uint frameStamp, uint cascade,
+                       out float3 irradiance) {
     float cellSize = CascadeCellSize(gCamPosCellSize.w, cascade);
     int3 baseCell = int3(floor(worldPos / cellSize - 0.5f));
     float3 irradSum = float3(0.0f, 0.0f, 0.0f);
@@ -516,24 +516,29 @@ bool LookupSurfelGi(float3 worldPos, float3 worldN, uint frameStamp, out float3 
     return wSum > 1e-4f;
 }
 
+bool LookupSurfelGi(float3 worldPos, float3 worldN, uint frameStamp, out float3 irradiance) {
+    uint cascade = ComputeSurfelCascade(worldPos, gCamPosCellSize.xyz, gSkyboxInfo.w);
+    if (LookupSurfelLevel(worldPos, worldN, frameStamp, cascade, irradiance))
+        return true;
+    // Reflection and glass hits lack screen-space derivatives. Curved
+    // receivers may be stored one level finer than their distance suggests.
+    if (cascade > 0u)
+        return LookupSurfelLevel(worldPos, worldN, frameStamp, cascade - 1u, irradiance);
+    return false;
+}
+
 #include "ray_environment.hlsli"
 
 float3 SampleEquirectHdrSingle(float3 dir) {
     return SampleEquirectHdr(gSkyboxTex, dir, gSkyboxInfo.x, gSkyboxInfo.y, gSkyboxInfo.z, gSkyLayout.x);
 }
 
-float3 EvaluateSkyRadiance(float3 dir, float3 sunDir, float rough) {
+float3 EvaluateSkyRadiance(float3 dir) {
     // The traced direction already comes from the GGX distribution.
     // Convolving its miss a second time would blur grazing reflections.
     if (gSkyboxInfo.x > 0.0f)
         return SampleEquirectHdrSingle(dir);
-    float up = dir.y;
-    float3 sky = (up >= 0.0f)
-                     ? lerp(gSkyHorizonMax.rgb, gSkyZenithIbl.rgb, pow(saturate(up), 0.6f))
-                     : lerp(gSkyHorizonMax.rgb, gSkyGroundBias.rgb, saturate(-up * 2.0f));
-    float sunLobe = pow(saturate(dot(dir, sunDir)), lerp(96.0f, 6.0f, rough));
-    float3 sunGlow = gSunColorBounce.rgb * sunLobe * gSunDirIntensity.w * (1.0f - rough * 0.75f) * 0.25f;
-    return sky * gSkyZenithIbl.w + sunGlow;
+    return AnalyticSky(dir.y, gSkyZenithIbl, gSkyHorizonMax.rgb, gSkyGroundBias.rgb);
 }
 
 // Match the units of a cosine-sampled surfel (irradiance / pi). The
@@ -542,50 +547,14 @@ float3 EvaluateAmbientSky(float3 worldN) {
     if (gSkyboxInfo.x > 0.0f)
         return SampleEnvironmentDiffuse(gSkyboxTex, worldN, gSkyboxInfo.x, gSkyboxInfo.y,
                                         gSkyboxInfo.z, gSkyLayout.x);
-    float up = worldN.y;
-    float3 sky = up >= 0.0f
-                     ? lerp(gSkyHorizonMax.rgb, gSkyZenithIbl.rgb, pow(saturate(up), 0.6f))
-                     : lerp(gSkyHorizonMax.rgb, gSkyGroundBias.rgb, saturate(-up * 2.0f));
-    return sky * gSkyZenithIbl.w;
+    return AnalyticDiffuse(worldN.y, gSkyZenithIbl, gSkyHorizonMax.rgb, gSkyGroundBias.rgb);
 }
 
-float3 EvaluateAnalyticLightsAtHit(float3 hitPos, float3 hitN, float3 hitAlbedo, float hitBias) {
-    uint count = min(gLightMeta.x, 4u);
-    if (count == 0u)
-        return float3(0.0f, 0.0f, 0.0f);
-    float3 accum = float3(0.0f, 0.0f, 0.0f);
-    [loop]
-    for (uint li = 0u; li < count; ++li) {
-        if (gLightAux[li].w < 0.5f)
-            continue;
-        float3 toLight = gLightPosRange[li].xyz - hitPos;
-        float dist = length(toLight);
-        float range = max(gLightPosRange[li].w, 1e-3f);
-        if (dist >= range || dist < 1e-4f)
-            continue;
-        float3 L = toLight / dist;
-        float nl = dot(hitN, L);
-        if (nl <= 0.0f)
-            continue;
-        float r2 = dist / range;
-        float rangeFactor = saturate(1.0f - r2 * r2 * r2 * r2);
-        float atten = (rangeFactor * rangeFactor) / (dist * dist + 1.0f);
-        int ltype = int(gLightColorType[li].w + 0.5f);
-        if (ltype == 1) {
-            float cd = dot(-L, normalize(gLightDirOuter[li].xyz));
-            atten *= smoothstep(gLightDirOuter[li].w, gLightAux[li].x, cd);
-        }
-        if (atten <= 1e-5f)
-            continue;
-        if (gLightAux[li].z > 0.5f) {
-            float tMax = max(dist - hitBias, hitBias);
-            if (TraceAnyHit(hitPos + hitN * hitBias, L, hitBias, tMax))
-                continue;
-        }
-        accum += (hitAlbedo * SSR_INV_PI) * gLightColorType[li].rgb * nl * atten;
-    }
-    return accum;
+float3 LocalLightTransmission(float3 origin, float3 L, float bias, float dist) {
+    return TraceAnyHit(origin, L, bias, dist) ? 0.0f : 1.0f;
 }
+
+#include "ray_analytic_light.hlsli"
 
 #if defined(MDS_HYBRID_GLASS)
 // Full-resolution coverage comes from the depth-tested glass mask (t5).
@@ -607,7 +576,7 @@ float3 InterfaceNormal(TraceHit hit, float3 incident) {
 
 float3 GlassEndpoint(TraceHit hit, float3 origin, float3 dir, uint2 size) {
     if (!hit.hit)
-        return EvaluateSkyRadiance(dir, gSunDirIntensity.xyz, 0.0f);
+        return EvaluateSkyRadiance(dir);
 
     SurfelMaterialGpu mat = gMaterials[MaterialId(hit.primitive)];
     float3 pos = origin + hit.t * dir;
@@ -948,7 +917,7 @@ void RayHybridSsrPtFallbackCS(uint3 tid : SV_DispatchThreadID) {
         float hitDist = 1000.0f;
 
         if (!hit.hit) {
-            li = EvaluateSkyRadiance(dir, sunDir, rough);
+            li = EvaluateSkyRadiance(dir);
         } else {
             hitDist = hit.t;
             uint triId = hit.primitive;

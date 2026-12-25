@@ -363,6 +363,19 @@ int VerifyTargetPool() {
     CHECK(renderer.TargetHandle(6, 1).index == retained.index);
     gpu.completed = token.value;
     CHECK(renderer.Unload(6));
+
+    // A larger explicit attachment between two output submissions must not
+    // reset the output epoch or discard the pooled colour target.
+    frame.finalColor = 1;
+    CHECK(renderer.Prepare(7, frame, prepared));
+    CHECK(renderer.Unload(7));
+    const auto outputEpoch = gpu.epoch;
+    frame.finalColor = 0;
+    frame.targets.push_back(
+        {2, {8, 8, TextureFormat::Rgba8, unsigned(TextureAccess::ColorAttachment)}});
+    CHECK(renderer.Prepare(8, frame, prepared));
+    CHECK(gpu.epoch == outputEpoch && gpu.width == 4 && gpu.height == 2);
+    CHECK(renderer.Unload(8));
     renderer.SetTargetPoolBudget(0);
     CHECK(renderer.Collect() && !renderer.Stats().pooledTargets);
     CHECK(gpu.Destroy(source) && gpu.handles.empty());

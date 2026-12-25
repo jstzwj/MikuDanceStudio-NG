@@ -59,9 +59,9 @@ struct alignas(16) RayFrameConstants {
     float lightColorType[4][4]{}; // rgb * intensity, w = type
     float lightDirCone[4][4]{};   // view-space xyz, w = outer cone cos
     float lightParams[4][4]{};    // area radius, rect half height, inner cone, IES
-    float lightFlags[4][4]{};     // x = enabled, y = has shadow, z = bias, w = texel
+    float lightFlags[4][4]{};     // x = enabled, y = tile + 1 or zero, z = bias, w = tile size
     graphics::Matrix4x4 lightShadowViewProj{};
-    float lightShadowParams[4]{}; // x = has shadow, y = bias, z = texel
+    float lightShadowParams[4]{}; // reserved for b1 layout compatibility
     float transparentMisc[4]{};   // tanHalfFovX, tanHalfFovY, fog enabled
 };
 static_assert(sizeof(RayFrameConstants) == 880, "RayFrameConstants must match HLSL b1 layout");
@@ -335,6 +335,7 @@ struct RayGraphHandles {
     std::array<graphics::RenderGraphTextureHandle, 4> pssm{};          // PSSM1..4
     graphics::RenderGraphTextureHandle shadowDepth{};
     graphics::RenderGraphTextureHandle lightShadowMap{};
+    std::uint32_t lightShadowTileSize = 0;
     graphics::RenderGraphTextureHandle ssaoVisibility{};
     graphics::RenderGraphTextureHandle envLight{};
     graphics::RenderGraphTextureHandle envLightAlpha{};
@@ -517,6 +518,7 @@ private:
     const RaySceneInputs& scene_;
     RayGraphHandles& handles_;
     bool alphaLayer_ = false;
+    graphics::RenderGraphTextureHandle ao_{};
     graphics::RenderGraphTextureHandle outputDiffOrAlpha_{};
     graphics::RenderGraphTextureHandle outputSpec_{};
 };
@@ -886,9 +888,11 @@ private:
     graphics::RenderGraphTextureHandle outputTarget_{};
 };
 
-// Optional per-light shadow map pass for shadow-casting analytic spot/point lights
+// One tile per spot light, six per omnidirectional light.
 class RayLightShadowPass final : public graphics::RenderGraphPass {
 public:
+    RayLightShadowPass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
+                       RayGraphHandles& handles, std::vector<RayAnalyticLight> casters);
     RayLightShadowPass(const RayProgramLibrary& lib, const RaySceneInputs& scene,
                        RayGraphHandles& handles, const RayAnalyticLight& light,
                        graphics::RenderGraphTextureHandle outputTarget = {});
@@ -899,7 +903,9 @@ private:
     const RayProgramLibrary& lib_;
     const RaySceneInputs& scene_;
     RayGraphHandles& handles_;
-    RayAnalyticLight light_;
+    std::vector<RayAnalyticLight> casters_;
+    std::uint32_t columns_ = 1;
+    bool singleProjection_ = false;
     graphics::RenderGraphTextureHandle outputTarget_{};
 };
 

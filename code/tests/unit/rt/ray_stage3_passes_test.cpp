@@ -376,6 +376,30 @@ int RunStage3Tests(const std::string& mode) {
         CHECK(spotOut != runA);
         Graphics::Destroy(iesTex);
 
+        // Each caster must survive a permutation of the atlas (one spot, six point faces).
+        auto dual = spotSc;
+        dual.lightIesTextures = {};
+        auto left = dual.config.lights[0];
+        left.iesStrength = 0.0f;
+        left.color = {1.0f, 0.0f, 0.0f};
+        auto right = left;
+        right.worldPosition[0] *= -1.0f;
+        right.type = RayLightType::Point;
+        right.color = {0.0f, 0.0f, 1.0f};
+        dual.extraLights = {left, right};
+        dual.lightShadowMapSize = 128;
+        std::vector<std::uint8_t> both, swapped, single;
+        CHECK(runFullPipeline(dual, false, both));
+        std::swap(dual.extraLights[0], dual.extraLights[1]);
+        CHECK(runFullPipeline(dual, false, swapped));
+        CHECK(swapped == both);
+        for (auto& light : dual.extraLights) {
+            light.castShadow = false;
+            CHECK(runFullPipeline(dual, false, single));
+            CHECK(single != both);
+            light.castShadow = true;
+        }
+
         // 5e. True 3-pass LUT SMAA vs Off & Cross-frame Halton-jittered TAA (2 frames)
         auto offSc = scene;
         offSc.config.aaMode = RayAntiAliasingMode::Off;

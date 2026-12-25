@@ -48,9 +48,9 @@ cbuffer RayFrameConstants : register(b1) {
     float4 LightColorType[4];    // rgb = color * intensity, w = light type
     float4 LightDirCone[4];      // xyz = light direction (view), w = outer cone cos
     float4 LightParams[4];       // x = area radius, y = rect half height, z = inner cone, w = IES
-    float4 LightFlags[4];        // x = enabled/shadow, y = IES present, z = shadow bias, w = texel
+    float4 LightFlags[4];        // x = enabled, y = tile + 1 or zero, z = bias, w = tile size
     row_major float4x4 LightShadowViewProj;
-    float4 LightShadowParams;    // x = has shadow, y = bias, z = texel, w = unused
+    float4 LightShadowParams;    // reserved for b1 layout compatibility
     float4 TransparentMisc;      // x = tanHalfFovX, y = tanHalfFovY, z = fog enabled, w = glass mode (1 mask, 2 traced)
 };
 
@@ -202,23 +202,97 @@ float3 FresnelSchlick(float3 f0, float vh) {
     return f0 + (1.0f - f0) * pow5(saturate(1.0f - vh));
 }
 
+// Model the accessible hemisphere as a cone whose projected area is
+// the AO visibility. Test each light against this aperture separately.
+float DirectionalVisibility(float ao, float nl) {
+    // Weight the cone test by occluded area. At grazing incidence a
+    // nearly open pixel must not flip to black due to 8-bit AO noise.
+    float cosine = saturate(nl);
+    return saturate(ao + cosine * cosine);
+}
+
+// Screen AO belongs to the opaque receiver. Transparent fragments can
+// use it only where their depth agrees within a few FP16 depth steps.
+float LayerVisibility(float material, float depth, float opaqueDepth, float ao) {
+    float dz = abs(opaqueDepth - depth) / max(depth, 1e-4f);
+    return min(material, lerp(ao, 1.0f, smoothstep(0.001f, 0.004f, dz)));
+}
+
 float SpecularOcclusion(float nv, float ao, float smoothness) {
     return saturate(pow(max(nv + ao, 1e-4f), exp2(-16.0f * (1.0f - smoothness) - 1.0f)) - 1.0f + ao);
 }
 
-void EvaluateSurfaceBRDF(MaterialParam m, float3 N, float3 L, float3 V, float shadow, out float3 diffOut, out float3 specOut) {
-    float3 H = normalize(L + V);
+// Match RayComputeAnalyticLightShadowMatrix. A spot uses one tile. Omni faces
+// are ordered +X,-X,+Y,-Y,+Z,-Z. Keep the PCF footprint inside its own tile.
+float AnalyticShadow(Texture2D atlas, float3 toLight, float range, float4 dirCone,
+                     int type, int tile, float bias, int size) {
+    uint width, height;
+    atlas.GetDimensions(width, height);
+    float3 delta = mul(float4(-toLight, 0.0f), MatAux0).xyz;
+    float3 axis;
+    float scale = 1.0f;
+    if (type == 1 || size == 0) {
+        axis = normalize(mul(float4(dirCone.xyz, 0.0f), MatAux0).xyz);
+        if (type == 1) {
+            float angle = clamp(acos(clamp(dirCone.w, 0.05f, 0.995f)), 0.175f, 1.2f);
+            scale = rcp(tan(angle));
+        }
+        // Standalone single-projection passes can supply a preallocated target.
+        if (size == 0)
+            size = int(width);
+    } else {
+        float3 a = abs(delta);
+        int k = a.x >= max(a.y, a.z) ? 0 : (a.y >= a.z ? 1 : 2);
+        axis = k == 0 ? float3(1,0,0) : (k == 1 ? float3(0,1,0) : float3(0,0,1));
+        bool negative = dot(delta, axis) < 0.0f;
+        axis = negative ? -axis : axis;
+        tile += 2 * k + (negative ? 1 : 0);
+    }
+    float z = dot(delta, axis);
+    // PSSMCascadePS stores normalized linear view Z, including for perspective lights.
+    float depth = (z - 0.25f) / (max(2.0f, range) - 0.25f);
+    if (depth <= 0.0f || depth > 1.0f)
+        return 1.0f;
+    float3 up = abs(axis.y) < 0.98f ? float3(0,1,0) : float3(1,0,0);
+    float3 right = normalize(cross(up, axis));
+    float2 uv = 0.5f + float2(dot(delta, right), -dot(delta, cross(axis, right))) * (0.5f * scale / z);
+    if (any(uv < 0.0f) || any(uv > 1.0f))
+        return 1.0f;
+
+    int columns = max(int(width) / size, 1);
+    int2 origin = int2(tile % columns, tile / columns) * size;
+    float2 pixel = uv * size - 0.5f;
+    int2 center = int2(floor(pixel + 0.5f));
+    float blocked = 0.0f;
+    // Separable quadratic B-spline weights vary continuously under motion.
+    [unroll] for (int y = -1; y <= 1; ++y) {
+        [unroll] for (int x = -1; x <= 1; ++x) {
+            int2 tap = center + int2(x, y);
+            float2 d = abs(pixel - tap);
+            float2 w = 0.5f * (1.5f - d) * (1.5f - d);
+            w -= max(0.5f - d, 0.0f) * max(0.5f - d, 0.0f) * 1.5f;
+            float caster = atlas.Load(int3(origin + clamp(tap, 0, size - 1), 0)).r;
+            if (caster > 0.0f && caster < depth - bias)
+                blocked += w.x * w.y;
+        }
+    }
+    return saturate(1.0f - blocked);
+}
+
+void EvaluateSurfaceBRDF(MaterialParam m, float3 N, float3 L, float3 V, float shadow, float solidAngle, out float3 diffOut, out float3 specOut) {
+    float3 H = (L + V) * rsqrt(max(dot(L + V, L + V), 1e-10f));
     float nl = saturate(dot(N, L));
     float nv = abs(dot(N, V)) + 1e-5f;
     float nh = saturate(dot(N, H));
     float vh = saturate(dot(V, H));
     float roughness = SmoothnessToRoughness(m.smoothness);
     float a2 = roughness * roughness;
-    a2 = max(a2 * a2, 1e-4f);
+    // Filter the GGX peak over the half-vector footprint of a finite cell.
+    a2 = max(a2 * a2 + solidAngle * (0.25f * INV_PI), 1e-4f);
 
     float fd90 = 0.5f + 2.0f * vh * vh * roughness;
     float burley = (1.0f + (fd90 - 1.0f) * pow5(1.0f - nl)) * (1.0f + (fd90 - 1.0f) * pow5(1.0f - nv)) * INV_PI;
-    float atten = min(shadow, saturate(nl * 4.0f));
+    float atten = saturate(shadow);
     diffOut = burley * nl * atten;
 
     float dDenom = (nh * nh * (a2 - 1.0f) + 1.0f);
@@ -229,10 +303,11 @@ void EvaluateSurfaceBRDF(MaterialParam m, float3 N, float3 L, float3 V, float sh
     float3 F = FresnelSchlick(m.specular, vh);
     specOut = D * vis * F * nl * atten;
 
+    float3 wrapped = 0.0f;
     if (m.lightModel == SHADINGMODELID_SKIN || m.lightModel == SHADINGMODELID_SUBSURFACE) {
         float wrap = saturate((dot(N, L) + 0.45f) / 1.45f);
         float3 sssTint = max(m.customDataB, float3(0.95f, 0.35f, 0.22f));
-        diffOut += sssTint * wrap * (1.0f - nl) * m.customDataA * 0.35f * shadow;
+        wrapped = DirectionalVisibility(m.visibility, wrap) * sssTint * wrap * (1.0f - nl) * m.customDataA * 0.35f * shadow;
     } else if (m.lightModel == SHADINGMODELID_CLOTH) {
         float invR = 1.0f / max(roughness, 0.07f);
         float sin2h = max(1.0f - nh * nh, 1e-4f);
@@ -250,6 +325,15 @@ void EvaluateSurfaceBRDF(MaterialParam m, float3 N, float3 L, float3 V, float sh
         float celBand = smoothstep(0.35f, 0.40f, nl * shadow);
         diffOut = celBand * INV_PI;
     }
+
+    float micro = DirectionalVisibility(m.visibility, nl);
+    diffOut = diffOut * micro + wrapped;
+    specOut *= micro;
+}
+
+void EvaluateSurfaceBRDF(MaterialParam m, float3 N, float3 L, float3 V, float shadow,
+                         out float3 diffOut, out float3 specOut) {
+    EvaluateSurfaceBRDF(m, N, L, V, shadow, 0.0f, diffOut, specOut);
 }
 
 struct FullscreenVSIn {

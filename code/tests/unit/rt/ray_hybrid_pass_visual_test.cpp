@@ -77,9 +77,11 @@ void Prepare(RayHybridRtResources& rt, const RaySceneInputs& scene) {
     Require(rt.UpdateSsrPtParams(scene, false, reason, true, true), reason);
 }
 
-void Build(RayHybridRtResources& rt, const RaySceneInputs& scene, float opacity = 1.0f) {
+void Build(RayHybridRtResources& rt, const RaySceneInputs& scene, float opacity = 1.0f,
+           float blockerDepth = 1.0f) {
     RayPTMesh mesh;
-    mesh.positions = {-8, -8, 1, 0, -8, 1, 0, 8, 1, -8, 8, 1};
+    mesh.positions = {-8, -8, blockerDepth, 0,  -8, blockerDepth,
+                      0,  8,  blockerDepth, -8, 8,  blockerDepth};
     mesh.normals = {0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1};
     mesh.indices = {0, 1, 2, 0, 2, 3};
     mesh.triangleMaterial = {0, 0};
@@ -88,9 +90,11 @@ void Build(RayHybridRtResources& rt, const RaySceneInputs& scene, float opacity 
     materials[0].emission = {Emitter[0], Emitter[1], Emitter[2]};
     materials[0].opacity = opacity;
     std::string reason;
-    Require(rt.Build(mesh, Size, Size, reason, RayPTTraversal::ComputeBvh, &materials), reason);
-    Require(rt.EnsureSurfelGiResources(Size, Size, reason), reason);
-    Require(rt.EnsureSsrPtResources(Size, Size, reason), reason);
+    Require(
+        rt.Build(mesh, scene.width, scene.height, reason, RayPTTraversal::ComputeBvh, &materials),
+        reason);
+    Require(rt.EnsureSurfelGiResources(scene.width, scene.height, reason), reason);
+    Require(rt.EnsureSsrPtResources(scene.width, scene.height, reason), reason);
     Prepare(rt, scene);
 }
 
@@ -189,17 +193,33 @@ void CheckMotion(GraphicsHost& host, const std::string& prefix) {
     library.Shutdown();
 }
 
-Image TraceShadow(RayHybridRtResources& rt) {
+Image TraceShadow(RayHybridRtResources& rt, float depth = 2.f) {
     FlatGraph g(rt.Width(), rt.Height());
+    if (depth != 2.f)
+        g.depth = g.Clear("distant receiver", {depth, 0, 1, 1});
     g.graph.AddPass<RayHybridShadowAoPass>(
         "shadow", rt, g.normal, g.depth, g.Buffer(rt.ShadowAoParamsBuffer()),
         RenderGraphAccelerationStructureHandle{}, g.Buffer(rt.BvhBuffer()),
         g.Buffer(rt.PositionsBuffer()), g.Buffer(rt.NormalsBuffer()), g.Buffer(rt.IndicesBuffer()),
         g.Buffer(rt.TriMaterialBuffer()), g.Buffer(rt.MaterialsBuffer()),
         g.graph.ImportTexture(rt.AlbedoAtlasTexture()), g.Texture(rt.RawShadowAoTexture()),
-        g.Buffer(rt.GlassLightBuffer()));
+        g.Texture(rt.AtrousTexture(1)), g.Buffer(rt.GlassLightBuffer()));
     g.Run();
     return ReadTexture(rt.RawShadowAoTexture(), rt.TraceWidth(), rt.TraceHeight());
+}
+
+// A 4 cm gap at z=32 used to fit entirely inside the AO origin
+// offset. Check the raw rays, independently of temporal reconstruction.
+void CheckDistantContact() {
+    auto scene = Plane();
+    scene.config.hybridRtaoSamples = 32;
+    scene.config.hybridRtaoRadius = .5f;
+    RayHybridRtResources rt;
+    Build(rt, scene, 1.f, 31.96f);
+    const auto raw = TraceShadow(rt, 32.f);
+    const auto center = Size / 2 * Size + Size / 2;
+    Require(raw[center - 2][1] < .1f, "RTAO skipped a nearby blocker at distance");
+    Require(raw[center + 1][1] > .9f, "RTAO darkened the open receiver");
 }
 
 Image CheckShadow(RayHybridRtResources& rt, const std::string& prefix) {
@@ -256,6 +276,69 @@ void CheckSoftShadow() {
     }
     for (float count : visible)
         Require(std::abs(count - .5f * frames) <= 2.f, "single-ray penumbra did not converge");
+}
+
+// Move the occluder independently of the G-buffer. A valid receiver motion
+// vector alone cannot detect this shadow crossing a stationary surface.
+void CheckMovingPenumbra(bool halfRes, bool contact, bool pan) {
+    auto scene = Plane();
+    scene.config.hybridHalfRes = halfRes;
+    scene.config.hybridShadowSamples = 1;
+    scene.config.hybridSunAngularRadius = .20f;
+    scene.config.hybridSvgfAtrousIterations = 2;
+    const float z = contact ? 1.988f : 1.f;
+    RayPTMesh mesh;
+    mesh.positions = {-3, -3, z, 0, -3, z, 0, 3, z, -3, 3, z};
+    mesh.normals = {0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1};
+    mesh.indices = {0, 1, 2, 0, 2, 3};
+    mesh.triangleMaterial = {0, 0};
+    std::vector<RayPTMaterial> materials(1);
+    RayHybridRtResources rt;
+    std::string reason;
+    float previous = 0, squareError = 0;
+    constexpr int warmup = 10, steps = 6;
+    for (int f = 0; f < warmup + steps * 2; ++f) {
+        const int tick = f - warmup + 1;
+        const float offset = tick <= 0 ? 0.f : 1.25f * (tick <= steps ? tick : 2 * steps - tick);
+        const float edge = Size / 2.f - 4.f + offset;
+        const float camera = pan ? offset : 0.f;
+        mesh.positions[3] = mesh.positions[6] = 2.f * (edge - camera) / Size - 1.f;
+        scene.camera.view = Translation(2.f * camera / Size, 0, 0);
+        scene.camera.viewInverse = Translation(-2.f * camera / Size, 0, 0);
+        Require(rt.BuildGeometrySplit({}, {}, 17, mesh, materials, f == 0, reason,
+                                      RayPTTraversal::ComputeBvh),
+                reason);
+        FlatGraph g;
+        RayGraphHandles handles;
+        handles.gbufferOpaque[1] = g.normal;
+        handles.gbufferOpaque[3] = g.depth;
+        handles.motionVectorMap = g.Clear("receiver motion", {(previous - camera) / Size, 0, 2, 1});
+        Require(AddRayHybridShadowAoPasses(g.graph, rt, scene, handles, true, false, &reason),
+                reason);
+        Execute(g.graph);
+        const auto result = ReadTexture(rt.OutputShadowTexture());
+        // A symmetric solar disk conserves the integrated blocked width.
+        float width = 0;
+        for (int i = 0; i < Pixels; ++i) {
+            const float v = result[i][0];
+            Require(v >= 0.f && v <= 1.f, "invalid sun visibility");
+            width += (1.f - v) / Size;
+            if (contact && tick == 0) {
+                const int x = i % Size;
+                if (x <= edge - 2 || x >= edge)
+                    Require(std::abs(v - float(x >= edge)) < 0.18f, "lost contact edge");
+            }
+        }
+        if (tick > 0)
+            squareError += (width - edge) * (width - edge);
+        previous = camera;
+        rt.CommitFrame();
+    }
+    const float rms = std::sqrt(squareError / (steps * 2));
+    Require(rms < (pan       ? 0.4f
+                   : contact ? 0.8f
+                             : 1.55f),
+            "moving shadow RMS in pixels: " + std::to_string(rms));
 }
 
 void CheckEmitterCoverage() {
@@ -1113,8 +1196,9 @@ std::vector<History> RunTemporal(RayHybridRtResources& rt, const Chain& chain, C
     case Signal::ShadowAo:
         g.graph.AddPass<RayHybridSvgfTemporalPass>(
             "shadow temporal", rt, g.normal, g.depth, mv, g.Buffer(rt.SvgfTemporalParamsBuffer()),
-            g.Buffer(rt.PrevHistoryBuffer()), history, g.Texture(rt.RawShadowAoTexture()), dest,
-            g.Texture(rt.BentNormalTexture()), g.Buffer(rt.GlassLightBuffer()));
+            g.Buffer(rt.PrevHistoryBuffer()), history, g.Texture(rt.RawShadowAoTexture()),
+            g.Texture(rt.AtrousTexture(1)), dest, g.Texture(rt.BentNormalTexture()),
+            g.Buffer(rt.GlassLightBuffer()));
         break;
     case Signal::Gi:
         g.graph.AddPass<RayHybridGiSvgfTemporalPass>(
@@ -1175,6 +1259,67 @@ void CheckSurfelDensity() {
     };
     Require(extra(false) == 0, "flat GI surface overallocated");
     Require(extra(true) > 0, "GI density did not respond to a crease");
+}
+
+// At z=6 the distance grid has 0.4-unit cells. A sphere of radius
+// 0.32 needs a finer grid for its changing normals. The adjacent flat
+// receiver should stay on the original level at the same distance.
+void CheckCurvedGiCoverage() {
+    constexpr int extent = 96;
+    auto scene = Plane();
+    scene.width = scene.height = extent;
+    scene.config.hybridSurfelCellSize = .2f;
+    scene.config.hybridHalfRes = true;
+    scene.config.hybridSurfelRaysPerSurfel = 1;
+    RayHybridRtResources rt;
+    Build(rt, scene);
+    RayProgramLibrary library;
+    std::string reason;
+    Require(library.Initialize(reason), reason);
+    RayMeshDraw draw;
+    draw.material.doubleSided = true;
+    draw.material.albedo[3] = 1;
+    draw.mesh = UploadMesh(MakeSphere(.32f, 24, 32), reason);
+    Require(bool(draw.mesh), reason);
+    draw.world = Translation(0, 0, 6);
+    scene.draws.push_back(draw);
+    draw.mesh = UploadMesh(MakeQuad(.5f, .5f, false), reason);
+    Require(bool(draw.mesh), reason);
+    draw.world = Translation(1.5f, 0, 6);
+    scene.draws.push_back(draw);
+    for (int frame = 0; frame < 8; ++frame) {
+        RenderGraph graph;
+        RayGraphHandles handles;
+        Require(graph.Begin(reason), reason);
+        graph.AddPass<RayGBufferOpaquePass>("curved receiver", library, scene, handles);
+        Require(AddRayHybridSurfelGiPasses(graph, rt, scene, handles, &reason), reason);
+        AddSink(graph, handles.gbufferOpaque[3]);
+        Execute(graph);
+        if (frame < 7)
+            rt.CommitFrame();
+    }
+    const auto pool = ReadBuffer<Surfel>(rt.SurfelPoolOutBuffer(), Slots);
+    const auto gi = ReadTexture(rt.OutputGiTexture(), extent, extent);
+    for (const auto& item : scene.draws)
+        Graphics::Destroy(item.mesh);
+    library.Shutdown();
+    unsigned fine = 0, flat = 0;
+    for (const auto& s : pool) {
+        const auto& p = s.positionRadius;
+        if (p[3] <= 0.f)
+            continue;
+        if (p[0] > .8f) {
+            Require(std::abs(p[3] - .38f) < .001f, "flat receiver was subdivided");
+            ++flat;
+        } else if (std::abs(p[3] - .19f) < .001f) {
+            ++fine;
+        }
+    }
+    Require(flat && fine, "missing coarse plane or refined sphere");
+    for (int y = -2; y <= 2; ++y)
+        for (int x = -2; x <= 2; ++x)
+            Require(gi[(extent / 2 + y) * extent + extent / 2 + x][3] > 0.f,
+                    "uncovered curved receiver");
 }
 
 // Move the first cascade split across a fixed receiver. Two red fine
@@ -1671,7 +1816,13 @@ int main(int argc, char** argv) {
         }
         const auto prefix = backend + "/";
         CheckMotion(*host, prefix);
+        CheckDistantContact();
         CheckSoftShadow();
+        for (bool half : {false, true}) {
+            CheckMovingPenumbra(half, true, false);
+            CheckMovingPenumbra(half, false, false);
+            CheckMovingPenumbra(half, false, true);
+        }
         CheckEmitterCoverage();
         CheckGlass();
         CheckIndirectLighting();
@@ -1715,6 +1866,7 @@ int main(int argc, char** argv) {
         CheckSurfelAllocationPressure();
         CheckSurfelDensity();
         CheckCascadeBlend();
+        CheckCurvedGiCoverage();
         CheckGiRefresh();
         CheckGiEnvironment();
     } catch (const std::exception& e) {

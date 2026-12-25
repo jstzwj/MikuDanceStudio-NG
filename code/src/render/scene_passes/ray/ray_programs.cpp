@@ -788,10 +788,10 @@ bool RayProgramLibrary::Initialize(std::string& reason) {
 
         auto pMlOp = makeProgram("ray_multi_light_opaque", "FullscreenVS", fsVsBytes, false,
                                  "MultiLightOpaquePS", MDS_RAY_SPIRV(ray_multi_light_opaque_ps),
-                                 kStagePS, {0, 1, 2, 3, 5, 6}, {0, 1}, 2);
+                                 kStagePS, {0, 1, 2, 3, 4, 5, 6}, {0, 1}, 2);
         auto pMlAl = makeProgram("ray_multi_light_alpha", "FullscreenVS", fsVsBytes, false,
                                  "MultiLightAlphaPS", MDS_RAY_SPIRV(ray_multi_light_alpha_ps),
-                                 kStagePS, {0, 1, 2, 3, 5, 6}, {0, 1}, 1);
+                                 kStagePS, {0, 1, 2, 3, 4, 5, 6, 7}, {0, 1}, 1);
         RasterState rAdd = FullscreenRaster();
         rAdd.alphaBlend = true;
         rAdd.sourceBlend = BlendFactor::One;
@@ -902,7 +902,7 @@ bool RayProgramLibrary::Initialize(std::string& reason) {
         auto pDefTr =
             makeProgram("ray_deferred_transparent", "FullscreenVS", fsVsBytes, false,
                         "DeferredTransparentPS", MDS_RAY_SPIRV(ray_deferred_transparent_ps),
-                        kStagePS, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}, {0, 1}, 1);
+                        kStagePS, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}, {0, 1}, 1);
         matDeferredTransparent_ = makeMat(pDefTr, FullscreenRaster());
 
         // Hybrid transparency: forward-shaded transparent draws (premultiplied
@@ -944,7 +944,7 @@ bool RayProgramLibrary::Initialize(std::string& reason) {
 
         auto pSsrComb = makeProgram("ray_ssr_combine", "FullscreenVS", fsVsBytes, false,
                                     "SSRCombinePS", MDS_RAY_SPIRV(ray_ssr_combine_ps), kStagePS,
-                                    {0, 1, 2, 3, 4, 5, 6, 7, 8, 9}, {0, 1}, 1);
+                                    {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10}, {0, 1}, 1);
         matSSRCombine_ = makeMat(pSsrComb, FullscreenRaster());
     }
 

@@ -594,32 +594,14 @@ bool BuildRayPipelineGraph(RenderGraph& graph, const RayProgramLibrary& lib,
     if (!scene.config.transparentForward)
         graph.AddPass<RayIBLProbePass>("RayIBLProbeAlphaPass", lib, scene, handles, true);
 
-    // Optional spot/point shadow map for the primary shadow-casting analytic light
-    const RayAnalyticLight* shadowCasterLight = nullptr;
-    if (!scene.extraLights.empty()) {
-        for (const auto& l : scene.extraLights) {
-            if (l.enabled && l.castShadow && l.intensity > 0.0f) {
-                shadowCasterLight = &l;
-                break;
-            }
-        }
-    } else {
-        for (const auto& l : scene.config.lights) {
-            if (l.enabled && l.castShadow && l.intensity > 0.0f) {
-                shadowCasterLight = &l;
-                break;
-            }
-        }
-    }
-    if (shadowCasterLight) {
+    std::vector<RayAnalyticLight> casters;
+    ForEachActiveLight(scene, [&](const auto& light, std::size_t, std::uint32_t) {
+        if (light.castShadow)
+            casters.push_back(light);
+    });
+    if (!casters.empty())
         graph.AddPass<RayLightShadowPass>("RayLightShadowPass", lib, scene, handles,
-                                          *shadowCasterLight);
-    }
-
-    graph.AddPass<RayMultiLightPass>("RayMultiLightPass", lib, scene, handles, false,
-                                     imp(imports.lightDiff), imp(imports.lightSpec));
-    if (!scene.config.transparentForward)
-        graph.AddPass<RayMultiLightPass>("RayMultiLightAlphaPass", lib, scene, handles, true);
+                                          std::move(casters));
 
     if (scene.config.enableFog) {
         graph.AddPass<RayVolumetricFogPass>("RayVolumetricFogPass", lib, scene, handles,
@@ -679,6 +661,12 @@ bool BuildRayPipelineGraph(RenderGraph& graph, const RayProgramLibrary& lib,
                                Color{0.5f, 0.5f, 1.0f, 1.0f});
         }
     }
+
+    // Direct lights need the resolved visibility for this frame.
+    graph.AddPass<RayMultiLightPass>("RayMultiLightPass", lib, scene, handles, false,
+                                     imp(imports.lightDiff), imp(imports.lightSpec));
+    if (!scene.config.transparentForward)
+        graph.AddPass<RayMultiLightPass>("RayMultiLightAlphaPass", lib, scene, handles, true);
 
     graph.AddPass<RayDeferredOpaquePass>("RayDeferredOpaquePass", lib, scene, handles,
                                          imp(imports.shadingTemp), imp(imports.shadingSpec));

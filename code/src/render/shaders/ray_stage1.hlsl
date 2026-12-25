@@ -1,9 +1,10 @@
 // MikuDanceStudio-NG Portable Ray-MMD Stage 1 Pixel Shaders (HLSL SM6.0 / SPIR-V 1.3)
 // Passes 1 - 8: Forward Sky/Mesh, Dual 4-MRT G-Buffer, PSSM Cascades, SSAO Visibility,
-// IBL Sky Lighting Probe, Multi-Light Analytic & LTC Area Lights, Volumetric Fog, Outline.
+// IBL Sky Lighting Probe, Multi-Light Analytic & Finite Area Lights, Volumetric Fog, Outline.
 
 #include "ray_common.hlsli"
 #include "ray_environment.hlsli"
+#include "ray_analytic_light.hlsli"
 
 // ============================================================================
 // STAGE 1: Passes 1 - 8
@@ -11,19 +12,12 @@
 
 // 1a. Forward Sky Background (Analytic Dome OR Equirectangular RGBM HDR Skybox)
 float4 ForwardSkyPS(FullscreenVSOut i) : SV_TARGET0 {
-    if (Param3.x > 0.0f) {
-        float2 ndc = float2(i.uv.x * 2.0f - 1.0f, 1.0f - i.uv.y * 2.0f);
-        float3 viewRay = normalize(float3(ndc.x * Param4.x, ndc.y * Param4.y, 1.0f));
-        float3 worldRay = normalize(mul(float4(viewRay, 0.0f), MatAux0).xyz);
+    float2 ndc = float2(i.uv.x * 2.0f - 1.0f, 1.0f - i.uv.y * 2.0f);
+    float3 viewRay = normalize(float3(ndc * Param4.xy, 1.0f));
+    float3 worldRay = normalize(mul(float4(viewRay, 0.0f), MatAux0).xyz);
+    if (Param3.x > 0.0f)
         return float4(SampleEquirectHdr(Tex0, worldRay, Param3.x, Param3.y, Param3.z, uint(Param3.w)), 1.0f);
-    }
-    float3 zenith = Param0.xyz;
-    float3 horizon = Param1.xyz;
-    float3 ground = Param2.xyz;
-    float y = 1.0f - i.uv.y * 2.0f;
-    float3 sky = (y >= 0.0f) ? lerp(horizon, zenith, pow(saturate(y), 0.65f))
-                             : lerp(horizon, ground, pow(saturate(-y), 0.75f));
-    return float4(sky, 1.0f);
+    return float4(AnalyticSky(worldRay.y, Param0, Param1.rgb, Param2.rgb), 1.0f);
 }
 
 // 1b. Forward Base MatCap Mesh (Main/main.fx)
@@ -93,18 +87,6 @@ float4 SSAOVisibilityPS(MeshVSOut i) : SV_TARGET0 {
 }
 
 // 5. IBL Sky Lighting Probe (Shader/ibl.fxsub + skylighting.fxsub)
-float3 EvalSkyIrradiance(float3 worldN) {
-    float up = worldN.y * 0.5f + 0.5f;
-    return lerp(Param1.rgb, Param0.rgb, up) * Param0.w;
-}
-
-float3 EvalSkyRadiance(float3 worldR, float roughness) {
-    float up = saturate(worldR.y * 0.5f + 0.5f);
-    float3 sky = lerp(Param1.rgb, Param0.rgb, pow(up, lerp(1.6f, 0.6f, roughness)));
-    float sunLobe = pow(saturate(dot(worldR, normalize(Param2.xyz))), lerp(128.0f, 4.0f, roughness));
-    return (sky + Param3.rgb * sunLobe * (1.0f - roughness * 0.8f)) * Param0.w;
-}
-
 float4 PackIBLYcbcr(float3 diff, float3 spec, float2 pixelPos) {
     float3 yd = EncodeYcbcr(diff);
     float3 ys = EncodeYcbcr(spec);
@@ -140,75 +122,34 @@ float4 IBLProbeSinglePS(FullscreenVSOut i) : SV_TARGET0 {
         SampleEnvironmentLobes(Tex4, Param4.z, Param4.w, Param5.x, uint(Param5.y),
                                worldN, worldR, rough, F, diff, spec);
     } else {
-        diff = EvalSkyIrradiance(worldN) * INV_PI;
-        spec = EvalSkyRadiance(worldR, rough) * F * (1.0f - rough * 0.5f);
+        AnalyticLobes(Param0, Param1.rgb, Param2.rgb, worldN, worldR, rough, F, diff, spec);
     }
     return PackIBLYcbcr(diff, spec, pix);
 }
 
-// 6. Multi-Light Analytic & LTC Area Lights (Lighting/*)
+// 6. Multi-Light Analytic & Finite Area Lights (Lighting/*)
 void EvalAnalyticLight(MaterialParam m, float3 viewPos, float3 V, out float3 dOut, out float3 sOut) {
     float3 Lvec = Param0.xyz - viewPos;
-    float dist = length(Lvec);
-    float3 L = Lvec / max(dist, 1e-4f);
-    float rangeFactor = saturate(1.0f - pow(dist / max(Param0.w, 1e-3f), 4.0f));
-    float atten = (rangeFactor * rangeFactor) / (dist * dist + 1.0f);
-
-    int ltype = (int)(Param1.w + 0.5f);
-    if (ltype == 1) {
-        float cd = dot(-L, normalize(Param2.xyz));
-        atten *= smoothstep(Param2.w, Param3.z, cd);
-    } else if (ltype == 2) {
-        float3 R = reflect(-V, m.normal);
-        float3 centerToRay = dot(Lvec, R) * R - Lvec;
-        float3 closest = Lvec + centerToRay * saturate(Param3.x / max(length(centerToRay), 1e-4f));
-        L = normalize(closest);
-    } else if (ltype == 3) {
-        float3 R = reflect(-V, m.normal);
-        L = normalize(lerp(L, R, saturate(Param3.x * 0.15f / max(dist, 0.5f))));
-    }
+    float3 L = Lvec * rsqrt(max(dot(Lvec, Lvec), 1e-8f));
+    int ltype = int(Param1.w);
+    float atten = LocalLightFalloff(Lvec, Param0.w, ltype, Param2, Param3.z);
     if (Param5.y > 0.5f) {
         // Sample 1D/2D IES angular intensity LUT (Tex6, U = polar angle / pi)
-        float3 lDir = (ltype == 1) ? normalize(Param2.xyz) : float3(0.0f, -1.0f, 0.0f);
+        float3 lDir = Param2.xyz;
         float cosTheta = clamp(dot(-L, lDir), -1.0f, 1.0f);
         float u = acos(cosTheta) * INV_PI;
         float iesVal = Tex6.SampleLevel(SampLinear, float2(u, 0.5f), 0).r;
         atten *= lerp(1.0f, iesVal, saturate(Param3.w > 0.0f ? Param3.w : 1.0f));
     } else if (Param3.w > 0.0f) {
-        float polar = dot(-L, float3(0.0f, -1.0f, 0.0f));
+        float polar = dot(-L, Param2.xyz);
         atten *= lerp(1.0f, 0.35f + 0.65f * saturate(polar * 0.5f + 0.5f) * (0.8f + 0.2f * cos(polar * 6.0f)), Param3.w);
     }
 
     float lightShadow = 1.0f;
-    if (Param5.x > 0.5f) {
-        // Per-light spot/point shadow map PCF (Tex5, MatAux0=viewInv, MatAux1=lightViewProj)
-        float3 worldPos = mul(float4(viewPos, 1.0f), MatAux0).xyz;
-        float4 lp = mul(float4(worldPos, 1.0f), MatAux1);
-        if (lp.w > 1e-4f) {
-            float3 ndcL = lp.xyz / lp.w;
-            float2 suv = float2(ndcL.x * 0.5f + 0.5f, 0.5f - ndcL.y * 0.5f);
-            if (all(suv >= 0.005f) && all(suv <= 0.995f) && ndcL.z >= 0.0f && ndcL.z <= 1.0f) {
-                float texel = Param5.w > 0.0f ? Param5.w : (1.0f / 512.0f);
-                float bias = Param5.z > 0.0f ? Param5.z : 0.004f;
-                float sSum = 0.0f;
-                [unroll]
-                for (int sy = -1; sy <= 1; ++sy) {
-                    [unroll]
-                    for (int sx = -1; sx <= 1; ++sx) {
-                        float caster = Tex5.SampleLevel(SampPoint, saturate(suv + float2(sx, sy) * texel), 0).r;
-                        float hasC = step(1e-4f, caster);
-                        sSum += lerp(1.0f, step(ndcL.z - bias, caster), hasC);
-                    }
-                }
-                lightShadow = sSum / 9.0f;
-            }
-        }
-    }
+    if (Param5.x > 0.5f)
+        lightShadow = AnalyticShadow(Tex5, Lvec, Param0.w, Param2, ltype, int(Param4.z), Param5.z, int(Param5.w));
 
-    float3 brdfD, brdfS;
-    EvaluateSurfaceBRDF(m, m.normal, L, V, lightShadow, brdfD, brdfS);
-    dOut = brdfD * Param1.rgb * atten;
-    sOut = brdfS * Param1.rgb * atten;
+    IntegrateLocalLight(m, V, Lvec, Param1, Param2, Param3.xy, atten, lightShadow, dOut, sOut);
 }
 
 struct MultiLightOpaqueOut {
@@ -235,6 +176,7 @@ MultiLightOpaqueOut MultiLightOpaquePS(FullscreenVSOut i) {
     DecodeGbuffer(gb1, gb2, gb3, gb4, m);
     float3 viewPos = viewRay * m.linearDepth;
     float3 d, s;
+    m.visibility = min(m.visibility, Tex4.SampleLevel(SampPoint, i.uv, 0).a);
     EvalAnalyticLight(m, viewPos, V, d, s);
     o.diffLight = float4(d, 0.0f);
     o.specLight = float4(s, 0.0f);
@@ -259,6 +201,8 @@ float4 MultiLightAlphaPS(FullscreenVSOut i) : SV_TARGET0 {
         return 0.0f;
     float3 viewPos = viewRay * ma.linearDepth;
     float3 d, s;
+    ma.visibility = LayerVisibility(ma.visibility, ma.linearDepth, Tex7.SampleLevel(SampPoint, i.uv, 0).x,
+                                    Tex4.SampleLevel(SampPoint, i.uv, 0).a);
     EvalAnalyticLight(ma, viewPos, V, d, s);
     return float4(d * ma.albedo * (1.0f - ma.glossyWeight) + s, 0.0f);
 }

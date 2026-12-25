@@ -105,6 +105,15 @@ hybrid_svgf_max_history = 24
                                        light, &warn));
     CHECK("config", light.skyboxTexturePath == "stage.hdr" && light.iblExplicit &&
                         light.iblIntensity == .8f && light.emissionScale == 2.5f);
+    // An intensity-only override must not introduce a second sky on save/reload.
+    RayConfig sky;
+    CHECK("config",
+          ParseRayConfigText("ibl_intensity = 0.6\nsky_zenith_color = 0.2,0.4,0.8\n", sky));
+    RayConfig saved;
+    CHECK("config", ParseRayConfigText(SerializeRayConfigText(sky), saved));
+    CHECK("config", !saved.HasIblColors() && saved.LightingSkyColors()[0] == sky.skyZenithColor);
+    CHECK("config", ParseRayConfigText("ibl_sky_color = 0.58,0.72,0.96\n", saved));
+    CHECK("config", saved.HasIblColors() && saved.LightingSkyColors()[0] == saved.iblSkyColor);
     CHECK("config", reparsed.hybridRtEnabled == parsed.hybridRtEnabled);
     CHECK("config", reparsed.hybridRtShadows == parsed.hybridRtShadows);
     CHECK("config", reparsed.hybridRtao == parsed.hybridRtao);

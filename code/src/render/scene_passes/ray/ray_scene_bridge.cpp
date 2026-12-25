@@ -1359,6 +1359,15 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
     const auto exec = graph.Execute(&fence, &reason);
     if (!exec)
         return false;
+
+    // Keep one frame's transient attachments available for the next replay.
+    // With several shadow faces the old fixed limit evicted the first targets
+    // before they could be reused. This is an idle cache ceiling, not a reservation.
+    constexpr std::size_t mib = 1024u * 1024u;
+    const auto stats = graph.Stats();
+    const auto targetCount = stats.transientTextures + stats.persistentTextures;
+    const auto frameBytes = std::size_t(width) * height * 8u * targetCount;
+    rt.host->SetTargetPoolBudget(std::clamp(frameBytes, 128 * mib, 384 * mib));
     if (!sharedDevice && fence.IsValid() && !fence.Wait(15000)) {
         reason = "ray_hybrid_fence_timeout";
         return false;
@@ -1388,7 +1397,7 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
             stderr,
             "[hybrid-profile] mode=%s half=%d slice=%u atlas=%.1fms geom=%.1fms "
             "graph=%.1fms exec=%.1fms read=%.1fms retire=%.1fms total=%.1fms historyFrame=%u "
-            "created=%llu reused=%llu idleMiB=%.2f transfer=%s deferred=%d previousWait=%.2fms "
+            "created=%llu reused=%llu idleMiB=%.2f targets=%u transfer=%s deferred=%d previousWait=%.2fms "
             "uploads=%llu replayHits=%llu replayMiB=%.2f\n",
             rt.hybrid.UsesRayQuery() ? "RayQuery" : "ComputeBVH",
             scene.config.hybridHalfRes ? 1 : 0, scene.config.hybridSurfelTimeSlice, atlasMs, geomMs,
@@ -1396,8 +1405,8 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
             previousRetireMs + msSince(tRetire, tEnd), msSince(tFrameStart, tEnd),
             rt.hybrid.FrameIndex(), static_cast<unsigned long long>(memory.targetCreations),
             static_cast<unsigned long long>(memory.targetReuses),
-            double(memory.pooledTargetBytes) / (1024 * 1024), copy.shared ? "gpu" : "cpu",
-            rt.pendingExport.valid() ? 1 : 0, previousWaitMs,
+            double(memory.pooledTargetBytes) / (1024 * 1024), targetCount,
+            copy.shared ? "gpu" : "cpu", rt.pendingExport.valid() ? 1 : 0, previousWaitMs,
             static_cast<unsigned long long>(memory.replayUploads),
             static_cast<unsigned long long>(memory.replayReuses),
             double(memory.pooledReplayBytes) / (1024 * 1024));
@@ -1482,15 +1491,13 @@ void ApplySceneLight(const render::SceneLightSnapshot& light, RayConfig& config)
     }
     // Use the MMD light's peak channel as the implicit environment strength.
     // This keeps the sky's chromaticity even under a saturated key light.
-    const bool implicitSky =
-        !config.iblExplicit && !config.skyColorExplicit && config.skyboxTexturePath.empty();
+    const bool implicitSky = !config.iblExplicit && !config.HasIblColors() &&
+                             !config.skyColorExplicit && config.skyboxTexturePath.empty();
     const float ambient = std::max(0.f, *std::max_element(light.color.begin(), light.color.end()));
     for (int c = 0; c < 3; ++c) {
         const float tint = std::max(0.f, light.color[c]);
         config.sunColor[c] *= tint;
         if (implicitSky) {
-            config.iblSkyColor[c] *= ambient;
-            config.iblGroundColor[c] *= ambient;
             config.skyZenithColor[c] *= ambient;
             config.skyHorizonColor[c] *= ambient;
             config.skyGroundColor[c] *= ambient;
