@@ -20,6 +20,7 @@
 #include "mikudancestudio/ray_scene_frame.hpp"
 #include "ray_ab_test_common.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -576,6 +577,23 @@ int TestLiveHybridBridge() {
     cfg.materialOverrides["1"] = redOv;
 
     mikudancestudio::rhi::RenderFrame outFrame;
+    // Startup has a camera but no model. Hybrid RT falls back to the replay path,
+    // where both screen-space AO modes need a sampleable half-float history.
+    auto empty = list;
+    empty.draws.clear();
+    auto startup = cfg;
+    startup.hybridRtao = false;
+    const auto isAoHistory = [](const auto& target) {
+        using mikudancestudio::rhi::TextureFormat;
+        return target.history && target.description.format == TextureFormat::Rgba16Float;
+    };
+    for (bool cortao : {false, true}) {
+        startup.useCortao = cortao;
+        CHECK("startup", BuildRaySceneFrame(empty, startup, outFrame, reason));
+        CHECK("startup", mikudancestudio::rhi::ValidateRenderFrame(outFrame));
+        CHECK("startup",
+              std::any_of(outFrame.targets.begin(), outFrame.targets.end(), isAoHistory));
+    }
     // Run 2 consecutive frames to exercise geometry cache reuse + temporal history commit.
     CHECK("bridge", BuildRaySceneFrame(list, cfg, outFrame, reason));
     CHECK("bridge", BuildRaySceneFrame(list, cfg, outFrame, reason));

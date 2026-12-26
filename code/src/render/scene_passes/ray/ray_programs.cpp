@@ -966,7 +966,7 @@ bool RayProgramLibrary::Initialize(std::string& reason) {
 
         auto pSsrComb = makeProgram("ray_ssr_combine", "FullscreenVS", fsVsBytes, false,
                                     "SSRCombinePS", MDS_RAY_SPIRV(ray_ssr_combine_ps), kStagePS,
-                                    {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10}, {0, 1}, 1);
+                                    {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15}, {0, 1}, 1);
         matSSRCombine_ = makeMat(pSsrComb, FullscreenRaster());
     }
 

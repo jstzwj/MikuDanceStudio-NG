@@ -310,7 +310,7 @@ struct alignas(16) SsrPtParamsGpu {
     float lightColorType[4][4]{};
     float lightDirOuter[4][4]{};
     float lightAux[4][4]{};
-    std::uint32_t skyLayout[4]{};
+    std::uint32_t samplingInfo[4]{};
 };
 static_assert(sizeof(SsrPtParamsGpu) == 528, "SsrPtParamsGpu must match HLSL cbuffer");
 
@@ -1153,6 +1153,7 @@ struct RayHybridRtResources::SpecularHistory {
     bool valid = false;
     bool prepared = false;
     bool reuse = false;
+    std::uint32_t stableFrames = 0;
     struct Key {
         SsrPtParamsGpu params{};
         graphics::Matrix4x4 projection{};
@@ -1172,6 +1173,7 @@ struct RayHybridRtResources::SpecularHistory {
     void Commit() {
         valid = prepared;
         if (prepared) {
+            stableFrames = reuse ? stableFrames + 1u : 1u;
             previous ^= 1u;
             last = pending;
             prepared = false;
@@ -2901,7 +2903,7 @@ bool RayHybridRtResources::UpdateSsrPtParams(const RaySceneInputs& scene, bool u
     pSsr.atlasInfo[2] = atlasEnabled_ ? 1u : 0u;
     pSsr.atlasInfo[3] = hasAlphaCutout_ ? 1u : 0u;
     pSsr.skyboxInfo[0] = scene.skyboxTexture ? (std::max)(scene.skyboxMaxRange, 0.0f) : 0.0f;
-    pSsr.skyLayout[0] = scene.skyboxSourceHeight;
+    pSsr.samplingInfo[0] = scene.skyboxSourceHeight;
     pSsr.skyboxInfo[1] = scene.config.skyboxRotation;
     pSsr.skyboxInfo[3] = SurfelCascadeStart(cellSize, scene.camera.tanHalfFovY, scene.height);
     pSsr.skyboxInfo[2] = scene.config.SkyboxRadianceScale();
@@ -2917,8 +2919,24 @@ bool RayHybridRtResources::UpdateSsrPtParams(const RaySceneInputs& scene, bool u
             return false;
         }
         glassHistory_->Prepare(pSsr, scene, allowHistory && scene.config.hybridSvgf);
-        if (glassHistory_->reuse)
-            pSsr.dimsFrame[3] |= 4u;
+    }
+    const bool useSvgf = scene.config.hybridSvgf;
+    const bool reuseHistory = useSvgf && allowHistory && hasReflHistory_;
+    // Compare the scene inputs before adding either path's transient scheduling flags.
+    if (mirrorHistory_ && !glassOnly) {
+        mirrorHistory_->Prepare(pSsr, scene, reuseHistory);
+        // Warm both histories at full rate. Interleave only the single-sample
+        // half-resolution path, and only after consecutive committed frames.
+        constexpr std::uint32_t warmup = 16;
+        if (mirrorHistory_->reuse && mirrorHistory_->stableFrames >= warmup &&
+            scene.config.hybridSvgfMaxHistory >= warmup && pSsr.cameraSsr[3] == 1.f) {
+            pSsr.samplingInfo[1] = mirrorHistory_->stableFrames - warmup + 1u;
+        }
+    }
+    if (glass && glassHistory_->reuse) {
+        pSsr.dimsFrame[3] |= 4u;
+        pSsr.samplingInfo[2] = glassHistory_->stableFrames;
+        pSsr.samplingInfo[3] = std::clamp(scene.config.hybridSvgfMaxHistory, 1u, 64u);
     }
     if (!graphics::Graphics::WriteBuffer(ssrPtParams_, {&pSsr, sizeof(pSsr)}, reason))
         return false;
@@ -2930,10 +2948,6 @@ bool RayHybridRtResources::UpdateSsrPtParams(const RaySceneInputs& scene, bool u
         return true;
     }
 
-    const bool useSvgf = scene.config.hybridSvgf;
-    const bool reuseHistory = useSvgf && allowHistory && hasReflHistory_;
-    if (mirrorHistory_)
-        mirrorHistory_->Prepare(pSsr, scene, reuseHistory);
     const graphics::Matrix4x4 prevV = reuseHistory ? prevView_ : view;
     const graphics::Matrix4x4 prevVP = reuseHistory ? prevViewProj_ : currViewProj;
 
@@ -2962,7 +2976,9 @@ bool RayHybridRtResources::UpdateSsrPtParams(const RaySceneInputs& scene, bool u
     pTemp.dimsFlags[0] = reflTraceWidth_;
     pTemp.dimsFlags[1] = reflTraceHeight_;
     pTemp.dimsFlags[2] = reuseHistory ? 1u : 0u;
-    pTemp.dimsFlags[3] = (useSvgf ? 0u : 1u) | (hasMotionVectors ? 2u : 0u);
+    const bool interleave = pSsr.samplingInfo[1] != 0u;
+    pTemp.dimsFlags[3] =
+        (useSvgf ? 0u : 1u) | (hasMotionVectors ? 2u : 0u) | (interleave ? 4u : 0u);
     if (!graphics::Graphics::WriteBuffer(reflSvgfTemporalParams_, {&pTemp, sizeof(pTemp)}, reason))
         return false;
 

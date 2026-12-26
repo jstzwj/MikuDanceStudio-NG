@@ -187,6 +187,17 @@ int main() {
     history.targets.back().history = ClearColor{};
     history.targets.back().description.format = TextureFormat::R32Float;
     CHECK(ValidateRenderFrame(history).reason == "invalid_history_target");
+    // Screen-space AO samples the previous half-float history before writing this frame.
+    auto hdrHistory = f;
+    hdrHistory.targets[0].description.format = TextureFormat::Rgba16Float;
+    hdrHistory.targets[0].history = ClearColor{};
+    std::swap(hdrHistory.passes[0], hdrHistory.passes[1]);
+    CHECK(ValidateRenderFrame(hdrHistory));
+    hdrHistory.targets[0].history->red = 65536.f;
+    CHECK(ValidateRenderFrame(hdrHistory).reason == "invalid_history_clear");
+    hdrHistory.targets[0].history = ClearColor{};
+    hdrHistory.targets[0].description.access = unsigned(TextureAccess::ColorAttachment);
+    CHECK(ValidateRenderFrame(hdrHistory).reason == "invalid_history_target");
     auto automatic = post;
     automatic.passes.back().draws[0].pipeline.raster.alphaBlend = false;
     CHECK(ApplyFrameMultisampling(automatic, 4) && ValidateRenderFrame(automatic));

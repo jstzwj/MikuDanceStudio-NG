@@ -387,6 +387,31 @@ Image TraceReflection(RayHybridRtResources& rt, bool hit, bool glass = false,
 
 // A unit-thick parallel slab under uniform radiance has a known optical path.
 // Blue has no absorption and must conserve energy across both interfaces.
+// Integrate the analytic slab response on the reference sensor. The input
+// has extinction (2, 1, 0) in linear sRGB, so one band's optical density
+// is the same linear combination of the red and green basis functions.
+namespace spectrum {
+using Float3 = std::array<float, 3>;
+#include "../../../src/render/shaders/reference_spectrum.hlsli"
+} // namespace spectrum
+
+Pixel SlabResponse(float distance, Pixel source, bool includeReturns) {
+    Pixel result{};
+    constexpr double f = .04;
+    for (unsigned band = 0; band < spectrum::SpectralBands; ++band) {
+        const auto& basis = spectrum::SpectralBasis[band];
+        const double a = std::exp(-distance * (2. * basis[0] + basis[1]));
+        double light = source[0] * basis[0] + source[1] * basis[1] + source[2] * basis[2];
+        double energy = (1 - f) * (1 - f) * a;
+        if (includeReturns)
+            energy = f + energy / (1 - f * a);
+        for (int c = 0; c < 3; ++c)
+            result[c] +=
+                float(light * energy * spectrum::SpectralSensor[band][c] / spectrum::SpectralBands);
+    }
+    return result;
+}
+
 void CheckGlass() {
     RayPTMesh mesh;
     mesh.positions = {-5, -5, .5f,  5, -5, .5f,  5, 5, .5f,  -5, 5, .5f,
@@ -428,14 +453,14 @@ void CheckGlass() {
     Require(glass == standalone, "half-resolution SSR changed glass");
     const auto center = (Size / 2) * Size + Size / 2;
     Require(glass[center][3] == 1.f, "glass coverage");
-    Require(glass[center + 7][2] > 1.8f && glass[center + 6][2] < .8f, "slab refraction");
     constexpr float f = .04f;
-    for (int i = 0; i < 3; ++i) {
-        const float a = std::exp(-2.f * (1.f - slab.albedo[i]));
-        // Sum the geometric series of internal round trips.
-        const float energy = f + (1.f - f) * (1.f - f) * a / (1.f - f * a);
-        Require(std::abs(glass[center][i] - Sky[i] * energy) < .002f, "glass transmission");
-    }
+    const auto strip = SlabResponse(1.f, {0, 0, 2, 1}, false);
+    const float stripBlue = strip[2] + f * Sky[2];
+    Require(std::abs(glass[center + 7][2] - stripBlue) < .03f && glass[center + 6][2] < .8f,
+            "slab refraction");
+    const auto transmitted = SlabResponse(1.f, Sky, true);
+    for (int c = 0; c < 3; ++c)
+        Require(std::abs(glass[center][c] - transmitted[c]) < .002f, "spectral transmission");
     // A stationary frame copies three lanes of every quad. Losing coverage
     // must clear all four, and restoring it must fit 256 rays in one group.
     // No SSR history or shadow/AO pass participates in these frames.
@@ -531,12 +556,62 @@ void CheckGlass() {
             }
             previous = current;
         }
+
+        // A warm stationary history staggers neighboring quads. With a
+        // changed receiver, every covered lane must refresh exactly once
+        // over the next eight frames, even on the partial tile.
+        for (unsigned phase = 5; phase <= 32; ++phase)
+            previous = render(true, true);
+        std::vector<unsigned> changes(previous.size());
+        for (unsigned phase = 33; phase <= 40; ++phase) {
+            opaqueBlue = float(phase - 32) * .1f;
+            const auto current = render(true, true);
+            for (unsigned y = 10; y < 18; ++y) {
+                for (unsigned x = 10; x < 18; ++x) {
+                    const auto pixel = y * still.width + x;
+                    changes[pixel] += current[pixel] != previous[pixel];
+                }
+            }
+            previous = current;
+        }
+        for (unsigned y = 10; y < 18; ++y) {
+            for (unsigned x = 10; x < 18; ++x)
+                Require(changes[y * still.width + x] == 1, "warm glass refresh cadence");
+        }
+    }
+
+    // A rough interface must integrate different visible facets on
+    // refresh. Discarding history must restart the exact cold sequence.
+    {
+        auto rough = materials;
+        rough[0].roughness = .4f;
+        RayHybridRtResources history;
+        Require(history.Build(mesh, Size, Size, reason, RayPTTraversal::ComputeBvh, &rough),
+                reason);
+        Require(history.EnsureGlassResources(Size, Size, reason), reason);
+        auto render = [&](bool reuse) {
+            Require(history.UpdateSsrPtParams(scene, false, reason, true, false, true), reason);
+            Require(history.ReusingGlass() == reuse, "rough glass history validity");
+            auto result = TraceReflection(history, true, true);
+            history.CommitFrame();
+            return result;
+        };
+        const auto cold = render(false);
+        Require(cold != glass, "rough glass used a smooth interface");
+        auto updated = cold;
+        for (unsigned i = 0; i < 4; ++i)
+            updated = render(true);
+        Require(updated != cold, "rough glass repeated the cold sequence");
+        for (const auto& pixel : updated)
+            Require(pixel[3] == 1.f && std::isfinite(pixel[2]), "rough glass coverage");
+        history.ResetHistory();
+        Require(render(false) == cold, "rough glass history reset");
     }
 
     Require(rt.UpdateParams(scene, true, false, reason), reason);
     const auto shadow = TraceShadow(rt);
-    const float visibility =
-        (1.f - f) * (1.f - f) * (.2126f * std::exp(-2.f) + .7152f * std::exp(-1.f) + .0722f);
+    const auto tint = SlabResponse(1.f, {1, 1, 1, 1}, false);
+    const float visibility = .2126f * tint[0] + .7152f * tint[1] + .0722f * tint[2];
     Require(std::abs(shadow[center][0] - visibility) < .002f, "glass shadow");
 
     {
@@ -561,8 +636,7 @@ void CheckGlass() {
         Execute(g.graph);
         const auto rgb = ReadTexture(rt.OutputShadowTexture())[center + 4];
         for (int c = 0; c < 3; ++c) {
-            const float expected = (1.f - f) * (1.f - f) * std::exp(-2.f * (1.f - slab.albedo[c]));
-            Require(std::abs(rgb[c] - expected) < .015f, "colored glass shadow");
+            Require(std::abs(rgb[c] - tint[c]) < .015f, "colored glass shadow");
         }
     }
 
@@ -692,6 +766,8 @@ void CheckGlass() {
     for (int i = 8; i < 12; ++i)
         mesh.positions[3 * i] += .37f;
 
+    // Isolate reflection order and eta scaling from wavelength-dependent loss.
+    slab.extinction.fill(0.f);
     // A narrow emitter invisible to both the primary reflection and the
     // transmitted ray. Two internal reflections shift the ray laterally by
     // two more slab traversals. Only the second-order return can hit it.
@@ -723,11 +799,15 @@ void CheckGlass() {
     }
     for (int i = 8; i < 12; ++i)
         mesh.positions[3 * i] = i == 8 || i == 11 ? -1.5f : -.7f;
-    Require(traceCenter()[2] > 1.8f, "total internal reflection");
+    // The reflected ray reaches the emitter before a second transmission.
+    // Only the entry contributes the radiance change of 1 / IOR squared.
+    const float tir = f * Sky[2] + (1.f - f) * materials[1].emission[2] / (slab.ior * slab.ior);
+    Require(std::abs(traceCenter()[2] - tir) < .003f, "total internal reflection");
 
     // An index-matched, clear insert replaces the middle half of the
     // absorbing medium. Both outer quarters must still attenuate.
     mesh = parallel;
+    slab.extinction.fill(2.f);
     auto insert = slab;
     insert.extinction.fill(0.f);
     materials.push_back(insert);
@@ -741,12 +821,9 @@ void CheckGlass() {
         mesh.indices.push_back(parallel.indices[i] + 12);
     mesh.triangleMaterial.insert(mesh.triangleMaterial.end(), 4, 2);
     const auto layered = traceCenter();
-    for (int c = 0; c < 3; ++c) {
-        const float a = std::exp(-1.f * (1.f - materials[0].albedo[c]));
-        // Sum the geometric series of internal round trips.
-        const float energy = f + (1.f - f) * (1.f - f) * a / (1.f - f * a);
-        Require(std::abs(layered[c] - Sky[c] * energy) < .002f, "nested absorption");
-    }
+    const auto nested = SlabResponse(.5f, Sky, true);
+    for (int c = 0; c < 3; ++c)
+        Require(std::abs(layered[c] - nested[c]) < .002f, "nested absorption");
 }
 
 // The secondary mirror on the left returns the emitter behind the primary
@@ -1280,9 +1357,10 @@ void CheckRawSurfelDisks(RayHybridRtResources& rt, const std::string& prefix) {
 
 // Trace one fresh receiver at z=2 after the two bootstrap frames. The
 // facing panel starts outside the camera's surfel grid.
-Pixel TraceIndirectPlane(float halfExtent, bool emissive, const RayPTMaterial* blocker = nullptr) {
+Pixel TraceIndirectPlane(float halfExtent, bool emissive, const RayPTMaterial* blocker = nullptr,
+                         float dielectricIor = 0.f, bool lens = false) {
     auto scene = Plane();
-    scene.config.hybridSurfelRaysPerSurfel = 1;
+    scene.config.hybridSurfelRaysPerSurfel = lens ? 32 : 1;
     scene.config.iblIntensity = emissive ? 0.f : 1.f;
 
     RayPTMesh mesh;
@@ -1297,6 +1375,10 @@ Pixel TraceIndirectPlane(float halfExtent, bool emissive, const RayPTMaterial* b
     std::vector<RayPTMaterial> materials(2);
     materials[0].albedo = {0, 0, 0};
     materials[1].albedo = {.5f, .25f, .125f};
+    if (dielectricIor > 0.f) {
+        materials[1].smoothness = 1.f;
+        materials[1].ior = dielectricIor;
+    }
     if (emissive) {
         materials[1].emission = {1, 1, 1};
         materials[1].albedo = {0, 0, 0};
@@ -1307,6 +1389,17 @@ Pixel TraceIndirectPlane(float halfExtent, bool emissive, const RayPTMaterial* b
         quad(1.25f, 100.f, 0);
         for (int i = 4; i < 8; ++i)
             mesh.normals[3 * i + 2] = -1.f;
+        if (lens) {
+            // Vary both faces' normals symmetrically about the optical axis.
+            for (int i = 0; i < 8; ++i) {
+                const float x = 2.f * mesh.positions[3 * i];
+                const float y = 2.f * mesh.positions[3 * i + 1];
+                const float invLength = 1.f / std::sqrt(1.f + x * x + y * y);
+                mesh.normals[3 * i] = x * invLength;
+                mesh.normals[3 * i + 1] = y * invLength;
+                mesh.normals[3 * i + 2] *= invLength;
+            }
+        }
     }
     quad(emissive ? 1.f : 1.9f, halfExtent, 1);
 
@@ -1316,8 +1409,18 @@ Pixel TraceIndirectPlane(float halfExtent, bool emissive, const RayPTMaterial* b
     Require(rt.EnsureSurfelGiResources(Size, Size, reason), reason);
     const Surfel receiver{{0, 0, 2, 0.475f}, {0, 0, -1, 0}, {}};
     for (int frame = 0; frame < 2; ++frame) {
-        Require(rt.UpdateSurfelGiParams(scene, reason), reason);
-        AllocateSurfels(rt);
+        const bool checkLens = lens && frame == 0;
+        Require(rt.UpdateSurfelGiParams(scene, reason, true, false, checkLens), reason);
+        AllocateSurfels(rt, checkLens ? 1.75f : 0.f);
+        if (checkLens) {
+            const auto seeded = ReadBuffer<Surfel>(rt.SurfelPoolInBuffer(), Slots);
+            Require(std::any_of(seeded.begin(), seeded.end(),
+                                [](const Surfel& s) {
+                                    return s.positionRadius[3] > 0.f &&
+                                           s.positionRadius[3] < .75f * CellSize;
+                                }),
+                    "flat receiver under a glass lens missed detail allocation");
+        }
         SeedSurfels(rt, {receiver});
         rt.CommitFrame();
     }
@@ -1358,12 +1461,25 @@ void CheckIndirectLighting() {
     blocker.ior = 1.5f;
     blocker.extinction.fill(2.f);
     const auto tinted = TraceIndirectPlane(.05f, true, &blocker);
-    for (int c = 0; c < 3; ++c) {
-        const float energy = .96f * .96f * std::exp(blocker.albedo[c] - 1.f);
-        Require(std::abs(tinted[c] / lit[c] - energy) < .01f, "area light glass attenuation");
-    }
+    const auto expectedTint = SlabResponse(.5f, {1, 1, 1, 1}, false);
+    for (int c = 0; c < 3; ++c)
+        Require(std::abs(tinted[c] / lit[c] - expectedTint[c]) < .01f,
+                "area light glass attenuation");
+
+    // Through a converging lens, off-axis rays reach the small emitter.
+    // Straight shadow transmission alone cannot increase its solid angle.
+    const auto flat = TraceIndirectPlane(.2f, true, &blocker);
+    const auto focused = TraceIndirectPlane(.2f, true, &blocker, 0.f, true);
+    Require(focused[2] > 1.5f * flat[2] && focused[2] > focused[0], "emitter lens focus");
 
     // The second segment sees a uniform sky. There is no direct sky path.
+    const auto matched = TraceIndirectPlane(100.f, false, nullptr, 1.f);
+    const auto glossy = TraceIndirectPlane(100.f, false, nullptr, 1.5f);
+    for (int c = 0; c < 3; ++c) {
+        Require(matched[c] == 0.f, "index-matched surface reflected energy");
+        Require(glossy[c] >= .0399f * Sky[c] && glossy[c] <= Sky[c],
+                "dielectric bounce outside Fresnel bounds");
+    }
     const auto bounced = TraceIndirectPlane(100.f, false);
     // The glass is behind this diffuse panel. Traversal order must not
     // let its attenuation reach the receiver, even in a shared BVH leaf.
@@ -1389,6 +1505,62 @@ struct History {
     std::uint32_t packed[2];
 };
 static_assert(sizeof(History) == 32);
+
+void CheckInterleavedReflection(float smoothness) {
+    auto scene = Plane();
+    scene.config.hybridHalfRes = true;
+    scene.config.hybridSsrPtSamples = 1;
+    scene.config.hybridSvgfMaxHistory = 32;
+    RayHybridRtResources rt;
+    Build(rt, scene);
+
+    constexpr int half = Size / 2;
+    const bool mirror = smoothness == 1.f;
+    std::vector<History> previous;
+    std::vector<int> updates(half * half);
+    std::string reason;
+    for (int frame = 0; frame <= 20; ++frame) {
+        if (frame == 20)
+            scene.config.iblIntensity = .25f;
+        FlatGraph g;
+        RayGraphHandles handles;
+        handles.gbufferOpaque[0] = g.Clear("surface", {0, 0, 0, smoothness});
+        handles.gbufferOpaque[1] = g.normal;
+        handles.gbufferOpaque[3] = g.depth;
+        Require(AddRayHybridSsrPtPasses(g.graph, rt, scene, handles, g.Clear("miss", {0, 0, 0, 0}),
+                                        false, &reason),
+                reason);
+        Execute(g.graph);
+        if (frame >= 15) {
+            const auto raw = ReadTexture(rt.RawReflectionTexture());
+            const auto image = ReadTexture(rt.OutputReflectionTexture());
+            const auto history = ReadBuffer<History>(rt.CurrReflHistoryBuffer(), half * half);
+            for (int j = 0; j < half * half; ++j) {
+                const int pixel = (j / half) * 2 * Size + 2 * (j % half);
+                Require(image[pixel][3] > 0.f, "interleaved reflection hole");
+                if (frame == 15 || frame == 20) {
+                    Require(raw[pixel][3] >= 0.f, "reuse before warmup or after light change");
+                } else if (raw[pixel][3] >= 0.f) {
+                    ++updates[j];
+                } else {
+                    Require(history[j].length == previous[j].length, "skipped sample aged history");
+                    Require(history[j].payload[0] == previous[j].payload[0],
+                            "skipped sample changed color");
+                }
+            }
+            if (mirror) {
+                const float scale = frame == 20 ? .25f : 1.f;
+                for (int c = 0; c < 3; ++c)
+                    Require(std::abs(image[Size - 2][c] - Sky[c] * scale) < .002f,
+                            "stale mirror after light change");
+            }
+            previous = history;
+        }
+        rt.CommitFrame();
+    }
+    for (int count : updates)
+        Require(count == (mirror ? 1 : 2), "unbalanced reflection tile refresh");
+}
 
 struct Chain {
     Signal signal;
@@ -2209,7 +2381,16 @@ Image Wavelet(const Image& source, Signal signal, int step) {
             Neighbors(i, step, [&](int j, float kernel) {
                 if (source[j][3] < 0)
                     return;
-                const float w = kernel * std::exp(-std::abs(value(i) - value(j)) / sigma);
+                float distance = std::abs(value(i) - value(j)) / sigma;
+                if (signal == Signal::Gi) {
+                    // Saturated transmission can share the floor's luminance.
+                    for (int k = 0; k < 3; ++k) {
+                        const float delta =
+                            source[i][k] / (.05f + value(i)) - source[j][k] / (.05f + value(j));
+                        distance += 3.f * delta * delta;
+                    }
+                }
+                const float w = kernel * std::exp(-distance);
                 weight += w;
                 for (int k = c; k < (shadow ? c + 1 : 3); ++k)
                     sum[k] += w * source[j][k];
@@ -2299,6 +2480,8 @@ int main(int argc, char** argv) {
         CheckEmitterCoverage();
         CheckGlass();
         CheckMirrorReturn();
+        CheckInterleavedReflection(1.f);
+        CheckInterleavedReflection(Smoothness);
         CheckIndirectLighting();
         CheckHalfResolution(Size, Size);
         CheckHalfResolution(Size - 1, Size - 3);

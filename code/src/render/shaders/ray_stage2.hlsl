@@ -950,7 +950,16 @@ float4 SSRCombinePS(FullscreenVSOut i) : SV_TARGET0 {
     DecodeGbuffer(gb1, Tex4.SampleLevel(SampPoint, i.uv, 0), Tex5.SampleLevel(SampPoint, i.uv, 0), gb4, m);
     float2 ndc = float2(i.uv.x * 2.0f - 1.0f, 1.0f - i.uv.y * 2.0f);
     float3 V = normalize(-float3(ndc * Param0.yz, 1.0f));
-    float3 F = ReflectionFresnel(m, dot(m.normal, V), false);
+    float nv = saturate(dot(m.normal, V));
+    float3 F = ReflectionFresnel(m, nv, false);
+    if (Param0.w > 0.5f && UsesPackedBsdf(m) && m.smoothness < 0.95f) {
+        // The VNDF estimator already includes Smith visibility. Normalize
+        // the Schlick moment by its unit-Fresnel integral to avoid applying
+        // masking twice when reconstructing the average lobe response.
+        float2 energy = GgxEnergy(GgxLtcUv(1.0f - m.smoothness, nv));
+        float grazing = saturate(energy.y / max(energy.x, 1e-6f));
+        F = lerp(m.specular, max(m.specular, m.glossyWeight), grazing);
+    }
 
     // Remove exactly the probe previously added by DeferredOpaquePS.
     // A screen or BVH hit already resolves visibility in the sampled direction.
@@ -1041,7 +1050,7 @@ float4 TransparentForwardPS(MeshVSOut i) : SV_TARGET0 {
     const SurfaceSample s = SampleSurface(i, true);
     if (s.modelId == SHADINGMODELID_GLASS && TransparentMisc.w > 0.5f) {
         if (TransparentMisc.w < 1.5f)
-            return 1.0f;
+            return float4(min(i.viewPos.z, 65504.0f), 0.0f, 0.0f, 1.0f);
         float4 traced = Tex15.Load(int3(int2(i.pos.xy), 0));
         if (traced.a > 0.5f)
             return traced;

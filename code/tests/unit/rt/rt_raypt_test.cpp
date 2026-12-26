@@ -1151,6 +1151,38 @@ int Run() {
             return Fail("RayPT glass produced a black frame");
         if (glassRatio < 0.70 || glassRatio > 1.40)
             return Fail("glass transport drifted outside the pinned range");
+
+        // The glass material selects the reference sequence, even when the
+        // camera only sees diffuse geometry. A large rear wall forces two
+        // roulette tests before escape. Reusing the first draw at the second
+        // wall makes almost every surviving path twice as bright.
+        glassScene.triangles.clear();
+        glassScene.materials[0].albedo.fill(.5f);
+        glassScene.backgroundColor = {.5f, .5f, .5f};
+        const rt::Float3 front[4] = {{-3, 0, 2}, {3, 0, 2}, {3, 4, 2}, {-3, 4, 2}};
+        const rt::Float3 rear[4] = {
+            {-200, -200, -5}, {200, -200, -5}, {200, 200, -5}, {-200, 200, -5}};
+        quad(front, 0);
+        quad(rear, 0);
+        glassScene.camera.fovYRadians = .6f;
+        glassOptions.maxOpaqueBounces = 2;
+        glassOptions.samples = 64;
+        auto diffuseMean = [&](double& mean) {
+            if (!rt::RenderRtSceneRayPT(glassScene, glassOptions, backend, glassBridge,
+                                        glassEngineB, reason))
+                return false;
+            mean = Measure(glassBridge, glassOptions.width, glassOptions.height).overall;
+            return true;
+        };
+        double referenceMean = 0.0, randomMean = 0.0;
+        if (!diffuseMean(referenceMean))
+            return Fail("reference roulette render failed", reason);
+        glassScene.materials.pop_back();
+        if (!diffuseMean(randomMean))
+            return Fail("random roulette render failed", reason);
+        std::printf("two diffuse bounces: reference=%.2f random=%.2f\n", referenceMean, randomMean);
+        if (!(randomMean > 10.0 && std::abs(referenceMean - randomMean) < .1 * randomMean))
+            return Fail("roulette changed the two-bounce energy");
     }
 
     // Background colour: when the sky is disabled both renderers must return the

@@ -99,6 +99,31 @@ SpectralVector ToFilm(SpectralVector value, uint first) {
 #endif
 }
 
+#ifndef __cplusplus
+// Hybrid inputs are linear sRGB. Evaluate the same D65 basis and sensor as
+// ToSpectrum / ToFilm, integrating all bands at once for a stable RGB result.
+// A scalar extinction times (1 - albedo) commutes with the basis projection.
+float3 FilterGlassLight(float3 incident, float3 opticalDepth) {
+    float low = min(opticalDepth.r, min(opticalDepth.g, opticalDepth.b));
+    float high = max(opticalDepth.r, max(opticalDepth.g, opticalDepth.b));
+    if (high - low < 1e-5f)
+        return incident * exp(-low);
+#if MDS_RT_SPECTRAL_MODE == MDS_RT_RGB
+    float3 transmitted = SrgbLinearToAcescg(incident) * exp(-SrgbLinearToAcescg(opticalDepth));
+    return max(AcescgToSrgbLinear(transmitted), 0.f);
+#else
+    float3 sum = 0.f;
+    [loop]
+    for (uint band = 0u; band < SpectralBands; ++band) {
+        float3 basis = SpectralBasis[band];
+        float sampleLight = dot(incident, basis) * exp(-dot(opticalDepth, basis));
+        sum += SpectralSensor[band] * sampleLight;
+    }
+    return max(sum / float(SpectralBands), 0.f);
+#endif
+}
+#endif
+
 float GlassIor(float nd, float abbe, uint first) {
 #if MDS_RT_SPECTRAL_MODE != MDS_RT_RGB
     if (abbe > 0.0f && nd > 1.0f) {

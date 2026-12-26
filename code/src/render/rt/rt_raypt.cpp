@@ -453,8 +453,8 @@ int RenderScene(const RtScene& scene, const RtRenderOptions& options,
     ptOptions.samplesPerPixel = (std::max)(1u, options.samples);
     ptOptions.maxOpaqueBounces =
         options.maxOpaqueBounces == UINT32_MAX ? 12u : options.maxOpaqueBounces;
-    ptOptions.maxTransparentBounces =
-        options.maxTransparentBounces == UINT32_MAX ? 6u : options.maxTransparentBounces;
+    if (options.maxTransparentBounces != UINT32_MAX)
+        ptOptions.maxTransparentBounces = options.maxTransparentBounces;
     ptOptions.seed = options.seed;
     ptOptions.exposure = options.exposure;
     ptOptions.transparentBackground = options.transparentBackground;
@@ -828,8 +828,8 @@ bool TracePreviewSamples(RayPTPreview& preview, std::vector<std::uint8_t>& rgba,
     ptOptions.samplesPerPixel = (std::max)(1u, render.samples);
     ptOptions.maxOpaqueBounces =
         render.maxOpaqueBounces == UINT32_MAX ? 12u : render.maxOpaqueBounces;
-    ptOptions.maxTransparentBounces =
-        render.maxTransparentBounces == UINT32_MAX ? 6u : render.maxTransparentBounces;
+    if (render.maxTransparentBounces != UINT32_MAX)
+        ptOptions.maxTransparentBounces = render.maxTransparentBounces;
     ptOptions.exposure = render.exposure;
     ptOptions.transparentBackground = render.transparentBackground;
     ptOptions.maxSampleRadiance = (render.suppressPreviewFireflies || render.previewDenoise ||

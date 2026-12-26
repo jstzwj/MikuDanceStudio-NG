@@ -74,7 +74,14 @@ int Run() {
     const auto mirror = ray::ResolveSceneMaterial(ball, restored);
     CHECK(mirror.smoothness == 1.f);
     CHECK(std::abs(mirror.specularF0[0] - std::pow(1.8f / 3.8f, 2.f)) < 1e-5f);
-    CHECK(ray::ResolveSceneMaterial(ball, {}).smoothness < 1.f);
+    const auto phong = ray::ResolveSceneMaterial(ball, {});
+    CHECK(phong.smoothness < 1.f);
+    ray::RayConfig hybrid;
+    hybrid.hybridRtEnabled = true;
+    const auto resolved = ray::ResolveSceneMaterial(ball, hybrid);
+    CHECK(resolved.smoothness == phong.smoothness);
+    CHECK(resolved.customDataA == 1.f);
+    CHECK(resolved.specularF0 == phong.specularF0);
     ball.material.shininess = 0.f;
     CHECK(ray::ResolveSceneMaterial(ball, restored).smoothness == 0.f);
 

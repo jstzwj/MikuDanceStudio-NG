@@ -846,6 +846,7 @@ void RayHybridSurfelAllocateCS(uint3 tid : SV_DispatchThreadID, uint lane : SV_G
 // Kernel 2: Budgeted Surfel Ray Tracing (Direct Sun + Emissive + Recursive Multi-Bounce + Sky)
 // ============================================================================
 #elif defined(MDS_SURFEL_TRACE)
+#include "reference_spectrum.hlsli"
 
 BIND(0) cbuffer SurfelTraceParams : register(b0) {
     float4 gCamPosCellSize;  // xyz = camera world pos, w = base cell size
@@ -955,14 +956,14 @@ bool TestAlphaPass(uint triId, float2 bary) {
     return alpha >= 0.5f;
 }
 
-// Both emitter sampling and diffuse transport follow straight segments.
-// Signed optical distances and interface losses commute, so one traversal
-// can integrate every transparent crossing in arbitrary BVH order.
+// Planar panes can integrate signed optical distances in any BVH order.
+// Curved glass needs ordered intersections for refracted emitter paths.
 struct SegmentFilter {
     float3 opticalDepth;
     float transmission;
     float nearest;
     float farthest;
+    bool resolveLenses;
 };
 
 bool BlocksSegment(uint triId, float2 bary, float distance, float3 dir, inout SegmentFilter filter) {
@@ -975,9 +976,12 @@ bool BlocksSegment(uint triId, float2 bary, float distance, float3 dir, inout Se
                                                    abs(distance - filter.farthest) <= epsilon);
         if (!duplicate) {
             uint start = 3u * triId;
-            float3 n = gNormals[gIndices[start]].xyz * (1.0f - bary.x - bary.y)
-                     + gNormals[gIndices[start + 1u]].xyz * bary.x
-                     + gNormals[gIndices[start + 2u]].xyz * bary.y;
+            float3 a = gNormals[gIndices[start]].xyz;
+            float3 b = gNormals[gIndices[start + 1u]].xyz;
+            float3 c = gNormals[gIndices[start + 2u]].xyz;
+            if (filter.resolveLenses && (dot(a, b) < 0.99999f || dot(a, c) < 0.99999f))
+                return true;
+            float3 n = a * (1.0f - bary.x - bary.y) + b * bary.x + c * bary.y;
             float cosine = dot(n, dir) * rsqrt(max(dot(n, n), 1e-10f));
             float f0 = (glass.w - 1.0f) / (glass.w + 1.0f);
             filter.transmission *= (1.0f - f0 * f0) * (1.0f - pow(1.0f - saturate(abs(cosine)), 5.0f));
@@ -1090,8 +1094,9 @@ TraceHit TraceBvh(float3 origin, float3 direction, float tMin, float tMax, bool 
 #endif
 
 TraceHit TraceSegment(float3 origin, float3 direction, float tMin, float tMax, bool anyHit,
-                      out SegmentFilter filter) {
+                      bool resolveLenses, out SegmentFilter filter) {
     filter = (SegmentFilter)0;
+    filter.resolveLenses = resolveLenses;
     filter.transmission = 1.0f;
     filter.nearest = tMax;
 #if defined(MDS_RAY_QUERY)
@@ -1145,28 +1150,76 @@ TraceHit TraceSegment(float3 origin, float3 direction, float tMin, float tMax, b
 }
 
 float3 SegmentTransmission(SegmentFilter filter) {
-    return filter.transmission * exp(-abs(filter.opticalDepth));
+    return filter.transmission * saturate(FilterGlassLight(1.0f, abs(filter.opticalDepth)));
 }
 
-TraceHit TraceDiffuseSegment(float3 origin, float3 direction, float tMin, float tMax,
-                             inout float3 throughput) {
-    SegmentFilter filter;
-    TraceHit hit = TraceSegment(origin, direction, tMin, tMax, false, filter);
-    if (filter.farthest > 0.0f && (!hit.hit || filter.nearest < hit.t)) {
-        // A nearer opaque hit may have tightened tMax after collecting glass
-        // on both sides of it. Only this case needs a clipped second query.
-        if (hit.hit && filter.farthest >= hit.t) {
-            float end = asfloat(asuint(hit.t) - 1u);
-            TraceSegment(origin, direction, tMin, end, true, filter);
+// Trace a cosine-sampled connection to a finite emitter through smooth
+// lenses. Reserve these paths for this estimator: a straight NEE connection
+// cannot sample a bent path, so it must neither add light nor reduce its MIS weight.
+float InterfaceFresnel(float cosI, float cosT, float eta);
+
+TraceHit TraceDiffuseSegment(inout float3 origin, inout float3 direction, float bias,
+                             inout float3 throughput, out bool bent) {
+    bool lenses = gLightMeta.w != 0u && gBvhInfo.w != 0u;
+    float4 medium = float4(0, 0, 0, 1);
+    uint4 stack = 0u;
+    float3 depth = 0.0f;
+    bent = false;
+    [loop]
+    for (uint leg = 0u; leg < 9u; ++leg) {
+        SegmentFilter filter;
+        TraceHit hit = TraceSegment(origin, direction, bias, 10000.0f, false, lenses, filter);
+        if (filter.farthest > 0.0f && (!hit.hit || filter.nearest < hit.t)) {
+            // Discard any crossings accumulated beyond the closest surface.
+            if (hit.hit && filter.farthest >= hit.t) {
+                float end = asfloat(asuint(hit.t) - 1u);
+                TraceSegment(origin, direction, bias, end, true, lenses, filter);
+            }
+            depth += abs(filter.opticalDepth);
+            throughput *= filter.transmission;
         }
-        throughput *= SegmentTransmission(filter);
+        if (hit.hit)
+            depth += medium.rgb * hit.t;
+        uint id = hit.hit ? gTriMaterial[hit.primitive] + 1u : 0u;
+        if (!lenses || !hit.hit || gMaterials[max(1u, id) - 1u].glass.w == 0.0f) {
+            if (any(depth > 0.0f))
+                throughput *= saturate(FilterGlassLight(1.0f, depth));
+            return hit;
+        }
+        bent = true;
+        origin += direction * hit.t;
+        bias = 0.0005f;
+        uint start = hit.primitive * 3u;
+        float3 n = gNormals[gIndices[start]].xyz * (1.0f - hit.bary.x - hit.bary.y)
+                 + gNormals[gIndices[start + 1u]].xyz * hit.bary.x
+                 + gNormals[gIndices[start + 2u]].xyz * hit.bary.y;
+        n *= rsqrt(max(dot(n, n), 1e-10f));
+        if (dot(n, direction) > 0.f)
+            n = -n;
+        bool exiting = stack.x == id;
+        uint4 next = exiting ? uint4(stack.yzw, 0u) : uint4(id, stack.xyz);
+        float4 target = float4(0, 0, 0, 1);
+        if (next.x != 0u)
+            target = gMaterials[next.x - 1u].glass;
+        float eta = medium.w / target.w;
+        float3 transmitted = refract(direction, n, eta);
+        if (dot(transmitted, transmitted) < 1e-6f) {
+            direction = reflect(direction, n);
+            continue;
+        }
+        float f = InterfaceFresnel(saturate(-dot(n, direction)), saturate(-dot(n, transmitted)), eta);
+        throughput *= (1.0f - f) * eta * eta;
+        medium = target;
+        stack = next;
+        direction = transmitted;
     }
-    return hit;
+    throughput = 0.0f;
+    return (TraceHit)0;
 }
 
-float3 LightTransmission(float3 origin, float3 dir, float bias, float tMax) {
+float3 LightTransmission(float3 origin, float3 dir, float bias, float tMax, bool lenses = false) {
     SegmentFilter filter;
-    TraceHit hit = TraceSegment(origin, dir, bias, tMax, true, filter);
+    TraceHit hit = TraceSegment(origin, dir, bias, tMax, true, lenses, filter);
     return hit.hit ? 0.0f : SegmentTransmission(filter);
 }
 
@@ -1212,7 +1265,7 @@ float3 SampleSky(float3 origin, float3 normal, float bias, uint rayCount, uint s
     if (sum <= 0.0f)
         return 0.0f;
     float ratio = SkyRelativePdf(Luminance(selected), sum);
-    float3 visibility = LightTransmission(origin, selectedDir, bias, 10000.0f);
+    float3 visibility = LightTransmission(origin, selectedDir, bias, 10000.0f, gBvhInfo.w != 0u);
     // The caller divides the combined estimator by rayCount.
     return selected * visibility * (float(rayCount) / (float(rayCount) + ratio));
 }
@@ -1265,7 +1318,7 @@ float3 SampleEmitter(float3 origin, float3 normal, float bias, uint rayCount, ui
     float ratio = CosineToLightPdf(normal, dir, cross(ab, ac), d2, rayCount);
     if (ratio <= 0.0f || (gAtlasInfo.w != 0u && !TestAlphaPass(tri, bary)))
         return 0.0f;
-    float3 visibility = LightTransmission(origin, dir, bias, distance * (1.0f - 1e-4f));
+    float3 visibility = LightTransmission(origin, dir, bias, distance * (1.0f - 1e-4f), true);
     // The accumulator is divided by rayCount after both MIS contributions.
     float3 emission = BoundedEmission(gMaterials[gTriMaterial[tri]]);
     return visibility * emission * (ratio / (1.0f + ratio * ratio));
@@ -1563,10 +1616,11 @@ void RayHybridSurfelTraceCS(uint3 tid : SV_DispatchThreadID) {
         const uint maxSegments = 4u;
         [loop]
         for (uint segment = 0u; segment < maxSegments; ++segment) {
-            TraceHit hit = TraceDiffuseSegment(rayOrigin, dir, rayBias, 10000.0f, throughput);
+            bool bent;
+            TraceHit hit = TraceDiffuseSegment(rayOrigin, dir, rayBias, throughput, bent);
             if (!hit.hit) {
                 float3 sky = EvaluateSkyRadiance(dir);
-                if (sampleSky && segment == 0u) {
+                if (sampleSky && segment == 0u && !bent) {
                     float luma = Luminance(sky);
                     float ratio = SkyRelativePdf(luma, skyAux + luma);
                     sky *= float(rayCount) / (float(rayCount) + ratio);
@@ -1605,7 +1659,7 @@ void RayHybridSurfelTraceCS(uint3 tid : SV_DispatchThreadID) {
             float hitBias = max(gSkyGroundBias.w, hit.t * 0.002f);
 
             float3 emitted = throughput * BoundedEmission(mat);
-            if (segment == 0u && hit.t > 2.0f * bias && any(emitted > 0.0f)) {
+            if (segment == 0u && !bent && hit.t > 2.0f * bias && any(emitted > 0.0f)) {
                 float ratio = CosineToLightPdf(normal, dir, cross(p1 - p0, p2 - p0),
                                                hit.t * hit.t, rayCount);
                 // Complementary power-heuristic weight for the cosine hit.
@@ -1614,6 +1668,12 @@ void RayHybridSurfelTraceCS(uint3 tid : SV_DispatchThreadID) {
                 emission += emitted;
             }
             li += emitted;
+            // Integrate the broad reflected return into the irradiance
+            // estimate. A texture tints the base, not the dielectric lobe.
+            if (mat.glass.w == 0.0f) {
+                float dielectric = (1.0f - mat.glass.x) * mat.glass.y;
+                hitAlbedo += DielectricReturn(dielectric, mat.glass.z, saturate(-dot(hitN, dir)));
+            }
             // The sum of diffuse and dielectric returns cannot exceed the
             // incoming flux, even for an over-bright texture or a grazing hit.
             throughput *= saturate(hitAlbedo);
@@ -2606,7 +2666,12 @@ void RayHybridGiSvgfAtrousCS(uint3 tid : SV_DispatchThreadID) {
             float wn = pow(saturate(dot(centerN, qN)), phiNormal);
             float wz = exp(-abs(centerDepth - qDepth) / depthScale);
             float wl = exp(-abs(centerLum - Luminance(max(qVal.rgb, 0.0f))) / sigmaL);
-            float w = h * wn * wz * wl;
+            // A saturated caustic can have the same luminance as the
+            // adjacent floor. Keep the chromatic boundary during denoising.
+            float3 centerColor = max(center.rgb, 0.0f);
+            float3 tapColor = max(qVal.rgb, 0.0f);
+            float3 difference = centerColor / (0.05f + centerLum) - tapColor / (0.05f + Luminance(tapColor));
+            float w = h * wn * wz * wl * exp(-3.0f * dot(difference, difference));
             sumRgb += w * max(qVal.rgb, 0.0f);
             sumVar += w * w * max(qVal.a, 0.0f);
             wSum += w;

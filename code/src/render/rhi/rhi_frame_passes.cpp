@@ -140,7 +140,9 @@ ModelReplayResult ValidateRenderFrame(const RenderFrame& f) {
         if (t.initialized && !state.MarkInitialized(h))
             return fail("invalid_initialized_frame_target");
         if (t.history) {
-            if (t.description.mips != 1 || t.description.format != TextureFormat::Rgba8 ||
+            const auto format = t.description.format;
+            if (t.description.mips != 1 ||
+                (format != TextureFormat::Rgba8 && format != TextureFormat::Rgba16Float) ||
                 !(t.description.access & unsigned(TextureAccess::Sampled)))
                 return fail("invalid_history_target");
             RenderPassDesc initialize;

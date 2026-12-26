@@ -113,6 +113,7 @@ struct SurfelMaterialGpu {
 // Kernel 1: RT Soft Sun Shadows + RTAO + Bent Normal
 // ============================================================================
 #if defined(MDS_HYBRID_SHADOW_AO)
+#include "reference_spectrum.hlsli"
 
 BIND(0) cbuffer HybridShadowAoParams : register(b0) {
     float4 gViewInvRow0;
@@ -222,7 +223,7 @@ float3 SunTransmission(GlassShadow glass, float3 dir, float3 pos, float3 normal)
     float3 bend = glass.bend - dot(glass.bend, dir) * dir;
     float radius = max(gSunDirRadius.w, 0.005f);
     float alignment = exp(-dot(bend, bend) / (radius * radius));
-    float3 energy = glass.transmission * exp(-abs(glass.opticalDepth));
+    float3 energy = glass.transmission * saturate(FilterGlassLight(1.0f, abs(glass.opticalDepth)));
     if ((gBvhInfo.w & 2u) != 0u && alignment < 0.999f && glass.power > 0.0f) {
         float3 offset = -bend * (glass.distanceMoment / max(glass.power, 1e-6f));
         // The paraxial approximation loses validity for strongly deflected

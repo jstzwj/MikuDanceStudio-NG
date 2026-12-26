@@ -20,7 +20,7 @@ RenderFrame 是不可变 CPU 帧快照：目标、资源版本和有序 Pass 都
 | [`FrameGraphScheduleCache`](#framegraphschedulecache) | 类 | 逐帧匹配附件描述和读写依赖，复用调度顺序与生命周期统计 |
 | [`FrameGraphStats`](#framegraphstats) | 结构体 | 一次帧图编译的统计：输入/输出 Pass 数、删除/合并/重排数、依赖边数、最大同时存活目标数、别名候选和 Store 裁剪数 |
 | [`FramePass`](#framepass) | 结构体 | 一个有序渲染通道：颜色/深度附件、采样目标、绘制列表、MRT 颜色附件、显式 mip 生成或纹理拷贝操作 |
-| [`FrameTarget`](#frametarget) | 结构体 | 帧图中的渲染目标：id、RenderTextureDesc、可选跨帧历史清屏色和外部初始化标记 |
+| [`FrameTarget`](#frametarget) | 结构体 | 帧图中的渲染目标，包含 id、RenderTextureDesc、可选跨帧历史清屏色和外部初始化标记 |
 | [`PassAttachment`](#passattachment) | 结构体 | 原生 Pass 附件：纹理句柄、load/store、清屏值、resolve 目标 |
 | [`RenderFrame`](#renderframe) | 结构体 | 后端渲染帧：targets/resources/passes/finalColor，并支持 shadowOnly 无 RGBA8 最终颜色的阴影输出 |
 | [`RenderPassDesc`](#renderpassdesc) | 结构体 | 原生显式渲染通道描述，包含单颜色、深度、采样纹理和 MRT 颜色列表 |
@@ -322,7 +322,7 @@ struct FramePass
 
 *结构体*
 
-帧图中的渲染目标：id、RenderTextureDesc、可选跨帧历史清屏色和外部初始化标记。
+帧图中的渲染目标，包含 id、RenderTextureDesc、可选跨帧历史清屏色和外部初始化标记。跨帧历史支持可采样的单级 RGBA8 和 RGBA16F 纹理。
 
 ```cpp
 struct FrameTarget
@@ -334,7 +334,7 @@ struct FrameTarget
 | --- | --- | --- | --- |
 | `id` | `std::uint64_t` | `0` | - |
 | `description` | `RenderTextureDesc` | - | - |
-| `history` | `std::optional<ClearColor>` | - | Explicit cross-frame RGBA8 history. Initialized to this color after allocation/reset/replacement; ordinary targets remain frame-local. |
+| `history` | `std::optional<ClearColor>` | - | Cross-frame RGBA8 or RGBA16F history. Clear to this color on allocation, reset or replacement. Ordinary targets remain frame-local. |
 | `initialized` | `bool` | `false` | The target already contains valid contents at frame entry. Used by imported/persistent targets shared between render graphs. |
 
 ---

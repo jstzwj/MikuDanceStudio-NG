@@ -1044,10 +1044,9 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
             ptm.albedo = LinearAlbedo(md.material);
             if (md.material.shadingModel == RayShadingModel::Default) {
                 ptm.metallic = md.material.metalness;
-                // Reference accessories use smoothness as the glossy BSDF
-                // weight. PMX Phong power only sets the highlight width.
-                ptm.smoothness = accessory ? md.material.smoothness : 0.f;
-                if (accessory) {
+                const bool mixture = md.material.customDataA > .5f;
+                ptm.smoothness = mixture ? md.material.smoothness : 0.f;
+                if (mixture) {
                     const float r = std::sqrt(std::clamp(md.material.specularF0[0], 0.f, .25f));
                     ptm.ior = (1.f + r) / (1.f - r);
                 }
@@ -1622,9 +1621,10 @@ RayMaterialParams ResolveSceneMaterial(const render::SceneDrawItem& item, const 
         if (ov.parallaxScale)
             out.parallaxScale = *ov.parallaxScale;
     });
-    // Only the default model reserves customDataA for the packed BSDF flag.
-    if (accessory && config.packedXMaterials && !monitor && !m.additive &&
-        out.shadingModel == RayShadingModel::Default)
+    // The input encoding chooses how to decode smoothness. Hybrid shading
+    // must then use the same dielectric/conductor mixture as the path tracer.
+    if ((config.hybridRtEnabled || (accessory && config.packedXMaterials)) && !monitor &&
+        !m.additive && out.shadingModel == RayShadingModel::Default)
         out.customDataA = 1.f;
     if (out.shadingModel == RayShadingModel::Emissive && out.customDataB == std::array<float, 3>{})
         out.customDataB = LinearAlbedo(out);

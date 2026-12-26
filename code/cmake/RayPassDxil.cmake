@@ -23,6 +23,9 @@ if(ray_dxil_compiler)
             COMMAND "${ray_dxil_compiler}" -T ${MDS_RAY_DXIL_TARGET} ${ARGN} -E ${entry} -Fh "${output}"
                 -Vn "${name}" "${source}"
             DEPENDS "${source}" "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_environment.hlsli"
+                "${PROJECT_SOURCE_DIR}/code/src/render/shaders/reference_spectrum.hlsli"
+                "${PROJECT_SOURCE_DIR}/code/src/render/shaders/spectral_table.hlsli"
+                "${PROJECT_SOURCE_DIR}/code/src/render/shaders/acescg.hlsli"
                 "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_analytic_light.hlsli" VERBATIM)
         set(MDS_RAY_DXIL_FILES ${MDS_RAY_DXIL_FILES} "${output}" PARENT_SCOPE)
     endfunction()
@@ -120,6 +123,9 @@ if(ray_dxil_compiler)
                     /I "${PROJECT_SOURCE_DIR}/code/src/render/shaders"
                     /Vn "${name}" /Fh "${output}" "${source}"
                 DEPENDS "${source}" "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_environment.hlsli"
+                    "${PROJECT_SOURCE_DIR}/code/src/render/shaders/reference_spectrum.hlsli"
+                    "${PROJECT_SOURCE_DIR}/code/src/render/shaders/spectral_table.hlsli"
+                    "${PROJECT_SOURCE_DIR}/code/src/render/shaders/acescg.hlsli"
                     "${PROJECT_SOURCE_DIR}/code/src/render/shaders/ray_analytic_light.hlsli" VERBATIM)
             set(MDS_RAY_DXBC_FILES ${MDS_RAY_DXBC_FILES} "${output}" PARENT_SCOPE)
         endfunction()

@@ -621,6 +621,7 @@ void RaySSRPass::Execute(RenderGraphContext& context) {
                        lib_.WhiteTexture());
         BindVisibility(context, 8, handles_.ssdoMap, handles_.hybridSsdoTex, lib_.WhiteTexture());
         BindVisibility(context, 10, handles_.envLight, {}, lib_.WhiteTexture());
+        cmd.SetTexture(15, lib_.LtcTable());
         for (std::uint32_t i = 0; i < 4; ++i)
             cmd.SetTexture(3 + i, context.ResolveSampled(handles_.gbufferOpaque[i]));
         cmd.DrawMesh(lib_.FullscreenMesh(), RayIdentityMatrix(), lib_.SSRCombineMat());

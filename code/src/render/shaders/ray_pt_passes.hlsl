@@ -463,9 +463,6 @@ bool TraceOccluded(RaySpec ray) {
 }
 #endif
 
-// Transmission through glass for next-event estimation. Opaque blockers stop
-// the ray; each glass interface contributes its Fresnel transmission and a
-// short Beer segment (the legacy worker caps the estimated thickness).
 float Coverage(uint material, float2 uv) {
     const uint base = material * kMaterialStride;
     const float4 m = gMaterials[base + 4];
@@ -474,77 +471,6 @@ float Coverage(uint material, float2 uv) {
     const float4 rect = gMaterials[base + 6];
     const float2 coord = (rect.xy + frac(uv) * rect.zw) * float2(gAtlasInfo.xy);
     return m.x * gAlbedoAtlas.Load(int3(int2(coord), 0)).a;
-}
-
-float3 TraceShadowTransmission(RaySpec spec) {
-    float3 transmittance = float3(1.0, 1.0, 1.0);
-    float tmin = spec.TMin;
-    // Absorption coefficient of the medium the shadow ray is currently inside
-    // (zero in air) and the distance at which that medium was entered, so each
-    // crossing is absorbed over its own interface-to-interface length instead of
-    // the distance to the first hit.
-    float3 sigma = 0.0;
-    float enteredAt = spec.TMin;
-    [loop]
-    for (int step = 0; step < 6; ++step) {
-        RaySpec shadow = spec;
-        shadow.TMin = tmin;
-        const Hit hit = TraceClosest(shadow);
-        if (!hit.hit) {
-            if (any(sigma > 0.0))
-                transmittance *= exp(-sigma * max(spec.TMax - enteredAt, 0.0));
-            return transmittance;
-        }
-        if (any(sigma > 0.0))
-            transmittance *= exp(-sigma * max(hit.t - enteredAt, 0.0));
-        const uint material = gTriMaterial[hit.primitive];
-        const float4 m2 = gMaterials[material * kMaterialStride + 2];
-        // Fractional coverage: the CPU reference lets a shadow ray pass a
-        // partially covering surface with probability (1 - opacity). Attenuating
-        // by the uncovered fraction and marching on is the deterministic
-        // equivalent, and it stops transparent accessories/panes from casting
-        // fully opaque shadows (they were 17% too dark on the opacity probe).
-        if (gMaterials[material * kMaterialStride + 11].y > 0.5) {
-            tmin = hit.t + 0.001;
-            continue;
-        }
-        float opacity = gMaterials[material * kMaterialStride + 4].x;
-        if (gMaterials[material * kMaterialStride + 4].y > 0.5) {
-            const uint first = hit.primitive * 3;
-            const float2 uv = gUvs[gIndices[first]].xy * (1.0 - hit.bary.x - hit.bary.y)
-                            + gUvs[gIndices[first + 1]].xy * hit.bary.x
-                            + gUvs[gIndices[first + 2]].xy * hit.bary.y;
-            opacity = Coverage(material, uv);
-        }
-        if (opacity < 1.0) {
-            transmittance *= 1.0 - opacity;
-            if (all(transmittance <= 1e-4))
-                return float3(0.0, 0.0, 0.0);
-            tmin = hit.t + 0.001;
-            continue;
-        }
-        if (m2.z <= 0.5)
-            return float3(0.0, 0.0, 0.0);
-        const uint i0 = gIndices[hit.primitive * 3 + 0];
-        const uint i1 = gIndices[hit.primitive * 3 + 1];
-        const uint i2 = gIndices[hit.primitive * 3 + 2];
-        const float3 p0 = gPositions[i0].xyz;
-        const float3 n = normalize(cross(gPositions[i1].xyz - p0, gPositions[i2].xyz - p0));
-        // Flip the triangle normal toward the shadow ray. Using the raw winding
-        // made the Fresnel cosine zero on the far face of a slab, which reported
-        // total reflection there and blocked every glass shadow completely.
-        const float3 nf = dot(n, spec.Direction) < 0.0 ? n : -n;
-        const float fresnel = FresnelDielectricExact(1.0, m2.y, spec.Direction, nf);
-        transmittance *= saturate(1.0 - fresnel);
-        // Entering a new medium: subsequent segments absorb over their own length.
-        const float4 m3 = gMaterials[material * kMaterialStride + 3];
-        const float3 albedo = gMaterials[material * kMaterialStride + 0].rgb;
-        sigma = (1.0 - SrgbLinearToAcescg(saturate(albedo))) *
-                max(SrgbLinearToAcescg(max(m3.rgb, 0.0)), 0.0);
-        enteredAt = hit.t;
-        tmin = hit.t + 0.001;
-    }
-    return transmittance;
 }
 
 // Shadow segment from the biased surface point to a sampled light position.
@@ -832,6 +758,52 @@ RayPTMedia CrossBoundary(RayPTMedia media, RayPTMedium target, Surface surface, 
     return media;
 }
 
+// Direct connections to analytic lights integrate ordered medium intervals.
+// A mesh emitter is also reachable by the sampled BSDF. Its refracted paths
+// belong exclusively to that estimator, never to a second straight connection.
+float3 TraceShadowTransmission(RaySpec ray, uint first, uint lane, bool analytic) {
+    float3 visibility = 1.0;
+    RayPTMedia media = ExteriorMedia();
+    float previous = 0.0;
+    uint interfaces = 0u;
+    [loop]
+    for (uint step = 0u; step < 64u; ++step) {
+        Hit hit = TraceClosest(ray);
+        float end = hit.hit ? hit.t : ray.TMax;
+        visibility *= MediumAttenuation(media.current.sigma, max(end - previous, 0.0));
+        if (!hit.hit || all(visibility <= 1e-5))
+            return visibility;
+        previous = end;
+        ray.TMin = asfloat(asuint(end) + 1u);
+        const uint material = gTriMaterial[hit.primitive];
+        if (gMaterials[material * kMaterialStride + 11].y > 0.5)
+            continue;
+        Surface surface = MakeSurface(ray, hit);
+        float opacity = saturate(Coverage(material, surface.uv));
+        if (!IsGlassMaterial(material)) {
+            if (opacity >= 1.0)
+                return 0.0;
+            visibility *= 1.0 - opacity;
+            continue;
+        }
+        if (!analytic || interfaces >= gCounts.z) {
+            visibility *= 1.0 - opacity;
+            if (opacity >= 1.0)
+                return 0.0;
+            continue;
+        }
+        bool entering = dot(surface.geometricNormal, ray.Direction) < 0.0;
+        RayPTMedium target = AcrossBoundary(media, surface, entering, ray.Direction, hit.primitive, first);
+        float eta = InterfaceEta(media, target, surface, first + lane);
+        // A straight shadow ray has the exterior angle on both parallel
+        // faces. Use the reciprocal ratio on exit to avoid spurious TIR.
+        float f = PtInterfaceFresnel(abs(dot(surface.normal, ray.Direction)), max(eta, 1.0 / eta));
+        visibility *= 1.0 - opacity * f;
+        media = CrossBoundary(media, target, surface, entering);
+        ++interfaces;
+    }
+    return 0.0;
+}
 
 float3 TracePath(RaySpec primaryRay, inout uint rng, uint first, uint lane,
                  ReferencePath samples, out float3 solarCaustic) {
@@ -853,29 +825,19 @@ float3 TracePath(RaySpec primaryRay, inout uint rng, uint first, uint lane,
     RaySpec ray = primaryRay;
     uint opaqueBounces = 0;
     uint transparentBounces = 0;
-    // Reference medium state (current/parent/depth). The sigma is in the ACEScg
-    // working space; the per-segment transmittance is converted back to linear
-    // sRGB below before it is applied to the throughput.
+    // Attenuation and throughput share the active spectral packet.
     RayPTMedia media = SensorMedia(ray.Origin, ray.Direction, first);
     bool primary = true;
     uint screenDepth = 0;
     // Set after the glass endpoint estimator has already added the chosen
     // endpoint's emission; the next loop iteration must not add it again.
     bool emissionAccounted = false;
-    uint specDepth = 0u;
     const uint maxOpaque = gCounts.y;
     const uint maxTransparent = gCounts.z;
 
     [loop]
     for (uint step = 0; step < 64; ++step) {
         Hit hit = TraceClosest(ray);
-        // The segment that just ended travelled through the current medium: the
-        // CPU transport applies the same attenuation before every vertex. Its
-        // coefficient is formed in ACEScg while this transport runs in linear
-        // sRGB, so convert the per-segment transmittance before applying it;
-        // treating the ACEScg coefficient as an sRGB one left strongly coloured
-        // glass visibly less saturated (red ~8% bright on the red-absorbing
-        // probe) because the channel mixing was dropped.
         throughput *= MediumAttenuation(media.current.sigma, max(hit.t, 0.0));
         if (!hit.hit) {
             radiance +=
@@ -983,28 +945,20 @@ float3 TracePath(RaySpec primaryRay, inout uint rng, uint first, uint lane,
             const RayPTMedium target =
                 AcrossBoundary(media, surface, entering, ray.Direction, hit.primitive, first);
             const float eta = InterfaceEta(media, target, surface, first + lane);
-            float3 n = m2.w < 0.01 ? SpecularNormal(surface, ray.Direction, entering, eta, true)
-                                   : facing;
-            if (m2.w > 0.0) {
-                float3 perturb = RandomUnitVector(rng) * m2.w;
-                n = normalize(n + perturb);
-            }
-            float3 reflection = reflect(ray.Direction, n);
-            float3 refraction = refract(ray.Direction, n, 1.0 / max(eta, 1e-6));
-            bool tir = dot(refraction, refraction) < 1e-8;
-            if (tir)
-                refraction = reflection;
-            float fresnel = FresnelDielectricExact(1.0, eta, ray.Direction, n);
-            // Smooth glass has alpha == 0 in the reference BSDF. The reference
-            // evaluates both Fresnel endpoints (SpecularStep) and continues from
-            // the live branch with the summed live mass; sampling only one branch
-            // left glass_full ~5.5% dark. Keep the rough-glass branch below on
-            // ordinary BSDF sampling.
-            if (m2.w < 0.01) {
+            const PtBsdf glass = MakeBsdf(albedo, 1.0, 0.0, m2.w, eta, true);
+            const float3 n = SpecularNormal(surface, ray.Direction, entering, eta, true);
+            if (glass.alpha == 0.0) {
+                // Evaluate both discrete endpoints and sample the remaining live mass.
+                const float3 reflection = reflect(ray.Direction, n);
+                float3 refraction = refract(ray.Direction, n, 1.0 / eta);
+                const bool tir = dot(refraction, refraction) < 1e-8;
+                if (tir)
+                    refraction = reflection;
+                const float fresnel = FresnelDielectricExact(1.0, eta, ray.Direction, n);
                 const float massR = fresnel;
                 const float massT = tir ? 0.0 : saturate(1.0 - fresnel);
 #ifdef MDS_ENABLE_GLINT
-                const float choice = ReferencePathSample(samples, specDepth, 7u);
+                const float choice = ReferencePathSample(samples, step, 7u);
 #else
                 const float choice = Random01(rng);
 #endif
@@ -1082,33 +1036,36 @@ float3 TracePath(RaySpec primaryRay, inout uint rng, uint first, uint lane,
                 ray = chosenRay;
                 lastBsdfPdf = 0.0;
                 ++transparentBounces;
-                ++specDepth;
                 primary = false;
                 emissionAccounted = true;
                 continue;
             }
-            // Unbiased Fresnel split: pick refraction with probability (1 - F) and
-            // reflection with probability F, so both branches carry weight 1
-            // exactly. Clamping the pick probability to [0.15, 0.85] used to make
-            // the weight (1 - F)/0.15 < 1 at grazing angles, which lost a few
-            // percent of the transmitted energy (~3-4% dark on the glass probes).
-            const float refractProbability = tir ? 0.0 : saturate(1.0 - fresnel);
-            bool doRefraction = !tir && Random01(rng) < refractProbability;
-            const float glassPick = doRefraction ? max(refractProbability, 1e-6) : max(fresnel, 1e-6);
-            throughput *= (doRefraction ? (1.0 - fresnel) : fresnel) / glassPick;
-            lastBsdfPdf = 0.0; // delta event: no solid-angle pdf
-            if (doRefraction) {
-                // Radiance compression across a refractive interface: the CPU
-                // reference's SpecularStep multiplies transmission by 1/eta^2
-                // (eta = n2/n1). It cancels over a closed slab but matters for
-                // nested shells and for paths that end inside the medium.
-                throughput *= 1.0 / (eta * eta);
-            }
-            ray.Origin = surface.position + n * (doRefraction ? -0.0015 : 0.0015);
-            ray.Direction = normalize(doRefraction ? refraction : reflection);
-            if (doRefraction) {
+            // Use the reference visible-normal sampler for both rough lobes.
+            // Its weight includes masking, Fresnel selection and radiance / eta^2.
+            const PtFrame frame = MakeFrame(n);
+#ifdef MDS_ENABLE_GLINT
+            const float u = ReferencePathSample(samples, step, 5u);
+            const float v = ReferencePathSample(samples, step, 6u);
+            const float choice = ReferencePathSample(samples, step, 7u);
+#else
+            const float u = Random01(rng);
+            const float v = Random01(rng);
+            const float choice = Random01(rng);
+#endif
+            const BsdfSample scatter = SampleBsdf(glass, ToLocal(frame, -ray.Direction), u, v, choice);
+            if (!any(scatter.weight > 0.0))
+                break;
+            const bool transmit = scatter.wi.z < 0.0;
+            const float3 plane = entering ? surface.geometricNormal : -surface.geometricNormal;
+            ray.Direction = normalize(ToWorld(frame, scatter.wi));
+            if ((dot(ray.Direction, plane) < 0.0) != transmit)
+                break;
+            ray.Origin = surface.position + plane * (transmit ? -0.0001 : 0.0001);
+            throughput *= scatter.weight;
+            // No competing light sample is taken at a glass vertex.
+            lastBsdfPdf = 0.0;
+            if (transmit)
                 media = CrossBoundary(media, target, surface, entering);
-            }
             ++transparentBounces;
             primary = false;
         } else {
@@ -1152,7 +1109,7 @@ float3 TracePath(RaySpec primaryRay, inout uint rng, uint first, uint lane,
                     shadow.Direction = L;
                     shadow.TMin = 0.0;
                     shadow.TMax = 10000.0;
-                    const float3 sunVisibility = TraceShadowTransmission(shadow);
+                    const float3 sunVisibility = TraceShadowTransmission(shadow, first, lane, true);
                     if (any(sunVisibility > 0.0)) {
                         const BsdfValue sunValue = EvaluateBsdf(bsdf, wo, ToLocal(frame, L));
                         const float mis = sunWidth > 1e-9 ? 1.0 / (1.0 + sunValue.pdf * sunSolidAngle)
@@ -1185,7 +1142,7 @@ float3 TracePath(RaySpec primaryRay, inout uint rng, uint first, uint lane,
                 if (surfaceCos <= 0.0)
                     continue;
                 const float3 lightVisibility =
-                    TraceShadowTransmission(ShadowSegment(surface.position, facing, lightPoint));
+                    TraceShadowTransmission(ShadowSegment(surface.position, facing, lightPoint), first, lane, true);
                 if (all(lightVisibility <= 0.0))
                     continue;
                 // Full BSDF instead of the diffuse term only. The analytic light has
@@ -1225,7 +1182,7 @@ float3 TracePath(RaySpec primaryRay, inout uint rng, uint first, uint lane,
                 float3 spotVisibility = float3(1.0, 1.0, 1.0);
                 if (gSpotDir[si].w > 0.5)
                     spotVisibility =
-                        TraceShadowTransmission(ShadowSegment(surface.position, facing, gSpotPos[si].xyz));
+                        TraceShadowTransmission(ShadowSegment(surface.position, facing, gSpotPos[si].xyz), first, lane, true);
                 if (all(spotVisibility <= 0.0))
                     continue;
                 // Delta light as well: evaluate the full BSDF so the spot
@@ -1276,7 +1233,7 @@ float3 TracePath(RaySpec primaryRay, inout uint rng, uint first, uint lane,
                         const RaySpec shadow = ShadowSegment(surface.position, facing, target);
                         float3 visibility = float3(1.0, 1.0, 1.0);
                         if (TraceOccluded(shadow))
-                            visibility = TraceShadowTransmission(shadow);
+                            visibility = TraceShadowTransmission(shadow, first, lane, false);
                         if (any(visibility > 0.0)) {
                             // Uniform area sampling over the catalogue keeps the
                             // joint density at 1/totalArea, so the projected area
@@ -1317,16 +1274,18 @@ float3 TracePath(RaySpec primaryRay, inout uint rng, uint first, uint lane,
             primary = false;
         }
 
+        // Survival must have its own dimension at every vertex, including
+        // rough interfaces and diffuse bounces between specular events.
         float keep = max(throughput.r, max(throughput.g, throughput.b));
         if (keep < 1.0) {
 #ifdef MDS_ENABLE_GLINT
             const float survivalSample =
-                gCameraMisc.w > 0.5 ? ReferencePathSample(samples, specDepth, 8u)
+                gCameraMisc.w > 0.5 ? ReferencePathSample(samples, step, 8u)
                                     : Random01(rng);
 #else
             const float survivalSample = Random01(rng);
 #endif
-            if (survivalSample > keep)
+            if (survivalSample >= keep)
                 break;
             throughput /= keep;
         }

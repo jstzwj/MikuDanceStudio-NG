@@ -6,8 +6,8 @@ inline constexpr unsigned FramePassLimit = 4096;
 struct FrameTarget {
     std::uint64_t id = 0;
     RenderTextureDesc description;
-    // Explicit cross-frame RGBA8 history. Initialized to this color after
-    // allocation/reset/replacement; ordinary targets remain frame-local.
+    // Cross-frame RGBA8 or RGBA16F history. Clear to this color on allocation,
+    // reset or replacement. Ordinary targets remain frame-local.
     std::optional<ClearColor> history;
     // The target already contains valid contents at frame entry. Used by
     // imported/persistent targets shared between render graphs.

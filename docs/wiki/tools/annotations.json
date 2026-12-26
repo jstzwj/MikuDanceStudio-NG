@@ -273,7 +273,7 @@
       "summary": "一个有序渲染通道：颜色/深度附件、采样目标、绘制列表、MRT 颜色附件、显式 mip 生成或纹理拷贝操作。"
     },
     "rhi::FrameTarget": {
-      "summary": "帧图中的渲染目标：id、RenderTextureDesc、可选跨帧历史清屏色和外部初始化标记。"
+      "summary": "帧图中的渲染目标，包含 id、RenderTextureDesc、可选跨帧历史清屏色和外部初始化标记。跨帧历史支持可采样的单级 RGBA8 和 RGBA16F 纹理。"
     },
     "rhi::PassAttachment": {
       "summary": "原生 Pass 附件：纹理句柄、load/store、清屏值、resolve 目标。"

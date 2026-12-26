@@ -112,7 +112,8 @@ struct RayPTAreaLight {
 struct RayPTOptions {
     std::uint32_t samplesPerPixel = 16;
     std::uint32_t maxOpaqueBounces = 5;
-    std::uint32_t maxTransparentBounces = 8;
+    // Three stacked panes already consume six interfaces before internal returns.
+    std::uint32_t maxTransparentBounces = 16;
     std::uint32_t seed = 1;
     float exposure = 1.0f;
     // Preview firefly clamp: per-sample radiance above this is clamped (0

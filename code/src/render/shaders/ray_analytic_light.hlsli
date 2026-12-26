@@ -291,6 +291,24 @@ void IntegrateLocalLight(MaterialParam m, float3 V, float3 delta, float4 colorTy
     spec *= colorType.rgb * falloff;
 }
 #else
+// Exact unpolarized dielectric Fresnel. A total internal reflection keeps
+// both the medium and all surviving path energy.
+float InterfaceFresnel(float cosI, float cosT, float eta) {
+    float rs = (eta * cosI - cosT) / max(eta * cosI + cosT, 1e-6f);
+    float rp = (cosI - eta * cosT) / max(cosI + eta * cosT, 1e-6f);
+    return saturate(0.5f * (rs * rs + rp * rp));
+}
+
+// The hybrid cache stores albedo times (1 - dielectricGloss). Return
+// the missing neutral lobe once, at the secondary ray's incident angle.
+float DielectricReturn(float dielectricGloss, float ior, float cosine) {
+    if (dielectricGloss <= 0.0f || ior <= 1.0f)
+        return 0.0f;
+    float eta = rcp(ior);
+    float cosT = sqrt(saturate(1.0f - eta * eta * (1.0f - cosine * cosine)));
+    return dielectricGloss * InterfaceFresnel(cosine, cosT, eta);
+}
+
 // Secondary Lambertian hits share the primary identity LTC and use one
 // transmission ray to the emitter center. No fitted GGX table is needed.
 float3 EvaluateAnalyticLightsAtHit(float3 hitPos, float3 hitN, float3 hitAlbedo, float hitBias) {

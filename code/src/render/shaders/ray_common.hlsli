@@ -480,8 +480,8 @@ SurfaceSample SampleSurface(MeshVSOut i, bool isAlphaPass) {
     s.customA = saturate(Param1.z);
     s.modelId = (int)(Param1.w + 0.5f);
     float3 linearAlbedo = srgb2linear(s.albedoSrgb);
-    // Packed .x materials use the same three-way mixture as MakeBsdf:
-    // diffuse dielectric, glossy dielectric and conductor. Ordinary MMD
+    // Hybrid and packed .x materials use the same mixture as MakeBsdf:
+    // diffuse dielectric, glossy dielectric and conductor. Legacy MMD
     // materials use the metalness workflow with a separate dielectric F0.
     bool packed = s.modelId == SHADINGMODELID_DEFAULT && s.customA > 0.5f;
     float dielectricGloss = packed ? s.smoothness : 1.0f;
