@@ -442,8 +442,11 @@ uint ComputeSurfelCascade(float3 worldPos, float3 camPos, float cascadeStart) {
 
 // Mirrors and glass share the allocator's fine level for curved receivers.
 static const uint DETAIL_LEVEL = 5u;
+static const uint LENS_LEVEL = 6u;
 
 float CascadeCellSize(float baseCellSize, uint cascade) {
+    if (cascade == LENS_LEVEL)
+        return 0.3f * baseCellSize;
     return baseCellSize * (cascade == DETAIL_LEVEL ? 0.5f : exp2(float(cascade)));
 }
 
@@ -453,10 +456,10 @@ uint HashSurfelCell(int3 coord, uint cascade) {
     return PcgHash(h) & (SURFEL_HASH_CELLS - 1u);
 }
 
-// A hash bucket can represent several neighbors. The stored radius encodes
-// the allocation cascade, and the center identifies the owning cell.
+// Adjacent grids have disjoint radius bands (even the 0.30 and 0.50
+// detail grids). A hash collision must match both the grid and its cell.
 bool OwnsSurfel(SurfelData s, int3 cell, float cellSize) {
-    return abs(s.posRadius.w - 0.95f * cellSize) < 0.001f * cellSize &&
+    return s.posRadius.w >= 0.60f * cellSize && s.posRadius.w <= 0.95f * cellSize &&
            all(int3(floor(s.posRadius.xyz / cellSize)) == cell);
 }
 
@@ -473,6 +476,8 @@ float SurfelWeight(float3 queryPos, float3 queryNormal, SurfelData s) {
     if (distSq >= maxDist * maxDist)
         return 0.0f;
     float planeDist = abs(dot(diff, s.normalWeight.xyz));
+    float midpoint = abs(dot(diff, 0.5f * (s.normalWeight.xyz + queryNormal)));
+    planeDist = lerp(planeDist, midpoint, smoothstep(0.90f, 0.99f, nDot));
     float pu = saturate(1.0f - planeDist / max(radius * 0.50f, 1e-3f));
     float planeW = pu * pu * (3.0f - 2.0f * pu);
     if (planeW <= 1e-4f)
@@ -528,9 +533,12 @@ bool LookupSurfelGi(float3 worldPos, float3 worldN, uint frameStamp, out float3 
         return true;
     // Reflection and glass hits lack screen-space derivatives. Curved
     // receivers may be stored one level finer than their distance suggests.
-    if (cascade > 0u)
-        return LookupSurfelLevel(worldPos, worldN, frameStamp, cascade - 1u, irradiance);
-    return LookupSurfelLevel(worldPos, worldN, frameStamp, DETAIL_LEVEL, irradiance);
+    uint finer = cascade > 0u ? cascade - 1u : DETAIL_LEVEL;
+    if (LookupSurfelLevel(worldPos, worldN, frameStamp, finer, irradiance))
+        return true;
+    if (cascade > 1u || gLightMeta.y == 0u)
+        return false;
+    return LookupSurfelLevel(worldPos, worldN, frameStamp, LENS_LEVEL, irradiance);
 }
 
 #include "ray_environment.hlsli"

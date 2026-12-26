@@ -3461,6 +3461,26 @@ Voeg eerst een lichaam toe.</translation>
             <source>Updated weight</source>
             <translation>Bijgewerkt gewicht</translation>
         </message>
+        <message id="menu.hybridrt.debug.raw_disks">
+            <source>Raw surfel irradiance disks</source>
+            <translation>Surfel-schijven met ongefilterde belichting</translation>
+        </message>
+        <message id="menu.hybridrt.debug.accumulated">
+            <source>Accumulated surfel irradiance disks</source>
+            <translation>Surfel-schijven met geaccumuleerde instraling</translation>
+        </message>
+        <message id="menu.hybridrt.debug.ids">
+            <source>Stable surfel IDs</source>
+            <translation>Vaste surfel-ID’s</translation>
+        </message>
+        <message id="menu.hybridrt.debug.lifecycle">
+            <source>Surfel lifecycle</source>
+            <translation>Levenscyclus van surfels</translation>
+        </message>
+        <message id="menu.hybridrt.debug.freeze">
+            <source>Freeze surfel updates</source>
+            <translation>Surfel-updates pauzeren</translation>
+        </message>
         <message id="menu.hybridrt.surfelgi">
             <source>SurfelGI Diffuse GI</source>
             <translation>SurfelGI diffuse GI</translation>

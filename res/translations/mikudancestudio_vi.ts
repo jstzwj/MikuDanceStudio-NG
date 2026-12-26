@@ -3461,6 +3461,26 @@ Hãy thêm vật rắn trước.</translation>
             <source>Updated weight</source>
             <translation>Trọng số đã cập nhật</translation>
         </message>
+        <message id="menu.hybridrt.debug.raw_disks">
+            <source>Raw surfel irradiance disks</source>
+            <translation>Đĩa hiển thị ánh sáng gốc của surfel</translation>
+        </message>
+        <message id="menu.hybridrt.debug.accumulated">
+            <source>Accumulated surfel irradiance disks</source>
+            <translation>Đĩa chiếu xạ tích lũy của surfel</translation>
+        </message>
+        <message id="menu.hybridrt.debug.ids">
+            <source>Stable surfel IDs</source>
+            <translation>ID surfel cố định</translation>
+        </message>
+        <message id="menu.hybridrt.debug.lifecycle">
+            <source>Surfel lifecycle</source>
+            <translation>Vòng đời surfel</translation>
+        </message>
+        <message id="menu.hybridrt.debug.freeze">
+            <source>Freeze surfel updates</source>
+            <translation>Đóng băng cập nhật surfel</translation>
+        </message>
         <message id="menu.hybridrt.surfelgi">
             <source>SurfelGI Diffuse GI</source>
             <translation>GI khuếch tán SurfelGI</translation>

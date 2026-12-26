@@ -1701,6 +1701,11 @@ inline constexpr TranslationMessage kTranslationMessages[] = {
     {QT_TRID_NOOP("menu.hybridrt.debug.rays"), "Rays this frame"},
     {QT_TRID_NOOP("menu.hybridrt.debug.contributors"), "Effective contributors"},
     {QT_TRID_NOOP("menu.hybridrt.debug.freshness"), "Updated weight"},
+    {QT_TRID_NOOP("menu.hybridrt.debug.raw_disks"), "Raw surfel irradiance disks"},
+    {QT_TRID_NOOP("menu.hybridrt.debug.accumulated"), "Accumulated surfel irradiance disks"},
+    {QT_TRID_NOOP("menu.hybridrt.debug.ids"), "Stable surfel IDs"},
+    {QT_TRID_NOOP("menu.hybridrt.debug.lifecycle"), "Surfel lifecycle"},
+    {QT_TRID_NOOP("menu.hybridrt.debug.freeze"), "Freeze surfel updates"},
     {QT_TRID_NOOP("menu.hybridrt.surfelgi"), "SurfelGI Diffuse GI"},
     //% "SSR + Out-of-Screen PT Fallback"
     {QT_TRID_NOOP("menu.hybridrt.ssrpt"), "SSR + Out-of-Screen PT Fallback"},

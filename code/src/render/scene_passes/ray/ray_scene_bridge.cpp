@@ -793,9 +793,9 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
     const bool useTaa = inConfig.aaMode == RayAntiAliasingMode::TAA;
     const bool keepHistory = useTaa || NeedsScreen(sceneList);
     const bool useScreenAo = inConfig.enableSSDO && !inConfig.hybridRtao;
-    if (!rt.frameComplete || resized || sceneChanged || seek ||
-        HybridCameraCut(rt, sceneList.camera) || useScreenAo != bool(rt.gtaoHistory) ||
-        keepHistory != bool(rt.taaHistory)) {
+    const bool invalidateWorld = !rt.frameComplete || resized || sceneChanged || seek;
+    if (invalidateWorld || HybridCameraCut(rt, sceneList.camera) ||
+        useScreenAo != bool(rt.gtaoHistory) || keepHistory != bool(rt.taaHistory)) {
         if (!retirePrevious(false)) {
             rt.frameComplete = false;
             return false;
@@ -803,7 +803,7 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
         if (sceneChanged)
             rt.ClearSceneAssetsLocked();
         rt.ClearMotionLocked();
-        rt.hybrid.ResetHistory();
+        rt.hybrid.ResetHistory(inConfig.freezeSurfels && !invalidateWorld);
         rt.taaFrameIndex = 0;
         rt.gtaoFrameIndex = 0;
         if (rt.gtaoHistory) {
@@ -1356,9 +1356,9 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
         });
     }
 
-    // Inspect the gather after storing the unmodified TAA / screen history.
+    // Inspect surfels after storing the unmodified TAA / screen history.
     if (handles.hybridGiTex && scene.config.surfelDebug != SurfelDebugView::Off) {
-        const auto diagnostics = rt.hybrid.GiAtrousTexture(1);
+        const auto diagnostics = rt.hybrid.SurfelDebugTexture(scene.config.surfelDebug);
         auto debug = graph.AddPass("RaySurfelDebugView");
         debug.UseColorBuffer(handles.finalAa, 0, LoadOp::Clear, StoreOp::Store, Color{0, 0, 0, 1});
         debug.AllowPassCulling(false);
@@ -1708,8 +1708,10 @@ RayConfig ResolveRayConfig(const SceneDisplayOptions& display,
         if (cfg.hybridRtEnabled && cfg.hybridSsrPtFallback)
             cfg.enableSSR = true;
     }
-    if (cfg.hybridRtEnabled && cfg.hybridSurfelGi)
+    if (cfg.hybridRtEnabled && cfg.hybridSurfelGi) {
         cfg.surfelDebug = display.hybridRt.surfelDebug;
+        cfg.freezeSurfels = display.hybridRt.freezeSurfels;
+    }
     cfg.SetAoMode(display.hybridRt.ao);
     return cfg;
 }

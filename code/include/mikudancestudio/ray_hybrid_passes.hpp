@@ -76,14 +76,16 @@ public:
                       std::string& reason, bool allowHistory = true, bool hasMotionVectors = false,
                       bool hasGlassMask = false);
     bool UpdateSurfelGiParams(const RaySceneInputs& scene, std::string& reason,
-                              bool allowHistory = true, bool hasMotionVectors = false);
+                              bool allowHistory = true, bool hasMotionVectors = false,
+                              bool hasGlassMask = false);
     bool UpdateSsrPtParams(const RaySceneInputs& scene, bool useSurfelGi, std::string& reason,
                            bool allowHistory = true, bool hasMotionVectors = false,
                            bool glassOnly = false, bool traceGlass = false);
 
     // Advance temporal ping-pong states and record previous camera matrices after Execute().
     void CommitFrame();
-    void ResetHistory();
+    // Camera cuts invalidate screen history even when inspecting a frozen world cache.
+    void ResetHistory(bool keepSurfelCache = false);
     void Release();
 
     // Read back Rgba16Float outputs unpacked to linear float4 per pixel (for tests/diagnostics).
@@ -187,6 +189,11 @@ public:
     graphics::GraphicsBufferHandle SurfelPoolOutBuffer() const {
         return surfelPool_[surfelPoolIndex_ ^ 1u];
     }
+    bool SurfelsFrozen() const { return surfelsFrozen_; }
+    // A frozen frame reads the last committed pool without dispatching a trace.
+    graphics::GraphicsBufferHandle CurrentSurfelPool() const {
+        return surfelsFrozen_ ? SurfelPoolInBuffer() : SurfelPoolOutBuffer();
+    }
     graphics::GraphicsBufferHandle SurfelStampBuffer() const { return surfelStamp_; }
     graphics::GraphicsBufferHandle SurfelAllocateParamsBuffer() const {
         return surfelAllocateParams_;
@@ -214,6 +221,9 @@ public:
         return giHistoryBuffers_[giHistoryIndex_ ^ 1u];
     }
     graphics::ComputeTextureHandle RawSurfelGiTexture() const { return rawSurfelGi_; }
+    graphics::ComputeTextureHandle SurfelDebugTexture(SurfelDebugView view) const {
+        return IsSurfelDiskView(view) ? surfelDisks_ : GiAtrousTexture(1);
+    }
     graphics::ComputeTextureHandle GiAtrousTexture(std::uint32_t index) const {
         return giAtrousPing_[index & 1u];
     }
@@ -264,8 +274,9 @@ public:
     static constexpr std::uint32_t kSurfelTileSize = 4;
     // Shared with ray_hybrid_surfel_gi.hlsl. Addresses are in uint32 words.
     static constexpr std::uint32_t kSurfelStatsOffset = 2u * kSurfelTotalSlots;
-    static constexpr std::uint32_t kSurfelRequestsOffset =
-        kSurfelStatsOffset + 4u * kSurfelTotalSlots;
+    static constexpr std::uint32_t kSurfelRawOffset = kSurfelStatsOffset + 4u * kSurfelTotalSlots;
+    static constexpr std::uint32_t kSurfelBirthOffset = kSurfelRawOffset + 2u * kSurfelTotalSlots;
+    static constexpr std::uint32_t kSurfelRequestsOffset = kSurfelBirthOffset + kSurfelTotalSlots;
     static constexpr std::uint32_t kSurfelGuideOffset =
         kSurfelRequestsOffset + kSurfelTotalSlots + kSurfelTotalSlots / 64u + 1u;
     static constexpr std::uint32_t kSurfelGuideWords = 6u * 6u / 2u;
@@ -369,7 +380,9 @@ private:
         18u; // >= SURFEL_MAX_AGE + 2 so O(1) invalidation never underflows
     std::uint32_t activeGiAtrousIterations_ = 1;
     bool hasGiHistory_ = false;
+    bool hasSurfelCache_ = false;
     bool surfelGiPrepared_ = false;
+    bool surfelsFrozen_ = false;
 
     graphics::ComputeProgramHandle surfelAllocateProgram_{};
     graphics::ComputeProgramHandle surfelTraceProgram_{};
@@ -391,6 +404,7 @@ private:
     std::array<graphics::GraphicsBufferHandle, 2> giHistoryBuffers_{};
 
     graphics::ComputeTextureHandle rawSurfelGi_{};
+    graphics::ComputeTextureHandle surfelDisks_{};
     std::array<graphics::ComputeTextureHandle, 2> giAtrousPing_{};
     graphics::ComputeTextureHandle outputGi_{};
 
@@ -542,7 +556,8 @@ public:
                                 graphics::RenderGraphTextureHandle gbufferDepth,
                                 graphics::RenderGraphBufferHandle paramsBuf,
                                 graphics::RenderGraphBufferHandle surfelPool,
-                                graphics::RenderGraphBufferHandle surfelStamp, Phase phase);
+                                graphics::RenderGraphBufferHandle surfelStamp, Phase phase,
+                                graphics::RenderGraphTextureHandle glassMask = {});
     void Setup(graphics::RenderGraphPassBuilder& builder) override;
     void Execute(graphics::RenderGraphContext& context) override;
 
@@ -554,6 +569,7 @@ private:
     graphics::RenderGraphBufferHandle surfelPool_{};
     graphics::RenderGraphBufferHandle surfelStamp_{};
     Phase phase_;
+    graphics::RenderGraphTextureHandle glassMask_{};
 };
 
 class RayHybridSurfelTracePass final : public graphics::RenderGraphPass {
@@ -597,7 +613,8 @@ public:
                               graphics::RenderGraphBufferHandle surfelIn,
                               graphics::RenderGraphBufferHandle surfelStamp,
                               graphics::ComputeTextureHandle rawGiOut,
-                              graphics::RenderGraphBufferHandle currHistory);
+                              graphics::RenderGraphBufferHandle currHistory,
+                              graphics::RenderGraphTextureHandle glassMask = {});
     void Setup(graphics::RenderGraphPassBuilder& builder) override;
     void Execute(graphics::RenderGraphContext& context) override;
 
@@ -610,6 +627,7 @@ private:
     graphics::RenderGraphBufferHandle surfelStamp_{};
     graphics::ComputeTextureHandle rawGiOut_{};
     graphics::RenderGraphBufferHandle currHistory_{};
+    graphics::RenderGraphTextureHandle glassMask_{};
 };
 
 class RayHybridGiSvgfTemporalPass final : public graphics::RenderGraphPass {

@@ -918,29 +918,37 @@ Image Gather(const std::vector<Surfel>& active) {
     return expected;
 }
 
-void AllocateSurfels(RayHybridRtResources& rt) {
-    FlatGraph g;
+void AllocateSurfels(RayHybridRtResources& rt, float glassDepth = 0.f, float depth = 2.f) {
+    FlatGraph g(rt.GiWidth(), rt.GiHeight());
+    if (depth != 2.f)
+        g.depth = g.Clear("receiver depth", {depth, 0, .75f, 1});
+    RenderGraphTextureHandle mask{};
+    if (glassDepth > 0.f)
+        mask = g.Clear("glass depth", {glassDepth, 0, 0, 1});
     const auto pool = g.Buffer(rt.SurfelPoolInBuffer());
     const auto stamp = g.Buffer(rt.SurfelStampBuffer());
     g.graph.AddPass<RayHybridSurfelAllocatePass>(
         "allocate", rt, g.normal, g.depth, g.Buffer(rt.SurfelAllocateParamsBuffer()), pool, stamp,
-        RayHybridSurfelAllocatePass::Phase::Allocate);
+        RayHybridSurfelAllocatePass::Phase::Allocate, mask);
     g.graph.AddPass<RayHybridSurfelAllocatePass>(
         "resolve", rt, g.normal, g.depth, g.Buffer(rt.SurfelResolveParamsBuffer()), pool, stamp,
-        RayHybridSurfelAllocatePass::Phase::Resolve);
+        RayHybridSurfelAllocatePass::Phase::Resolve, mask);
     g.Run(2);
 }
 
-Image SampleGi(RayHybridRtResources& rt) {
+Image SampleGi(RayHybridRtResources& rt, bool disks = false) {
+    const auto target = disks ? rt.SurfelDebugTexture(mikudancestudio::SurfelDebugView::RawDisks)
+                              : rt.RawSurfelGiTexture();
+    const auto params = disks ? rt.SurfelDebugParamsBuffer() : rt.SurfelSampleParamsBuffer();
     {
         FlatGraph g;
         g.graph.AddPass<RayHybridSurfelSamplePass>(
-            "sample", rt, g.normal, g.depth, g.Buffer(rt.SurfelSampleParamsBuffer()),
-            g.Buffer(rt.SurfelPoolOutBuffer()), g.Buffer(rt.SurfelStampBuffer()),
-            g.Texture(rt.RawSurfelGiTexture()), g.Buffer(rt.CurrGiHistoryBuffer()));
+            "sample", rt, g.normal, g.depth, g.Buffer(params), g.Buffer(rt.SurfelPoolOutBuffer()),
+            g.Buffer(rt.SurfelStampBuffer()), g.Texture(target),
+            g.Buffer(rt.CurrGiHistoryBuffer()));
         g.Run();
     }
-    return ReadTexture(rt.RawSurfelGiTexture());
+    return ReadTexture(target);
 }
 
 Image CheckSurfels(RayHybridRtResources& rt, const std::string& prefix) {
@@ -989,6 +997,8 @@ Image CheckSurfels(RayHybridRtResources& rt, const std::string& prefix) {
     TraceSurfels(rt);
     const auto traced = ReadBuffer<Surfel>(rt.SurfelPoolOutBuffer(), Slots);
     std::vector<Surfel> active;
+    const auto batches =
+        ReadBuffer<unsigned>(rt.SurfelStampBuffer(), RayHybridRtResources::kSurfelRequestsOffset);
     Image predicted(Pixels), measured(Pixels);
     for (unsigned slot : slots) {
         const auto& s = traced[slot];
@@ -996,6 +1006,13 @@ Image CheckSurfels(RayHybridRtResources& rt, const std::string& prefix) {
         Require(p == allocated[slot].positionRadius && s.normalWeight == Pixel{0, 0, -1, 1} &&
                     s.radianceAge[3] == float(stamps[slot]),
                 "incorrect first trace weight/stamp");
+        // On the first update the pool has no history. Its RGB must equal the raw batch.
+        const auto base = RayHybridRtResources::kSurfelRawOffset + 2 * slot;
+        for (int c = 0; c < 3; ++c) {
+            const auto half = std::uint16_t(batches[base + c / 2] >> (16 * (c % 2)));
+            Require(std::abs(HalfToFloat(half) - s.radianceAge[c]) < .001f,
+                    "wrong RGB recorded for first ray batch");
+        }
         const int x = int((1 + p[0]) * Size / 2);
         const int y = int((1 - p[1]) * Size / 2);
         // Diffuse view factor of a parallel half-plane. Allow finite panel
@@ -1045,6 +1062,10 @@ void CheckExpiry(RayHybridRtResources& rt, const RaySceneInputs& scene) {
             for (unsigned j = 0; j < 4; ++j)
                 Require(stats[RayHybridRtResources::kSurfelStatsOffset + slot * 4 + j] == 0,
                         "recycled surfel retained temporal statistics");
+            const auto base = RayHybridRtResources::kSurfelRawOffset + 2 * slot;
+            Require(stats[base] == 0 && stats[base + 1] == 0, "recycled surfel retained raw RGB");
+            Require(stats[RayHybridRtResources::kSurfelBirthOffset + slot] == after[slot],
+                    "recycled slot retained the old identity");
             ++recycled;
         }
     }
@@ -1136,6 +1157,105 @@ void CheckSurfelCrease(RayHybridRtResources& rt) {
     const auto repaired = SampleGi(rt)[center];
     Require(repaired[3] > 0.01f && repaired[0] == 0 && repaired[1] == 0 && repaired[2] > 0.99f,
             "GI gap at a crease must use only coplanar light");
+}
+
+void CheckRawSurfelDisks(RayHybridRtResources& rt, const std::string& prefix) {
+    auto scene = Plane();
+    scene.config.surfelDebug = mikudancestudio::SurfelDebugView::RawDisks;
+    std::string reason;
+    Require(rt.UpdateSurfelGiParams(scene, reason), reason);
+
+    // The first disk crosses two cell boundaries. Both have green history, but
+    // the latest ray batches are red and blue. A third disk is behind the plane.
+    const std::vector<Surfel> active = {
+        {{-.03125f, .03125f, 2, .475f}, {0, 0, -1, 1}, {0, 1, 0, 1}},
+        {{.21875f, .03125f, 2, .475f}, {0, 0, -1, 1}, {0, 1, 0, 1}},
+        {{.53125f, .03125f, 2.125f, .475f}, {0, 0, -1, 1}, {0, 1, 0, 1}}};
+    SeedSurfels(rt, active);
+    auto words =
+        ReadBuffer<unsigned>(rt.SurfelStampBuffer(), RayHybridRtResources::kSurfelRequestsOffset);
+    const unsigned now = *std::max_element(words.begin(), words.begin() + Slots);
+    for (unsigned i = 0; i < active.size(); ++i) {
+        const auto slot =
+            PlaneCell(active[i].positionRadius) * RayHybridRtResources::kSurfelSlotsPerCell + i;
+        // Seed mature disks at full size, independent of the previous allocator test.
+        words[RayHybridRtResources::kSurfelBirthOffset + slot] = now - 5u;
+        const auto base = RayHybridRtResources::kSurfelRawOffset + 2 * slot;
+        words[base] = i == 1 ? 0 : 0x3c00u;     // red 1.0
+        words[base + 1] = i == 1 ? 0x3400u : 0; // blue 0.25
+    }
+    // A coarser level stays resident beyond its eight-frame visual handoff.
+    auto pool = ReadBuffer<Surfel>(rt.SurfelPoolOutBuffer(), Slots);
+    const Pixel coarse{-.53125f, .03125f, 2, .95f};
+    const auto old = PlaneCell(coarse, 1.f, 1) * RayHybridRtResources::kSurfelSlotsPerCell;
+    Require(words[old] == 0, "unexpected coarse fixture collision");
+    pool[old] = {coarse, {0, 0, -1, 5}, {1, 1, 0, 1}};
+    words[RayHybridRtResources::kSurfelBirthOffset + old] = now - 12u;
+    words[old] = now - 9u;
+    words[RayHybridRtResources::kSurfelRawOffset + old * 2] = 0x3c003c00u;
+    Require(Graphics::WriteBuffer(rt.SurfelPoolOutBuffer(),
+                                  {pool.data(), pool.size() * sizeof(Surfel)}, reason),
+            reason);
+    Require(Graphics::WriteBuffer(rt.SurfelStampBuffer(),
+                                  {words.data(), words.size() * sizeof(unsigned)}, reason),
+            reason);
+    Image expected(Pixels, Pixel{.035f, .035f, .035f, 1.f});
+    for (int y = 14; y <= 16; ++y) {
+        for (int x = 14; x <= 16; ++x) {
+            // A radius of 1.064 pixels excludes the four diagonal neighbors.
+            if (x != 15 && y != 15)
+                continue;
+            expected[y * Size + x] = {1, 0, 0, 1};
+            expected[y * Size + x + 4] = {0, 0, .537099f, 1}; // sRGB(0.25)
+        }
+    }
+    Require(Compare(prefix + "surfel_raw_disks", Size, expected, SampleGi(rt, true), .001f, .0001),
+            "raw surfel disks blended, filtered, or visible through geometry");
+
+    using View = mikudancestudio::SurfelDebugView;
+    const auto draw = [&](View view) {
+        scene.config.surfelDebug = view;
+        Require(rt.UpdateSurfelGiParams(scene, reason), reason);
+        return SampleGi(rt, true);
+    };
+    for (auto& pixel : expected)
+        if (pixel[0] != pixel[2])
+            pixel = {0, 1, 0, 1};
+    Require(Compare(prefix + "surfel_accumulated_disks", Size, expected,
+                    draw(View::AccumulatedDisks), .001f, .0001),
+            "accumulated disks did not preserve the individual green histories");
+    constexpr unsigned center = 15 * Size + 15;
+    const auto ids = draw(View::IdDisks);
+    const auto slot = PlaneCell(active.front().positionRadius) * 4;
+    const auto birth = RayHybridRtResources::kSurfelBirthOffset + slot;
+    const auto upload = [&] {
+        Require(Graphics::WriteBuffer(rt.SurfelStampBuffer(),
+                                      {words.data(), words.size() * sizeof(unsigned)}, reason),
+                reason);
+    };
+    words[RayHybridRtResources::kSurfelRawOffset + slot * 2] = 0;
+    upload();
+    Require(ids == draw(View::IdDisks) && ids[center] != ids[center + 4],
+            "ID changed with lighting or two independent IDs matched");
+    words[birth] = now;
+    words[old] = now - 1;
+    upload();
+    const auto newDisk = draw(View::Lifecycle);
+    Require(newDisk[center][0] > .9f && newDisk[center][1] > .7f && newDisk[center - 8][0] > .9f &&
+                newDisk[center - 8][1] < .3f,
+            "new and retiring surfels should be yellow and red");
+    const auto newborn = draw(View::IdDisks);
+    Require(newborn[center - Size] == newborn.front() && ids[center - Size] == ids[center],
+            "newly allocated disk did not grow into its full footprint");
+    const auto firstId = newborn[center];
+    words[birth] = now - 5;
+    words[RayHybridRtResources::kSurfelStatsOffset + slot * 4 + 3] = 0u;
+    upload();
+    Require(firstId != draw(View::IdDisks)[center] && draw(View::Lifecycle)[center][2] > .9f,
+            "reallocated slot needs a new ID and skipped mature points should be blue");
+    words[RayHybridRtResources::kSurfelStatsOffset + slot * 4 + 3] = 1u;
+    upload();
+    Require(draw(View::Lifecycle)[center][1] > .85f, "updated mature point should be green");
 }
 
 // Trace one fresh receiver at z=2 after the two bootstrap frames. The
@@ -1332,6 +1452,189 @@ void CheckSurfelDensity() {
     Require(extra(true) > 0, "GI density did not respond to a crease");
 }
 
+// Give each pixel its own cell. Leave one hole in each 4x4 tile, cycling
+// through all 16 lane positions, including partial tiles on both edges.
+void CheckPixelCoverage() {
+    constexpr unsigned extent = 17;
+    constexpr float cell = .125f;
+    auto scene = Plane();
+    scene.width = scene.height = extent;
+    scene.camera.tanHalfFovX = scene.camera.tanHalfFovY = extent * cell / 4;
+    scene.camera.viewInverse.m[12] = scene.camera.viewInverse.m[13] = cell * .5f;
+    scene.camera.view.m[12] = scene.camera.view.m[13] = -cell * .5f;
+    scene.config.hybridSurfelCellSize = cell;
+    RayHybridRtResources rt;
+    Build(rt, scene);
+    AllocateSurfels(rt);
+    auto stamps = ReadBuffer<unsigned>(rt.SurfelStampBuffer(), Slots);
+    const auto stamp = *std::max_element(stamps.begin(), stamps.end());
+    std::fill(stamps.begin(), stamps.end(), 0u);
+    std::vector<Surfel> pool(Slots);
+    std::vector<Pixel> holes;
+    for (unsigned y = 0; y < extent; ++y) {
+        for (unsigned x = 0; x < extent; ++x) {
+            const Pixel pos{(int(x) - 7.5f) * cell, (8.5f - int(y)) * cell, 2.f, .95f * cell};
+            if ((x == 16 || x % 4 == (y / 4) % 4) && (y == 16 || y % 4 == (x / 4) % 4)) {
+                holes.push_back(pos);
+                continue;
+            }
+            const auto base = PlaneCell(pos, cell) * 4;
+            auto slot = base;
+            while (slot < base + 4 && stamps[slot])
+                ++slot;
+            Require(slot < base + 4, "pixel coverage fixture overflow");
+            stamps[slot] = stamp;
+            pool[slot] = {pos, {0, 0, -1, 5}, {.1f, .2f, .3f, 1}};
+        }
+    }
+    std::string reason;
+    Require(Graphics::WriteBuffer(rt.SurfelPoolInBuffer(),
+                                  {pool.data(), pool.size() * sizeof(Surfel)}, reason),
+            reason);
+    Require(Graphics::WriteBuffer(rt.SurfelStampBuffer(),
+                                  {stamps.data(), stamps.size() * sizeof(unsigned)}, reason),
+            reason);
+    AllocateSurfels(rt);
+    const auto filled = ReadBuffer<Surfel>(rt.SurfelPoolInBuffer(), Slots);
+    for (const auto& pos : holes) {
+        auto start = filled.begin() + PlaneCell(pos, cell) * 4;
+        Require(std::any_of(start, start + 4,
+                            [&](const Surfel& s) {
+                                return std::abs(s.positionRadius[0] - pos[0]) < .0001f &&
+                                       std::abs(s.positionRadius[1] - pos[1]) < .0001f &&
+                                       s.positionRadius[3] > 0.f;
+                            }),
+                "missed a one-pixel G-buffer hole");
+    }
+    Require(holes.size() == 25, "invalid tile fixture");
+}
+
+// A wall with many contenders per cell must spread along both axes.
+// Resize the same live anchors by changing FOV and then view depth.
+void CheckProjectedSurfels() {
+    constexpr unsigned extent = 256;
+    constexpr float cell = .3125f;
+    auto scene = Plane();
+    scene.width = scene.height = extent;
+    scene.config.hybridSurfelCellSize = cell;
+    RayHybridRtResources rt;
+    Build(rt, scene);
+    AllocateSurfels(rt);
+    auto pool = ReadBuffer<Surfel>(rt.SurfelPoolInBuffer(), Slots);
+    constexpr float radius = 26.f * 2.f / extent;
+    unsigned count = 0;
+    float spanX = 0, spanY = 0;
+    for (unsigned base = 0; base < Slots; base += 4) {
+        const auto& first = pool[base].positionRadius;
+        if (!first[3])
+            continue;
+        const float x = std::floor(first[0] / cell);
+        const float y = std::floor(first[1] / cell);
+        if (x < -3 || x >= 3 || y < -3 || y >= 3)
+            continue;
+        unsigned mask = 0;
+        float loX = 1, hiX = 0, loY = 1, hiY = 0;
+        for (unsigned j = 0; j < 4; ++j) {
+            const auto& p = pool[base + j].positionRadius;
+            if (p[3] <= 0 || std::floor(p[0] / cell) != x || std::floor(p[1] / cell) != y)
+                continue;
+            Require(std::abs(p[3] - radius) < .0001f, "incorrect projected support");
+            const float u = p[0] / cell - x, v = p[1] / cell - y;
+            mask |= 1u << (unsigned(u >= .5f) + 2 * unsigned(v >= .5f));
+            loX = (std::min)(loX, u);
+            hiX = (std::max)(hiX, u);
+            loY = (std::min)(loY, v);
+            hiY = (std::max)(hiY, v);
+        }
+        if (mask == 15) {
+            ++count;
+            spanX += hiX - loX;
+            spanY += hiY - loY;
+        }
+    }
+    Require(count >= 24 && spanX > .5f * count && spanY > .5f * count &&
+                std::abs(spanX - spanY) < .15f * count,
+            "directional bias in flat-wall allocation");
+
+    // Keep a real traced pool in world space. Dolly back by half a unit
+    // while leaving the G-buffer plane fixed at world z=2.
+    TraceSurfels(rt);
+    rt.CommitFrame();
+    const auto anchors = ReadBuffer<Surfel>(rt.SurfelPoolInBuffer(), Slots);
+    const auto check = [&](float fov, float depth) {
+        scene.camera.tanHalfFovX = scene.camera.tanHalfFovY = fov;
+        scene.camera.viewInverse.m[14] = 2.f - depth;
+        scene.camera.view.m[14] = depth - 2.f;
+        Prepare(rt, scene);
+        AllocateSurfels(rt, 0.f, depth);
+        const auto updated = ReadBuffer<Surfel>(rt.SurfelPoolInBuffer(), Slots);
+        const float expected = 26.f * 2.f * fov * depth / extent;
+        unsigned preserved = 0;
+        for (unsigned i = 0; i < Slots; ++i) {
+            const auto& s = updated[i];
+            if (anchors[i].normalWeight[3] < .5f ||
+                std::abs(s.positionRadius[3] - expected) > .0001f)
+                continue;
+            for (int k = 0; k < 3; ++k)
+                Require(s.positionRadius[k] == anchors[i].positionRadius[k], "moved world anchor");
+            Require(s.radianceAge == anchors[i].radianceAge &&
+                        s.normalWeight == anchors[i].normalWeight,
+                    "camera motion erased GI history");
+            ++preserved;
+        }
+        Require(preserved >= 80, "too few live anchors followed the projected radius");
+    };
+    check(.60f, 2.f);
+    check(.50f, 2.5f);
+}
+
+// Zoom a front-facing plane through the 56 px base/detail boundary. Both
+// grids should own visible patches in the band. A quick reversal must reuse
+// the same generation, not re-seed the entire plane.
+void CheckSurfelHandoff() {
+    auto scene = Plane();
+    scene.width = scene.height = 256;
+    constexpr float cell = .4375f;
+    scene.config.hybridSurfelCellSize = cell;
+    RayHybridRtResources rt;
+    Build(rt, scene);
+    const auto step = [&](float fov) {
+        scene.camera.tanHalfFovX = scene.camera.tanHalfFovY = fov;
+        Prepare(rt, scene);
+        AllocateSurfels(rt);
+        TraceSurfels(rt);
+        rt.CommitFrame();
+        return ReadBuffer<unsigned>(rt.SurfelStampBuffer(),
+                                    RayHybridRtResources::kSurfelRequestsOffset);
+    };
+    const auto original = step(.6f);
+    const auto middle = step(.5f);
+    auto pool = ReadBuffer<Surfel>(rt.SurfelPoolInBuffer(), Slots);
+    const auto now = *std::max_element(middle.begin(), middle.begin() + Slots);
+    unsigned coarse = 0, fine = 0;
+    for (unsigned slot = 0; slot < Slots; ++slot) {
+        if (middle[slot] != now)
+            continue;
+        if (pool[slot].positionRadius[3] < .5f * cell)
+            ++fine;
+        else
+            ++coarse;
+    }
+    Require(fine >= 16 && coarse >= 16, "a whole plane switched grids in one frame");
+    step(.43f);
+    const auto back = step(.6f);
+    unsigned initial = 0, restored = 0;
+    for (unsigned slot = 0; slot < Slots; ++slot) {
+        if (!original[slot])
+            continue;
+        ++initial;
+        auto birth = RayHybridRtResources::kSurfelBirthOffset + slot;
+        if (back[slot] == now + 2u && original[birth] == back[birth])
+            ++restored;
+    }
+    Require(initial > 0 && restored > initial * 3 / 4, "short zoom erased world-space anchors");
+}
+
 // At z=6 the distance grid has 0.4-unit cells. A sphere of radius
 // 0.32 needs a finer grid for its changing normals. The adjacent flat
 // receiver should stay on the original level at the same distance.
@@ -1447,6 +1750,23 @@ void CheckCascadeBlend() {
     stamps[coarse] = 0;
     upload();
     Require(SampleGi(rt)[pixel][0] > .99f, "GI dropped the only available cascade");
+
+    // A newly revealed coarse cell must share coplanar irradiance beyond
+    // the compact disc. Once both estimates settle, recover local detail.
+    stamps[coarse] = stamp;
+    const auto neighbor = seed(1, 1, 2.f * size, {0, 1, 0, 1});
+    upload();
+    const auto gather = [&](float observations) {
+        pool[coarse].normalWeight[3] = pool[neighbor].normalWeight[3] = observations;
+        Require(Graphics::WriteBuffer(rt.SurfelPoolOutBuffer(),
+                                      {pool.data(), pool.size() * sizeof(Surfel)}, reason),
+                reason);
+        return SampleGi(rt)[pixel];
+    };
+    const auto fresh = gather(1.f);
+    Require(fresh[1] > .15f && fresh[1] < .45f && std::abs(fresh[1] + fresh[2] - 1.f) < .01f,
+            "new coarse receiver missing coplanar support");
+    Require(gather(16.f)[2] > .99f, "settled receiver lost local irradiance");
 }
 
 void CheckGiRefresh() {
@@ -1936,8 +2256,12 @@ int main(int argc, char** argv) {
         CheckExpiry(rt, scene);
         CheckHashCollision(rt, prefix);
         CheckSurfelCrease(rt);
+        CheckRawSurfelDisks(rt, prefix);
         CheckSurfelAllocationPressure();
         CheckSurfelDensity();
+        CheckPixelCoverage();
+        CheckProjectedSurfels();
+        CheckSurfelHandoff();
         CheckCascadeBlend();
         CheckCurvedGiCoverage();
         CheckGiRefresh();

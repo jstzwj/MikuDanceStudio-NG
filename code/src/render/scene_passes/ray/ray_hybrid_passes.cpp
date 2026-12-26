@@ -53,11 +53,12 @@ namespace {
 constexpr std::uint32_t kGroupSize = 8;
 constexpr std::uint32_t kSurfelMaxAge = 16;
 
-// Project a cell to about 1/10 of the viewport height at the near edge of
-// its cascade. Bound grid growth at narrow FOVs. All readers, including
-// reflected hits, must use the same transition distances as allocation.
-float SurfelCascadeStart(float cellSize, float tanHalfFovY) {
-    const float cells = std::clamp(5.0f / std::max(tanHalfFovY, 0.01f), 12.0f, 24.0f);
+// Keep the world grids stationary. Select a finer grid when one cell
+// would span over 56 pixels. Retain the small-viewport density floor.
+float SurfelCascadeStart(float cellSize, float tanHalfFovY, std::uint32_t height) {
+    const float fov = std::max(tanHalfFovY, 0.01f);
+    const float cells =
+        std::max(std::clamp(5.0f / fov, 12.0f, 24.0f), float(height) / (2.f * 56.f * fov));
     return std::max(cellSize * cells, 1.0f);
 }
 
@@ -637,6 +638,7 @@ graphics::ComputeProgramHandle CreateSurfelAllocateProgram(std::string& reason) 
     AddBinding(desc, graphics::ShaderBindingKind::Texture, 2);
     AddBinding(desc, graphics::ShaderBindingKind::StorageBuffer, 3, 0, false);
     AddBinding(desc, graphics::ShaderBindingKind::StorageBuffer, 4, 0, false);
+    AddBinding(desc, graphics::ShaderBindingKind::Texture, 7);
     return graphics::Graphics::CreateComputeProgram(desc, reason);
 }
 
@@ -743,6 +745,7 @@ graphics::ComputeProgramHandle CreateSurfelSampleProgram(std::string& reason) {
     AddBinding(desc, graphics::ShaderBindingKind::StorageBuffer, 4, 0, true);
     AddBinding(desc, graphics::ShaderBindingKind::StorageTexture, 5);
     AddBinding(desc, graphics::ShaderBindingKind::StorageBuffer, 6);
+    AddBinding(desc, graphics::ShaderBindingKind::Texture, 7);
     return graphics::Graphics::CreateComputeProgram(desc, reason);
 }
 
@@ -1349,7 +1352,8 @@ void RayHybridRtResources::ReleaseSurfelGiResources() {
             buf = {};
         }
     }
-    for (auto* tex : {&rawSurfelGi_, &giAtrousPing_[0], &giAtrousPing_[1], &outputGi_}) {
+    for (auto* tex :
+         {&rawSurfelGi_, &giAtrousPing_[0], &giAtrousPing_[1], &outputGi_, &surfelDisks_}) {
         if (*tex) {
             graphics::Graphics::Destroy(*tex);
             *tex = {};
@@ -1357,6 +1361,8 @@ void RayHybridRtResources::ReleaseSurfelGiResources() {
     }
     giWidth_ = giHeight_ = 0;
     hasGiHistory_ = false;
+    hasSurfelCache_ = false;
+    surfelsFrozen_ = false;
     surfelGiPrepared_ = false;
 }
 
@@ -1417,7 +1423,7 @@ void RayHybridRtResources::Release() {
     ResetHistory();
 }
 
-void RayHybridRtResources::ResetHistory() {
+void RayHybridRtResources::ResetHistory(bool keepSurfelCache) {
     if (glassHistory_)
         glassHistory_->Invalidate();
     if (mirrorHistory_)
@@ -1425,6 +1431,7 @@ void RayHybridRtResources::ResetHistory() {
     hasHistory_ = false;
     hasFocusHistory_ = false;
     hasGiHistory_ = false;
+    surfelsFrozen_ = false;
     hasReflHistory_ = false;
     shadowAoPrepared_ = false;
     surfelGiPrepared_ = false;
@@ -1434,7 +1441,10 @@ void RayHybridRtResources::ResetHistory() {
     giHistoryIndex_ = 0;
     reflHistoryIndex_ = 0;
     // Advancing surfelFrameStamp_ by > SURFEL_MAX_AGE invalidates all cached surfels in O(1).
-    surfelFrameStamp_ += kSurfelMaxAge + 2u;
+    if (!keepSurfelCache) {
+        hasSurfelCache_ = false;
+        surfelFrameStamp_ += kSurfelMaxAge + 2u;
+    }
     prevView_ = RayIdentityMatrix();
     prevViewProj_ = RayIdentityMatrix();
 }
@@ -2243,6 +2253,8 @@ bool RayHybridRtResources::EnsureSurfelGiResources(std::uint32_t width, std::uin
     giHalfRes_ = halfRes;
     giGuiding_ = guiding;
     hasGiHistory_ = false;
+    hasSurfelCache_ = false;
+    surfelsFrozen_ = false;
     return true;
 }
 
@@ -2555,7 +2567,8 @@ bool RayHybridRtResources::UpdateParams(const RaySceneInputs& scene, bool traceS
 }
 
 bool RayHybridRtResources::UpdateSurfelGiParams(const RaySceneInputs& scene, std::string& reason,
-                                                bool allowHistory, bool hasMotionVectors) {
+                                                bool allowHistory, bool hasMotionVectors,
+                                                bool hasGlassMask) {
     surfelGiPrepared_ = false;
     if (!SurfelGiValid() || scene.width != giWidth_ || scene.height != giHeight_) {
         reason = "hybrid_surfel_gi_not_ready";
@@ -2580,10 +2593,15 @@ bool RayHybridRtResources::UpdateSurfelGiParams(const RaySceneInputs& scene, std
     pAlloc.camPosCellSize[3] = cellSize;
     pAlloc.cameraFov[0] = scene.camera.tanHalfFovX;
     pAlloc.cameraFov[1] = scene.camera.tanHalfFovY;
-    pAlloc.cameraFov[2] = SurfelCascadeStart(cellSize, scene.camera.tanHalfFovY);
+    pAlloc.cameraFov[2] = SurfelCascadeStart(cellSize, scene.camera.tanHalfFovY, scene.height);
+    pAlloc.cameraFov[3] = hasGlassMask && hasGlass_ && emitterTriangleCount_ ? 1.f : 0.f;
     pAlloc.dimsFrame[0] = giWidth_;
     pAlloc.dimsFrame[1] = giHeight_;
+    // A cold or invalidated cache gets one population frame before freezing.
+    surfelsFrozen_ = scene.config.freezeSurfels && hasSurfelCache_;
     pAlloc.dimsFrame[2] = surfelFrameStamp_;
+    static_assert(kSurfelTileSize == 4 && kGroupSize == 8,
+                  "Surfel allocation uses four 4x4 tiles per 8x8 group");
     pAlloc.dimsFrame[3] = kSurfelTileSize;
     const auto baseRays = std::clamp(scene.config.hybridSurfelRaysPerSurfel, 1u, 32u);
     const auto slices = std::clamp(scene.config.hybridSurfelTimeSlice, 1u, 8u);
@@ -2667,14 +2685,25 @@ bool RayHybridRtResources::UpdateSurfelGiParams(const RaySceneInputs& scene, std
     pSample.cameraFov[0] = scene.camera.tanHalfFovX;
     pSample.cameraFov[1] = scene.camera.tanHalfFovY;
     pSample.cameraFov[2] = pAlloc.cameraFov[2];
+    pSample.cameraFov[3] = pAlloc.cameraFov[3];
     pSample.dimsFrame[0] = giTraceWidth_;
     pSample.dimsFrame[1] = giTraceHeight_;
-    pSample.dimsFrame[2] = surfelFrameStamp_;
+    pSample.dimsFrame[2] = surfelFrameStamp_ - (surfelsFrozen_ ? 1u : 0u);
     if (!graphics::Graphics::WriteBuffer(surfelSampleParams_, {&pSample, sizeof(pSample)}, reason))
         return false;
 
     if (scene.config.surfelDebug != SurfelDebugView::Off) {
         pSample.dimsFrame[3] = static_cast<std::uint32_t>(scene.config.surfelDebug);
+        if (IsSurfelDiskView(scene.config.surfelDebug)) {
+            // Keep disk edges at G-buffer resolution even when tracing at half resolution.
+            pSample.dimsFrame[0] = giWidth_;
+            pSample.dimsFrame[1] = giHeight_;
+            if (!surfelDisks_)
+                surfelDisks_ = graphics::Graphics::CreateComputeTexture(
+                    {giWidth_, giHeight_, graphics::GraphicsFormat::Rgba16Float}, reason);
+            if (!surfelDisks_)
+                return false;
+        }
         if (!surfelDebugParams_)
             surfelDebugParams_ = graphics::Graphics::CreateBuffer(
                 {graphics::BufferUsage::Constant, sizeof(pSample), true},
@@ -2811,7 +2840,7 @@ bool RayHybridRtResources::UpdateSsrPtParams(const RaySceneInputs& scene, bool u
     pSsr.bvhMatInfo[0] = bvhNodeCount_;
     pSsr.bvhMatInfo[1] = bvhTriangleOffset_;
     pSsr.bvhMatInfo[2] = (std::max)(materialCount_, 1u);
-    pSsr.bvhMatInfo[3] = surfelFrameStamp_;
+    pSsr.bvhMatInfo[3] = surfelFrameStamp_ - (surfelsFrozen_ ? 1u : 0u);
     pSsr.atlasInfo[0] = atlasWidth_;
     pSsr.atlasInfo[1] = atlasHeight_;
     pSsr.atlasInfo[2] = atlasEnabled_ ? 1u : 0u;
@@ -2819,7 +2848,7 @@ bool RayHybridRtResources::UpdateSsrPtParams(const RaySceneInputs& scene, bool u
     pSsr.skyboxInfo[0] = scene.skyboxTexture ? (std::max)(scene.skyboxMaxRange, 0.0f) : 0.0f;
     pSsr.skyLayout[0] = scene.skyboxSourceHeight;
     pSsr.skyboxInfo[1] = scene.config.skyboxRotation;
-    pSsr.skyboxInfo[3] = SurfelCascadeStart(cellSize, scene.camera.tanHalfFovY);
+    pSsr.skyboxInfo[3] = SurfelCascadeStart(cellSize, scene.camera.tanHalfFovY, scene.height);
     pSsr.skyboxInfo[2] = scene.config.SkyboxRadianceScale();
     FillHybridAnalyticLights(scene, pSsr.lightMeta, pSsr.lightPosRange, pSsr.lightColorType,
                              pSsr.lightDirOuter, pSsr.lightAux);
@@ -2937,10 +2966,13 @@ void RayHybridRtResources::CommitFrame() {
         hasFocusHistory_ = false;
     }
     if (surfelGiPrepared_) {
-        surfelPoolIndex_ ^= 1u;
+        if (!surfelsFrozen_) {
+            surfelPoolIndex_ ^= 1u;
+            ++surfelFrameStamp_;
+            hasSurfelCache_ = true;
+        }
         giHistoryIndex_ ^= 1u;
         hasGiHistory_ = true;
-        ++surfelFrameStamp_;
         surfelGiPrepared_ = false;
     }
     if (reflPrepared_) {
@@ -3210,9 +3242,10 @@ RayHybridSurfelAllocatePass::RayHybridSurfelAllocatePass(
     const RayHybridRtResources& resources, graphics::RenderGraphTextureHandle gbufferNormal,
     graphics::RenderGraphTextureHandle gbufferDepth, graphics::RenderGraphBufferHandle paramsBuf,
     graphics::RenderGraphBufferHandle surfelPool, graphics::RenderGraphBufferHandle surfelStamp,
-    Phase phase)
+    Phase phase, graphics::RenderGraphTextureHandle glassMask)
     : resources_(resources), gbufferNormal_(gbufferNormal), gbufferDepth_(gbufferDepth),
-      paramsBuf_(paramsBuf), surfelPool_(surfelPool), surfelStamp_(surfelStamp), phase_(phase) {
+      paramsBuf_(paramsBuf), surfelPool_(surfelPool), surfelStamp_(surfelStamp), phase_(phase),
+      glassMask_(glassMask) {
 }
 
 void RayHybridSurfelAllocatePass::Setup(graphics::RenderGraphPassBuilder& builder) {
@@ -3225,6 +3258,7 @@ void RayHybridSurfelAllocatePass::Setup(graphics::RenderGraphPassBuilder& builde
     bindings.graphRenderTextures.push_back({2, gbufferDepth_});
     bindings.buffers.push_back({3, surfelPool_});
     bindings.buffers.push_back({4, surfelStamp_});
+    bindings.graphRenderTextures.push_back({7, glassMask_ ? glassMask_ : gbufferDepth_});
     if (phase_ == Phase::Schedule) {
         builder.DispatchCompute(resources_.SurfelAllocateProgram(), bindings, 1, 1, 1);
         return;
@@ -3234,12 +3268,9 @@ void RayHybridSurfelAllocatePass::Setup(graphics::RenderGraphPassBuilder& builde
                                 GroupCount(RayHybridRtResources::kSurfelTotalSlots, 64u), 1);
         return;
     }
-    const std::uint32_t tilesX =
-        GroupCount(resources_.GiWidth(), RayHybridRtResources::kSurfelTileSize);
-    const std::uint32_t tilesY =
-        GroupCount(resources_.GiHeight(), RayHybridRtResources::kSurfelTileSize);
-    builder.DispatchCompute(resources_.SurfelAllocateProgram(), bindings, GroupCount(tilesX),
-                            GroupCount(tilesY), 1);
+    // One lane per full-resolution G-buffer pixel, including odd-sized edges.
+    builder.DispatchCompute(resources_.SurfelAllocateProgram(), bindings,
+                            GroupCount(resources_.GiWidth()), GroupCount(resources_.GiHeight()), 1);
 }
 
 void RayHybridSurfelAllocatePass::Execute(graphics::RenderGraphContext&) {
@@ -3291,16 +3322,18 @@ RayHybridSurfelSamplePass::RayHybridSurfelSamplePass(
     const RayHybridRtResources& resources, graphics::RenderGraphTextureHandle gbufferNormal,
     graphics::RenderGraphTextureHandle gbufferDepth, graphics::RenderGraphBufferHandle paramsBuf,
     graphics::RenderGraphBufferHandle surfelIn, graphics::RenderGraphBufferHandle surfelStamp,
-    graphics::ComputeTextureHandle rawGiOut, graphics::RenderGraphBufferHandle currHistory)
+    graphics::ComputeTextureHandle rawGiOut, graphics::RenderGraphBufferHandle currHistory,
+    graphics::RenderGraphTextureHandle glassMask)
     : resources_(resources), gbufferNormal_(gbufferNormal), gbufferDepth_(gbufferDepth),
       paramsBuf_(paramsBuf), surfelIn_(surfelIn), surfelStamp_(surfelStamp), rawGiOut_(rawGiOut),
-      currHistory_(currHistory) {
+      currHistory_(currHistory), glassMask_(glassMask) {
 }
 
 void RayHybridSurfelSamplePass::Setup(graphics::RenderGraphPassBuilder& builder) {
-    builder.SetName(rawGiOut_.value == resources_.GiAtrousTexture(1).value
-                        ? "RayHybridSurfelDebugPass"
-                        : "RayHybridSurfelSamplePass");
+    const bool disks =
+        rawGiOut_.value == resources_.SurfelDebugTexture(SurfelDebugView::RawDisks).value;
+    const bool debug = disks || rawGiOut_.value == resources_.GiAtrousTexture(1).value;
+    builder.SetName(debug ? "RayHybridSurfelDebugPass" : "RayHybridSurfelSamplePass");
     graphics::RenderGraphComputeBindings bindings;
     bindings.buffers.push_back({0, paramsBuf_});
     bindings.graphRenderTextures.push_back({1, gbufferNormal_});
@@ -3309,9 +3342,11 @@ void RayHybridSurfelSamplePass::Setup(graphics::RenderGraphPassBuilder& builder)
     bindings.buffers.push_back({4, surfelStamp_});
     bindings.graphStorageTextures.push_back({5, rawGiOut_});
     bindings.buffers.push_back({6, currHistory_});
+    bindings.graphRenderTextures.push_back({7, glassMask_ ? glassMask_ : gbufferDepth_});
     builder.DispatchCompute(resources_.SurfelSampleProgram(), bindings,
-                            GroupCount(resources_.GiTraceWidth()),
-                            GroupCount(resources_.GiTraceHeight()), 1);
+                            GroupCount(disks ? resources_.GiWidth() : resources_.GiTraceWidth()),
+                            GroupCount(disks ? resources_.GiHeight() : resources_.GiTraceHeight()),
+                            1);
 }
 
 void RayHybridSurfelSamplePass::Execute(graphics::RenderGraphContext&) {
@@ -3386,7 +3421,7 @@ bool AddRayHybridSurfelGiPasses(graphics::RenderGraph& graph, RayHybridRtResourc
         return false;
     }
     const bool hasMv = bool(handles.motionVectorMap);
-    if (!resources.UpdateSurfelGiParams(scene, localReason, true, hasMv)) {
+    if (!resources.UpdateSurfelGiParams(scene, localReason, true, hasMv, bool(handles.glassMask))) {
         if (reason)
             *reason = localReason;
         return false;
@@ -3396,58 +3431,64 @@ bool AddRayHybridSurfelGiPasses(graphics::RenderGraph& graph, RayHybridRtResourc
     const auto gGb4 = handles.gbufferOpaque[3];
     const auto gMv = hasMv ? handles.motionVectorMap : gGb4;
 
-    const auto gAllocParams = graph.ImportBuffer(resources.SurfelAllocateParamsBuffer());
-    const auto gResolveParams = graph.ImportBuffer(resources.SurfelResolveParamsBuffer());
-    const auto gTraceParams = graph.ImportBuffer(resources.SurfelTraceParamsBuffer());
     const auto gSampleParams = graph.ImportBuffer(resources.SurfelSampleParamsBuffer());
     const auto gGiTempParams = graph.ImportBuffer(resources.GiSvgfTemporalParamsBuffer());
 
-    const auto gPoolIn = graph.ImportBuffer(resources.SurfelPoolInBuffer());
-    const auto gPoolOut = graph.ImportBuffer(resources.SurfelPoolOutBuffer());
+    const auto gPoolOut = graph.ImportBuffer(resources.CurrentSurfelPool());
     const auto gStamp = graph.ImportBuffer(resources.SurfelStampBuffer());
     const auto gPrevHist = graph.ImportBuffer(resources.PrevGiHistoryBuffer());
     const auto gCurrHist = graph.ImportBuffer(resources.CurrGiHistoryBuffer());
-
-    const auto gPositions = graph.ImportBuffer(resources.PositionsBuffer());
-    const auto gNormals = graph.ImportBuffer(resources.NormalsBuffer());
-    const auto gIndices = graph.ImportBuffer(resources.IndicesBuffer());
-    const auto gTriMat = graph.ImportBuffer(resources.TriMaterialBuffer());
-    const auto gMaterials = graph.ImportBuffer(resources.MaterialsBuffer());
-    const auto gAtlas = graph.ImportTexture(resources.AlbedoAtlasTexture());
-    const auto gSkybox = graph.ImportTexture(scene.skyboxTexture ? scene.skyboxTexture
-                                                                 : resources.DummyWhiteTexture());
-
-    graphics::RenderGraphAccelerationStructureHandle gTlas{};
-    graphics::RenderGraphBufferHandle gBvh{};
-    if (resources.UsesRayQuery())
-        gTlas = graph.ImportAccelerationStructure(resources.Tlas());
-    else
-        gBvh = graph.ImportBuffer(resources.BvhBuffer());
 
     const auto gRawGi = graph.ImportComputeTexture(resources.RawSurfelGiTexture());
     const auto gPing0 = graph.ImportComputeTexture(resources.GiAtrousTexture(0));
     const auto gPing1 = graph.ImportComputeTexture(resources.GiAtrousTexture(1));
     const auto gOutGi = graph.ImportComputeTexture(resources.OutputGiTexture());
 
-    // 1. Select and resolve, then scan the per-group requests on the GPU.
-    using Phase = RayHybridSurfelAllocatePass::Phase;
-    const auto gScheduleParams = graph.ImportBuffer(resources.SurfelScheduleParamsBuffer());
-    graph.AddPass<RayHybridSurfelAllocatePass>("RayHybridSurfelAllocatePass", resources, gGb2, gGb4,
-                                               gAllocParams, gPoolIn, gStamp, Phase::Allocate);
-    graph.AddPass<RayHybridSurfelAllocatePass>("RayHybridSurfelResolvePass", resources, gGb2, gGb4,
-                                               gResolveParams, gPoolIn, gStamp, Phase::Resolve);
-    graph.AddPass<RayHybridSurfelAllocatePass>("RayHybridSurfelSchedulePass", resources, gGb2, gGb4,
-                                               gScheduleParams, gPoolIn, gStamp, Phase::Schedule);
+    if (!resources.SurfelsFrozen()) {
+        const auto gAllocParams = graph.ImportBuffer(resources.SurfelAllocateParamsBuffer());
+        const auto gResolveParams = graph.ImportBuffer(resources.SurfelResolveParamsBuffer());
+        const auto gTraceParams = graph.ImportBuffer(resources.SurfelTraceParamsBuffer());
+        const auto gPoolIn = graph.ImportBuffer(resources.SurfelPoolInBuffer());
+        const auto gPositions = graph.ImportBuffer(resources.PositionsBuffer());
+        const auto gNormals = graph.ImportBuffer(resources.NormalsBuffer());
+        const auto gIndices = graph.ImportBuffer(resources.IndicesBuffer());
+        const auto gTriMat = graph.ImportBuffer(resources.TriMaterialBuffer());
+        const auto gMaterials = graph.ImportBuffer(resources.MaterialsBuffer());
+        const auto gAtlas = graph.ImportTexture(resources.AlbedoAtlasTexture());
+        const auto gSkybox = graph.ImportTexture(
+            scene.skyboxTexture ? scene.skyboxTexture : resources.DummyWhiteTexture());
 
-    // 2. Trace budgeted hemisphere rays per active surfel (reading gPoolIn for recursive bounces,
-    //    writing EMA-updated radiance into gPoolOut).
-    graph.AddPass<RayHybridSurfelTracePass>(
-        "RayHybridSurfelTracePass", resources, gTraceParams, gPoolOut, gPoolIn, gStamp, gTlas, gBvh,
-        gPositions, gNormals, gIndices, gTriMat, gMaterials, gAtlas, gSkybox);
+        graphics::RenderGraphAccelerationStructureHandle gTlas{};
+        graphics::RenderGraphBufferHandle gBvh{};
+        if (resources.UsesRayQuery())
+            gTlas = graph.ImportAccelerationStructure(resources.Tlas());
+        else
+            gBvh = graph.ImportBuffer(resources.BvhBuffer());
+
+        // 1. Select and resolve, then scan the per-group requests on the GPU.
+        using Phase = RayHybridSurfelAllocatePass::Phase;
+        const auto gScheduleParams = graph.ImportBuffer(resources.SurfelScheduleParamsBuffer());
+        graph.AddPass<RayHybridSurfelAllocatePass>("RayHybridSurfelAllocatePass", resources, gGb2,
+                                                   gGb4, gAllocParams, gPoolIn, gStamp,
+                                                   Phase::Allocate, handles.glassMask);
+        graph.AddPass<RayHybridSurfelAllocatePass>("RayHybridSurfelResolvePass", resources, gGb2,
+                                                   gGb4, gResolveParams, gPoolIn, gStamp,
+                                                   Phase::Resolve, handles.glassMask);
+        graph.AddPass<RayHybridSurfelAllocatePass>("RayHybridSurfelSchedulePass", resources, gGb2,
+                                                   gGb4, gScheduleParams, gPoolIn, gStamp,
+                                                   Phase::Schedule, handles.glassMask);
+
+        // 2. Trace budgeted hemisphere rays per active surfel (reading gPoolIn for recursive bounces,
+        //    writing EMA-updated radiance into gPoolOut).
+        graph.AddPass<RayHybridSurfelTracePass>(
+            "RayHybridSurfelTracePass", resources, gTraceParams, gPoolOut, gPoolIn, gStamp, gTlas,
+            gBvh, gPositions, gNormals, gIndices, gTriMat, gMaterials, gAtlas, gSkybox);
+    }
 
     // 3. Smoothly gather world-space surfels from gPoolOut into screen-space HDR irradiance.
     graph.AddPass<RayHybridSurfelSamplePass>("RayHybridSurfelSamplePass", resources, gGb2, gGb4,
-                                             gSampleParams, gPoolOut, gStamp, gRawGi, gCurrHist);
+                                             gSampleParams, gPoolOut, gStamp, gRawGi, gCurrHist,
+                                             handles.glassMask);
 
     // 4. GI SVGF Temporal reprojection + moments + variance bootstrap.
     graph.AddPass<RayHybridGiSvgfTemporalPass>("RayHybridGiSvgfTemporalPass", resources, gGb2, gGb4,
@@ -3465,12 +3506,17 @@ bool AddRayHybridSurfelGiPasses(graphics::RenderGraph& graph, RayHybridRtResourc
                                                  outTex, gOutGi, iter + 1u == iterations);
     }
 
-    // The wavelet scratch texture is idle after the last filter. Re-run just the
-    // gather to inspect exactly the same pool without modifying the GI history.
+    // Heatmaps can reuse the idle wavelet texture. Disks have a full-resolution
+    // target. Both read the same traced pool without touching the GI history.
     if (scene.config.surfelDebug != SurfelDebugView::Off) {
         const auto debug = graph.ImportBuffer(resources.SurfelDebugParamsBuffer());
+        const auto target =
+            IsSurfelDiskView(scene.config.surfelDebug)
+                ? graph.ImportComputeTexture(resources.SurfelDebugTexture(scene.config.surfelDebug))
+                : gPing1;
         graph.AddPass<RayHybridSurfelSamplePass>("RayHybridSurfelDebugPass", resources, gGb2, gGb4,
-                                                 debug, gPoolOut, gStamp, gPing1, gCurrHist);
+                                                 debug, gPoolOut, gStamp, target, gCurrHist,
+                                                 handles.glassMask);
     }
     handles.hybridGiTex = resources.OutputGiTexture();
     return true;
@@ -3627,7 +3673,7 @@ static void AddSpecularTrace(graphics::RenderGraph& graph, RayHybridRtResources&
                                                                  : resources.DummyWhiteTexture());
 
     const bool surfelReady = useSurfelGi && resources.SurfelGiValid();
-    const auto gSurfelGrid = graph.ImportBuffer(surfelReady ? resources.SurfelPoolOutBuffer()
+    const auto gSurfelGrid = graph.ImportBuffer(surfelReady ? resources.CurrentSurfelPool()
                                                             : resources.DummySurfelPoolBuffer());
     const auto gSurfelStamp = graph.ImportBuffer(surfelReady ? resources.SurfelStampBuffer()
                                                              : resources.DummySurfelStampBuffer());

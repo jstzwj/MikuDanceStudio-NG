@@ -3461,6 +3461,26 @@ Adicione um corpo primeiro.</translation>
             <source>Updated weight</source>
             <translation>Peso atualizado</translation>
         </message>
+        <message id="menu.hybridrt.debug.raw_disks">
+            <source>Raw surfel irradiance disks</source>
+            <translation>Discos de irradiância bruta dos surfels</translation>
+        </message>
+        <message id="menu.hybridrt.debug.accumulated">
+            <source>Accumulated surfel irradiance disks</source>
+            <translation>Discos de irradiância acumulada dos surfels</translation>
+        </message>
+        <message id="menu.hybridrt.debug.ids">
+            <source>Stable surfel IDs</source>
+            <translation>IDs fixos dos surfels</translation>
+        </message>
+        <message id="menu.hybridrt.debug.lifecycle">
+            <source>Surfel lifecycle</source>
+            <translation>Ciclo de vida dos surfels</translation>
+        </message>
+        <message id="menu.hybridrt.debug.freeze">
+            <source>Freeze surfel updates</source>
+            <translation>Congelar atualizações dos surfels</translation>
+        </message>
         <message id="menu.hybridrt.surfelgi">
             <source>SurfelGI Diffuse GI</source>
             <translation>GI difusa SurfelGI</translation>

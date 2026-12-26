@@ -245,6 +245,7 @@ struct RayConfig {
     bool hybridRtao = false;
     bool hybridSurfelGi = false;
     SurfelDebugView surfelDebug = SurfelDebugView::Off; // viewport only
+    bool freezeSurfels = false;
     bool hybridSsrPtFallback = false;
     bool hybridSvgf = true;
     bool hybridHalfRes = false;

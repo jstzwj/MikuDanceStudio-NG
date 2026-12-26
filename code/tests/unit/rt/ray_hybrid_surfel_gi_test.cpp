@@ -20,6 +20,7 @@
 #include <cstring>
 #include <cmath>
 #include <cstdio>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -461,13 +462,23 @@ int RunCornellBoxBackend(GraphicsDeviceType deviceType, const char* label) {
     constexpr auto guideWords = RayHybridRtResources::kSurfelGuideWords;
     std::vector<std::uint32_t> words(guideBase + guideWords * slots);
     using View = mikudancestudio::SurfelDebugView;
-    const View views[] = {View::Variance, View::Rays, View::Contributors, View::Freshness};
-    for (int f = 0; f < 10; ++f) {
+    const View views[] = {View::Variance,  View::Rays,     View::Contributors,
+                          View::Freshness, View::RawDisks, View::AccumulatedDisks,
+                          View::IdDisks,   View::Lifecycle};
+    constexpr auto rawBase = RayHybridRtResources::kSurfelRawOffset;
+    std::vector<std::uint32_t> lastBatch;
+    for (std::size_t f = 0; f < 6 + std::size(views); ++f) {
         scene.config.surfelDebug = f < 6 ? View::Off : views[f - 6];
+        if (IsSurfelDiskView(scene.config.surfelDebug)) {
+            // Force most slots to skip this update when switching to the disk view.
+            lastBatch.assign(words.begin() + rawBase, words.begin() + rawBase + 2 * slots);
+            scene.config.hybridSurfelRayBudget = 37u;
+        }
         CHECK(label, runFrame(stats, finalRgba));
         CHECK(label, Graphics::ReadBuffer(hybrid.SurfelStampBuffer(), words.data(),
                                           words.size() * sizeof(words[0]), reason));
         unsigned rays = 0, variable = 0, learned = 0;
+        unsigned retained = 0;
         for (unsigned i = 0; i < slots; ++i) {
             auto index = RayHybridRtResources::kSurfelStatsOffset + 4 * i;
             float variance;
@@ -479,6 +490,11 @@ int RunCornellBoxBackend(GraphicsDeviceType deviceType, const char* label) {
                   actual <= 32 &&
                       actual <= (words[RayHybridRtResources::kSurfelRequestsOffset + i] & 63u));
             rays += actual;
+            if (!lastBatch.empty() && !actual && words[rawBase + 2 * i]) {
+                CHECK(label, words[rawBase + 2 * i] == lastBatch[2 * i]);
+                CHECK(label, words[rawBase + 2 * i + 1] == lastBatch[2 * i + 1]);
+                ++retained;
+            }
             for (unsigned j = 0; j < guideWords; ++j)
                 learned += words[guideBase + i * guideWords + j] != 0;
         }
@@ -491,19 +507,54 @@ int RunCornellBoxBackend(GraphicsDeviceType deviceType, const char* label) {
         }
         if (f >= 6) {
             CHECK(label, variable > 0);
-            const auto w = hybrid.GiTraceWidth(), h = hybrid.GiTraceHeight();
-            std::vector<std::uint16_t> heat(w * h * 4);
-            CHECK(label, Graphics::ReadComputeTexture(hybrid.GiAtrousTexture(1), heat.data(), w * 8,
-                                                      heat.size() * 2, reason));
+            const bool disks = IsSurfelDiskView(scene.config.surfelDebug);
+            if (disks)
+                CHECK(label, retained > 0);
+            const auto w = disks ? W : hybrid.GiTraceWidth();
+            const auto h = disks ? H : hybrid.GiTraceHeight();
+            const auto target = hybrid.SurfelDebugTexture(scene.config.surfelDebug);
+            std::vector<std::uint16_t> pixels(w * h * 4);
+            CHECK(label, Graphics::ReadComputeTexture(target, pixels.data(), w * 8,
+                                                      pixels.size() * 2, reason));
             unsigned covered = 0;
-            for (std::size_t i = 0; i < heat.size(); i += 4) {
-                CHECK(label, heat[i + 3] == 0x3c00u);
-                covered += heat[i + 2] > 0;
+            for (std::size_t i = 0; i < pixels.size(); i += 4) {
+                CHECK(label, pixels[i + 3] == 0x3c00u);
+                covered += disks ? pixels[i] != pixels[i + 2] : pixels[i + 2] > 0;
             }
             CHECK(label, covered > 0);
         }
         hybrid.CommitFrame();
     }
+    // Freeze the committed world pool, including the ray budget, moments and guide.
+    // Screen rendering and diagnostic view switches must keep working.
+    const auto activePasses = stats.computePasses;
+    const auto snapshot = words;
+    const auto committed = hybrid.SurfelPoolInBuffer();
+    std::vector<std::uint32_t> saved(slots * 12), current(saved.size());
+    CHECK(label,
+          Graphics::ReadBuffer(committed, saved.data(), saved.size() * sizeof(saved[0]), reason));
+    scene.config.freezeSurfels = true;
+    for (auto view : {View::IdDisks, View::AccumulatedDisks, View::RawDisks}) {
+        scene.config.surfelDebug = view;
+        CHECK(label, runFrame(stats, finalRgba));
+        CHECK(label, hybrid.SurfelsFrozen() && stats.computePasses + 4u == activePasses);
+        hybrid.CommitFrame();
+        CHECK(label, hybrid.SurfelPoolInBuffer().value == committed.value);
+        CHECK(label, Graphics::ReadBuffer(committed, current.data(),
+                                          current.size() * sizeof(current[0]), reason));
+        CHECK(label, Graphics::ReadBuffer(hybrid.SurfelStampBuffer(), words.data(),
+                                          words.size() * sizeof(words[0]), reason));
+        CHECK(label, current == saved && words == snapshot);
+    }
+    scene.config.freezeSurfels = false;
+    CHECK(label, runFrame(stats, finalRgba));
+    CHECK(label, !hybrid.SurfelsFrozen() && stats.computePasses == activePasses);
+    hybrid.CommitFrame();
+    CHECK(label, Graphics::ReadBuffer(hybrid.SurfelStampBuffer(), words.data(),
+                                      words.size() * sizeof(words[0]), reason));
+    CHECK(label, *std::max_element(words.begin(), words.begin() + slots) ==
+                     *std::max_element(snapshot.begin(), snapshot.begin() + slots) + 1u);
+
     CHECK(label, hybrid.ReadOutputSurfelGi(denoisedGi, reason));
     for (float v : denoisedGi)
         CHECK(label, std::isfinite(v));

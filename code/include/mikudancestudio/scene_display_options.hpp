@@ -27,8 +27,15 @@ enum class SurfelDebugView : std::uint8_t {
     Variance,
     Rays,
     Contributors,
-    Freshness
+    Freshness,
+    RawDisks,
+    AccumulatedDisks,
+    IdDisks,
+    Lifecycle
 };
+constexpr bool IsSurfelDiskView(SurfelDebugView view) {
+    return view >= SurfelDebugView::RawDisks && view <= SurfelDebugView::Lifecycle;
+}
 enum class AmbientOcclusionMode : std::uint8_t {
     Inherit,
     Off,
@@ -48,11 +55,12 @@ struct HybridRtDisplayOptions {
     bool svgf = true;
     HybridRtQuality quality = HybridRtQuality::Config;
     SurfelDebugView surfelDebug = SurfelDebugView::Off;
+    bool freezeSurfels = false;
     bool operator==(const HybridRtDisplayOptions& o) const {
         return overrideActive == o.overrideActive && enabled == o.enabled &&
                rtShadows == o.rtShadows && ao == o.ao && surfelGi == o.surfelGi &&
                ssrPtFallback == o.ssrPtFallback && svgf == o.svgf && quality == o.quality &&
-               surfelDebug == o.surfelDebug;
+               surfelDebug == o.surfelDebug && freezeSurfels == o.freezeSurfels;
     }
     bool operator!=(const HybridRtDisplayOptions& o) const { return !(*this == o); }
 };

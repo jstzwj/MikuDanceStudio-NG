@@ -3461,6 +3461,26 @@ Najpierw dodaj bryłę.</translation>
             <source>Updated weight</source>
             <translation>Zaktualizowana waga</translation>
         </message>
+        <message id="menu.hybridrt.debug.raw_disks">
+            <source>Raw surfel irradiance disks</source>
+            <translation>Dyski surfeli z surowym natężeniem oświetlenia</translation>
+        </message>
+        <message id="menu.hybridrt.debug.accumulated">
+            <source>Accumulated surfel irradiance disks</source>
+            <translation>Dyski skumulowanego napromienienia surfeli</translation>
+        </message>
+        <message id="menu.hybridrt.debug.ids">
+            <source>Stable surfel IDs</source>
+            <translation>Stałe identyfikatory surfeli</translation>
+        </message>
+        <message id="menu.hybridrt.debug.lifecycle">
+            <source>Surfel lifecycle</source>
+            <translation>Cykl życia surfeli</translation>
+        </message>
+        <message id="menu.hybridrt.debug.freeze">
+            <source>Freeze surfel updates</source>
+            <translation>Wstrzymaj aktualizacje surfeli</translation>
+        </message>
         <message id="menu.hybridrt.surfelgi">
             <source>SurfelGI Diffuse GI</source>
             <translation>Rozproszone GI SurfelGI</translation>

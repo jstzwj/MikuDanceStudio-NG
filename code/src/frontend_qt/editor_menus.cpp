@@ -370,8 +370,10 @@ void EditorWindow::BuildMenus() {
     addHybridToggle("render.hybridrt.surfelgi", "menu.hybridrt.surfelgi",
                     [](HybridRtDisplayOptions& o, bool checked) {
                         o.surfelGi = checked;
-                        if (!checked)
+                        if (!checked) {
                             o.surfelDebug = SurfelDebugView::Off;
+                            o.freezeSurfels = false;
+                        }
                     });
     auto* debug = hybridRt->addMenu(language_.Text("menu.hybridrt.debug"));
     debug->setObjectName("menu.hybridrt.debug");
@@ -395,6 +397,20 @@ void EditorWindow::BuildMenus() {
     addView(SurfelDebugView::Rays, "menu.hybridrt.debug.rays");
     addView(SurfelDebugView::Contributors, "menu.hybridrt.debug.contributors");
     addView(SurfelDebugView::Freshness, "menu.hybridrt.debug.freshness");
+    addView(SurfelDebugView::RawDisks, "menu.hybridrt.debug.raw_disks");
+    addView(SurfelDebugView::AccumulatedDisks, "menu.hybridrt.debug.accumulated");
+    addView(SurfelDebugView::IdDisks, "menu.hybridrt.debug.ids");
+    addView(SurfelDebugView::Lifecycle, "menu.hybridrt.debug.lifecycle");
+    debug->addSeparator();
+    auto* freeze = debug->addAction(language_.Text("menu.hybridrt.debug.freeze"));
+    freeze->setObjectName("menu.hybridrt.debug.freeze");
+    freeze->setProperty("mmdTextId", "menu.hybridrt.debug.freeze");
+    freeze->setCheckable(true);
+    connect(freeze, &QAction::triggered, this, [this](bool checked) {
+        auto opts = session_.DisplayOptions().hybridRt;
+        opts.freezeSurfels = checked;
+        ApplyHybridRtOptions(opts);
+    });
     addHybridToggle("render.hybridrt.ssrpt", "menu.hybridrt.ssrpt",
                     [](HybridRtDisplayOptions& o, bool checked) { o.ssrPtFallback = checked; });
     addHybridToggle("render.hybridrt.svgf", "menu.hybridrt.svgf",
@@ -520,8 +536,11 @@ void EditorWindow::RefreshMenus() {
     syncHybridAction("render.hybridrt.surfelgi", hybridRt.surfelGi, hybridSubEnabled);
     if (auto* debug = findChild<QMenu*>("menu.hybridrt.debug")) {
         debug->setEnabled(hybridSubEnabled && hybridRt.surfelGi);
-        for (auto* action : debug->actions())
-            action->setChecked(action->data().toInt() == int(hybridRt.surfelDebug));
+        for (auto* action : debug->actions()) {
+            if (action->data().isValid())
+                action->setChecked(action->data().toInt() == int(hybridRt.surfelDebug));
+        }
+        syncHybridAction("menu.hybridrt.debug.freeze", hybridRt.freezeSurfels, debug->isEnabled());
     }
     syncHybridAction("render.hybridrt.ssrpt", hybridRt.ssrPtFallback, hybridSubEnabled);
     syncHybridAction("render.hybridrt.svgf", hybridRt.svgf, hybridSubEnabled);

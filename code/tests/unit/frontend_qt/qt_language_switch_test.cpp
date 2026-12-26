@@ -334,16 +334,29 @@ int main(int argc, char** argv) try {
           "enabling hybrid RT selects Ray-MMD and enables sub-toggles");
     auto* surfel = window.findChild<QAction*>("render.hybridrt.surfelgi");
     auto* debug = window.findChild<QMenu*>("menu.hybridrt.debug");
-    Check(surfel && debug && debug->isEnabled() && debug->actions().size() == 5,
+    auto* rawDisks = window.findChild<QAction*>("menu.hybridrt.debug.raw_disks");
+    auto* freeze = window.findChild<QAction*>("menu.hybridrt.debug.freeze");
+    Check(surfel && debug && debug->isEnabled() && freeze && rawDisks &&
+              rawDisks->data().toInt() == int(SurfelDebugView::RawDisks),
           "surfel diagnostics menu");
+    freeze->trigger();
+    int viewCount = 0;
     for (auto* action : debug->actions()) {
+        if (!action->data().isValid())
+            continue;
+        ++viewCount;
         action->trigger();
         Check(action->isChecked() && !action->text().isEmpty() &&
                   int(session.DisplayOptions().hybridRt.surfelDebug) == action->data().toInt(),
               "selecting a surfel diagnostic updates the viewport");
     }
+    Check(viewCount == 9 && freeze->isChecked() &&
+              session.DisplayOptions().hybridRt.freezeSurfels &&
+              session.DisplayOptions().hybridRt.surfelDebug == SurfelDebugView::Lifecycle,
+          "freezing the cache is independent of the selected view");
     surfel->trigger();
-    Check(!debug->isEnabled() &&
+    Check(!debug->isEnabled() && !freeze->isChecked() &&
+              !session.DisplayOptions().hybridRt.freezeSurfels &&
               session.DisplayOptions().hybridRt.surfelDebug == SurfelDebugView::Off,
           "disabling GI restores the shaded viewport");
     surfel->trigger();
