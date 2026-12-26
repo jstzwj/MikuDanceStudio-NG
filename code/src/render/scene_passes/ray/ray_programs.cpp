@@ -522,6 +522,10 @@ void RayProgramLibrary::Shutdown() {
         Graphics::Destroy(flatNormalTex_);
         flatNormalTex_ = {};
     }
+    if (ltcTable_) {
+        Graphics::Destroy(ltcTable_);
+        ltcTable_ = {};
+    }
     if (cortaoTable_) {
         Graphics::Destroy(cortaoTable_);
         cortaoTable_ = {};
@@ -675,6 +679,24 @@ bool RayProgramLibrary::Initialize(std::string& reason) {
         }
     }
 
+    {
+        // Three independently filtered planes (inverse transform, then Fresnel moments).
+        static constexpr std::uint8_t pixels[] = {
+#include "ray_ltc_ggx.inc"
+        };
+        constexpr std::uint32_t size = 32;
+        static_assert(sizeof(pixels) == size * size * 3 * 4);
+        TextureDesc desc;
+        desc.width = size;
+        desc.height = size * 3;
+        desc.format = GraphicsFormat::Rgba8Unorm;
+        ltcTable_ = Graphics::CreateTexture(desc, {pixels, sizeof(pixels)}, reason);
+        if (!ltcTable_) {
+            Shutdown();
+            return false;
+        }
+    }
+
     const auto fsVsBytes = MDS_RAY_SPIRV(ray_fullscreen_vs);
     const auto meshVsBytes = MDS_RAY_SPIRV(ray_mesh_vs);
     const auto outlineVsBytes = MDS_RAY_SPIRV(ray_outline_vs);
@@ -788,10 +810,10 @@ bool RayProgramLibrary::Initialize(std::string& reason) {
 
         auto pMlOp = makeProgram("ray_multi_light_opaque", "FullscreenVS", fsVsBytes, false,
                                  "MultiLightOpaquePS", MDS_RAY_SPIRV(ray_multi_light_opaque_ps),
-                                 kStagePS, {0, 1, 2, 3, 4, 5, 6}, {0, 1}, 2);
+                                 kStagePS, {0, 1, 2, 3, 4, 5, 6, 15}, {0, 1}, 2);
         auto pMlAl = makeProgram("ray_multi_light_alpha", "FullscreenVS", fsVsBytes, false,
                                  "MultiLightAlphaPS", MDS_RAY_SPIRV(ray_multi_light_alpha_ps),
-                                 kStagePS, {0, 1, 2, 3, 4, 5, 6, 7}, {0, 1}, 1);
+                                 kStagePS, {0, 1, 2, 3, 4, 5, 6, 7, 15}, {0, 1}, 1);
         RasterState rAdd = FullscreenRaster();
         rAdd.alphaBlend = true;
         rAdd.sourceBlend = BlendFactor::One;
@@ -860,7 +882,7 @@ bool RayProgramLibrary::Initialize(std::string& reason) {
 
         auto pDefOp = makeProgram("ray_deferred_opaque", "FullscreenVS", fsVsBytes, false,
                                   "DeferredOpaquePS", MDS_RAY_SPIRV(ray_deferred_opaque_ps),
-                                  kStagePS, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9}, {0}, 2);
+                                  kStagePS, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 15}, {0, 1}, 2);
         matDeferredOpaque_ = makeMat(pDefOp, FullscreenRaster());
 
         auto pSsssSt =

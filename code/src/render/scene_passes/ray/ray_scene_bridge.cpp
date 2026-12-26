@@ -848,6 +848,7 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
                 return false;
         }
         if (useScreenAo && !rt.gtaoHistory) {
+            hd.format = GraphicsFormat::Rgba16Float;
             rt.gtaoHistory = Graphics::CreateRenderTexture(hd, reason);
             if (!rt.gtaoHistory)
                 return false;
@@ -1046,6 +1047,10 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
                 // Reference accessories use smoothness as the glossy BSDF
                 // weight. PMX Phong power only sets the highlight width.
                 ptm.smoothness = accessory ? md.material.smoothness : 0.f;
+                if (accessory) {
+                    const float r = std::sqrt(std::clamp(md.material.specularF0[0], 0.f, .25f));
+                    ptm.ior = (1.f + r) / (1.f - r);
+                }
             }
             if (md.material.shadingModel == RayShadingModel::Emissive) {
                 ptm.emission = md.material.customDataB;
@@ -2002,6 +2007,7 @@ bool BuildRaySceneFrame(const render::SceneRenderList& source, const RayConfig& 
                 return false;
         }
         if (useScreenAo && !bridge.gtaoHistory) {
+            histDesc.format = GraphicsFormat::Rgba16Float;
             bridge.gtaoHistory = Graphics::CreateRenderTexture(histDesc, reason);
             if (!bridge.gtaoHistory)
                 return false;

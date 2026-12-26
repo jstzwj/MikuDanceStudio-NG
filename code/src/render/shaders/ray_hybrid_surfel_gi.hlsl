@@ -34,7 +34,7 @@ struct SurfelMaterialGpu {
     float4 albedoOpacity; // linear albedo, opacity (roughness for glass)
     float4 emissionFlags; // linear emission, atlas/cutout flags
     float4 atlasRect;
-    float4 glass;         // sigma.rgb, IOR (zero for non-glass)
+    float4 glass;         // Glass: absorption, IOR. Opaque: metal, smoothness, IOR, zero.
 };
 
 struct HybridGiHistory {
@@ -142,8 +142,12 @@ uint ComputeSurfelCascade(float dist, float cascadeStart) {
     return min(uint(floor(log2(ratio))), 4u);
 }
 
+// Reserve one finer level for curved receivers within the first cascade.
+// It shares the hash and slot budget with the distance-based levels.
+static const uint DETAIL_LEVEL = 5u;
+
 float CascadeCellSize(float baseCellSize, uint cascade) {
-    return baseCellSize * exp2(float(cascade));
+    return baseCellSize * (cascade == DETAIL_LEVEL ? 0.5f : exp2(float(cascade)));
 }
 
 // The allocator owns exactly one level. Blend *estimates* within one
@@ -151,6 +155,10 @@ float CascadeCellSize(float baseCellSize, uint cascade) {
 // control the brightness. Outside that band there is no extra lookup.
 float AdjacentCascade(float distanceToCamera, float start, float baseCellSize, uint level,
                       out uint other) {
+    if (level == DETAIL_LEVEL) {
+        other = 0u;
+        return 0.0f;
+    }
     float nearSplit = start * exp2(float(level));
     float cell = CascadeCellSize(baseCellSize, level);
     other = level;
@@ -255,20 +263,22 @@ float ContactSupport(int2 pixel, uint2 size, float3 pos, float3 normal,
 }
 
 // Distance alone can put most of a curved object into a four-slot cell.
-// Estimate normal variation over one cell from adjacent pixels in the
-// same full-resolution quad. Shift the distance by at most one
+// Estimate normal variation over one cell using full-resolution
+// G-buffer samples. Shift the distance by at most one
 // level, preserving the existing cascade cross-fade and flat-surface density.
-float SurfaceDistance(int2 pixel, uint2 size, float3 viewPos, float3 viewN,
-                      float2 tanHalfFov, float cellSize, float cascadeStart, out float contact) {
+uint SurfaceCascade(int2 pixel, uint2 size, float3 viewPos, float3 viewN, float2 tanHalfFov,
+                    float cellSize, float cascadeStart, out float contact, out float dist) {
     contact = ContactSupport(pixel, size, viewPos, viewN, tanHalfFov, cellSize);
-    float dist = length(viewPos);
-    if (dist < 2.0f * cascadeStart - cellSize)
-        return dist;
+    dist = length(viewPos);
 
+    // Near the camera the depth and normal changes across a pixel can
+    // be as small as the G-buffer quantization step. Use a two-pixel
+    // baseline there so isolated pixels do not switch allocation grids.
+    int stride = dist < 2.0f * cascadeStart ? 2 : 1;
     float curvatureSq = 0.0f;
     [unroll]
     for (int axis = 0; axis < 2; ++axis) {
-        int2 q = pixel ^ (axis == 0 ? int2(1, 0) : int2(0, 1));
+        int2 q = pixel ^ (axis == 0 ? int2(stride, 0) : int2(0, stride));
         if (any(q >= int2(size)))
             continue;
         float depth = gGBuffer4.Load(int3(q, 0)).x;
@@ -281,11 +291,21 @@ float SurfaceDistance(int2 pixel, uint2 size, float3 viewPos, float3 viewN,
         float3 dn = n - viewN;
         curvatureSq = max(curvatureSq, dot(dn, dn) / max(dot(dp, dp), 1e-8f));
     }
+    // Refine a base cell if the normal changes by over 0.6 across it.
+    if (dist < 2.0f * cascadeStart && curvatureSq * cellSize * cellSize > 0.36f)
+        return DETAIL_LEVEL;
+
     // Continuous cell span avoids a feedback jump at the original split.
     // Fade from 0.6 to 1.2 normal units of variation across this span.
     float span = cellSize * dist / cascadeStart;
     float refine = smoothstep(0.36f, 1.44f, curvatureSq * span * span);
-    return dist * (1.0f - 0.5f * max(refine, contact));
+    // A grazing pixel covers an elongated patch. Keep the finer grid
+    // across that patch so one projected blocker tap crossing a silhouette
+    // cannot switch a whole strip of the receiver between cascades.
+    float nv = abs(dot(viewN, viewPos)) / dist;
+    float grazing = 1.0f - smoothstep(0.25f, 0.55f, nv);
+    dist *= 1.0f - 0.5f * max(refine, max(grazing, contact));
+    return ComputeSurfelCascade(dist, cascadeStart);
 }
 #endif
 
@@ -320,9 +340,9 @@ uint ReadSurfelSurface(int2 p, float depth, out float3 worldPos, out float3 worl
     worldPos = TransformPointRowMajor(viewPos, gViewInvRow0, gViewInvRow1, gViewInvRow2,
                                       gViewInvRow3);
     worldN = normalize(TransformDirRowMajor(viewN, gViewInvRow0, gViewInvRow1, gViewInvRow2));
-    float dist = SurfaceDistance(p, gDimsFrame.xy, viewPos, viewN, gCameraFov.xy,
-                                 gCamPosCellSize.w, gCameraFov.z, contact);
-    return ComputeSurfelCascade(dist, gCameraFov.z);
+    float dist;
+    return SurfaceCascade(p, gDimsFrame.xy, viewPos, viewN, gCameraFov.xy,
+                          gCamPosCellSize.w, gCameraFov.z, contact, dist);
 }
 
 void ResolveSurfel(uint slot, uint frameStamp) {
@@ -505,7 +525,7 @@ void RayHybridSurfelAllocateCS(uint3 tid : SV_DispatchThreadID) {
 BIND(0) cbuffer SurfelTraceParams : register(b0) {
     float4 gCamPosCellSize;  // xyz = camera world pos, w = base cell size
     float4 gSunDirIntensity; // xyz = unit world sun dir, w = sun intensity
-    float4 gSunColorBounce;  // rgb = sun color, w = multi-bounce attenuation (e.g. 0.95)
+    float4 gSunColorBounce;  // rgb = sun color, w = maximum recursive feedback
     float4 gSkyZenithIbl;    // rgb = sky zenith, w = ibl intensity
     float4 gSkyHorizonMax;   // rgb = sky horizon, w = max radiance clamp
     float4 gSkyGroundBias;   // rgb = sky ground, w = ray bias
@@ -1006,6 +1026,9 @@ float3 LookupBounce(float3 pos, float3 normal, uint frameStamp, out float suppor
     if (support == 0.0f && level > 0u && (blend == 0.0f || other != level - 1u))
         value = LookupSurfelGrid(pos, normal, level - 1u, frameStamp, SURFEL_TOTAL_SLOTS,
                                  support, unused);
+    if (support == 0.0f && level == 0u)
+        value = LookupSurfelGrid(pos, normal, DETAIL_LEVEL, frameStamp, SURFEL_TOTAL_SLOTS,
+                                 support, unused);
     return value;
 }
 
@@ -1056,7 +1079,7 @@ void RayHybridSurfelTraceCS(uint3 tid : SV_DispatchThreadID) {
     if (gLightMeta.z != 0u) {
         // Filter history in the allocation grid even after camera motion.
         float scale = s.posRadius.w / (0.95f * gCamPosCellSize.w);
-        uint level = uint(clamp(round(log2(scale)), 0.0f, 4.0f));
+        uint level = scale < 0.75f ? DETAIL_LEVEL : uint(clamp(round(log2(scale)), 0.0f, 4.0f));
         neighbors = LookupSurfelGrid(pos, normal, level, frameStamp, surfelIdx, confidence, variance);
     }
     // Use the same input pool as the spatial filter. Compare both local variance
@@ -1089,7 +1112,7 @@ void RayHybridSurfelTraceCS(uint3 tid : SV_DispatchThreadID) {
     float rotation = frac(NextFloat01(seed) + phase * 0.56984029f);
     float3 sunDir = normalize(gSunDirIntensity.xyz);
     float3 sunRad = gSunColorBounce.rgb * gSunDirIntensity.w;
-    float bounceAtten = saturate(gSunColorBounce.w);
+    float feedbackLimit = saturate(gSunColorBounce.w);
     float maxRad = max(gSkyHorizonMax.w, 1.0f);
     uint matCount = max(gFrameRayCounts.w, 1u);
 
@@ -1112,10 +1135,11 @@ void RayHybridSurfelTraceCS(uint3 tid : SV_DispatchThreadID) {
         float3 rayOrigin = origin;
         float rayBias = bias;
         // The cache contains camera-visible surfaces. If a diffuse hit has
-        // no history, continue its cosine path once to reach a source or a
-        // cached surface. A covered black surface must stay black.
+        // no history, continue until a source or cache hit, up to four
+        // segments. A covered black surface must stay black.
+        const uint maxSegments = 4u;
         [loop]
-        for (uint segment = 0u; segment < 2u; ++segment) {
+        for (uint segment = 0u; segment < maxSegments; ++segment) {
             TraceHit hit = TraceDiffuseSegment(rayOrigin, dir, rayBias, 10000.0f, throughput);
             if (!hit.hit) {
                 float3 sky = EvaluateSkyRadiance(dir);
@@ -1178,20 +1202,23 @@ void RayHybridSurfelTraceCS(uint3 tid : SV_DispatchThreadID) {
             }
             li += EvaluateAnalyticLightsAtHit(hitPos, hitN, throughput, hitBias);
 
-            throughput *= bounceAtten;
-            if (!any(throughput > 0.0f))
+            if (feedbackLimit <= 0.0f)
                 break;
             float support;
             float3 cachedBounce = LookupBounce(hitPos, hitN, frameStamp, support);
             if (support > 0.0f) {
-                li += throughput * cachedBounce;
+                // Bound cache feedback even for a perfectly white loop.
+                // Absorbing materials already reduce the returning energy.
+                // A finite path to the sky or an emitter needs no damping.
+                li += min(throughput, feedbackLimit) * cachedBounce;
                 break;
             }
-            if (segment != 0u || gLightMeta.z == 0u)
+            if (segment + 1u == maxSegments || gLightMeta.z == 0u)
                 break;
             rayOrigin = hitPos + hitN * hitBias;
             rayBias = hitBias;
-            uint continuationSeed = PcgHash(pathSeed ^ (r + 1u));
+            // Give every continuation its own cosine direction.
+            uint continuationSeed = PcgHash(pathSeed ^ (r + 1u + segment * rayCount));
             float radial = NextFloat01(continuationSeed);
             float angle = NextFloat01(continuationSeed);
             dir = SampleCosineHemisphere(hitN, radial, angle);
@@ -1220,15 +1247,15 @@ void RayHybridSurfelTraceCS(uint3 tid : SV_DispatchThreadID) {
     float maxHist = max(float(gFrameRayCounts.z), 1.0f);
     float newW = min(oldW + 1.0f, maxHist);
     // Let indirect bounces propagate at full speed while the cache fills.
-    // Mature slots can average more independent batches. Keep the fast
-    // response at discontinuities and when neighboring histories disagree.
+    // Once mature, average independent batches per update. A persistent
+    // gradient on a curved receiver is not a change in lighting.
     float slices = float(min(sliceCount, 4u));
-    float settled = smoothstep(8.0f, 16.0f, oldW) *
-                    (1.0f - smoothstep(1.0f, 4.0f, error / (tolerance * tolerance)));
-    float decay = lerp(slices, sqrt(slices), settled);
+    float decay = lerp(slices, 1.0f, smoothstep(8.0f, 16.0f, oldW));
     float alpha = max(1.0f / newW, 1.0f - pow(0.92f, decay));
     float lowSampleWeight = saturate(4.0f / float(gFrameRayCounts.y));
-    float shareW = confidence * lowSampleWeight * lowSampleWeight;
+    // Limit repeated diffusion of the same neighbors into the history.
+    // The gather already interpolates their estimates on the surface.
+    float shareW = confidence * lowSampleWeight * lowSampleWeight * 0.25f;
     // Do not diffuse a bright neighbor across a persistent shadow edge.
     if (gBvhInfo.w != 0u && oldW >= 2.0f)
         shareW *= 1.0f - 0.8f * smoothstep(1.0f, 2.0f, -residual / tolerance);
@@ -1374,15 +1401,17 @@ void RayHybridSurfelSampleCS(uint3 tid : SV_DispatchThreadID) {
 
     uint frameStamp = max(gDimsFrame.z, 1u);
     float contact;
-    float dist = SurfaceDistance(gbP, gbSize, viewPos, viewN, gCameraFov.xy,
-                                 gCamPosCellSize.w, gCameraFov.z, contact);
-    uint cascade = ComputeSurfelCascade(dist, gCameraFov.z);
+    float dist;
+    uint cascade = SurfaceCascade(gbP, gbSize, viewPos, viewN, gCameraFov.xy,
+                                  gCamPosCellSize.w, gCameraFov.z, contact, dist);
     GiEstimate result = GatherLevel(worldPos, worldN, cascade, frameStamp);
+    if (cascade == DETAIL_LEVEL && result.confidence <= 0.0f)
+        result = GatherLevel(worldPos, worldN, 0u, frameStamp);
     uint other;
     float blend = AdjacentCascade(dist, gCameraFov.z, gCamPosCellSize.w, cascade, other);
     // Outside the band only query a neighboring level to fill holes
     // left by camera motion. Try the coarser grid first when available.
-    if (blend == 0.0f && result.confidence == 0.0f) {
+    if (cascade != DETAIL_LEVEL && blend == 0.0f && result.confidence == 0.0f) {
         other = cascade < 4u ? cascade + 1u : cascade - 1u;
         blend = 1.0f;
     }

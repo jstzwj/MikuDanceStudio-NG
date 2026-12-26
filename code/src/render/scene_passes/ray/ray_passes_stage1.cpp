@@ -483,6 +483,7 @@ void RayMultiLightPass::Execute(RenderGraphContext& context) {
     BindVisibility(context, 4, ao_, handles_.hybridSsdoTex, lib_.WhiteTexture());
     if (alphaLayer_)
         cmd.SetTexture(7, context.ResolveSampled(handles_.gbufferOpaque[3]));
+    cmd.SetTexture(15, lib_.LtcTable());
     const auto mat = alphaLayer_ ? lib_.MultiLightAlphaMat() : lib_.MultiLightOpaqueMat();
     ForEachActiveLight(scene_, [&](const auto& l, std::size_t index, std::uint32_t tile) {
         const auto ies = index < scene_.lightIesTextures.size() ? scene_.lightIesTextures[index]

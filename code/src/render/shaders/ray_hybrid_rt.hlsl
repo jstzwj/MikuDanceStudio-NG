@@ -548,9 +548,8 @@ void RayHybridShadowAoCS(uint3 tid : SV_DispatchThreadID) {
         float3 origin = worldPos + worldN * bias;
         float unoccluded = 0.0f;
         float3 bentW = float3(0.0f, 0.0f, 0.0f);
-        // A per-pixel shift of the two-dimensional R2 sequence keeps short
-        // one-ray histories stratified, independent of the shadow ray count.
-        uint seed = PcgHash(tid.x + PcgHash(tid.y + PcgHash(gDimsFlags.z * 7919u + 17u)));
+        // Rotate a stratified disk by the per-pixel R2 sequence. The
+        // default two rays have opposite azimuths, reducing bent-axis noise.
         uint aoSeed = PcgHash(tid.x + PcgHash(tid.y));
         float shiftX = NextFloat01(aoSeed);
         float shiftY = NextFloat01(aoSeed);
@@ -558,8 +557,8 @@ void RayHybridShadowAoCS(uint3 tid : SV_DispatchThreadID) {
                             float(gDimsFlags.z & 4095u) * float2(0.754877666f, 0.569840296f));
         [loop]
         for (uint s = 0u; s < samples; ++s) {
-            float u1 = samples == 1u ? phase.x : (float(s) + NextFloat01(seed)) / float(samples);
-            float u2 = samples == 1u ? phase.y : NextFloat01(seed);
+            float u1 = (float(s) + phase.x) / float(samples);
+            float u2 = frac(phase.y + float(reversebits(s)) * (1.0f / 4294967296.0f));
             float3 rayDir = SampleCosineHemisphere(worldN, u1, u2);
             float unused;
             float3 trans = TraceVisibility(origin, rayDir, 1e-5f, aoRadius, true, worldN, unused);
@@ -767,7 +766,7 @@ void RayHybridSvgfTemporalCS(uint3 tid : SV_DispatchThreadID) {
                 float oldLen = 0.0f;
                 float4 oldFlux = 0.0f;
                 float focusWeight = 0.0f;
-                float3 oldBentV = float3(0.0f, 0.0f, 0.0f);
+                float3 oldBentW = 0.0f;
 
                 float depthTol = gCameraParams.z * max(prevExpectedZ, 0.1f);
                 float2 prevNdc = prevUv * float2(2, -2) + float2(-1, 1);
@@ -812,7 +811,7 @@ void RayHybridSvgfTemporalCS(uint3 tid : SV_DispatchThreadID) {
                         oldShadowM2 += bw * h.shadowM2;
                         oldAoM2 += bw * h.aoM2;
                         oldLen += bw * h.historyLen;
-                        oldBentV += bw * DecodeOctahedral(UnpackHalf2(h.packedBentNormal));
+                        oldBentW += bw * DecodeOctahedral(UnpackHalf2(h.packedBentNormal));
                     }
                 }
 
@@ -835,10 +834,12 @@ void RayHybridSvgfTemporalCS(uint3 tid : SV_DispatchThreadID) {
                     oldShadowM2 /= wSum;
                     oldAoM2 /= wSum;
                     oldLen /= wSum;
-                    if (dot(oldBentV, oldBentV) > 1e-6f)
-                        oldBentV = normalize(oldBentV);
-                    else
-                        oldBentV = rawBentV;
+                    // History directions are world-relative. Rotate the validated
+                    // footprint into this frame's view before filtering.
+                    float3 oldBentV = float3(dot(oldBentW, gViewInvRow0.xyz),
+                                             dot(oldBentW, gViewInvRow1.xyz),
+                                             dot(oldBentW, gViewInvRow2.xyz));
+                    oldBentV = dot(oldBentV, oldBentV) > 1e-6f ? normalize(oldBentV) : rawBentV;
 
                     // Soft 3x3 neighborhood clamping over geometry-compatible pixels
                     // suppresses ghosting during motion without destroying soft penumbrae.
@@ -901,7 +902,6 @@ void RayHybridSvgfTemporalCS(uint3 tid : SV_DispatchThreadID) {
                     float alpha = max(gTemporalParams.y, 1.0f / historyLen);
                     float oldAVar = max(0.0f, oldAoM2 - oldAo * oldAo);
                     // Contact edges need a fast response but no patch blur.
-                    // Keep AO and bent normals on their original history.
                     float edgeChange = contact * smoothstep(0.23f, 0.45f, error);
                     float shadowAlpha = lerp(alpha, 1.0f, max(reactive, edgeChange));
                     float spatial = max(reactive, 0.45f * travel) * (1.0f - contact);
@@ -909,10 +909,13 @@ void RayHybridSvgfTemporalCS(uint3 tid : SV_DispatchThreadID) {
                     shadowM2 = lerp(shadowM2, localMoments.y, spatial);
                     shadow = lerp(shadow, localMoments.x, spatial);
                     shadow = lerp(oldShadow, shadow, shadowAlpha);
-                    ao = lerp(oldAo, ao, alpha);
+                    // Accumulate a stationary receiver to its history budget.
+                    // Preserve the configured response on motion or at alpha=1.
+                    float aoAlpha = max(1.0f / historyLen, lerp(alpha * alpha, alpha, travel));
+                    ao = lerp(oldAo, ao, aoAlpha);
                     shadowM2 = lerp(oldShadow * oldShadow + oldSVar, shadowM2, shadowAlpha);
-                    aoM2 = lerp(oldAo * oldAo + oldAVar, aoM2, alpha);
-                    float3 mixedBent = lerp(oldBentV, rawBentV, alpha);
+                    aoM2 = lerp(oldAo * oldAo + oldAVar, aoM2, aoAlpha);
+                    float3 mixedBent = lerp(oldBentV, rawBentV, aoAlpha);
                     bentV = (dot(mixedBent, mixedBent) > 1e-6f) ? normalize(mixedBent) : rawBentV;
                 }
             }
@@ -980,7 +983,8 @@ void RayHybridSvgfTemporalCS(uint3 tid : SV_DispatchThreadID) {
     outH.historyLen = historyLen;
     outH.linearDepth = linearDepth;
     outH.packedWorldNormal = PackHalf2(EncodeOctahedral(worldN));
-    outH.packedBentNormal = PackHalf2(EncodeOctahedral(bentV));
+    float3 bentW = TransformDirRowMajor(bentV, gViewInvRow0, gViewInvRow1, gViewInvRow2);
+    outH.packedBentNormal = PackHalf2(EncodeOctahedral(bentW));
     if (focus)
         gGlassLight[currFocus] = uint2(PackHalf2(flux.xy), PackHalf2(flux.zw));
     gCurrHistory[idx] = outH;

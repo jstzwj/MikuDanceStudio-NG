@@ -197,6 +197,7 @@ public:
     graphics::TextureHandle WhiteTexture() const { return whiteTex_; }
     graphics::TextureHandle CheckerTexture() const { return checkerTex_; }
     graphics::TextureHandle FlatNormalTexture() const { return flatNormalTex_; }
+    graphics::TextureHandle LtcTable() const { return ltcTable_; }
     graphics::TextureHandle CortaoTable() const { return cortaoTable_; }
     graphics::TextureHandle SmaaAreaTexture() const { return smaaAreaTex_; }
     graphics::TextureHandle SmaaSearchTexture() const { return smaaSearchTex_; }
@@ -266,6 +267,7 @@ private:
     graphics::TextureHandle whiteTex_{};
     graphics::TextureHandle checkerTex_{};
     graphics::TextureHandle flatNormalTex_{};
+    graphics::TextureHandle ltcTable_{};
     graphics::TextureHandle cortaoTable_{};
     graphics::TextureHandle smaaAreaTex_{};
     graphics::TextureHandle smaaSearchTex_{};
@@ -980,6 +982,7 @@ struct RayPipelineImports {
     graphics::RenderTextureHandle bloomComp{};
     graphics::RenderTextureHandle tonemapLdr{};
     graphics::RenderTextureHandle aaHistory{};
+    // RGBA16F: depth, packed geometric and bent normals, visibility.
     graphics::RenderTextureHandle gtaoHistory{};
     graphics::RenderTextureHandle finalOutput{};
     // Optional live GPU hybrid RT resources (RT Shadow / RTAO / SVGF / SurfelGI / SSR fallback).

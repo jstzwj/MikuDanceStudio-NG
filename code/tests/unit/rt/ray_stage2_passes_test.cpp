@@ -11,6 +11,8 @@
 
 #include "ray_stage_oracle.hpp"
 
+#include <cstring>
+
 using namespace mikudancestudio::graphics;
 using namespace mikudancestudio::ray;
 using namespace mikudancestudio::ray::test_util;
@@ -184,7 +186,7 @@ int RunStage2Tests(const std::string& mode) {
     RenderTargetReadback gtao;
     for (bool cortao : {false, true}) {
         const auto history =
-            Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba8Unorm), reason);
+            Graphics::CreateRenderTexture(TargetDesc(W, H, GraphicsFormat::Rgba16Float), reason);
         CHECK(history);
         auto sample = scene;
         sample.config.useCortao = cortao;
@@ -201,7 +203,15 @@ int RunStage2Tests(const std::string& mode) {
         CHECK(host.ReadTarget(rtGtao, warm, reason));
         CHECK(runStage2Graph(sample, runB));
         CHECK(host.ReadTarget(rtGtao, cold, reason));
-        CHECK(warm.bytes != cold.bytes);
+        // The bent direction drives specular occlusion. Reusing visibility
+        // alone still leaves a flickering cone on reflective surfaces.
+        unsigned changedDirections = 0, changedVisibility = 0;
+        CHECK(warm.bytes.size() == cold.bytes.size());
+        for (std::size_t i = 0; i + 3 < cold.bytes.size(); i += 4) {
+            changedDirections += std::memcmp(&warm.bytes[i], &cold.bytes[i], 3) != 0;
+            changedVisibility += warm.bytes[i + 3] != cold.bytes[i + 3];
+        }
+        CHECK(changedDirections > 0 && changedVisibility > 0);
         if (!cortao) {
             gtao = cold;
         } else {
@@ -227,6 +237,47 @@ int RunStage2Tests(const std::string& mode) {
         CHECK(host.ReadTarget(rtGtao, reset, reason));
         CHECK(reset.bytes == cold.bytes);
         Graphics::Destroy(history);
+    }
+
+    // A fully confident reflection sees its blocker. Screen AO can hide
+    // the distant probe but must not hide the radiance of that blocker.
+    {
+        auto mirror = scene;
+        mirror.config.ssrIntensity = 1.0f;
+        mirror.draws = {scene.draws[1]};
+        mirror.draws.front().material.smoothness = 1.0f;
+        RenderTargetReadback lit[2];
+        for (int ao = 0; ao <= 1; ++ao) {
+            RenderGraph graph;
+            CHECK(graph.Begin(reason));
+            RayGraphHandles h;
+            AddRayGBufferPasses(graph, lib, mirror, h);
+            h.shadingAfterTransparent = graph.ImportTexture(rtDefTr);
+            h.ssdoMap = graph.ImportTexture(rtGtao);
+            const auto hit = graph.ImportTexture(rtDefDiff);
+            const auto blur = graph.ImportTexture(rtDefSpec);
+            const auto output = graph.ImportTexture(rtSsr);
+            auto fill = graph.AddPass("ReflectionInputs");
+            fill.UseColorBuffer(h.shadingAfterTransparent, 0, LoadOp::Clear, StoreOp::Store,
+                                {0, 0, 0, 0});
+            fill.UseColorBuffer(h.ssdoMap, 1, LoadOp::Clear, StoreOp::Store,
+                                {0.5f, 0.5f, 0, float(ao)});
+            fill.UseColorBuffer(hit, 2, LoadOp::Clear, StoreOp::Store, {1, 1, 1, 1});
+            fill.UseColorBuffer(blur, 3, LoadOp::Clear, StoreOp::Store, {1, 1, 1, 1});
+            graph.AddPass<RaySSRPass>("RaySSRCombinePass", lib, mirror, h,
+                                      RaySSRPass::SubStage::Combine, hit, blur, output);
+            const auto target = graph.ImportTexture(rtSink);
+            auto sink = graph.AddPass("ReflectionSink");
+            sink.ReadTexture(output);
+            sink.UseColorBuffer(target, 0, LoadOp::Clear, StoreOp::Store, {0, 0, 0, 1});
+            graph.SetFinalOutput(target);
+            CHECK(graph.End(reason));
+            if (!graph.Execute(nullptr, &reason))
+                return Fail(__LINE__, reason.c_str());
+            CHECK(host.ReadTarget(rtSsr, lit[ao], reason));
+        }
+        CHECK(lit[0].bytes == lit[1].bytes);
+        CHECK(std::any_of(lit[0].bytes.begin(), lit[0].bytes.end(), [](auto v) { return v != 0; }));
     }
 
     // Unit test 2: SSSS disabled toggle produces valid distinct output

@@ -18,6 +18,7 @@
 static const float SSR_PI = 3.14159265359f;
 static const float SSR_INV_PI = 0.31830988618f;
 static const float SSR_TWO_PI = 6.28318530718f;
+static const float MIRROR_SMOOTHNESS = 0.95f;
 static const uint SURFEL_HASH_CELLS = 8192u;
 static const uint SURFEL_SLOTS_PER_CELL = 4u;
 static const uint SURFEL_MAX_AGE = 16u;
@@ -32,7 +33,7 @@ struct SurfelMaterialGpu {
     float4 albedoOpacity; // linear albedo, opacity (roughness for glass)
     float4 emissionFlags; // linear emission, atlas/cutout flags
     float4 atlasRect;
-    float4 glass;         // sigma.rgb, IOR (zero for non-glass)
+    float4 glass;         // Glass: absorption, IOR. Opaque: metal, smoothness, IOR, zero.
 };
 
 struct HybridReflHistory {
@@ -116,20 +117,19 @@ float NextFloat01(inout uint state) {
     return float(state >> 8u) * (1.0f / 16777216.0f);
 }
 
-void BuildOrthonormalBasis(float3 n, out float3 t, out float3 b) {
-    float3 up = (abs(n.y) < 0.99f) ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f);
-    t = normalize(cross(up, n));
-    b = cross(n, t);
-}
-
-float3 SampleGgxHalfVector(float3 N, float alpha, float u1, float u2) {
-    float a2 = alpha * alpha;
+// Sample GGX normals visible to V using a spherical cap in the stretched
+// frame. The projected area cancels the view-side Smith factor in the PDF.
+float3 SampleVisibleGgx(float3 N, float3 V, float alpha, float u1, float u2) {
+    float3 up = abs(N.y) < 0.99f ? float3(0, 1, 0) : float3(1, 0, 0);
+    float3 T = normalize(cross(up, N));
+    float3 B = cross(N, T);
+    float3 view = normalize(float3(alpha * dot(V, T), alpha * dot(V, B), max(dot(V, N), 1e-5f)));
+    float z = 1.0f - u2 * (1.0f + view.z);
+    float radius = sqrt(saturate(1.0f - z * z));
     float phi = SSR_TWO_PI * u1;
-    float cosTheta = sqrt(saturate((1.0f - u2) / max(1.0f + (a2 - 1.0f) * u2, 1e-6f)));
-    float sinTheta = sqrt(max(1.0f - cosTheta * cosTheta, 0.0f));
-    float3 t, b;
-    BuildOrthonormalBasis(N, t, b);
-    return normalize(t * (sinTheta * cos(phi)) + b * (sinTheta * sin(phi)) + N * cosTheta);
+    float3 h = view + float3(radius * cos(phi), radius * sin(phi), z);
+    h.z = max(h.z, 1e-7f);
+    return normalize(alpha * (T * h.x + B * h.y) + N * h.z);
 }
 
 // ============================================================================
@@ -144,7 +144,7 @@ BIND(0) cbuffer SsrPtParams : register(b0) {
     float4 gViewInvRow3;
     float4 gCamPosCellSize;  // xyz = camera world pos, w = surfel base cell size
     float4 gSunDirIntensity; // xyz = unit world sun dir, w = sun intensity
-    float4 gSunColorBounce;  // rgb = sun color, w = surfel bounce attenuation
+    float4 gSunColorBounce;  // rgb = sun color, w = reserved
     float4 gSkyZenithIbl;    // rgb = sky zenith, w = ibl intensity
     float4 gSkyHorizonMax;   // rgb = sky horizon, w = max radiance clamp
     float4 gSkyGroundBias;   // rgb = sky ground, w = ray bias
@@ -347,13 +347,15 @@ bool IntersectTriangle(float3 p0, float3 p1, float3 p2, float3 origin, float3 di
     float invDet = 1.0f / det;
     float3 s = origin - p0;
     float u = dot(s, p) * invDet;
-    if (u < 0.0f || u > 1.0f) {
+    // Roundoff at a shared edge can otherwise reject both triangles.
+    const float edgeTolerance = 4.0f * 1.1920929e-7f;
+    if (u < -edgeTolerance || u > 1.0f + edgeTolerance) {
         bary = float2(0.0f, 0.0f);
         return false;
     }
     float3 q = cross(s, e1);
     float v = dot(dir, q) * invDet;
-    if (v < 0.0f || u + v > 1.0f) {
+    if (v < -edgeTolerance || u + v > 1.0f + edgeTolerance) {
         bary = float2(0.0f, 0.0f);
         return false;
     }
@@ -363,7 +365,8 @@ bool IntersectTriangle(float3 p0, float3 p1, float3 p2, float3 origin, float3 di
         return false;
     }
     bestT = t;
-    bary = float2(u, v);
+    bary = saturate(float2(u, v));
+    bary.y = min(bary.y, 1.0f - bary.x);
     return true;
 }
 
@@ -437,8 +440,11 @@ uint ComputeSurfelCascade(float3 worldPos, float3 camPos, float cascadeStart) {
     return min(uint(floor(log2(ratio))), 4u);
 }
 
+// Mirrors and glass share the allocator's fine level for curved receivers.
+static const uint DETAIL_LEVEL = 5u;
+
 float CascadeCellSize(float baseCellSize, uint cascade) {
-    return baseCellSize * exp2(float(cascade));
+    return baseCellSize * (cascade == DETAIL_LEVEL ? 0.5f : exp2(float(cascade)));
 }
 
 uint HashSurfelCell(int3 coord, uint cascade) {
@@ -524,7 +530,7 @@ bool LookupSurfelGi(float3 worldPos, float3 worldN, uint frameStamp, out float3 
     // receivers may be stored one level finer than their distance suggests.
     if (cascade > 0u)
         return LookupSurfelLevel(worldPos, worldN, frameStamp, cascade - 1u, irradiance);
-    return false;
+    return LookupSurfelLevel(worldPos, worldN, frameStamp, DETAIL_LEVEL, irradiance);
 }
 
 #include "ray_environment.hlsli"
@@ -556,12 +562,6 @@ float3 LocalLightTransmission(float3 origin, float3 L, float bias, float dist) {
 
 #include "ray_analytic_light.hlsli"
 
-#if defined(MDS_HYBRID_GLASS)
-// Full-resolution coverage comes from the depth-tested glass mask (t5).
-// t2 contains opaque radiance. Reuse it only when both the position and
-// surface orientation agree with the actual secondary intersection.
-static const float GLASS_EPSILON = 0.0005f;
-
 float3 InterfaceNormal(TraceHit hit, float3 incident) {
     uint first = hit.primitive * 3u;
     uint a = gIndices[first], b = gIndices[first + 1u], c = gIndices[first + 2u];
@@ -573,6 +573,48 @@ float3 InterfaceNormal(TraceHit hit, float3 incident) {
         return -incident;
     return normalize(dot(n, incident) > 0.0f ? -n : n);
 }
+
+// Exact unpolarized dielectric Fresnel. A total internal reflection keeps
+// both the medium and all surviving path energy.
+float InterfaceFresnel(float cosI, float cosT, float eta) {
+    float rs = (eta * cosI - cosT) / max(eta * cosI + cosT, 1e-6f);
+    float rp = (cosI - eta * cosT) / max(cosI + eta * cosT, 1e-6f);
+    return saturate(0.5f * (rs * rs + rp * rp));
+}
+
+float3 SurfaceAlbedo(TraceHit hit, SurfelMaterialGpu mat) {
+    float3 albedo = mat.albedoOpacity.rgb;
+    if (gAtlasInfo.z != 0u && (uint(mat.emissionFlags.w) & 1u) != 0u) {
+        uint i = hit.primitive * 3u;
+        uint a = gIndices[i], b = gIndices[i + 1u], c = gIndices[i + 2u];
+        float2 tex = float2(gPositions[a].w, gNormals[a].w) * (1.0f - hit.bary.x - hit.bary.y) +
+                     float2(gPositions[b].w, gNormals[b].w) * hit.bary.x +
+                     float2(gPositions[c].w, gNormals[c].w) * hit.bary.y;
+        albedo *= SampleAtlasLinearRgba(mat.atlasRect.xy + frac(tex) * mat.atlasRect.zw).rgb;
+    }
+    return albedo;
+}
+
+float3 DiffuseRadiance(float3 pos, float3 n, float3 albedo, float bias) {
+    float3 irradiance = 0;
+    bool covered = false;
+    if ((gDimsFrame.w & 1u) != 0u)
+        covered = LookupSurfelGi(pos, n, gBvhMatInfo.w, irradiance);
+    if (!covered)
+        irradiance = EvaluateAmbientSky(n);
+    float3 sun = gSunDirIntensity.xyz;
+    float nl = saturate(dot(n, sun));
+    if (nl > 0 && gSunDirIntensity.w > 0 &&
+        ((gDimsFrame.w & 2u) == 0u || !TraceAnyHit(pos + n * bias, sun, bias, 10000.0f)))
+        irradiance += nl * SSR_INV_PI * gSunDirIntensity.w * gSunColorBounce.rgb;
+    return albedo * irradiance + EvaluateAnalyticLightsAtHit(pos, n, albedo, bias);
+}
+
+#if defined(MDS_HYBRID_GLASS)
+// Full-resolution coverage comes from the depth-tested glass mask (t5).
+// t2 contains opaque radiance. Reuse it only when both the position and
+// surface orientation agree with the actual secondary intersection.
+static const float GLASS_EPSILON = 0.0005f;
 
 float3 GlassEndpoint(TraceHit hit, float3 origin, float3 dir, uint2 size) {
     if (!hit.hit)
@@ -593,37 +635,7 @@ float3 GlassEndpoint(TraceHit hit, float3 origin, float3 dir, uint2 size) {
             return max(gGBuffer1.Load(p).rgb, 0.0f) + mat.emissionFlags.rgb;
     }
 
-    float3 albedo = mat.albedoOpacity.rgb;
-    if (gAtlasInfo.z != 0u && (uint(mat.emissionFlags.w) & 1u) != 0u) {
-        uint i = hit.primitive * 3u;
-        uint a = gIndices[i], b = gIndices[i + 1u], c = gIndices[i + 2u];
-        float2 tex = float2(gPositions[a].w, gNormals[a].w) * (1.0f - hit.bary.x - hit.bary.y) +
-                     float2(gPositions[b].w, gNormals[b].w) * hit.bary.x +
-                     float2(gPositions[c].w, gNormals[c].w) * hit.bary.y;
-        albedo *= SampleAtlasLinearRgba(mat.atlasRect.xy + frac(tex) * mat.atlasRect.zw).rgb;
-    }
-    float3 irradiance = 0;
-    bool covered = false;
-    if ((gDimsFrame.w & 1u) != 0u)
-        covered = LookupSurfelGi(pos, n, gBvhMatInfo.w, irradiance);
-    if (!covered)
-        irradiance = EvaluateAmbientSky(n);
-    float3 sun = gSunDirIntensity.xyz;
-    float nl = saturate(dot(n, sun));
-    float bias = gSkyGroundBias.w;
-    if (nl > 0 && gSunDirIntensity.w > 0 &&
-        ((gDimsFrame.w & 2u) == 0u || !TraceAnyHit(pos + n * bias, sun, bias, 10000.0f)))
-        irradiance += nl * SSR_INV_PI * gSunDirIntensity.w * gSunColorBounce.rgb;
-    return mat.emissionFlags.rgb + albedo * irradiance +
-           EvaluateAnalyticLightsAtHit(pos, n, albedo, bias);
-}
-
-// Exact unpolarized dielectric Fresnel. A total internal reflection keeps
-// both the medium and all surviving path energy.
-float InterfaceFresnel(float cosI, float cosT, float eta) {
-    float rs = (eta * cosI - cosT) / max(eta * cosI + cosT, 1e-6f);
-    float rp = (cosI - eta * cosT) / max(cosI + eta * cosT, 1e-6f);
-    return saturate(0.5f * (rs * rs + rp * rp));
+    return mat.emissionFlags.rgb + DiffuseRadiance(pos, n, SurfaceAlbedo(hit, mat), gSkyGroundBias.w);
 }
 
 // The main path follows refraction, including any total internal reflections.
@@ -832,29 +844,87 @@ void RayHybridGlassCS(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID,
     }
 }
 #else
+// Follow the glossy part of a secondary hit. At the path limit, or for
+// a broad lobe, the irradiance cache carries the remaining energy.
+float3 TraceReflectionPath(float3 origin, float3 dir, float bias, out float firstDistance) {
+    firstDistance = 1000.0f;
+    float3 radiance = 0.0f;
+    float3 throughput = 1.0f;
+    const uint maxSegments = 3u;
+    [loop]
+    for (uint segment = 0u; segment < maxSegments; ++segment) {
+        TraceHit hit = TraceClosestHit(origin, dir, bias, 10000.0f);
+        if (!hit.hit) {
+            radiance += throughput * EvaluateSkyRadiance(dir);
+            break;
+        }
+        if (segment == 0u)
+            firstDistance = hit.t;
+        float3 pos = origin + dir * hit.t;
+        float3 n = InterfaceNormal(hit, dir);
+        uint materialId = min(MaterialId(hit.primitive), max(gBvhMatInfo.z, 1u) - 1u);
+        SurfelMaterialGpu mat = gMaterials[materialId];
+        float3 albedo = SurfaceAlbedo(hit, mat);
+        radiance += throughput * mat.emissionFlags.rgb;
+        bias = max(gSkyGroundBias.w, hit.t * 0.002f);
+
+        float3 next = 0.0f;
+        float metal = mat.glass.x;
+        float smoothness = mat.glass.y;
+        if (segment + 1u < maxSegments && mat.glass.w == 0.0f && smoothness > 0.35f) {
+            // Recover the two PtBsdf lobes from the cache's preweighted
+            // albedo. Metallic reflection is tinted, dielectric is neutral.
+            float dielectric = (1.0f - metal) * smoothness;
+            float3 base = albedo / max(1.0f - dielectric, 1e-6f);
+            float cosine = saturate(-dot(n, dir));
+            float grazing = pow(1.0f - cosine, 5.0f);
+            float eta = rcp(max(mat.glass.z, 1.0f));
+            float cosT = sqrt(saturate(1.0f - eta * eta * (1.0f - cosine * cosine)));
+            float fresnel = eta == 1.0f ? 0.0f : InterfaceFresnel(cosine, cosT, eta);
+            float continuation = smoothstep(0.35f, 0.8f, smoothness);
+            next = throughput * continuation * (metal * lerp(base, 1.0f, grazing) + dielectric * fresnel);
+            albedo -= metal * base * continuation;
+        }
+        if (any(albedo > 0.0f))
+            radiance += throughput * DiffuseRadiance(pos, n, max(albedo, 0.0f), bias);
+        if (max(next.x, max(next.y, next.z)) < 0.005f)
+            break;
+        throughput = next;
+        origin = pos + n * bias;
+        dir = reflect(dir, n);
+    }
+    return radiance;
+}
+
 [numthreads(8, 8, 1)]
 void RayHybridSsrPtFallbackCS(uint3 tid : SV_DispatchThreadID) {
     if (tid.x >= gDimsFrame.x || tid.y >= gDimsFrame.y)
         return;
 
-    int2 p = int2(tid.xy);
     uint gbW = gDimsFrame.x;
     uint gbH = gDimsFrame.y;
     gGBuffer4.GetDimensions(gbW, gbH);
     uint2 gbSize = uint2(max(gbW, 1u), max(gbH, 1u));
     uint2 traceScale = 1u + uint2(gbSize > gDimsFrame.xy);
-    int2 gbP = min(p * int2(traceScale), int2(gbSize) - int2(1, 1));
+    // Plane zero traces the regular grid. The other planes complete
+    // each 2x2 footprint only where a deterministic mirror ray is needed.
+    uint2 offset = uint2(tid.z & 1u, tid.z >> 1u);
+    uint2 coord = tid.xy * traceScale + offset;
+    if (any(coord >= gbSize))
+        return;
+    int2 gbP = int2(coord);
     float4 gb1 = gGBuffer1.Load(int3(gbP, 0));
     float linearDepth = gGBuffer4.Load(int3(gbP, 0)).x;
     float smoothness = gb1.w;
-    if (linearDepth <= 0.0f || smoothness < gCameraSsr.z) {
-        gRawReflOut[p] = float4(0.0f, 0.0f, 0.0f, -1.0f);
+    if ((tid.z != 0u && smoothness < MIRROR_SMOOTHNESS) ||
+        linearDepth <= 0.0f || smoothness < gCameraSsr.z) {
+        gRawReflOut[gbP] = float4(0.0f, 0.0f, 0.0f, -1.0f);
         return;
     }
 
     float4 ssr = gSsrRaw.Load(int3(gbP, 0));
     if (ssr.a < 0.0f) {
-        gRawReflOut[p] = float4(0, 0, 0, -1);
+        gRawReflOut[gbP] = float4(0, 0, 0, -1);
         return;
     }
     float ssrConf = saturate(ssr.a);
@@ -862,7 +932,7 @@ void RayHybridSsrPtFallbackCS(uint3 tid : SV_DispatchThreadID) {
 
     // Fast path: clean interior screen-space hit skips RT ray tracing entirely.
     if (ssrConf >= 0.99f) {
-        gRawReflOut[p] = float4(clamp(ssrRgb, 0.0f, 65504.0f), 1.0f);
+        gRawReflOut[gbP] = float4(clamp(ssrRgb, 0.0f, 65504.0f), 1.0f);
         return;
     }
 
@@ -879,7 +949,7 @@ void RayHybridSsrPtFallbackCS(uint3 tid : SV_DispatchThreadID) {
     float3 origin = worldPos + worldN * bias;
 
     uint ptSamples = max(1u, uint(gCameraSsr.w + 0.5f));
-    if (rough <= 0.05f)
+    if (smoothness >= MIRROR_SMOOTHNESS)
         ptSamples = 1u; // Perfect mirror needs only 1 deterministic ray.
 
     // Rotate stratified GGX samples across frames. With one ray per pixel
@@ -888,15 +958,7 @@ void RayHybridSsrPtFallbackCS(uint3 tid : SV_DispatchThreadID) {
     float phase = float(gDimsFrame.z & 4095u);
     float azimuthShift = frac(NextFloat01(seed) + phase * 0.75487767f);
     float radialShift = frac(NextFloat01(seed) + phase * 0.56984029f);
-    float3 sunDir = normalize(gSunDirIntensity.xyz);
-    float3 sunRad = gSunColorBounce.rgb * gSunDirIntensity.w;
-    bool useSurfelGi = (gDimsFrame.w & 1u) != 0u;
-    bool traceSunShadow = (gDimsFrame.w & 2u) != 0u;
-    float bounceAtten = saturate(gSunColorBounce.w);
     float maxRad = max(gSkyHorizonMax.w, 1.0f);
-    uint matCount = max(gBvhMatInfo.z, 1u);
-    uint surfelStamp = max(gBvhMatInfo.w, 1u);
-
     float3 idealR = normalize(reflect(-worldV, worldN));
     float3 radAccum = float3(0.0f, 0.0f, 0.0f);
     float hitDistAccum = 0.0f;
@@ -904,93 +966,31 @@ void RayHybridSsrPtFallbackCS(uint3 tid : SV_DispatchThreadID) {
     [loop]
     for (uint s = 0u; s < ptSamples; ++s) {
         float3 dir = idealR;
-        if (rough > 0.05f) {
+        float sampleWeight = 1.0f;
+        if (smoothness < MIRROR_SMOOTHNESS) {
             float u1 = (float(s) + azimuthShift) / float(ptSamples);
             float u2 = frac(radialShift + float(reversebits(s)) * (1.0f / 4294967296.0f));
-            float3 H = SampleGgxHalfVector(worldN, alpha, u1, u2);
-            float3 cand = reflect(-worldV, H);
-            dir = (dot(cand, worldN) > 0.001f) ? normalize(cand) : idealR;
+            float3 H = SampleVisibleGgx(worldN, worldV, alpha, u1, u2);
+            dir = reflect(-worldV, H);
+            float nl = dot(dir, worldN);
+            if (nl <= 0.0f)
+                continue;
+            sampleWeight = 2.0f * nl / (nl + sqrt(nl * nl + alpha * alpha * saturate(1.0f - nl * nl)));
         }
 
-        TraceHit hit = TraceClosestHit(origin, dir, bias, 10000.0f);
-        float3 li = float3(0.0f, 0.0f, 0.0f);
-        float hitDist = 1000.0f;
-
-        if (!hit.hit) {
-            li = EvaluateSkyRadiance(dir);
-        } else {
-            hitDist = hit.t;
-            uint triId = hit.primitive;
-            uint i0 = gIndices[triId * 3u + 0u];
-            uint i1 = gIndices[triId * 3u + 1u];
-            uint i2 = gIndices[triId * 3u + 2u];
-            float3 p0 = gPositions[i0].xyz;
-            float3 p1 = gPositions[i1].xyz;
-            float3 p2 = gPositions[i2].xyz;
-            float w0 = max(0.0f, 1.0f - hit.bary.x - hit.bary.y);
-            float3 hitN = gNormals[i0].xyz * w0 + gNormals[i1].xyz * hit.bary.x +
-                          gNormals[i2].xyz * hit.bary.y;
-            if (dot(hitN, hitN) < 1e-6f)
-                hitN = cross(p1 - p0, p2 - p0);
-            hitN = normalize(hitN);
-            if (dot(hitN, dir) > 0.0f)
-                hitN = -hitN;
-
-            float3 hitPos = origin + dir * hit.t;
-            uint matIdx = min(MaterialId(triId), matCount - 1u);
-            SurfelMaterialGpu mat = gMaterials[matIdx];
-            float3 hitAlbedo = saturate(mat.albedoOpacity.rgb);
-            uint matFlags = uint(mat.emissionFlags.w + 0.5f);
-            if (gAtlasInfo.z != 0u && (matFlags & 1u) != 0u) {
-                float2 hitUv = float2(gPositions[i0].w, gNormals[i0].w) * w0 +
-                               float2(gPositions[i1].w, gNormals[i1].w) * hit.bary.x +
-                               float2(gPositions[i2].w, gNormals[i2].w) * hit.bary.y;
-                hitAlbedo *= SampleAtlasLinearRgba(mat.atlasRect.xy + frac(hitUv) * mat.atlasRect.zw).rgb;
-            }
-            float hitBias = max(gSkyGroundBias.w, hit.t * 0.002f);
-
-            // 1) Emissive surface
-            li += max(mat.emissionFlags.rgb, 0.0f);
-
-            // 2) Direct sun reflection bounce (with optional 1-ray shadow test)
-            float nl = dot(hitN, sunDir);
-            if (gSunDirIntensity.w > 0.0f && nl > 0.0f) {
-                bool occluded = false;
-                if (traceSunShadow) {
-                    occluded = TraceAnyHit(hitPos + hitN * hitBias, sunDir, hitBias, 10000.0f);
-                }
-                if (!occluded)
-                    li += (hitAlbedo * SSR_INV_PI) * sunRad * nl;
-            }
-
-            // 3) Analytic local lights (lights[0..3])
-            li += EvaluateAnalyticLightsAtHit(hitPos, hitN, hitAlbedo, hitBias);
-
-            // 4) Indirect lighting at reflected hit point (SurfelGI or sky ambient fallback)
-            // Off-screen surfaces can be absent from the camera's surfel
-            // cache. Keep real zero irradiance distinct from missing coverage.
-            float3 irradiance = 0.0f;
-            bool covered = false;
-            if (useSurfelGi && bounceAtten > 0.0f)
-                covered = LookupSurfelGi(hitPos, hitN, surfelStamp, irradiance);
-            if (!covered)
-                irradiance = EvaluateAmbientSky(hitN);
-            else
-                irradiance *= bounceAtten;
-            li += hitAlbedo * irradiance;
-        }
-
+        float hitDist;
+        float3 li = TraceReflectionPath(origin, dir, bias, hitDist);
         float lum = Luminance(li);
         if (lum > maxRad)
             li *= (maxRad / lum);
-        radAccum += max(li, 0.0f);
+        radAccum += sampleWeight * max(li, 0.0f);
         hitDistAccum += hitDist;
     }
 
     float3 ptRad = radAccum / float(ptSamples);
     float avgHitDist = hitDistAccum / float(ptSamples);
     float3 combined = lerp(ptRad, ssrRgb, ssrConf);
-    gRawReflOut[p] = float4(clamp(combined, 0.0f, 65504.0f), max(avgHitDist, 0.01f));
+    gRawReflOut[gbP] = float4(clamp(combined, 0.0f, 65504.0f), max(avgHitDist, 0.01f));
 }
 
 #endif // MDS_HYBRID_GLASS
@@ -1049,7 +1049,7 @@ void RayHybridReflSvgfTemporalCS(uint3 tid : SV_DispatchThreadID) {
     uint2 gbSize = uint2(max(gbW, 1u), max(gbH, 1u));
     uint2 traceScale = 1u + uint2(gbSize > gDimsFlags.xy);
     int2 gbP = min(p * int2(traceScale), int2(gbSize) - int2(1, 1));
-    float4 raw = gRawReflIn.Load(int3(p, 0));
+    float4 raw = gRawReflIn.Load(int3(gbP, 0));
     float linearDepth = gGBuffer4.Load(int3(gbP, 0)).x;
 
     if (linearDepth <= 0.0f || raw.a < 0.0f) {
@@ -1201,19 +1201,35 @@ void RayHybridReflSvgfTemporalCS(uint3 tid : SV_DispatchThreadID) {
                             float3 qN = DecodeGbufferNormal(gGBuffer2.Load(int3(gbQ, 0)).xyz);
                             if (dot(viewN, qN) < gCameraParams.w)
                                 continue;
-                            float4 qRaw = gRawReflIn.Load(int3(q, 0));
+                            float4 qRaw = gRawReflIn.Load(int3(gbQ, 0));
                             if (qRaw.a >= 0.0f) {
                                 lo = min(lo, max(qRaw.rgb, 0.0f));
                                 hi = max(hi, max(qRaw.rgb, 0.0f));
                             }
                         }
                     }
-                    float3 slack = 0.02f + 0.10f * hi;
+                    // The reflection hit can project very little motion while the
+                    // receiver crosses several pixels (especially on a curved mirror).
+                    float2 travel = (prevUv - currUv) * float2(gbSize);
+                    float speed = length(travel);
+                    if (!useMv && camClip.w > 1e-4f) {
+                        float2 surfaceUv = (camClip.xy / camClip.w) * float2(0.5f, -0.5f) + 0.5f;
+                        speed = max(speed, length((surfaceUv - currUv) * float2(gbSize)));
+                    }
+                    float moving = smoothstep(0.05f, 1.0f, speed);
+                    float mirror = smoothstep(0.90f, MIRROR_SMOOTHNESS, smoothness);
+                    float stable = (1.0f - moving) * (1.0f - mirror) * saturate(wSum);
+                    float oldVar = max(0.0f, oldM2 - oldM1 * oldM1);
+                    // One noisy 3x3 footprint may miss an emitter entirely.
+                    float3 slack = 0.02f + 0.10f * hi + stable * min(sqrt(oldVar), oldM1);
                     oldRgb = clamp(oldRgb, max(lo - slack, 0.0f), min(hi + slack, 65504.0f));
 
                     historyLen = min(oldLen + 1.0f, max(gTemporalParams.x, 1.0f));
-                    float alpha = max(gTemporalParams.y, 1.0f / historyLen);
-                    float oldVar = max(0.0f, oldM2 - oldM1 * oldM1);
+                    float response = lerp(gTemporalParams.y, gTemporalParams.y * gTemporalParams.y, stable);
+                    float alpha = max(response, 1.0f / historyLen);
+                    // Polished reflections use a deterministic ray. Follow its
+                    // current hit during motion to avoid dragging old highlights.
+                    alpha = lerp(alpha, 1.0f, moving * mirror);
                     rgb = lerp(oldRgb, rgb, alpha);
                     float oldClampedL = Luminance(oldRgb);
                     m1 = lerp(oldClampedL, lum, alpha);
@@ -1224,7 +1240,7 @@ void RayHybridReflSvgfTemporalCS(uint3 tid : SV_DispatchThreadID) {
     }
 
     float lumaVar = max(0.0f, m2 - m1 * m1);
-    if (!bypass && historyLen < 4.0f && smoothness < 0.94f) {
+    if (!bypass && historyLen < 4.0f && smoothness < MIRROR_SMOOTHNESS) {
         float wSum = 1.0f;
         float lSum = m1;
         float l2Sum = m1 * m1;
@@ -1247,7 +1263,7 @@ void RayHybridReflSvgfTemporalCS(uint3 tid : SV_DispatchThreadID) {
                 float wz = exp(-abs(qDepth - linearDepth) / max(depthTol, 1e-3f));
                 float w = wn * wz;
                 if (w > 1e-4f) {
-                    float4 qRaw = gRawReflIn.Load(int3(q, 0));
+                    float4 qRaw = gRawReflIn.Load(int3(gbQ, 0));
                     if (qRaw.a >= 0.0f) {
                         float ql = Luminance(max(qRaw.rgb, 0.0f));
                         wSum += w;
@@ -1283,7 +1299,7 @@ void RayHybridReflSvgfTemporalCS(uint3 tid : SV_DispatchThreadID) {
 
 BIND(0) cbuffer ReflSvgfAtrousParams : register(b0) {
     uint4 gDimsStep;   // x width, y height, z stepSize (0 = bypass copy), w isFinalPass
-    float4 gPhiParams; // x phiColor, y phiNormal, z phiDepth, w reserved
+    float4 gPhiParams; // xyz filter parameters, w: 1 wavelet, 2 resolve, 3 static resolve
 };
 
 BIND(1) Texture2D<float4> gGBuffer1 : register(t1);
@@ -1292,9 +1308,49 @@ BIND(3) Texture2D<float4> gGBuffer4 : register(t3);
 BIND(4) Texture2D<float4> gReflAtrousIn : register(t4);
 BIND(5) IMAGE_FORMAT("rgba16f") RWTexture2D<float4> gReflAtrousOut : register(u5);
 BIND(6) IMAGE_FORMAT("rgba16f") RWTexture2D<float4> gOutputRefl : register(u6);
+BIND(7) Texture2D<float4> gNativeReflection : register(t7);
+BIND(8) Texture2D<float4> gPreviousReflection : register(t8);
 
 bool InBounds(int2 p) {
     return p.x >= 0 && p.y >= 0 && p.x < int(gDimsStep.x) && p.y < int(gDimsStep.y);
+}
+
+// The half-resolution SVGF grid has no history for the three extra
+// lanes. Keep the current native image sharp when the view changes.
+float4 ResolveMirror(int2 p, float centerDepth) {
+    float4 mirror = gNativeReflection.Load(int3(p, 0));
+    // Integrate the subpixel lobe only where curvature magnifies
+    // the reflected footprint. Preserve planar mirrors and silhouettes.
+    float3 n = DecodeGbufferNormal(gGBuffer2.Load(int3(p, 0)).xyz);
+    float3 sum = 0.0f;
+    float weight = 0.0f;
+    const int2 taps[4] = {int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1)};
+    [unroll]
+    for (int t = 0; t < 4; ++t) {
+        int2 q = p + taps[t];
+        if (!InBounds(q) || gGBuffer1.Load(int3(q, 0)).w < MIRROR_SMOOTHNESS)
+            continue;
+        float4 adjacent = gNativeReflection.Load(int3(q, 0));
+        if (adjacent.a < 0.0f || abs(gGBuffer4.Load(int3(q, 0)).x - centerDepth) > centerDepth * 0.03f)
+            continue;
+        float3 qn = DecodeGbufferNormal(gGBuffer2.Load(int3(q, 0)).xyz);
+        float d = 1.0f - dot(n, qn);
+        float w = smoothstep(4e-6f, 1.2e-4f, d) * (1.0f - smoothstep(0.003f, 0.02f, d));
+        sum += adjacent.rgb * w;
+        weight += w;
+    }
+    mirror.rgb = (mirror.rgb * 6.0f + sum) / (6.0f + weight);
+    // Reuse the resolved pixel only for an identical camera, geometry
+    // and lighting key. Filter before blending to avoid feedback blur.
+    if (gPhiParams.w > 2.5f && mirror.a >= 0.0f) {
+        float4 previous = gPreviousReflection.Load(int3(p, 0));
+        float diff = length(previous.rgb - mirror.rgb);
+        float scale = 0.03f + 0.3f * length(mirror.rgb);
+        float reuse = 0.92f * (1.0f - smoothstep(scale, 2.0f * scale, diff));
+        if (previous.a > 0.0f)
+            mirror.rgb = lerp(mirror.rgb, previous.rgb, reuse);
+    }
+    return float4(max(mirror.rgb, 0.0f), mirror.a >= 0.0f ? 1.0f : 0.0f);
 }
 
 [numthreads(8, 8, 1)]
@@ -1309,6 +1365,10 @@ void RayHybridReflSvgfAtrousCS(uint3 tid : SV_DispatchThreadID) {
         float centerSmooth = gGBuffer1.Load(int3(p, 0)).w;
         if (centerDepth <= 0.0f) {
             gOutputRefl[p] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+            return;
+        }
+        if (centerSmooth >= MIRROR_SMOOTHNESS) {
+            gOutputRefl[p] = ResolveMirror(p, centerDepth);
             return;
         }
         // The final resolve reads ceil(fullSize / 2), including odd extents.
@@ -1367,9 +1427,9 @@ void RayHybridReflSvgfAtrousCS(uint3 tid : SV_DispatchThreadID) {
     float centerDepth = gGBuffer4.Load(int3(gbP, 0)).x;
     float centerSmooth = gGBuffer1.Load(int3(gbP, 0)).w;
 
-    // Preserve razor-sharp reflections on near-perfect mirrors (smoothness >= 0.94)
+    // Preserve razor-sharp reflections on near-perfect mirrors
     // and bypass invalid/uncovered pixels.
-    if (centerDepth <= 0.0f || center.a < 0.0f || gDimsStep.z == 0u || centerSmooth >= 0.94f) {
+    if (centerDepth <= 0.0f || center.a < 0.0f || gDimsStep.z == 0u || centerSmooth >= MIRROR_SMOOTHNESS) {
         gReflAtrousOut[p] = center;
         if (gDimsStep.w != 0u) {
             float valid = (centerDepth > 0.0f && center.a >= 0.0f) ? 1.0f : 0.0f;

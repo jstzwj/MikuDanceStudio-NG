@@ -506,6 +506,38 @@ int RunStage1UnitAndABTests(const std::string& mode) {
         scene.extraLights.front().rectHalfHeight = 1.0f;
         CHECK(runStage1Graph(runB) && host.ReadTarget(rtMlDiff, lit, reason));
         CHECK(lit.bytes != dark.bytes);
+
+        // A white mirror facing a unit-radiance rectangle must see a bounded
+        // highlight. Reverse its winding, then move it below the horizon.
+        const auto savedDraws = scene.draws;
+        auto mirror = savedDraws[2];
+        mirror.albedoTexture = lib.WhiteTexture();
+        mirror.material.albedo = {1.f, 1.f, 1.f, 1.f};
+        mirror.material.metalness = 1.f;
+        mirror.material.smoothness = 1.f;
+        scene.draws = {mirror};
+        auto& light = scene.extraLights.front();
+        light.color = {1.f, 1.f, 1.f};
+        light.range = 100.f;
+        light.worldPosition = {0.f, 3.5f, 13.f};
+        light.areaRadius = light.rectHalfHeight = 4.f;
+        RenderTargetReadback spec, reversed;
+        CHECK(runStage1Graph(runB) && host.ReadTarget(rtMlSpec, spec, reason));
+        std::uint16_t peak = 0;
+        for (std::size_t i = 0; i + 8 <= spec.bytes.size(); i += 8) {
+            std::uint16_t red;
+            std::memcpy(&red, &spec.bytes[i], sizeof(red));
+            peak = (std::max)(peak, red);
+        }
+        CHECK(peak > 0x3800 && peak <= 0x3c00); // FP16: 0.5 < peak <= 1.
+        light.worldDirection = {0.f, 1.f, 0.f};
+        CHECK(runStage1Graph(runB) && host.ReadTarget(rtMlSpec, reversed, reason));
+        CHECK(reversed.bytes == spec.bytes);
+        light.worldPosition[1] = -3.5f;
+        CHECK(runStage1Graph(runB) && host.ReadTarget(rtMlSpec, spec, reason));
+        CHECK(host.ReadTarget(rtMlDiff, lit, reason));
+        CHECK(spec.bytes == dark.bytes && lit.bytes == dark.bytes);
+        scene.draws = savedDraws;
         scene.config = savedConfig;
         scene.extraLights = savedLights;
         CHECK(runStage1Graph(runB));

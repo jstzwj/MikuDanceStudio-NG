@@ -141,8 +141,10 @@ void RayGTAOPass::Setup(RenderGraphPassBuilder& builder) {
         builder.AllowPassCulling(false);
         return;
     }
-    handles_.ssdoMap = EnsureColor(builder, outputTarget_, scene_.width, scene_.height,
-                                   GraphicsFormat::Rgba8Unorm);
+    // Preserve small direction and visibility updates across temporal feedback.
+    const auto format =
+        stage_ == SubStage::Temporal ? GraphicsFormat::Rgba16Float : GraphicsFormat::Rgba8Unorm;
+    handles_.ssdoMap = EnsureColor(builder, outputTarget_, scene_.width, scene_.height, format);
     builder.UseColorBuffer(handles_.ssdoMap, 0, LoadOp::Clear, StoreOp::Store,
                            Color{0.5f, 0.5f, 0.0f, 1.0f});
 }
@@ -265,7 +267,7 @@ void RayDeferredOpaquePass::Execute(RenderGraphContext& context) {
             scene_.config.shadowTint[2], handles_.hybridShadowTex ? 1.0f : 0.0f);
     SetVec4(c.param4, scene_.config.hybridSurfelGiIntensity,
             std::clamp(scene_.config.hybridSurfelCellSize, 0.05f, 8.0f),
-            handles_.hybridGiTex ? 1.0f : 0.0f, 0.0f);
+            handles_.hybridGiTex ? 1.0f : 0.0f, scene_.config.ssrMinSmoothness);
     UploadConstants(cmd, c);
 
     for (std::uint32_t i = 0; i < 4; ++i)
@@ -282,6 +284,7 @@ void RayDeferredOpaquePass::Execute(RenderGraphContext& context) {
         cmd.SetTexture(9, handles_.hybridGiTex);
     else
         cmd.SetTexture(9, lib_.WhiteTexture());
+    cmd.SetTexture(15, lib_.LtcTable());
     cmd.DrawMesh(lib_.FullscreenMesh(), RayIdentityMatrix(), lib_.DeferredOpaqueMat());
 }
 
@@ -750,10 +753,6 @@ void RayTransparentForwardPass::Execute(RenderGraphContext& context) {
     else
         cmd.SetTexture(10, lib_.WhiteTexture());
     cmd.SetTexture(11, scene_.skyboxTexture ? scene_.skyboxTexture : lib_.WhiteTexture());
-    if (!glassMaskOnly_ && handles_.hybridGlassTex)
-        cmd.SetTexture(15, handles_.hybridGlassTex);
-    else
-        cmd.SetTexture(15, lib_.WhiteTexture());
 
     // Back-to-front order so overlapping transparent layers composite over the
     // spans already written to the coverage target.
@@ -806,6 +805,13 @@ void RayTransparentForwardPass::Execute(RenderGraphContext& context) {
         cmd.SetTexture(3, draw.metallicTexture ? draw.metallicTexture : lib_.WhiteTexture());
         cmd.SetTexture(4, draw.aoTexture ? draw.aoTexture : lib_.WhiteTexture());
         cmd.SetTexture(5, draw.emissiveTexture ? draw.emissiveTexture : lib_.WhiteTexture());
+        // Only traced glass consumes the full-resolution resolve in slot 15.
+        // Its uncovered pixels use the analytic fallback in EvalForwardLight.
+        if (!glassMaskOnly_ && handles_.hybridGlassTex &&
+            draw.material.shadingModel == RayShadingModel::Glass)
+            cmd.SetTexture(15, handles_.hybridGlassTex);
+        else
+            cmd.SetTexture(15, lib_.LtcTable());
         // Refraction and co-located AO are mutually exclusive. Share the
         // two background slots within the 16-texture forward layout.
         if (glassMaskOnly_) {

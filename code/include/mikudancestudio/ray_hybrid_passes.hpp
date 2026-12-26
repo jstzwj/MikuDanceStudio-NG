@@ -110,7 +110,7 @@ public:
     bool SsrPtValid() const {
         return HasGeometry() && reflWidth_ > 0 && reflHeight_ > 0 && bool(ssrPtProgram_) &&
                bool(reflSvgfTemporalProgram_) && bool(reflSvgfAtrousProgram_) &&
-               bool(rawReflection_) && bool(outputReflection_) && bool(dummySurfelPool_) &&
+               bool(rawReflection_) && bool(OutputReflectionTexture()) && bool(dummySurfelPool_) &&
                bool(dummySurfelStamp_);
     }
     bool UsesRayQuery() const { return usesRayQuery_; }
@@ -241,7 +241,8 @@ public:
     graphics::ComputeTextureHandle ReflAtrousTexture(std::uint32_t index) const {
         return reflAtrousPing_[index & 1u];
     }
-    graphics::ComputeTextureHandle OutputReflectionTexture() const { return outputReflection_; }
+    graphics::ComputeTextureHandle OutputReflectionTexture() const;
+    graphics::ComputeTextureHandle PreviousReflectionTexture() const;
     graphics::ComputeProgramHandle GlassProgram() const { return glassProgram_; }
     graphics::ComputeTextureHandle GlassTexture() const;
     graphics::ComputeTextureHandle PreviousGlassTexture() const;
@@ -391,8 +392,9 @@ private:
     bool reflPrepared_ = false;
 
     graphics::ComputeProgramHandle glassProgram_{};
-    struct GlassHistory;
-    std::unique_ptr<GlassHistory> glassHistory_;
+    struct SpecularHistory;
+    std::unique_ptr<SpecularHistory> glassHistory_;
+    std::unique_ptr<SpecularHistory> mirrorHistory_;
     graphics::ComputeProgramHandle ssrPtProgram_{};
     bool ssrPtProgramIsRayQuery_ = false;
     graphics::ComputeProgramHandle reflSvgfTemporalProgram_{};
@@ -719,15 +721,14 @@ private:
 
 class RayHybridReflSvgfAtrousPass final : public graphics::RenderGraphPass {
 public:
-    RayHybridReflSvgfAtrousPass(const RayHybridRtResources& resources,
-                                graphics::RenderGraphTextureHandle gbufferAlbedo,
-                                graphics::RenderGraphTextureHandle gbufferNormal,
-                                graphics::RenderGraphTextureHandle gbufferDepth,
-                                graphics::RenderGraphBufferHandle paramsBuf,
-                                graphics::ComputeTextureHandle atrousIn,
-                                graphics::ComputeTextureHandle atrousOut,
-                                graphics::ComputeTextureHandle outputRefl,
-                                bool isFinalPass = false);
+    RayHybridReflSvgfAtrousPass(
+        const RayHybridRtResources& resources, graphics::RenderGraphTextureHandle gbufferAlbedo,
+        graphics::RenderGraphTextureHandle gbufferNormal,
+        graphics::RenderGraphTextureHandle gbufferDepth,
+        graphics::RenderGraphBufferHandle paramsBuf, graphics::ComputeTextureHandle atrousIn,
+        graphics::ComputeTextureHandle atrousOut, graphics::ComputeTextureHandle outputRefl,
+        graphics::ComputeTextureHandle nativeReflection,
+        graphics::ComputeTextureHandle previousReflection, bool isFinalPass = false);
     void Setup(graphics::RenderGraphPassBuilder& builder) override;
     void Execute(graphics::RenderGraphContext& context) override;
 
@@ -740,6 +741,8 @@ private:
     graphics::ComputeTextureHandle atrousIn_{};
     graphics::ComputeTextureHandle atrousOut_{};
     graphics::ComputeTextureHandle outputRefl_{};
+    graphics::ComputeTextureHandle nativeReflection_{};
+    graphics::ComputeTextureHandle previousReflection_{};
     bool isFinalPass_ = false;
 };
 

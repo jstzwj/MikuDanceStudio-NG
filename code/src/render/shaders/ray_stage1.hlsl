@@ -117,7 +117,7 @@ float4 IBLProbeSinglePS(FullscreenVSOut i) : SV_TARGET0 {
     float rough = SmoothnessToRoughness(m.smoothness);
     float3 diff;
     float3 spec;
-    float3 F = FresnelSchlick(m.specular, saturate(dot(m.normal, V)));
+    float3 F = ReflectionFresnel(m, dot(m.normal, V), true);
     if (Param4.z > 0.0f) {
         SampleEnvironmentLobes(Tex4, Param4.z, Param4.w, Param5.x, uint(Param5.y),
                                worldN, worldR, rough, F, diff, spec);
@@ -149,7 +149,7 @@ void EvalAnalyticLight(MaterialParam m, float3 viewPos, float3 V, out float3 dOu
     if (Param5.x > 0.5f)
         lightShadow = AnalyticShadow(Tex5, Lvec, Param0.w, Param2, ltype, int(Param4.z), Param5.z, int(Param5.w));
 
-    IntegrateLocalLight(m, V, Lvec, Param1, Param2, Param3.xy, atten, lightShadow, dOut, sOut);
+    IntegrateLocalLight(m, V, Lvec, Param1, Param2, Param3.xy, atten, lightShadow, true, dOut, sOut);
 }
 
 struct MultiLightOpaqueOut {

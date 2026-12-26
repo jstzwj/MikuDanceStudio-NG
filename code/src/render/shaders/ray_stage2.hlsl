@@ -330,28 +330,35 @@ float4 GTAOBilateralBlurPS(FullscreenVSOut i) : SV_TARGET0 {
     return sum / max(wsum, 1e-5f);
 }
 
-// Pack 6+6 bits of octahedral normal and 12 bits of log depth into RGB8.
-// Depth zero is reserved for invalid history. A stores visibility.
-float2 GTAOWorldNormal(float2 uv) {
-    float3 n = DecodeNormal(Tex2.SampleLevel(SampPoint, uv, 0).xyz);
-    n = mul(float4(n, 0), MatAux0).xyz;
+// RGBA16F history: linear depth, two packed octahedral coordinates, AO.
+// Keep both directions in world space so that a camera orbit does not
+// rotate yesterday's bent normal relative to the receiver.
+float2 AoOctEncode(float3 n) {
     n /= max(dot(abs(n), float3(1, 1, 1)), 1e-5f);
     float2 signs = float2(n.x < 0 ? -1 : 1, n.y < 0 ? -1 : 1);
     return (n.z < 0 ? (1 - abs(n.yx)) * signs : n.xy) * 0.5f + 0.5f;
 }
 
-float GTAOLogDepth(float z) {
-    return 1.0f + saturate((log2(max(z, 1e-4f)) + 8) / 24) * 4094.0f;
+float3 AoOctDecode(float2 uv) {
+    float2 xy = uv * 2.0f - 1.0f;
+    float3 n = float3(xy, 1.0f - abs(xy.x) - abs(xy.y));
+    float t = max(-n.z, 0.0f);
+    n.xy += float2(xy.x < 0 ? t : -t, xy.y < 0 ? t : -t);
+    return normalize(n);
 }
 
 float4 GTAOHistoryStorePS(FullscreenVSOut i) : SV_TARGET0 {
     float z = Tex1.SampleLevel(SampPoint, i.uv, 0).x;
     if (z <= 0)
         return 0;
-    uint depth = uint(round(GTAOLogDepth(z)));
-    uint2 normal = uint2(round(GTAOWorldNormal(i.uv) * 63.0f));
-    uint2 rg = normal * 4u + uint2(depth & 3u, (depth >> 2u) & 3u);
-    return float4(float3(rg, depth >> 4u) / 255.0f, Tex0.SampleLevel(SampPoint, i.uv, 0).a);
+    float4 ao = Tex0.SampleLevel(SampPoint, i.uv, 0);
+    float3 n = DecodeNormal(Tex2.SampleLevel(SampPoint, i.uv, 0).xyz);
+    float3 bent = ao.rgb * 2.0f - 1.0f;
+    uint2 surfaceCode = uint2(round(AoOctEncode(mul(float4(n, 0), MatAux0).xyz) * 63.0f));
+    uint2 bentCode = uint2(round(AoOctEncode(mul(float4(bent, 0), MatAux0).xyz) * 255.0f));
+    // Bias each 6+8 bit word into the normal, finite half range 0x0400..0x43ff.
+    uint2 words = (surfaceCode << 8u) | bentCode;
+    return float4(z, f16tof32(words + 0x0400u), ao.a);
 }
 
 float4 GTAOTemporalPS(FullscreenVSOut i) : SV_TARGET0 {
@@ -360,25 +367,27 @@ float4 GTAOTemporalPS(FullscreenVSOut i) : SV_TARGET0 {
     float2 uv = i.uv + motion.xy;
     if (Param0.x == 0 || motion.w < 0.5f || motion.z <= 0 || any(uv < 0) || any(uv >= 1))
         return current;
-    // Validate each texel before interpolating. An occluder moving across
-    // the footprint must not lend its history to the revealed surface.
+    float3 n = DecodeNormal(Tex2.SampleLevel(SampPoint, i.uv, 0).xyz);
+    float3 worldN = mul(float4(n, 0), MatAux0).xyz;
     float2 pixel = uv * ViewportParams.zw - 0.5f;
-    float2 normal = GTAOWorldNormal(i.uv);
-    float depth = GTAOLogDepth(motion.z);
     float visibility = 0.0f, support = 0.0f;
+    float3 bentSum = 0.0f;
     [unroll]
     for (int t = 0; t < 4; ++t) {
         float2 offset = float2(t & 1, t >> 1);
         float2 q = (floor(pixel) + offset + 0.5f) * ViewportParams.xy;
         float4 prev = Tex1.SampleLevel(SampPoint, saturate(q), 0);
-        uint3 rgb = uint3(round(prev.rgb * 255.0f));
-        uint oldDepth = (rgb.b << 4u) | ((rgb.g & 3u) << 2u) | (rgb.r & 3u);
-        float2 dn = normal - float2(rgb.rg >> 2u) / 63.0f;
-        if (oldDepth == 0u || abs(float(oldDepth) - depth) > 2.5f || dot(dn, dn) > 0.0064f)
+        if (prev.x <= 0.0f || abs(prev.x - motion.z) > 0.01f * motion.z)
+            continue;
+        uint2 words = f32tof16(prev.yz) - 0x0400u;
+        float3 prevN = AoOctDecode(float2(words >> 8u) / 63.0f);
+        if (dot(worldN, prevN) < 0.96f)
             continue;
         float2 w = 1.0f - abs(frac(pixel) - offset);
-        visibility += prev.a * w.x * w.y;
-        support += w.x * w.y;
+        float weight = w.x * w.y;
+        visibility += prev.a * weight;
+        bentSum += AoOctDecode(float2(words & 255u) / 255.0f) * weight;
+        support += weight;
     }
     if (support < 0.25f)
         return current;
@@ -394,17 +403,18 @@ float4 GTAOTemporalPS(FullscreenVSOut i) : SV_TARGET0 {
             hi = max(hi, a);
         }
     }
-    float history = clamp(visibility / support, lo - 0.025f, hi + 0.025f);
-    float contrast = abs(current.a - history);
     float speed = length(motion.xy * ViewportParams.zw);
-    // Fast-moving high-contrast edges should settle on the current layer
-    // quickly. Subpixel motion still benefits from the full history.
-    float response = smoothstep(0.1f, 0.45f, contrast) * saturate(speed);
-    // A moving edge that disagrees with its history cannot support a
-    // reliable bent direction. Retain the current surface normal there.
-    float3 n = DecodeNormal(Tex2.SampleLevel(SampPoint, i.uv, 0).xyz);
-    current.rgb = lerp(current.rgb, n * 0.5f + 0.5f, response);
-    current.a = lerp(current.a, history, lerp(0.85f, 0.25f, response) * saturate(support * 1.5f));
+    float moving = saturate(speed);
+    float slack = lerp(0.08f, 0.025f, moving);
+    float history = clamp(visibility / support, lo - slack, hi + slack);
+    float3 bent = current.rgb * 2.0f - 1.0f;
+    float3 oldBent = mul((float3x3)MatAux0, bentSum / support);
+    float change = max(abs(current.a - history), length(bent - oldBent));
+    float response = smoothstep(0.12f, 0.45f, change) * moving;
+    float reuse = lerp(lerp(0.92f, 0.85f, moving), 0.25f, response) * saturate(support * 1.5f);
+    float3 direction = lerp(bent, oldBent, reuse);
+    current.rgb = normalize(lerp(direction, n, response)) * 0.5f + 0.5f;
+    current.a = lerp(current.a, history, reuse);
     return current;
 }
 
@@ -500,7 +510,10 @@ float FacingContact(float2 uv, float3 pos, float3 normal, float span, float reac
     w *= smoothstep(0.0f, 0.24f, dot(other, -p) / z);
     w *= smoothstep(0.6f, 0.95f, dot(other, n2));
     w *= 1.0f - smoothstep(0.12f, 0.4f, abs(dot(chord, other + n2)));
-    return w * facing * (1.0f - smoothstep(0.01f, reach, abs(gap)));
+    // Spread the contact beneath convex blockers and soften the peak.
+    // The width grows as the square root of the gap limit for a local arc.
+    float spread = 1.0f + 0.4f * smoothstep(0.1f, 1.0f, k);
+    return w * facing * (1.0f - smoothstep(0.01f, reach * spread, abs(gap))) / sqrt(spread);
 }
 
 // Surfel irradiance already contains large-scale visibility. Apply only
@@ -535,7 +548,11 @@ float GiContactVisibility(float2 uv, float visibility, float3 pos, float3 normal
     // one and retain some multi-bounce light even in a closed crevice.
     float residual = relative * (1.0f - smoothstep(0.0f, 0.24f, visibility));
     contact *= 1.0f - smoothstep(0.4f, 0.75f, visibility);
-    return 1.0f - max(0.85f * residual, lerp(0.78f, 0.98f, coarse) * contact);
+    // Fine surfels capture part of the same contact shadow. Restore more
+    // of the screen-space deficit only where the footprint is coarse.
+    float correction = max(lerp(0.55f, 0.85f, coarse) * residual,
+                           lerp(0.65f, 0.98f, coarse) * contact);
+    return 1.0f - correction;
 }
 
 // 11. Deferred Opaque Shading (Shader/ShadingMaterials.fxsub)
@@ -583,17 +600,30 @@ DeferredOpaqueOut DeferredOpaquePS(FullscreenVSOut i) {
     float3 iblDiff, iblSpec;
     SampleIBLYcbcr(Tex6, i.uv, ViewportParams.xy, iblDiff, iblSpec);
     float envShadow = EnvironmentShadow(m.normal, L, shadow, Param1.w);
+    float3 indirectSpec = ProbeSpecular(ReflectionVisibility(m, V, ssdoSample), envShadow, iblSpec);
     if (Param4.z > 0.5f) {
         float4 giSample = Tex9.SampleLevel(SampPoint, i.uv, 0);
         float3 surfelDiff = max(giSample.rgb, 0.0f) * Param4.x;
         float cov = saturate(giSample.a);
         float3 pos = float3(ndc * Param2.xy, 1.0f) * gb4.x;
         float giVisibility = min(m.visibility, GiContactVisibility(i.uv, ssdoSample.w, pos, m.normal));
-        diffuse += lerp(iblDiff * ssao * envShadow, surfelDiff * giVisibility, cov);
+        float3 localLight = surfelDiff * giVisibility;
+        diffuse += lerp(iblDiff * ssao * envShadow, localLight, cov);
+        // Below the SSR cutoff a broad GGX lobe still sees the local room.
+        // Approximate its incoming radiance with E/pi and integrate the
+        // packed glossy fraction using the full-hemisphere GGX moments.
+        // Leave traced pixels on the exact probe removed by SSRCombinePS.
+        if (UsesPackedBsdf(m) && m.smoothness < min(Param4.w, 0.5f) && Param4.x > 0.0f) {
+            float nv = saturate(dot(m.normal, V));
+            float2 energy = GgxEnergy(GgxLtcUv(1.0f - m.smoothness, nv));
+            float3 response = m.specular * energy.x + (m.glossyWeight - m.specular) * energy.y;
+            float broad = 1.0f - smoothstep(0.25f, 0.5f, m.smoothness);
+            indirectSpec = lerp(indirectSpec, localLight * response, cov * broad);
+        }
     } else {
         diffuse += iblDiff * ssao * envShadow;
     }
-    specular += ProbeSpecular(ReflectionVisibility(m, V, ssdoSample), envShadow, iblSpec);
+    specular += indirectSpec;
 
     diffuse += Tex7.SampleLevel(SampPoint, i.uv, 0).rgb;
     specular += Tex8.SampleLevel(SampPoint, i.uv, 0).rgb;
@@ -854,9 +884,18 @@ float4 SSRConeTracePS(FullscreenVSOut i) : SV_TARGET0 {
         // this cross filter, hand the lobe to the stochastic PT estimate.
         float rough = 1.0f - saturate(m.smoothness);
         float radius = rough * rough * hitDistance * 0.5f * ViewportParams.w / max(Param1.y, 1e-4f);
-        confidence *= 1.0f - smoothstep(2.0f, 10.0f, radius);
+        confidence *= 1.0f - smoothstep(0.5f, 4.0f, radius);
+        float4 hitGb = Tex1.SampleLevel(SampPoint, hitUv, 0);
+        // The pre-reflection buffer lacks the return path of a glossy hit.
+        float4 hitGb3 = Tex3.SampleLevel(SampPoint, hitUv, 0);
+        float4 hitGb4 = Tex4.SampleLevel(SampPoint, hitUv, 0);
+        MaterialParam hitMaterial;
+        DecodeGbuffer(hitGb, Tex2.SampleLevel(SampPoint, hitUv, 0), hitGb3, hitGb4, hitMaterial);
+        float3 spec = hitMaterial.specular;
+        confidence *= 1.0f - smoothstep(0.3f, 0.75f, hitMaterial.smoothness) *
+                                 smoothstep(0.04f, 0.3f, max(spec.r, max(spec.g, spec.b)));
         if (confidence > 0.0f && radius > 0.5f) {
-            float depth = Tex4.SampleLevel(SampPoint, hitUv, 0).x;
+            float depth = hitGb4.x;
             float weights = 2.0f;
             hitColor *= weights;
             const float2 taps[4] = {float2(-1, 0), float2(1, 0), float2(0, 1), float2(0, -1)};
@@ -911,12 +950,12 @@ float4 SSRCombinePS(FullscreenVSOut i) : SV_TARGET0 {
     DecodeGbuffer(gb1, Tex4.SampleLevel(SampPoint, i.uv, 0), Tex5.SampleLevel(SampPoint, i.uv, 0), gb4, m);
     float2 ndc = float2(i.uv.x * 2.0f - 1.0f, 1.0f - i.uv.y * 2.0f);
     float3 V = normalize(-float3(ndc * Param0.yz, 1.0f));
-    float rough = SmoothnessToRoughness(m.smoothness);
-    float3 maxSpec = max(1.0f - rough, m.specular);
-    float3 F = m.specular + (maxSpec - m.specular) * pow5(1.0f - saturate(dot(m.normal, V)));
+    float3 F = ReflectionFresnel(m, dot(m.normal, V), false);
 
     // Remove exactly the probe previously added by DeferredOpaquePS.
-    // Only the incoming reflected lobe receives this receiver's visibility.
+    // A screen or BVH hit already resolves visibility in the sampled direction.
+    // The surface blocking the distant probe can itself return radiance.
+    // Keep only unresolved material cavities on that returned radiance.
     float3 unused, iblSpec;
     SampleIBLYcbcr(Tex10, i.uv, ViewportParams.xy, unused, iblSpec);
     float3 transmission = Tex7.SampleLevel(SampPoint, i.uv, 0).rgb;
@@ -924,7 +963,7 @@ float4 SSRCombinePS(FullscreenVSOut i) : SV_TARGET0 {
     float envShadow = EnvironmentShadow(m.normal, Param1.xyz, shadow, Param2.x);
     float visibility = ReflectionVisibility(m, V, Tex8.SampleLevel(SampPoint, i.uv, 0));
     float3 probe = Param2.w > 0.5f ? ProbeSpecular(visibility, envShadow, iblSpec) : 0.0f;
-    float3 traced = max(refl.rgb, 0.0f) * F * visibility;
+    float3 traced = max(refl.rgb, 0.0f) * F * m.visibility;
     float weight = saturate(refl.a * Param0.x);
     return float4(base.rgb + (traced - min(base.rgb, probe)) * weight, base.a);
 }
@@ -993,8 +1032,9 @@ void EvalForwardLight(MaterialParam m, float3 viewPos, float3 V, int index,
         lightShadow = AnalyticShadow(Tex10, Lvec, LightPosRange[index].w, LightDirCone[index],
                                      ltype, int(LightFlags[index].y) - 1, LightFlags[index].z,
                                      int(LightFlags[index].w));
+    bool tracedGlass = int(Param1.w + 0.5f) == SHADINGMODELID_GLASS && TransparentMisc.w > 1.5f;
     IntegrateLocalLight(m, V, Lvec, LightColorType[index], LightDirCone[index],
-                        LightParams[index].xy, atten, lightShadow, dOut, sOut);
+                        LightParams[index].xy, atten, lightShadow, !tracedGlass, dOut, sOut);
 }
 
 float4 TransparentForwardPS(MeshVSOut i) : SV_TARGET0 {
@@ -1050,7 +1090,7 @@ float4 TransparentForwardPS(MeshVSOut i) : SV_TARGET0 {
     float3 Rv = reflect(-V, m.normal);
     float3 worldR = normalize(mul(float4(Rv, 0.0f), MatAux0).xyz);
     float rough = SmoothnessToRoughness(m.smoothness);
-    float3 F = FresnelSchlick(m.specular, saturate(dot(m.normal, V)));
+    float3 F = ReflectionFresnel(m, dot(m.normal, V), true);
     float3 iblDiff, iblSpec;
     if (SkyParams.x > 0.0f) {
         SampleEnvironmentLobes(Tex11, SkyParams.x, SkyParams.y, SkyParams.z, uint(SkyParams.w),

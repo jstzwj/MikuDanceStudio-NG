@@ -749,6 +749,62 @@ void CheckGlass() {
     }
 }
 
+// The secondary mirror on the left returns the emitter behind the primary
+// surface. Right-hand rays escape to the sky. The edge falls between trace
+// columns, so a bilateral upscale alone would mix two unrelated paths.
+void CheckMirrorReturn() {
+    RayPTMesh mesh;
+    mesh.positions = {-8, -8, 1, 0, -8, 1, 0, 8, 1, -8, 8, 1,
+                      -8, -8, 3, 8, -8, 3, 8, 8, 3, -8, 8, 3};
+    mesh.normals = {0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, -1, 0, 0, -1, 0, 0, -1, 0, 0, -1};
+    mesh.indices = {0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6};
+    mesh.triangleMaterial = {0, 0, 1, 1};
+    std::vector<RayPTMaterial> materials(2);
+    materials[0].metallic = materials[0].smoothness = 1.f;
+    materials[0].albedo = {.5f, .25f, .75f};
+    materials[1].albedo.fill(0.f);
+    materials[1].emission = {Emitter[0], Emitter[1], Emitter[2]};
+
+    RayHybridRtResources rt;
+    std::string reason;
+    Require(rt.Build(mesh, Size, Size, reason, RayPTTraversal::ComputeBvh, &materials), reason);
+    for (unsigned width : {unsigned(Size), unsigned(Size - 1)}) {
+        auto scene = Plane();
+        scene.width = scene.height = width;
+        scene.config.hybridHalfRes = true;
+        FlatGraph g(width, width);
+        RayGraphHandles handles;
+        handles.gbufferOpaque[0] = g.Clear("primary mirror", {0, 0, 0, 1});
+        handles.gbufferOpaque[1] = g.normal;
+        handles.gbufferOpaque[3] = g.depth;
+        Require(AddRayHybridSsrPtPasses(g.graph, rt, scene, handles, g.Clear("miss", {0, 0, 0, 0}),
+                                        false, &reason),
+                reason);
+        Execute(g.graph);
+        const auto image = ReadTexture(rt.OutputReflectionTexture(), width, width);
+        std::vector<float> grid;
+        Require(rt.ReadRawReflection(grid, reason), reason);
+        Require(grid.size() == 4u * rt.ReflTraceWidth() * rt.ReflTraceHeight(),
+                "reflection grid readback size");
+        for (unsigned y = 0; y < width; ++y) {
+            for (unsigned x = 0; x < width; ++x) {
+                if (2 * x + 1 == width)
+                    continue; // Exactly on the triangle edge.
+                const auto& pixel = image[y * width + x];
+                for (int c = 0; c < 3; ++c) {
+                    const float expected =
+                        x < width / 2 ? materials[0].albedo[c] * Emitter[c] : Sky[c];
+                    Require(std::abs(pixel[c] - expected) < .002f, "native mirror path energy");
+                    if (x % 2 == 0 && y % 2 == 0) {
+                        const auto index = (y / 2 * rt.ReflTraceWidth() + x / 2) * 4 + c;
+                        Require(std::abs(grid[index] - pixel[c]) < .002f, "mirror trace origin");
+                    }
+                }
+            }
+        }
+    }
+}
+
 Image CheckReflection(RayHybridRtResources& rt, const std::string& prefix) {
     Image actual;
     for (bool hit : {true, false}) {
@@ -1161,7 +1217,7 @@ void CheckIndirectLighting() {
         Require(std::abs(hidden[c] - bounced[c]) < 1.e-4f, "glass behind diffuse hit leaked");
     const Pixel albedo{.5f, .25f, .125f, 1.f};
     for (int c = 0; c < 3; ++c)
-        Require(std::abs(bounced[c] - .95f * albedo[c] * Sky[c]) < 1.e-4f,
+        Require(std::abs(bounced[c] - albedo[c] * Sky[c]) < 1.e-4f,
                 "uncovered diffuse bounce lost or duplicated sky energy");
 }
 
@@ -1662,7 +1718,8 @@ Image Atrous(RayHybridRtResources& rt, const Chain& chain, unsigned iteration) {
         g.graph.AddPass<RayHybridReflSvgfAtrousPass>(
             "reflection wavelet", rt, g.Clear("surface", {0, 0, 0, Smoothness}), g.normal, g.depth,
             g.Buffer(rt.ReflSvgfAtrousParamsBuffer(iteration)), input, output,
-            g.Texture(rt.OutputReflectionTexture()), final);
+            g.Texture(rt.OutputReflectionTexture()), g.Texture(rt.RawReflectionTexture()),
+            g.Texture(rt.PreviousReflectionTexture()), final);
         break;
     }
     g.Run();
@@ -1825,6 +1882,7 @@ int main(int argc, char** argv) {
         }
         CheckEmitterCoverage();
         CheckGlass();
+        CheckMirrorReturn();
         CheckIndirectLighting();
         CheckHalfResolution(Size, Size);
         CheckHalfResolution(Size - 1, Size - 3);

@@ -198,6 +198,21 @@ float SmoothnessToRoughness(float smoothness) {
     return max(1.0f - smoothness * smoothness, 0.045f);
 }
 
+bool UsesPackedBsdf(MaterialParam m) {
+    return m.lightModel == SHADINGMODELID_DEFAULT && m.customDataA > 0.5f;
+}
+
+// Apply the same finite-lobe grazing response to the packed probe and
+// its traced replacement. Legacy MMD probes use full Schlick Fresnel.
+float3 ReflectionFresnel(MaterialParam m, float nv, bool probe) {
+    float grazing = 1.0f - SmoothnessToRoughness(m.smoothness);
+    if (UsesPackedBsdf(m))
+        grazing *= m.glossyWeight;
+    else if (probe)
+        grazing = 1.0f;
+    return m.specular + (max(grazing, m.specular) - m.specular) * pow5(1.0f - saturate(nv));
+}
+
 float3 FresnelSchlick(float3 f0, float vh) {
     return f0 + (1.0f - f0) * pow5(saturate(1.0f - vh));
 }
