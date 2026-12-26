@@ -3461,6 +3461,14 @@ Please add body first.</source>
             <source>Updated weight</source>
             <translation>当帧更新权重</translation>
         </message>
+        <message id="menu.hybridrt.debug.gi_only">
+            <source>GI Only (diffuse irradiance)</source>
+            <translation>仅 GI（漫反射辐照度）</translation>
+        </message>
+        <message id="menu.hybridrt.debug.coverage">
+            <source>Surfel coverage</source>
+            <translation>Surfel 覆盖率</translation>
+        </message>
         <message id="menu.hybridrt.debug.raw_disks">
             <source>Raw surfel irradiance disks</source>
             <translation>Surfel 原始光照圆盘</translation>

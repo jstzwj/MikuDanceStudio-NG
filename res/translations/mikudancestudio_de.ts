@@ -3461,6 +3461,14 @@ Bitte zuerst einen Körper hinzufügen.</translation>
             <source>Updated weight</source>
             <translation>Aktualisierter Gewichtsanteil</translation>
         </message>
+        <message id="menu.hybridrt.debug.gi_only">
+            <source>GI Only (diffuse irradiance)</source>
+            <translation>Nur GI (diffuse Bestrahlungsstärke)</translation>
+        </message>
+        <message id="menu.hybridrt.debug.coverage">
+            <source>Surfel coverage</source>
+            <translation>Surfel-Abdeckung</translation>
+        </message>
         <message id="menu.hybridrt.debug.raw_disks">
             <source>Raw surfel irradiance disks</source>
             <translation>Surfel-Scheiben mit ungefilterter Bestrahlungsstärke</translation>

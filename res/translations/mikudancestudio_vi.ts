@@ -3461,6 +3461,14 @@ Hãy thêm vật rắn trước.</translation>
             <source>Updated weight</source>
             <translation>Trọng số đã cập nhật</translation>
         </message>
+        <message id="menu.hybridrt.debug.gi_only">
+            <source>GI Only (diffuse irradiance)</source>
+            <translation>Chỉ GI (chiếu xạ khuếch tán)</translation>
+        </message>
+        <message id="menu.hybridrt.debug.coverage">
+            <source>Surfel coverage</source>
+            <translation>Độ phủ surfel</translation>
+        </message>
         <message id="menu.hybridrt.debug.raw_disks">
             <source>Raw surfel irradiance disks</source>
             <translation>Đĩa hiển thị ánh sáng gốc của surfel</translation>

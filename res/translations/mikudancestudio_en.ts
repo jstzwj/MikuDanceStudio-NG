@@ -3463,6 +3463,14 @@ Please add body first.</translation>
             <source>Updated weight</source>
             <translation>Updated weight</translation>
         </message>
+        <message id="menu.hybridrt.debug.gi_only">
+            <source>GI Only (diffuse irradiance)</source>
+            <translation>GI Only (diffuse irradiance)</translation>
+        </message>
+        <message id="menu.hybridrt.debug.coverage">
+            <source>Surfel coverage</source>
+            <translation>Surfel coverage</translation>
+        </message>
         <message id="menu.hybridrt.debug.raw_disks">
             <source>Raw surfel irradiance disks</source>
             <translation>Raw surfel irradiance disks</translation>

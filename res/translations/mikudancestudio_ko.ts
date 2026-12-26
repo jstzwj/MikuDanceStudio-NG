@@ -3461,6 +3461,14 @@ Please add body first.</source>
             <source>Updated weight</source>
             <translation>갱신된 가중치</translation>
         </message>
+        <message id="menu.hybridrt.debug.gi_only">
+            <source>GI Only (diffuse irradiance)</source>
+            <translation>GI만 표시 (확산 조도)</translation>
+        </message>
+        <message id="menu.hybridrt.debug.coverage">
+            <source>Surfel coverage</source>
+            <translation>Surfel 커버리지</translation>
+        </message>
         <message id="menu.hybridrt.debug.raw_disks">
             <source>Raw surfel irradiance disks</source>
             <translation>Surfel 원본 조도 디스크</translation>

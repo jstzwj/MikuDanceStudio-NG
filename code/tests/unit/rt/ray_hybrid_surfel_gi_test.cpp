@@ -21,6 +21,7 @@
 #include <cmath>
 #include <cstdio>
 #include <iterator>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -194,6 +195,121 @@ float PatchLumaStdDev(const std::vector<float>& rgba, std::uint32_t width, int c
         }
     }
     return std::sqrt(sq / float(count ? count : 1));
+}
+
+// Independent double-precision diffuse path tracer for the six axis-aligned
+// quads of this fixture. Sample E/pi at the receiver (no receiver albedo).
+// Both integrators use the same mesh, two-sided lamp and black environment.
+using Rgb = std::array<double, 3>;
+
+Rgb TraceCornellPatch(const RayPTMesh& mesh, const std::vector<RayPTMaterial>& materials, float x,
+                      float y, std::uint32_t seed) {
+    struct Quad {
+        Rgb lo, hi;
+        int axis;
+        unsigned material;
+    };
+    std::array<Quad, 6> quads{};
+    for (unsigned q = 0; q < quads.size(); ++q) {
+        auto& plane = quads[q];
+        plane.material = mesh.triangleMaterial[2 * q];
+        for (int k = 0; k < 3; ++k) {
+            plane.lo[k] = plane.hi[k] = mesh.positions[q * 12 + k];
+            for (int v = 1; v < 4; ++v) {
+                double p = mesh.positions[q * 12 + 3 * v + k];
+                plane.lo[k] = (std::min)(plane.lo[k], p);
+                plane.hi[k] = (std::max)(plane.hi[k], p);
+            }
+            if (plane.lo[k] == plane.hi[k])
+                plane.axis = k;
+        }
+    }
+
+    std::mt19937 random(seed);
+    auto uniform = [&] { return (random() + 0.5) / 4294967296.0; };
+    constexpr unsigned samples = 32768;
+    Rgb sum{};
+    for (unsigned sample = 0; sample < samples; ++sample) {
+        Rgb pos{x, y, 3.0}, throughput{1., 1., 1.};
+        int axis = 2;
+        double sign = -1.0;
+        for (int depth = 0; depth < 16; ++depth) {
+            const double u = uniform(), phi = 6.283185307179586 * uniform();
+            Rgb dir{};
+            dir[axis] = sign * std::sqrt(1.0 - u);
+            dir[(axis + 1) % 3] = std::sqrt(u) * std::cos(phi);
+            dir[(axis + 2) % 3] = std::sqrt(u) * std::sin(phi);
+            double nearest = 100.0;
+            const Quad* hit = nullptr;
+            for (const auto& q : quads) {
+                int k = q.axis;
+                if (std::abs(dir[k]) < 1.e-10)
+                    continue;
+                double t = (q.lo[k] - pos[k]) / dir[k];
+                if (t <= 1.e-6 || t >= nearest)
+                    continue;
+                const auto inside = [&](int j) {
+                    double p = pos[j] + t * dir[j];
+                    return q.lo[j] <= p && p <= q.hi[j];
+                };
+                if (inside((k + 1) % 3) && inside((k + 2) % 3)) {
+                    nearest = t;
+                    hit = &q;
+                }
+            }
+            if (!hit)
+                break;
+            const auto& material = materials[hit->material];
+            for (int k = 0; k < 3; ++k) {
+                pos[k] += nearest * dir[k];
+                sum[k] += throughput[k] * material.emission[k];
+                throughput[k] *= material.albedo[k];
+            }
+            axis = hit->axis;
+            sign = dir[axis] > 0.0 ? -1.0 : 1.0;
+        }
+    }
+    for (auto& v : sum)
+        v /= samples;
+    return sum;
+}
+
+bool CompareCornellGi(const char* label, const RayPTMesh& mesh,
+                      const std::vector<RayPTMaterial>& materials, const RaySceneInputs& scene,
+                      const std::vector<float>& gi) {
+    double energy = 0., reference = 0., error = 0., norm = 0.;
+    double left = 0., right = 0., refLeft = 0., refRight = 0.;
+    unsigned probe = 0;
+    for (float y : {1.2f, 2.8f, 4.4f}) {
+        for (float x : {-2.35f, 0.f, 2.35f}) {
+            int px, py;
+            if (!ProjectWorldToPixel({x, y, 3.f}, scene.camera, scene.width, scene.height, px, py))
+                return false;
+            const auto value = PatchMeanRgb(gi, scene.width, px, py, 2);
+            const auto pt = TraceCornellPatch(mesh, materials, x, y, 8891u + probe++);
+            std::printf("GI probe[%s] xy=%.2f,%.2f hybrid=%.4f,%.4f,%.4f pt=%.4f,%.4f,%.4f\n",
+                        label, x, y, value[0], value[1], value[2], pt[0], pt[1], pt[2]);
+            for (int c = 0; c < 3; ++c) {
+                energy += value[c];
+                reference += pt[c];
+                error += (value[c] - pt[c]) * (value[c] - pt[c]);
+                norm += pt[c] * pt[c];
+            }
+            if (x < 0.f) {
+                left += value[0] - value[1];
+                refLeft += pt[0] - pt[1];
+            } else if (x > 0.f) {
+                right += value[1] - value[0];
+                refRight += pt[1] - pt[0];
+            }
+        }
+    }
+    const double ratio = energy / reference;
+    const double nrmse = std::sqrt(error / norm);
+    std::printf("GI reference[%s] energy=%.4f nrmse=%.4f red=%.4f green=%.4f\n", label, ratio,
+                nrmse, left / refLeft, right / refRight);
+    return ratio > .75 && ratio < 1.25 && nrmse < .30 && refLeft > 0. && refRight > 0. &&
+           left > .35 * refLeft && right > .35 * refRight;
 }
 
 int RunCornellBoxBackend(GraphicsDeviceType deviceType, const char* label) {
@@ -429,6 +545,14 @@ int RunCornellBoxBackend(GraphicsDeviceType deviceType, const char* label) {
     // 4. SVGF keeps low spatial variance during the 6-frame multi-bounce energy ramp-up.
     CHECK(label, denoisedStd <= rawStd + 0.03f);
 
+    // Compare a settled full-resolution buffer against independent CPU paths.
+    for (int f = 6; f < 36; ++f) {
+        CHECK(label, runFrame(stats, finalRgba));
+        hybrid.CommitFrame();
+    }
+    CHECK(label, hybrid.ReadOutputSurfelGi(denoisedGi, reason));
+    CHECK(label, CompareCornellGi(label, rtMesh, rtMaterials, scene, denoisedGi));
+
     // The editor's balanced preset gathers at half resolution. Raw readback
     // must use the actual trace extent, while the resolved GI stays full size.
     ApplyHybridQuality(scene.config, mikudancestudio::HybridRtQuality::Balanced);
@@ -462,14 +586,14 @@ int RunCornellBoxBackend(GraphicsDeviceType deviceType, const char* label) {
     constexpr auto guideWords = RayHybridRtResources::kSurfelGuideWords;
     std::vector<std::uint32_t> words(guideBase + guideWords * slots);
     using View = mikudancestudio::SurfelDebugView;
-    const View views[] = {View::Variance,  View::Rays,     View::Contributors,
-                          View::Freshness, View::RawDisks, View::AccumulatedDisks,
-                          View::IdDisks,   View::Lifecycle};
+    const View views[] = {
+        View::Variance,         View::Rays,    View::Contributors, View::Freshness, View::RawDisks,
+        View::AccumulatedDisks, View::IdDisks, View::Lifecycle,    View::GiOnly,    View::Coverage};
     constexpr auto rawBase = RayHybridRtResources::kSurfelRawOffset;
     std::vector<std::uint32_t> lastBatch;
     for (std::size_t f = 0; f < 6 + std::size(views); ++f) {
         scene.config.surfelDebug = f < 6 ? View::Off : views[f - 6];
-        if (IsSurfelDiskView(scene.config.surfelDebug)) {
+        if (IsFullResolutionSurfelView(scene.config.surfelDebug)) {
             // Force most slots to skip this update when switching to the disk view.
             lastBatch.assign(words.begin() + rawBase, words.begin() + rawBase + 2 * slots);
             scene.config.hybridSurfelRayBudget = 37u;
@@ -507,11 +631,11 @@ int RunCornellBoxBackend(GraphicsDeviceType deviceType, const char* label) {
         }
         if (f >= 6) {
             CHECK(label, variable > 0);
-            const bool disks = IsSurfelDiskView(scene.config.surfelDebug);
-            if (disks)
+            const bool full = IsFullResolutionSurfelView(scene.config.surfelDebug);
+            if (full)
                 CHECK(label, retained > 0);
-            const auto w = disks ? W : hybrid.GiTraceWidth();
-            const auto h = disks ? H : hybrid.GiTraceHeight();
+            const auto w = full ? W : hybrid.GiTraceWidth();
+            const auto h = full ? H : hybrid.GiTraceHeight();
             const auto target = hybrid.SurfelDebugTexture(scene.config.surfelDebug);
             std::vector<std::uint16_t> pixels(w * h * 4);
             CHECK(label, Graphics::ReadComputeTexture(target, pixels.data(), w * 8,
@@ -519,9 +643,22 @@ int RunCornellBoxBackend(GraphicsDeviceType deviceType, const char* label) {
             unsigned covered = 0;
             for (std::size_t i = 0; i < pixels.size(); i += 4) {
                 CHECK(label, pixels[i + 3] == 0x3c00u);
-                covered += disks ? pixels[i] != pixels[i + 2] : pixels[i + 2] > 0;
+                covered += full ? pixels[i] != pixels[i + 2] : pixels[i + 2] > 0;
             }
             CHECK(label, covered > 0);
+            if (scene.config.surfelDebug == View::GiOnly) {
+                CHECK(label, hybrid.ReadOutputSurfelGi(denoisedGi, reason));
+                const auto index = (centerY * W + centerX) * 4;
+                for (unsigned j = 0; j < 3; ++j) {
+                    const float v = denoisedGi[index + j];
+                    const float srgb =
+                        v <= .0031308f ? 12.92f * v : 1.055f * std::pow(v, 1.f / 2.4f) - .055f;
+                    const auto half = pixels[index + j];
+                    const float actual =
+                        std::ldexp(float((half & 1023u) + 1024u), int(half >> 10u) - 25);
+                    CHECK(label, std::abs(actual - (std::min)(1.f, srgb)) < .002f);
+                }
+            }
         }
         hybrid.CommitFrame();
     }
@@ -558,6 +695,32 @@ int RunCornellBoxBackend(GraphicsDeviceType deviceType, const char* label) {
     CHECK(label, hybrid.ReadOutputSurfelGi(denoisedGi, reason));
     for (float v : denoisedGi)
         CHECK(label, std::isfinite(v));
+
+    // Cut to a colored sun without relocating surfels. Even slots outside the
+    // budget must not leak old batches into the new lighting.
+    const auto beforeCut = words;
+    scene.config.sunIntensity = 4.f;
+    scene.config.sunColor = {1.f, .15f, .1f};
+    scene.config.hybridSurfelRayBudget = 37u;
+    CHECK(label, runFrame(stats, finalRgba));
+    hybrid.CommitFrame();
+    CHECK(label, Graphics::ReadBuffer(hybrid.SurfelStampBuffer(), words.data(),
+                                      words.size() * sizeof(words[0]), reason));
+    unsigned cleared = 0;
+    const auto stamp = *std::max_element(words.begin(), words.begin() + slots);
+    for (unsigned i = 0; i < slots; ++i) {
+        if (words[i] != stamp || beforeCut[i] != stamp - 1u)
+            continue;
+        CHECK(label, beforeCut[RayHybridRtResources::kSurfelBirthOffset + i] ==
+                         words[RayHybridRtResources::kSurfelBirthOffset + i]);
+        const auto statsBase = RayHybridRtResources::kSurfelStatsOffset + 4u * i;
+        if ((words[statsBase + 3] & 63u) == 0u) {
+            CHECK(label, words[statsBase] == 0u && words[statsBase + 2] == 0u &&
+                             words[rawBase + 2u * i] == 0u && words[rawBase + 2u * i + 1] == 0u);
+            ++cleared;
+        }
+    }
+    CHECK(label, cleared > 0u);
 
     std::printf("ray_hybrid_surfel_gi[%s]: PASS\n", label);
     return 0;

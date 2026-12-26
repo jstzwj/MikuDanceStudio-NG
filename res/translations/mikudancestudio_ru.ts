@@ -3461,6 +3461,14 @@ Please add body first.</source>
             <source>Updated weight</source>
             <translation>Обновлённый вес</translation>
         </message>
+        <message id="menu.hybridrt.debug.gi_only">
+            <source>GI Only (diffuse irradiance)</source>
+            <translation>Только GI (диффузная освещённость)</translation>
+        </message>
+        <message id="menu.hybridrt.debug.coverage">
+            <source>Surfel coverage</source>
+            <translation>Покрытие сёрфелами</translation>
+        </message>
         <message id="menu.hybridrt.debug.raw_disks">
             <source>Raw surfel irradiance disks</source>
             <translation>Диски исходной освещённости сурфелей</translation>

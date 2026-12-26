@@ -1701,6 +1701,8 @@ inline constexpr TranslationMessage kTranslationMessages[] = {
     {QT_TRID_NOOP("menu.hybridrt.debug.rays"), "Rays this frame"},
     {QT_TRID_NOOP("menu.hybridrt.debug.contributors"), "Effective contributors"},
     {QT_TRID_NOOP("menu.hybridrt.debug.freshness"), "Updated weight"},
+    {QT_TRID_NOOP("menu.hybridrt.debug.gi_only"), "GI Only (diffuse irradiance)"},
+    {QT_TRID_NOOP("menu.hybridrt.debug.coverage"), "Surfel coverage"},
     {QT_TRID_NOOP("menu.hybridrt.debug.raw_disks"), "Raw surfel irradiance disks"},
     {QT_TRID_NOOP("menu.hybridrt.debug.accumulated"), "Accumulated surfel irradiance disks"},
     {QT_TRID_NOOP("menu.hybridrt.debug.ids"), "Stable surfel IDs"},

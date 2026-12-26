@@ -1226,6 +1226,11 @@ void CheckRawSurfelDisks(RayHybridRtResources& rt, const std::string& prefix) {
             "accumulated disks did not preserve the individual green histories");
     constexpr unsigned center = 15 * Size + 15;
     const auto ids = draw(View::IdDisks);
+    const auto coverage = draw(View::Coverage);
+    Require(coverage.front()[0] > .9f && coverage.front()[1] < .1f && coverage[center][1] > .7f &&
+                coverage[center][0] < .3f,
+            "coverage must distinguish holes from a well supported receiver");
+
     const auto slot = PlaneCell(active.front().positionRadius) * 4;
     const auto birth = RayHybridRtResources::kSurfelBirthOffset + slot;
     const auto upload = [&] {
@@ -1240,6 +1245,21 @@ void CheckRawSurfelDisks(RayHybridRtResources& rt, const std::string& prefix) {
     words[birth] = now;
     words[old] = now - 1;
     upload();
+    // The coarse disk is still nearby. Move it onto the fine receiver to
+    // distinguish actual simultaneous support from merely being near a split.
+    const auto oldPosition = pool[old].positionRadius;
+    pool[old].positionRadius[0] = -.03125f;
+    Require(PlaneCell(pool[old].positionRadius, 1.f, 1) * 4 == old, "overlap changed owning cell");
+    const auto uploadPool = [&] {
+        Require(Graphics::WriteBuffer(rt.SurfelPoolOutBuffer(),
+                                      {pool.data(), pool.size() * sizeof(Surfel)}, reason),
+                reason);
+    };
+    uploadPool();
+    const auto overlap = draw(View::Coverage)[center];
+    Require(overlap[0] > .9f && overlap[2] > .9f, "coverage missed overlapping grids");
+    pool[old].positionRadius = oldPosition;
+    uploadPool();
     const auto newDisk = draw(View::Lifecycle);
     Require(newDisk[center][0] > .9f && newDisk[center][1] > .7f && newDisk[center - 8][0] > .9f &&
                 newDisk[center - 8][1] < .3f,
@@ -1507,6 +1527,24 @@ void CheckPixelCoverage() {
                 "missed a one-pixel G-buffer hole");
     }
     Require(holes.size() == 25, "invalid tile fixture");
+
+    // A quantized receiver almost coincident with a grid boundary may
+    // reconstruct in the neighboring cell. Preserve its anchor and birth.
+    TraceSurfels(rt);
+    rt.CommitFrame();
+    Prepare(rt, scene);
+    AllocateSurfels(rt, 0.f, 2.f - 1.f / 1024.f);
+    const auto refreshed = ReadBuffer<unsigned>(rt.SurfelStampBuffer(), Slots);
+    const auto after = ReadBuffer<Surfel>(rt.SurfelPoolInBuffer(), Slots);
+    unsigned retained = 0;
+    for (unsigned i = 0; i < Slots; ++i) {
+        if (filled[i].positionRadius[3] <= 0.f || refreshed[i] != stamp + 1u)
+            continue;
+        Require(after[i].positionRadius[2] == 2.f, "boundary refresh moved the world anchor");
+        ++retained;
+    }
+    Require(retained >= extent * extent * 9u / 10u,
+            "G-buffer quantization on a cell boundary orphaned visible surfels");
 }
 
 // A wall with many contenders per cell must spread along both axes.
@@ -1608,6 +1646,18 @@ void CheckSurfelHandoff() {
                                     RayHybridRtResources::kSurfelRequestsOffset);
     };
     const auto original = step(.6f);
+    const auto seeds = ReadBuffer<Surfel>(rt.SurfelPoolInBuffer(), Slots);
+    std::vector<Pixel> anchors;
+    for (const auto& s : seeds) {
+        const auto& p = s.positionRadius;
+        if (p[3] <= 0.f || std::abs(p[0]) > 1.f || std::abs(p[1]) > 1.f)
+            continue;
+        for (const auto& q : anchors)
+            Require(std::hypot(p[0] - q[0], p[1] - q[1]) * 256.f / 2.4f >= 6.99f,
+                    "cold planar proposals violated the Poisson exclusion radius");
+        anchors.push_back(p);
+    }
+    Require(anchors.size() > 40, "cold candidate thinning starved the plane");
     const auto middle = step(.5f);
     auto pool = ReadBuffer<Surfel>(rt.SurfelPoolInBuffer(), Slots);
     const auto now = *std::max_element(middle.begin(), middle.begin() + Slots);
@@ -1769,6 +1819,34 @@ void CheckCascadeBlend() {
     Require(gather(16.f)[2] > .99f, "settled receiver lost local irradiance");
 }
 
+// Two identical compact footprints must have the same influence until
+// their measured uncertainty differs. Normalization must preserve flat light.
+void CheckSurfelConfidence() {
+    RayHybridRtResources rt;
+    auto scene = Plane();
+    Build(rt, scene);
+    AllocateSurfels(rt);
+    const Pixel pos{.03125f, -.03125f, 2, .475f};
+    const Pixel n{0, 0, -1, 12};
+    constexpr auto center = Size / 2 * Size + Size / 2;
+    SeedSurfels(rt, {{pos, n, {1, 0, 0, 1}}, {pos, n, {0, 1, 0, 1}}});
+    const auto balanced = SampleGi(rt)[center];
+    Require(std::abs(balanced[0] - .5f) < .002f, "equal donors lost symmetry");
+    auto words =
+        ReadBuffer<unsigned>(rt.SurfelStampBuffer(), RayHybridRtResources::kSurfelRawOffset);
+    const auto slot = PlaneCell(pos) * RayHybridRtResources::kSurfelSlotsPerCell;
+    const auto stats = RayHybridRtResources::kSurfelStatsOffset + slot * 4u;
+    const float variance = 3.f;
+    std::memcpy(&words[stats + 2u], &variance, sizeof(variance));
+    std::string reason;
+    Require(Graphics::WriteBuffer(rt.SurfelStampBuffer(),
+                                  {words.data(), words.size() * sizeof(unsigned)}, reason),
+            reason);
+    const auto filtered = SampleGi(rt)[center];
+    Require(filtered[0] < .35f && std::abs(filtered[0] + filtered[1] - 1.f) < .002f,
+            "uncertain donor was not downweighted or the filter lost energy");
+}
+
 void CheckGiRefresh() {
     auto scene = Plane();
     scene.config.hybridSurfelTimeSlice = 4;
@@ -1778,7 +1856,7 @@ void CheckGiRefresh() {
     const auto stamps = ReadBuffer<unsigned>(rt.SurfelStampBuffer(), Slots);
     const auto first = *std::max_element(stamps.begin(), stamps.end());
     const auto center = Size / 2 * Size + Size / 2;
-    const auto draw = [&](unsigned age, float light) {
+    const auto draw = [&](unsigned age, float light, float dx = 0.f) {
         Prepare(rt, scene);
         const Surfel receiver{{.03125f, -.03125f, 2, .475f},
                               {0, 0, -1, 4},
@@ -1787,7 +1865,7 @@ void CheckGiRefresh() {
         const auto raw = SampleGi(rt);
         const Chain chain{
             Signal::Gi, "refresh", raw, {rt.GiAtrousTexture(0)}, rt.CurrGiHistoryBuffer()};
-        const auto history = RunTemporal(rt, chain, {0, 0, 2, 1});
+        const auto history = RunTemporal(rt, chain, {dx / Size, 0, 2, 1});
         const auto value = ReadTexture(rt.GiAtrousTexture(0))[center];
         rt.CommitFrame();
         return std::make_pair(history[center].length, value[0]);
@@ -1799,6 +1877,9 @@ void CheckGiRefresh() {
     for (int i = 0; i < 3; ++i)
         Require(draw(1, .375f) == updated, "repeated GI observation changed history");
     Require(draw(5, .375f).first == 3.f, "equal radiance with fresh timestamp was ignored");
+    const auto moved = draw(6, 2.f, 6.f);
+    Require(moved.first <= 1.01f && moved.second > 1.95f,
+            "large lighting step on a moving receiver retained stale screen history");
 }
 
 // A white RGBM sky and a receiver facing away from all geometry have
@@ -2264,6 +2345,7 @@ int main(int argc, char** argv) {
         CheckSurfelHandoff();
         CheckCascadeBlend();
         CheckCurvedGiCoverage();
+        CheckSurfelConfidence();
         CheckGiRefresh();
         CheckGiEnvironment();
     } catch (const std::exception& e) {

@@ -250,6 +250,12 @@ float CacheNeighborWeight(float3 pos, float3 normal, SurfelData neighbor, float 
     return normalW * planeW * spatialW * spatialW;
 }
 
+// Keep warm world anchors for return visits but reduce their authority
+// ahead of retirement. All visible layers have identical full weight.
+float Residency(uint missed) {
+    return 1.0f - smoothstep(2.0f, 12.0f, float(missed));
+}
+
 float SurfelWeight(float3 queryPos, float3 queryNormal, SurfelData s) {
     float radius = s.posRadius.w;
     if (radius <= 0.0f)
@@ -290,7 +296,8 @@ float GrazingFootprint(float cosine) {
 BIND(1) Texture2D<float4> gGBuffer2 : register(t1);
 BIND(2) Texture2D<float4> gGBuffer4 : register(t2);
 
-BIND(7) Texture2D<float4> gGlassMask : register(t7);
+// The GI-only pass binds the resolved GI texture instead of the glass mask.
+BIND(7) Texture2D<float4> gGlassOrResolvedGi : register(t7);
 
 // Look a fraction of a cell above the receiver. The mask carries the
 // depth of the glass itself, while the opaque G-buffer sees through it.
@@ -304,7 +311,7 @@ bool NearGlass(uint2 size, float3 pos, float3 normal, float2 tanHalfFov,
     int2 p = int2(floor(uv * float2(size)));
     if (any(p < 0) || any(p >= int2(size)))
         return false;
-    float4 mask = gGlassMask.Load(int3(p, 0));
+    float4 mask = gGlassOrResolvedGi.Load(int3(p, 0));
     return mask.a > 0.5f && abs(mask.x - probe.z) < 1.5f * cellSize;
 }
 
@@ -407,7 +414,7 @@ BIND(0) cbuffer SurfelAllocateParams : register(b0) {
     float4 gCamPosCellSize; // xyz = camera world pos, w = base cell size
     float4 gCameraFov;      // xy = tanHalfFov, z = cascade start, w = emitter and glass mask
     uint4 gDimsFrame;       // xy = size, z = frame, w = tile size, 0 resolve, 1 schedule
-    uint4 gSampling;        // base rays, slices, warmup, guiding enabled
+    uint4 gSampling;        // base rays, slices, warmup, flags (1 guide, 2 relight)
 };
 
 BIND(3) RWStructuredBuffer<SurfelData> gSurfelPool : register(u3);
@@ -448,7 +455,7 @@ float ProjectedRadius(float depth, float cellSize) {
 }
 
 uint ReadSurfelSurface(int2 p, float depth, out float3 worldPos, out float3 worldN,
-                       out float contact) {
+                       out float contact, out uint adjacent, out float adjacentWeight) {
     float3 viewN = DecodeGbufferNormal(gGBuffer2.Load(int3(p, 0)).xyz);
     float3 viewPos = ReconstructViewPos(p, gDimsFrame.xy, depth, gCameraFov.xy);
     worldPos = TransformPointRowMajor(viewPos, gViewInvRow0, gViewInvRow1, gViewInvRow2,
@@ -459,6 +466,8 @@ uint ReadSurfelSurface(int2 p, float depth, out float3 worldPos, out float3 worl
     uint level = SurfaceCascade(p, gDimsFrame.xy, viewPos, viewN, gCameraFov.xy,
                                 gCamPosCellSize.w, gCameraFov.z, gCameraFov.w > 0.5f,
                                 contact, other, blend);
+    adjacent = other;
+    adjacentWeight = blend;
     if (blend <= 0.0f)
         return level;
     // Stagger ownership by fine world cell. Use the same threshold on both
@@ -469,13 +478,39 @@ uint ReadSurfelSurface(int2 p, float depth, out float3 worldPos, out float3 worl
     uint coarse = a < b ? other : level;
     int3 cell = int3(floor(worldPos / min(a, b)));
     float threshold = (float(PcgHash(HashSurfelCell(cell, fine)) & 65535u) + 0.5f) / 65536.0f;
-    return threshold < (level == fine ? blend : 1.0f - blend) ? coarse : fine;
+    uint selected = threshold < (level == fine ? blend : 1.0f - blend) ? coarse : fine;
+    if (selected == other) {
+        adjacent = level;
+        adjacentWeight = 1.0f - blend;
+    }
+    return selected;
+}
+
+void ClearSurfelLighting(uint slot) {
+    [unroll]
+    for (uint i = 0u; i < 4u; ++i)
+        gSurfelStamp[StatisticsIndex(slot) + i] = 0u;
+    gSurfelStamp[RawIrradianceIndex(slot)] = 0u;
+    gSurfelStamp[RawIrradianceIndex(slot) + 1u] = 0u;
+    if ((gSampling.w & 1u) != 0u) {
+        [unroll]
+        for (uint j = 0u; j < 18u; ++j)
+            gSurfelStamp[GuideIndex(slot) + j] = 0u;
+    }
 }
 
 void ResolveSurfel(uint slot, uint frameStamp) {
     if (slot >= SURFEL_TOTAL_SLOTS)
         return;
     uint vote = gSurfelStamp[SURFEL_TOTAL_SLOTS + slot];
+    // Preserve geometry and identity across a lighting cut, including for
+    // retained slots. Unscheduled rays must never expose the old light.
+    if ((gSampling.w & 2u) != 0u && gSurfelStamp[slot] != 0u &&
+        (vote == 0u || vote == SURFEL_REFRESH)) {
+        gSurfelPool[slot].normalWeight.w = 0.0f;
+        gSurfelPool[slot].radianceAge = 0.0f;
+        ClearSurfelLighting(slot);
+    }
     if (vote == 0u) {
         // Keep missed anchors available for reprojection. Spread final
         // retirement over five frames, always within the reset horizon.
@@ -498,23 +533,16 @@ void ResolveSurfel(uint slot, uint frameStamp) {
         float3 worldPos, worldN;
         float contact;
         float depth = gGBuffer4.Load(int3(p, 0)).x;
-        uint cascade = ReadSurfelSurface(p, depth, worldPos, worldN, contact);
+        uint adjacent;
+        float adjacentWeight;
+        uint cascade = ReadSurfelSurface(p, depth, worldPos, worldN, contact, adjacent, adjacentWeight);
         SurfelData s;
         float cellSize = CascadeCellSize(gCamPosCellSize.w, cascade);
         s.posRadius = float4(worldPos, ProjectedRadius(depth, cellSize));
         s.normalWeight = float4(worldN, 0.0f);
         s.radianceAge = float4(0.0f, 0.0f, 0.0f, float(frameStamp));
-        [unroll]
-        for (uint i = 0u; i < 4u; ++i)
-            gSurfelStamp[StatisticsIndex(slot) + i] = 0u;
         gSurfelStamp[SURFEL_BIRTH + slot] = frameStamp;
-        gSurfelStamp[RawIrradianceIndex(slot)] = 0u;
-        gSurfelStamp[RawIrradianceIndex(slot) + 1u] = 0u;
-        if (gSampling.w != 0u) {
-            [unroll]
-            for (uint j = 0u; j < 18u; ++j)
-                gSurfelStamp[GuideIndex(slot) + j] = 0u;
-        }
+        ClearSurfelLighting(slot);
         gSurfelPool[slot] = s;
     }
     gSurfelStamp[slot] = frameStamp;
@@ -522,9 +550,9 @@ void ResolveSurfel(uint slot, uint frameStamp) {
 
 // Count real donors, including disks across cell boundaries. The compact
 // kernel fits in one cell in each direction. Stop once this pixel has
-// enough support. Only a cell's own pixels refresh its residents.
+// enough support. Adjacent cells may own the same quantized surface.
 float PixelCoverage(float3 pos, float3 normal, uint level, float size, int3 home,
-                    uint frame, float contact) {
+                    uint frame, float contact, bool refresh) {
     float3 coord = pos / size;
     float support = 0.0f, best = 0.0f, detail = 0.0f;
     float strongest = 0.0f;
@@ -555,14 +583,22 @@ float PixelCoverage(float3 pos, float3 normal, uint level, float size, int3 home
                 continue;
             s.posRadius.w = min(footprint, 0.95f * size);
             float w = SurfelWeight(pos, normal, s);
+            // Old coverage is only a bridge. It must not suppress replacement
+            // indefinitely or keep the outgoing grid alive by refreshing it.
+            if (!refresh)
+                w *= 1.0f - smoothstep(1.0f, 5.0f, float(frame - stamp));
             strongest = max(strongest, w);
             support += w;
-            if (k == 0u) {
+            if (k == 0u)
                 detail = max(detail, 1.0f - dot(normal, s.normalWeight.xyz));
-                if (w > best) {
-                    matched = slot;
-                    best = w;
-                }
+            // Half-precision depth can place a static plane on either side
+            // of a hash boundary. Renew a close, coplanar donor even if the
+            // pixel's owning cell changed. Never renew across a crease.
+            if (w > best && (k == 0u ||
+                (dot(normal, s.normalWeight.xyz) > 0.97f &&
+                 abs(dot(pos - s.posRadius.xyz, normal)) <= min(0.10f * size, depth * 0.0015f)))) {
+                matched = slot;
+                best = w;
             }
         }
         if (k == 0u)
@@ -570,7 +606,7 @@ float PixelCoverage(float3 pos, float3 normal, uint level, float size, int3 home
         if (support >= target && strongest >= 0.5f * target)
             break;
     }
-    if (matched != SURFEL_TOTAL_SLOTS)
+    if (refresh && matched != SURFEL_TOTAL_SLOTS)
         InterlockedMax(gSurfelStamp[SURFEL_TOTAL_SLOTS + matched], SURFEL_REFRESH);
     return 0.5f * min(support, 2.0f * strongest) / target;
 }
@@ -630,9 +666,40 @@ void ScheduleGroups(uint lane) {
         gSurfelStamp[SURFEL_TOTAL_RAYS] = end;
 }
 
+uint TileSeed(uint2 tile, uint frame) {
+    return PcgHash(tile.x ^ PcgHash(tile.y ^ PcgHash(frame)));
+}
+
+// Matérn type II thinning. A cold 4x4 tile's winning pixel is known from
+// its tie-break seed. Compare jittered proposals across group boundaries
+// without a screen buffer. Missing neighbors can cost one opportunity,
+// never an existing anchor. Subsequent frames use independent proposals.
+bool BlueNoiseSeed(uint2 pixel, uint frame, float spacing) {
+    int2 tile = int2(pixel >> 2u);
+    uint priority = TileSeed(tile, frame);
+    int reach = int(ceil(spacing * 0.25f));
+    [loop]
+    for (int y = -reach; y <= reach; ++y) {
+        [loop]
+        for (int x = -reach; x <= reach; ++x) {
+            int2 q = tile + int2(x, y);
+            if (any(q < 0))
+                continue;
+            uint seed = TileSeed(q, frame);
+            if (seed >= priority)
+                continue;
+            int2 candidate = q * 4 + int2(seed & 3u, (seed >> 2u) & 3u);
+            float2 d = float2(candidate - int2(pixel));
+            if (all(candidate < int2(gDimsFrame.xy)) && dot(d, d) < spacing * spacing)
+                return false;
+        }
+    }
+    return true;
+}
+
 // Four 4x4 screen tiles share an 8x8 workgroup.
 groupshared uint gTileWinner[4];
-groupshared uint gColdPixels[4];
+groupshared uint gDeficientPixels[4];
 
 [numthreads(8, 8, 1)]
 void RayHybridSurfelAllocateCS(uint3 tid : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
@@ -658,7 +725,7 @@ void RayHybridSurfelAllocateCS(uint3 tid : SV_DispatchThreadID, uint lane : SV_G
     uint index = (local.y & 3u) * 4u + (local.x & 3u);
     if (index == 0u) {
         gTileWinner[tile] = 0xffffffffu;
-        gColdPixels[tile] = 0u;
+        gDeficientPixels[tile] = 0u;
     }
     GroupMemoryBarrierWithGroupSync();
 
@@ -674,19 +741,29 @@ void RayHybridSurfelAllocateCS(uint3 tid : SV_DispatchThreadID, uint lane : SV_G
         float depth = gGBuffer4.Load(int3(p, 0)).x;
         if (depth > 0.0f) {
             float contact;
-            cascade = ReadSurfelSurface(p, depth, worldPos, bestNormal, contact);
+            uint adjacent;
+            float adjacentWeight;
+            cascade = ReadSurfelSurface(p, depth, worldPos, bestNormal, contact, adjacent, adjacentWeight);
             bestSize = CascadeCellSize(gCamPosCellSize.w, cascade);
             bestCell = int3(floor(worldPos / bestSize));
             lowestCov = PixelCoverage(worldPos, bestNormal, cascade, bestSize, bestCell,
-                                      frameStamp, contact);
-            if (lowestCov == 0.0f && contact < 0.1f && cascade != LENS_LEVEL)
-                InterlockedAdd(gColdPixels[tile], 1u);
+                                      frameStamp, contact, true);
+            if (adjacentWeight > 0.0f && lowestCov < 0.5f) {
+                float size = CascadeCellSize(gCamPosCellSize.w, adjacent);
+                float other = PixelCoverage(worldPos, bestNormal, adjacent, size,
+                                            int3(floor(worldPos / size)), frameStamp, contact, false);
+                // Share the coverage budget. Suppress close pairs first, but
+                // let the new layer fill holes as the old contribution recedes.
+                lowestCov += min(other, 1.0f) * smoothstep(0.0f, 0.5f, adjacentWeight);
+            }
+            if (lowestCov < 0.5f && contact < 0.1f && cascade != LENS_LEVEL)
+                InterlockedAdd(gDeficientPixels[tile], 1u);
         }
     }
     // Resolve equal coverage with a different, bijective lane ordering in
     // every tile. Only the four least significant mantissa bits are replaced.
     uint2 tileXY = tid.xy >> 2u;
-    uint seed = PcgHash(tileXY.x ^ PcgHash(tileXY.y ^ PcgHash(frameStamp)));
+    uint seed = TileSeed(tileXY, frameStamp);
     uint key = (asuint(lowestCov) & ~15u) | (index ^ (seed & 15u));
     if (lowestCov < 0.5f)
         InterlockedMin(gTileWinner[tile], key);
@@ -694,17 +771,13 @@ void RayHybridSurfelAllocateCS(uint3 tid : SV_DispatchThreadID, uint lane : SV_G
     if (lowestCov >= 0.5f || key != gTileWinner[tile])
         return;
 
-    // A whole patch can be empty on a new grid. Neighbouring tiles cannot
-    // see each other's votes yet. Seed a staggered lattice first, then let
-    // the next frame measure real coverage. Mixed tiles, thin silhouettes
-    // and contact regions keep full priority, including one-pixel holes.
-    if (gColdPixels[tile] == 16u) {
+    // Partial coverage on an incoming grid still creates simultaneous
+    // proposals. Thin those too, except for isolated holes and thin edges.
+    if (gDeficientPixels[tile] >= 4u && cascade != LENS_LEVEL) {
         float z = dot(worldPos - gCamPosCellSize.xyz, gViewInvRow2.xyz);
         float span = bestSize * float(gDimsFrame.y) / (2.0f * z * gCameraFov.y);
-        uint stride = span >= 24.0f ? 4u : (span >= 12.0f ? 2u : 1u);
-        uint2 phase = uint2(frameStamp, frameStamp / stride);
-        phase.x += (tileXY.y / stride) * (stride / 2u);
-        if (any(((tileXY + phase) & (stride - 1u)) != 0u))
+        float spacing = min(0.48f * span, lerp(13.0f, 7.0f, smoothstep(28.0f, 40.0f, span)));
+        if (spacing > 2.0f && !BlueNoiseSeed(tid.xy, frameStamp, spacing))
             return;
     }
 
@@ -1238,6 +1311,7 @@ float3 LookupSurfelGrid(float3 worldPos, float3 worldN, uint cascade, uint frame
                         continue;
                     float w = filterCache ? CacheNeighborWeight(worldPos, worldN, sd, cellSize, false)
                                           : SurfelWeight(worldPos, worldN, sd);
+                    w *= Residency(frameStamp - stamp);
                     if (w > 0.0f) {
                         irradSum += w * sd.radianceAge.rgb;
                         wSum += w;
@@ -1540,7 +1614,9 @@ void RayHybridSurfelTraceCS(uint3 tid : SV_DispatchThreadID) {
                 emission += emitted;
             }
             li += emitted;
-            throughput *= hitAlbedo;
+            // The sum of diffuse and dielectric returns cannot exceed the
+            // incoming flux, even for an over-bright texture or a grazing hit.
+            throughput *= saturate(hitAlbedo);
             if (!any(throughput > 0.0f))
                 break;
 
@@ -1556,11 +1632,19 @@ void RayHybridSurfelTraceCS(uint3 tid : SV_DispatchThreadID) {
             float support;
             float3 cachedBounce = LookupBounce(hitPos, hitN, frameStamp, support);
             if (support > 0.0f) {
-                // Bound cache feedback even for a perfectly white loop.
-                // Absorbing materials already reduce the returning energy.
-                // A finite path to the sky or an emitter needs no damping.
-                li += min(throughput, feedbackLimit) * cachedBounce;
-                break;
+                // Blend uncertain fringe hits with a traced continuation.
+                // Split the throughput exactly once. A valid black result
+                // occludes the path, as does a fully covered surface.
+                float reuse = smoothstep(0.0f, 0.18f, support);
+                if (segment + 1u == maxSegments || !any(cachedBounce > 0.0f))
+                    reuse = 1.0f;
+                // Cap the whole path by a scalar to preserve color ratios.
+                float peakWeight = max(throughput.r, max(throughput.g, throughput.b));
+                float feedback = min(1.0f, feedbackLimit / max(peakWeight, 1e-6f));
+                li += throughput * (reuse * feedback) * cachedBounce;
+                if (reuse >= 1.0f)
+                    break;
+                throughput *= 1.0f - reuse;
             }
             if (segment + 1u == maxSegments || gLightMeta.z == 0u)
                 break;
@@ -1596,6 +1680,26 @@ void RayHybridSurfelTraceCS(uint3 tid : SV_DispatchThreadID) {
         irradAccum -= peakEmission * saturate(1.0f - limit / max(peak, 1e-6f));
     }
     float3 sampleIrrad = irradAccum / float(rayCount);
+    // Detect a local lighting step (moving blocker or emitter) only after
+    // two independent updates agree. A single firefly cannot flush history.
+    if (oldW >= 6.0f && !lensReceiver) {
+        uint rawIndex = RawIrradianceIndex(surfelIdx);
+        float3 last = float3(UnpackHalf2(gSurfelStamp[rawIndex]),
+                             f16tof32(gSurfelStamp[rawIndex + 1u]));
+        float3 a = sampleIrrad - s.radianceAge.rgb;
+        float3 b = last - s.radianceAge.rgb;
+        float sigma = sqrt(asfloat(gSurfelStamp[StatisticsIndex(surfelIdx) + 2u]));
+        float threshold = 0.06f + 0.55f * Luminance(s.radianceAge.rgb) + 1.25f * sigma;
+        if (dot(a, b) > 0.9f * length(a) * length(b) &&
+            min(Luminance(abs(a)), Luminance(abs(b))) > threshold) {
+            oldW = 1.0f;
+            s.radianceAge.rgb = last;
+            gSurfelStamp[StatisticsIndex(surfelIdx)] = asuint(Luminance(last));
+            gSurfelStamp[StatisticsIndex(surfelIdx) + 1u] = asuint(Luminance(last));
+            gSurfelStamp[StatisticsIndex(surfelIdx) + 2u] = 0u;
+            gSurfelStamp[StatisticsIndex(surfelIdx) + 3u] = 0u;
+        }
+    }
     // Capture before MSME and neighbor sharing. Unscheduled slots keep their last batch.
     float3 raw = clamp(sampleIrrad, 0.0f, 65504.0f);
     gSurfelStamp[RawIrradianceIndex(surfelIdx)] = PackHalf2(raw.rg);
@@ -1615,6 +1719,13 @@ void RayHybridSurfelTraceCS(uint3 tid : SV_DispatchThreadID) {
     float rate = lerp(0.08f, 0.035f, noise * smoothstep(4.0f, 12.0f, oldW));
     rate = lerp(rate, 0.25f, change);
     float alpha = max(1.0f / newW, 1.0f - pow(1.0f - rate, decay));
+    // Each update can propagate only one additional cached bounce. A
+    // running mean locks in the first, single-bounce observation for too
+    // long in enclosed rooms. Relax the feedback iteration while warming
+    // up, then return to the variance-based estimator. Weights still sum
+    // to one and a constant radiance remains a fixed point.
+    if (gBvhInfo.w > 0u && !lensReceiver && gLightMeta.z != 0u)
+        alpha = max(alpha, 0.35f * (1.0f - smoothstep(8.0f, 18.0f, oldW)));
     // Borrow more on noisy flat patches, less across spatial gradients or a
     // sustained lighting change. Neighbor radiance comes from the read pool.
     float lowSampleWeight = saturate(4.0f / float(rayCount));
@@ -1683,6 +1794,58 @@ static const uint DEBUG_RAW_DISKS = 5u;
 static const uint DEBUG_ACCUMULATED_DISKS = 6u;
 static const uint DEBUG_ID_DISKS = 7u;
 static const uint DEBUG_LIFECYCLE = 8u;
+static const uint DEBUG_GI_ONLY = 9u;
+static const uint DEBUG_COVERAGE = 10u;
+
+float4 DisplayIrradiance(float3 rgb) {
+    float3 srgb = lerp(12.92f * rgb, 1.055f * pow(max(rgb, 0.0f), 1.0f / 2.4f) - 0.055f,
+                       step(0.0031308f, rgb));
+    return float4(saturate(srgb), 1.0f);
+}
+
+// Measure compact, traced support before repair, screen filtering or cascade
+// blending. Count each occupied level independently, including a retiring grid.
+float4 CoverageHeat(float3 pos, float3 normal, uint frame) {
+    float total = 0.0f, strongestLevel = 0.0f, strongestPoint = 0.0f;
+    [loop]
+    for (uint level = 0u; level <= LENS_LEVEL; ++level) {
+        float size = CascadeCellSize(gCamPosCellSize.w, level);
+        float3 coord = pos / size;
+        float support = 0.0f;
+        [loop]
+        for (uint i = 0u; i < 27u; ++i) {
+            int3 cell = int3(floor(coord)) + int3(i % 3u, (i / 3u) % 3u, i / 9u) - 1;
+            float3 d = max(0.0f, abs(float3(cell) + 0.5f - coord) - 0.5f);
+            if (dot(d, d) >= 0.95f * 0.95f)
+                continue;
+            uint base = HashSurfelCell(cell, level) * SURFEL_SLOTS_PER_CELL;
+            [unroll]
+            for (uint j = 0u; j < SURFEL_SLOTS_PER_CELL; ++j) {
+                uint slot = base + j;
+                uint stamp = gSurfelStamp[slot];
+                if (!stamp || frame - stamp > SURFEL_MAX_AGE)
+                    continue;
+                SurfelData s = gSurfelIn[slot];
+                if (s.normalWeight.w <= 0.5f || !OwnsSurfel(s, cell, size))
+                    continue;
+                float w = SurfelWeight(pos, normal, s) * Residency(frame - stamp);
+                support += w;
+                strongestPoint = max(strongestPoint, w);
+            }
+        }
+        strongestLevel = max(strongestLevel, support);
+        total += support;
+    }
+    if (total < 0.001f)
+        return float4(1.0f, 0.03f, 0.02f, 1.0f);
+    float coverage = min(total, 2.0f * strongestPoint);
+    float3 color = lerp(float3(0.05f, 0.25f, 1.0f), float3(0.12f, 0.85f, 0.42f),
+                        smoothstep(0.05f, 0.55f, coverage));
+    color = lerp(color, float3(1.0f, 0.60f, 0.04f), smoothstep(1.75f, 3.5f, total));
+    return float4(lerp(color, float3(0.95f, 0.12f, 1.0f),
+                       smoothstep(0.12f, 0.5f, total - strongestLevel)), 1.0f);
+}
+
 
 // Resolve one owner before shading. Search the resident grids, not the
 // camera's current LOD, so a frozen cache remains inspectable during a dolly.
@@ -1765,10 +1928,7 @@ float4 SurfelDisk(float3 worldPos, float3 worldN, uint frameStamp) {
         uint index = RawIrradianceIndex(owner);
         rgb = float3(UnpackHalf2(gSurfelStamp[index]), f16tof32(gSurfelStamp[index + 1u]));
     }
-    // The final debug blit goes to UNORM. Apply only the display transfer function.
-    float3 srgb = lerp(12.92f * rgb, 1.055f * pow(max(rgb, 0.0f), 1.0f / 2.4f) - 0.055f,
-                       step(0.0031308f, rgb));
-    return float4(saturate(srgb), 1.0f);
+    return DisplayIrradiance(rgb);
 }
 
 void AccumulateCascade(float3 worldPos, float3 worldN, uint cascade, float baseCellSize,
@@ -1810,6 +1970,20 @@ void AccumulateCascade(float3 worldPos, float3 worldN, uint cascade, float baseC
                     float w = repair ? CacheNeighborWeight(worldPos, worldN, sd, cellSize, true)
                                      : GatherWeight(worldPos, worldN, sd, cascade, cellSize,
                                                     footprint, distanceSq);
+                    if (w <= 0.0f)
+                        continue;
+                    // Estimate uncertainty of the accumulated mean, not raw
+                    // luminance. Keep real high-contrast and glass features.
+                    float reliability = Residency(frameStamp - stamp);
+                    if (cascade != LENS_LEVEL && sd.normalWeight.w > 1.0f) {
+                        uint index = StatisticsIndex(slot);
+                        float mean = asfloat(gSurfelStamp[index]);
+                        float variance = asfloat(gSurfelStamp[index + 2u]);
+                        float change = f16tof32(gSurfelStamp[index + 3u] >> 16u);
+                        float error = variance / (sd.normalWeight.w * (0.05f + mean) * (0.05f + mean));
+                        reliability *= max(0.25f, rcp(1.0f + error + 0.5f * change));
+                    }
+                    w *= reliability;
                     if (w > 0.0f) {
                         float3 sampleValue = sd.radianceAge.rgb;
                         if (gDimsFrame.w == DEBUG_VARIANCE)
@@ -1820,7 +1994,7 @@ void AccumulateCascade(float3 worldPos, float3 worldN, uint cascade, float baseC
                         // channel so a slot visited by both counts exactly once.
                         if (gDimsFrame.w == DEBUG_CONTRIBUTORS && repair)
                             sampleValue.y = distanceSq > 0.95f * 0.95f ? 0.0f :
-                                GatherWeight(worldPos, worldN, sd, cascade, cellSize, footprint, distanceSq);
+                                reliability * GatherWeight(worldPos, worldN, sd, cascade, cellSize, footprint, distanceSq);
                         irradSum += w * sampleValue;
                         wSum += w;
                         weightSq += w * w;
@@ -1884,6 +2058,11 @@ void RayHybridSurfelSampleCS(uint3 tid : SV_DispatchThreadID) {
         return;
 
     int2 p = int2(tid.xy);
+    if (gDimsFrame.w == DEBUG_GI_ONLY) {
+        float4 resolved = gGlassOrResolvedGi.Load(int3(p, 0));
+        gRawGiOut[p] = DisplayIrradiance(resolved.a > 0.0f ? resolved.rgb : 0.0f);
+        return;
+    }
     uint gbW = gDimsFrame.x;
     uint gbH = gDimsFrame.y;
     gGBuffer4.GetDimensions(gbW, gbH);
@@ -1904,7 +2083,11 @@ void RayHybridSurfelSampleCS(uint3 tid : SV_DispatchThreadID) {
 
     uint frameStamp = max(gDimsFrame.z, 1u);
     float contact;
-    if (gDimsFrame.w >= DEBUG_RAW_DISKS) {
+    if (gDimsFrame.w == DEBUG_COVERAGE) {
+        gRawGiOut[p] = CoverageHeat(worldPos, worldN, frameStamp);
+        return;
+    }
+    if (gDimsFrame.w >= DEBUG_RAW_DISKS && gDimsFrame.w <= DEBUG_LIFECYCLE) {
         gRawGiOut[p] = SurfelDisk(worldPos, worldN, frameStamp);
         return;
     }
@@ -2053,6 +2236,7 @@ void RayHybridGiSvgfTemporalCS(uint3 tid : SV_DispatchThreadID) {
         float2 prevUv = float2(-1.0f, -1.0f);
         float prevExpectedZ = -1.0f;
         bool validReproj = false;
+        float objectMotion = 0.0f;
         if (hasMotionVectors) {
             float4 mv = gMotionVectors.Load(int3(gbP, 0));
             if (mv.a > 0.5f && mv.z > 1e-4f) {
@@ -2060,6 +2244,12 @@ void RayHybridGiSvgfTemporalCS(uint3 tid : SV_DispatchThreadID) {
                 prevUv = currUv + mv.xy;
                 prevExpectedZ = mv.z;
                 validReproj = true;
+                // Subtract camera-only reprojection before testing object motion.
+                float4 clip = TransformPointRowMajor4(worldPos, gPrevViewProjRow0,
+                                                       gPrevViewProjRow1, gPrevViewProjRow2,
+                                                       gPrevViewProjRow3);
+                float2 cameraUv = clip.xy / max(clip.w, 1e-4f) * float2(0.5f, -0.5f) + 0.5f;
+                objectMotion = smoothstep(1.0f, 5.0f, length((cameraUv - prevUv) * float2(gbSize)));
             }
         }
         if (!validReproj) {
@@ -2159,6 +2349,13 @@ void RayHybridGiSvgfTemporalCS(uint3 tid : SV_DispatchThreadID) {
                                 }
                             }
                         }
+                        // Only moving receivers with changed local radiance
+                        // lose history. Static camera pans retain full reuse.
+                        float delta = Luminance(abs(oldRgb - rgb));
+                        float reference = 0.03f + max(Luminance(oldRgb), Luminance(rgb));
+                        float reject = objectMotion * smoothstep(0.20f, 0.70f, delta / reference);
+                        if (cov > 0.5f)
+                            oldLen = lerp(oldLen, 0.0f, reject);
                         float3 slack = 0.04f + 0.15f * hi;
                         oldRgb = clamp(oldRgb, max(lo - slack, 0.0f), min(hi + slack, 65504.0f));
 

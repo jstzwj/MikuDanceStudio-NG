@@ -31,10 +31,16 @@ enum class SurfelDebugView : std::uint8_t {
     RawDisks,
     AccumulatedDisks,
     IdDisks,
-    Lifecycle
+    Lifecycle,
+    GiOnly,
+    Coverage
 };
 constexpr bool IsSurfelDiskView(SurfelDebugView view) {
     return view >= SurfelDebugView::RawDisks && view <= SurfelDebugView::Lifecycle;
+}
+constexpr bool IsFullResolutionSurfelView(SurfelDebugView view) {
+    return IsSurfelDiskView(view) || view == SurfelDebugView::GiOnly ||
+           view == SurfelDebugView::Coverage;
 }
 enum class AmbientOcclusionMode : std::uint8_t {
     Inherit,

@@ -1353,7 +1353,7 @@ void RayHybridRtResources::ReleaseSurfelGiResources() {
         }
     }
     for (auto* tex :
-         {&rawSurfelGi_, &giAtrousPing_[0], &giAtrousPing_[1], &outputGi_, &surfelDisks_}) {
+         {&rawSurfelGi_, &giAtrousPing_[0], &giAtrousPing_[1], &outputGi_, &surfelFullDebug_}) {
         if (*tex) {
             graphics::Graphics::Destroy(*tex);
             *tex = {};
@@ -2566,6 +2566,37 @@ bool RayHybridRtResources::UpdateParams(const RaySceneInputs& scene, bool traceS
     return true;
 }
 
+bool RayHybridRtResources::GiLighting::ChangedFrom(const GiLighting& previous) const {
+    // Ignore camera motion and numerical jitter. Local changes below these
+    // thresholds are handled by the per-surfel innovation test.
+    const auto changed = [](const auto& a, const auto& b, float floor, float relative) {
+        for (std::size_t i = 0; i < a.size(); ++i)
+            if (std::abs(a[i] - b[i]) >
+                floor + relative * (std::max)(std::abs(a[i]), std::abs(b[i])))
+                return true;
+        return false;
+    };
+    if (sky != previous.sky || std::abs(skyRotation - previous.skyRotation) > 0.12f ||
+        std::abs(skyScale - previous.skyScale) > 0.02f + 0.25f * previous.skyScale ||
+        changed(sun, previous.sun, .02f, .25f) ||
+        changed(direction, previous.direction, .12f, 0.f) ||
+        changed(zenith, previous.zenith, .02f, .25f) ||
+        changed(horizon, previous.horizon, .02f, .25f) ||
+        changed(ground, previous.ground, .02f, .25f))
+        return true;
+    for (std::size_t i = 0; i < lights.size(); ++i) {
+        for (std::size_t j = 0; j < lights[i].size(); ++j) {
+            const float a = lights[i][j], b = previous.lights[i][j];
+            // A translation is measured in world units, independent of the origin.
+            const float tolerance =
+                j < 3 ? .25f : .02f + .25f * (std::max)(std::abs(a), std::abs(b));
+            if (std::abs(a - b) > tolerance)
+                return true;
+        }
+    }
+    return false;
+}
+
 bool RayHybridRtResources::UpdateSurfelGiParams(const RaySceneInputs& scene, std::string& reason,
                                                 bool allowHistory, bool hasMotionVectors,
                                                 bool hasGlassMask) {
@@ -2611,16 +2642,6 @@ bool RayHybridRtResources::UpdateSurfelGiParams(const RaySceneInputs& scene, std
     pAlloc.sampling[1] = slices;
     pAlloc.sampling[2] = warmup;
     pAlloc.sampling[3] = giGuiding_ ? 1u : 0u;
-    if (!graphics::Graphics::WriteBuffer(surfelAllocateParams_, {&pAlloc, sizeof(pAlloc)}, reason))
-        return false;
-    pAlloc.dimsFrame[3] = 0; // Resolve one vote per pool slot instead of one candidate per tile.
-    if (!graphics::Graphics::WriteBuffer(surfelResolveParams_, {&pAlloc, sizeof(pAlloc)}, reason))
-        return false;
-
-    pAlloc.dimsFrame[3] = 1; // Scan the resolved groups in one workgroup.
-    if (!graphics::Graphics::WriteBuffer(surfelScheduleParams_, {&pAlloc, sizeof(pAlloc)}, reason))
-        return false;
-
     SurfelTraceParamsGpu pTrace{};
     pTrace.camPosCellSize[0] = viewInv.m[12];
     pTrace.camPosCellSize[1] = viewInv.m[13];
@@ -2667,8 +2688,42 @@ bool RayHybridRtResources::UpdateSurfelGiParams(const RaySceneInputs& scene, std
     pTrace.skyboxInfo[2] = scene.config.SkyboxRadianceScale();
     FillHybridAnalyticLights(scene, pTrace.lightMeta, pTrace.lightPosRange, pTrace.lightColorType,
                              pTrace.lightDirOuter, pTrace.lightAux);
+    GiLighting lighting{};
+    for (int i = 0; i < 3; ++i) {
+        lighting.sun[i] = pTrace.sunColorBounce[i] * pTrace.sunDirIntensity[3];
+        lighting.direction[i] = pTrace.sunDirIntensity[3] > 0.f ? sunDirW[i] : 0.f;
+        lighting.zenith[i] = sky[0][i] * pTrace.skyZenithIbl[3];
+        lighting.horizon[i] = sky[1][i] * pTrace.skyZenithIbl[3];
+        lighting.ground[i] = sky[2][i] * pTrace.skyZenithIbl[3];
+    }
+    lighting.sky = scene.skyboxTexture.value;
+    if (lighting.sky) {
+        lighting.skyRotation = pTrace.skyboxInfo[1];
+        lighting.skyScale = pTrace.skyboxInfo[2];
+    }
+    for (std::uint32_t i = 0; i < pTrace.lightMeta[0]; ++i) {
+        auto& dst = lighting.lights[i];
+        std::copy_n(pTrace.lightPosRange[i], 4, dst.begin());
+        std::copy_n(pTrace.lightColorType[i], 4, dst.begin() + 4);
+        std::copy_n(pTrace.lightDirOuter[i], 4, dst.begin() + 8);
+        std::copy_n(pTrace.lightAux[i], 4, dst.begin() + 12);
+    }
+    const bool relight = hasSurfelCache_ && !surfelsFrozen_ && lighting.ChangedFrom(giLighting_);
+    pendingGiLighting_ = (hasSurfelCache_ && !relight) ? giLighting_ : lighting;
+    if (relight)
+        pAlloc.sampling[3] |= 2u;
+    if (!graphics::Graphics::WriteBuffer(surfelAllocateParams_, {&pAlloc, sizeof(pAlloc)}, reason))
+        return false;
+    pAlloc.dimsFrame[3] = 0; // Resolve one vote per pool slot instead of one candidate per tile.
+    if (!graphics::Graphics::WriteBuffer(surfelResolveParams_, {&pAlloc, sizeof(pAlloc)}, reason))
+        return false;
+
+    pAlloc.dimsFrame[3] = 1; // Scan the resolved groups in one workgroup.
+    if (!graphics::Graphics::WriteBuffer(surfelScheduleParams_, {&pAlloc, sizeof(pAlloc)}, reason))
+        return false;
+
     pTrace.lightMeta[1] = slices;
-    pTrace.lightMeta[2] = hasGiHistory_ && frameIndex_ >= 1u ? 1u : 0u;
+    pTrace.lightMeta[2] = !relight && hasGiHistory_ && frameIndex_ >= 1u ? 1u : 0u;
     pTrace.lightMeta[3] = hasGlass_ ? 1u : 0u;
     if (!graphics::Graphics::WriteBuffer(surfelTraceParams_, {&pTrace, sizeof(pTrace)}, reason))
         return false;
@@ -2694,14 +2749,14 @@ bool RayHybridRtResources::UpdateSurfelGiParams(const RaySceneInputs& scene, std
 
     if (scene.config.surfelDebug != SurfelDebugView::Off) {
         pSample.dimsFrame[3] = static_cast<std::uint32_t>(scene.config.surfelDebug);
-        if (IsSurfelDiskView(scene.config.surfelDebug)) {
-            // Keep disk edges at G-buffer resolution even when tracing at half resolution.
+        if (IsFullResolutionSurfelView(scene.config.surfelDebug)) {
+            // Use the full G-buffer for disk, coverage and resolved GI views.
             pSample.dimsFrame[0] = giWidth_;
             pSample.dimsFrame[1] = giHeight_;
-            if (!surfelDisks_)
-                surfelDisks_ = graphics::Graphics::CreateComputeTexture(
+            if (!surfelFullDebug_)
+                surfelFullDebug_ = graphics::Graphics::CreateComputeTexture(
                     {giWidth_, giHeight_, graphics::GraphicsFormat::Rgba16Float}, reason);
-            if (!surfelDisks_)
+            if (!surfelFullDebug_)
                 return false;
         }
         if (!surfelDebugParams_)
@@ -2716,7 +2771,7 @@ bool RayHybridRtResources::UpdateSurfelGiParams(const RaySceneInputs& scene, std
     }
 
     const bool useSvgf = scene.config.hybridSvgf;
-    const bool reuseHistory = useSvgf && allowHistory && hasGiHistory_;
+    const bool reuseHistory = useSvgf && allowHistory && hasGiHistory_ && !relight;
     const graphics::Matrix4x4 prevV = reuseHistory ? prevView_ : view;
     const graphics::Matrix4x4 prevVP = reuseHistory ? prevViewProj_ : currViewProj;
 
@@ -2969,6 +3024,7 @@ void RayHybridRtResources::CommitFrame() {
         if (!surfelsFrozen_) {
             surfelPoolIndex_ ^= 1u;
             ++surfelFrameStamp_;
+            giLighting_ = pendingGiLighting_;
             hasSurfelCache_ = true;
         }
         giHistoryIndex_ ^= 1u;
@@ -3323,16 +3379,16 @@ RayHybridSurfelSamplePass::RayHybridSurfelSamplePass(
     graphics::RenderGraphTextureHandle gbufferDepth, graphics::RenderGraphBufferHandle paramsBuf,
     graphics::RenderGraphBufferHandle surfelIn, graphics::RenderGraphBufferHandle surfelStamp,
     graphics::ComputeTextureHandle rawGiOut, graphics::RenderGraphBufferHandle currHistory,
-    graphics::RenderGraphTextureHandle glassMask)
+    graphics::RenderGraphTextureHandle glassMask, graphics::ComputeTextureHandle resolvedGi)
     : resources_(resources), gbufferNormal_(gbufferNormal), gbufferDepth_(gbufferDepth),
       paramsBuf_(paramsBuf), surfelIn_(surfelIn), surfelStamp_(surfelStamp), rawGiOut_(rawGiOut),
-      currHistory_(currHistory), glassMask_(glassMask) {
+      resolvedGi_(resolvedGi), currHistory_(currHistory), glassMask_(glassMask) {
 }
 
 void RayHybridSurfelSamplePass::Setup(graphics::RenderGraphPassBuilder& builder) {
-    const bool disks =
+    const bool fullResolution =
         rawGiOut_.value == resources_.SurfelDebugTexture(SurfelDebugView::RawDisks).value;
-    const bool debug = disks || rawGiOut_.value == resources_.GiAtrousTexture(1).value;
+    const bool debug = fullResolution || rawGiOut_.value == resources_.GiAtrousTexture(1).value;
     builder.SetName(debug ? "RayHybridSurfelDebugPass" : "RayHybridSurfelSamplePass");
     graphics::RenderGraphComputeBindings bindings;
     bindings.buffers.push_back({0, paramsBuf_});
@@ -3342,11 +3398,15 @@ void RayHybridSurfelSamplePass::Setup(graphics::RenderGraphPassBuilder& builder)
     bindings.buffers.push_back({4, surfelStamp_});
     bindings.graphStorageTextures.push_back({5, rawGiOut_});
     bindings.buffers.push_back({6, currHistory_});
-    bindings.graphRenderTextures.push_back({7, glassMask_ ? glassMask_ : gbufferDepth_});
-    builder.DispatchCompute(resources_.SurfelSampleProgram(), bindings,
-                            GroupCount(disks ? resources_.GiWidth() : resources_.GiTraceWidth()),
-                            GroupCount(disks ? resources_.GiHeight() : resources_.GiTraceHeight()),
-                            1);
+    // GI Only exits before the glass-mask lookup and uses t7 to read the final resolve.
+    if (resolvedGi_)
+        bindings.graphSampledComputeTextures.push_back({7, resolvedGi_});
+    else
+        bindings.graphRenderTextures.push_back({7, glassMask_ ? glassMask_ : gbufferDepth_});
+    builder.DispatchCompute(
+        resources_.SurfelSampleProgram(), bindings,
+        GroupCount(fullResolution ? resources_.GiWidth() : resources_.GiTraceWidth()),
+        GroupCount(fullResolution ? resources_.GiHeight() : resources_.GiTraceHeight()), 1);
 }
 
 void RayHybridSurfelSamplePass::Execute(graphics::RenderGraphContext&) {
@@ -3511,12 +3571,14 @@ bool AddRayHybridSurfelGiPasses(graphics::RenderGraph& graph, RayHybridRtResourc
     if (scene.config.surfelDebug != SurfelDebugView::Off) {
         const auto debug = graph.ImportBuffer(resources.SurfelDebugParamsBuffer());
         const auto target =
-            IsSurfelDiskView(scene.config.surfelDebug)
+            IsFullResolutionSurfelView(scene.config.surfelDebug)
                 ? graph.ImportComputeTexture(resources.SurfelDebugTexture(scene.config.surfelDebug))
                 : gPing1;
-        graph.AddPass<RayHybridSurfelSamplePass>("RayHybridSurfelDebugPass", resources, gGb2, gGb4,
-                                                 debug, gPoolOut, gStamp, target, gCurrHist,
-                                                 handles.glassMask);
+        graph.AddPass<RayHybridSurfelSamplePass>(
+            "RayHybridSurfelDebugPass", resources, gGb2, gGb4, debug, gPoolOut, gStamp, target,
+            gCurrHist, handles.glassMask,
+            scene.config.surfelDebug == SurfelDebugView::GiOnly ? gOutGi
+                                                                : graphics::ComputeTextureHandle{});
     }
     handles.hybridGiTex = resources.OutputGiTexture();
     return true;

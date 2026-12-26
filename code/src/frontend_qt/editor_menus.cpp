@@ -393,6 +393,8 @@ void EditorWindow::BuildMenus() {
         });
     };
     addView(SurfelDebugView::Off, "menu.hybridrt.debug.off");
+    addView(SurfelDebugView::GiOnly, "menu.hybridrt.debug.gi_only");
+    addView(SurfelDebugView::Coverage, "menu.hybridrt.debug.coverage");
     addView(SurfelDebugView::Variance, "menu.hybridrt.debug.variance");
     addView(SurfelDebugView::Rays, "menu.hybridrt.debug.rays");
     addView(SurfelDebugView::Contributors, "menu.hybridrt.debug.contributors");

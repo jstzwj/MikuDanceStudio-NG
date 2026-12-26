@@ -222,7 +222,7 @@ public:
     }
     graphics::ComputeTextureHandle RawSurfelGiTexture() const { return rawSurfelGi_; }
     graphics::ComputeTextureHandle SurfelDebugTexture(SurfelDebugView view) const {
-        return IsSurfelDiskView(view) ? surfelDisks_ : GiAtrousTexture(1);
+        return IsFullResolutionSurfelView(view) ? surfelFullDebug_ : GiAtrousTexture(1);
     }
     graphics::ComputeTextureHandle GiAtrousTexture(std::uint32_t index) const {
         return giAtrousPing_[index & 1u];
@@ -383,6 +383,15 @@ private:
     bool hasSurfelCache_ = false;
     bool surfelGiPrepared_ = false;
     bool surfelsFrozen_ = false;
+    // Compare against the last committed lighting, also across a freeze.
+    struct GiLighting {
+        std::array<float, 3> sun{}, direction{}, zenith{}, horizon{}, ground{};
+        std::array<std::array<float, 16>, 4> lights{};
+        float skyRotation = 0.f, skyScale = 0.f;
+        std::uint64_t sky = 0;
+        bool ChangedFrom(const GiLighting& previous) const;
+    };
+    GiLighting giLighting_{}, pendingGiLighting_{};
 
     graphics::ComputeProgramHandle surfelAllocateProgram_{};
     graphics::ComputeProgramHandle surfelTraceProgram_{};
@@ -404,7 +413,7 @@ private:
     std::array<graphics::GraphicsBufferHandle, 2> giHistoryBuffers_{};
 
     graphics::ComputeTextureHandle rawSurfelGi_{};
-    graphics::ComputeTextureHandle surfelDisks_{};
+    graphics::ComputeTextureHandle surfelFullDebug_{};
     std::array<graphics::ComputeTextureHandle, 2> giAtrousPing_{};
     graphics::ComputeTextureHandle outputGi_{};
 
@@ -614,7 +623,8 @@ public:
                               graphics::RenderGraphBufferHandle surfelStamp,
                               graphics::ComputeTextureHandle rawGiOut,
                               graphics::RenderGraphBufferHandle currHistory,
-                              graphics::RenderGraphTextureHandle glassMask = {});
+                              graphics::RenderGraphTextureHandle glassMask = {},
+                              graphics::ComputeTextureHandle resolvedGi = {});
     void Setup(graphics::RenderGraphPassBuilder& builder) override;
     void Execute(graphics::RenderGraphContext& context) override;
 
@@ -626,6 +636,7 @@ private:
     graphics::RenderGraphBufferHandle surfelIn_{};
     graphics::RenderGraphBufferHandle surfelStamp_{};
     graphics::ComputeTextureHandle rawGiOut_{};
+    graphics::ComputeTextureHandle resolvedGi_{};
     graphics::RenderGraphBufferHandle currHistory_{};
     graphics::RenderGraphTextureHandle glassMask_{};
 };

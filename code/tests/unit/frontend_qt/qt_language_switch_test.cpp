@@ -339,6 +339,11 @@ int main(int argc, char** argv) try {
     Check(surfel && debug && debug->isEnabled() && freeze && rawDisks &&
               rawDisks->data().toInt() == int(SurfelDebugView::RawDisks),
           "surfel diagnostics menu");
+    auto* giOnly = window.findChild<QAction*>("menu.hybridrt.debug.gi_only");
+    auto* coverage = window.findChild<QAction*>("menu.hybridrt.debug.coverage");
+    Check(giOnly && coverage && giOnly->data().toInt() == int(SurfelDebugView::GiOnly) &&
+              coverage->data().toInt() == int(SurfelDebugView::Coverage),
+          "resolved GI and coverage must be independently selectable");
     freeze->trigger();
     int viewCount = 0;
     for (auto* action : debug->actions()) {
@@ -350,7 +355,7 @@ int main(int argc, char** argv) try {
                   int(session.DisplayOptions().hybridRt.surfelDebug) == action->data().toInt(),
               "selecting a surfel diagnostic updates the viewport");
     }
-    Check(viewCount == 9 && freeze->isChecked() &&
+    Check(viewCount == 11 && freeze->isChecked() &&
               session.DisplayOptions().hybridRt.freezeSurfels &&
               session.DisplayOptions().hybridRt.surfelDebug == SurfelDebugView::Lifecycle,
           "freezing the cache is independent of the selected view");

@@ -3461,6 +3461,14 @@ Najpierw dodaj bryłę.</translation>
             <source>Updated weight</source>
             <translation>Zaktualizowana waga</translation>
         </message>
+        <message id="menu.hybridrt.debug.gi_only">
+            <source>GI Only (diffuse irradiance)</source>
+            <translation>Tylko GI (oświetlenie rozproszone)</translation>
+        </message>
+        <message id="menu.hybridrt.debug.coverage">
+            <source>Surfel coverage</source>
+            <translation>Pokrycie surfelami</translation>
+        </message>
         <message id="menu.hybridrt.debug.raw_disks">
             <source>Raw surfel irradiance disks</source>
             <translation>Dyski surfeli z surowym natężeniem oświetlenia</translation>

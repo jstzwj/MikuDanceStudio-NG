@@ -3461,6 +3461,14 @@ Ajoutez d’abord un corps.</translation>
             <source>Updated weight</source>
             <translation>Poids actualisé</translation>
         </message>
+        <message id="menu.hybridrt.debug.gi_only">
+            <source>GI Only (diffuse irradiance)</source>
+            <translation>GI uniquement (éclairement diffus)</translation>
+        </message>
+        <message id="menu.hybridrt.debug.coverage">
+            <source>Surfel coverage</source>
+            <translation>Couverture des surfels</translation>
+        </message>
         <message id="menu.hybridrt.debug.raw_disks">
             <source>Raw surfel irradiance disks</source>
             <translation>Disques d’éclairement brut des surfels</translation>
