@@ -15,7 +15,9 @@
 #include "mikudancestudio/ray_hybrid_passes.hpp"
 #include "ray_ab_test_common.hpp"
 
+#include <algorithm>
 #include <array>
+#include <cstring>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -46,6 +48,8 @@ hybrid_rt_enabled = true
 hybrid_surfel_gi = true
 hybrid_surfel_cell_size = 0.42
 hybrid_surfel_rays_per_surfel = 10
+hybrid_surfel_ray_budget = 311
+hybrid_surfel_ray_guiding = true
 hybrid_surfel_gi_intensity = 1.35
 hybrid_surfel_max_radiance = 18.0
 )";
@@ -56,6 +60,7 @@ hybrid_surfel_max_radiance = 18.0
     CHECK("config", parsed.hybridSurfelGi);
     CHECK("config", std::fabs(parsed.hybridSurfelCellSize - 0.42f) < 1e-4f);
     CHECK("config", parsed.hybridSurfelRaysPerSurfel == 10u);
+    CHECK("config", parsed.hybridSurfelRayBudget == 311u && parsed.hybridSurfelRayGuiding);
     CHECK("config", std::fabs(parsed.hybridSurfelGiIntensity - 1.35f) < 1e-4f);
     CHECK("config", std::fabs(parsed.hybridSurfelMaxRadiance - 18.0f) < 1e-4f);
 
@@ -65,6 +70,7 @@ hybrid_surfel_max_radiance = 18.0
     CHECK("config", warn.empty());
     CHECK("config", reparsed.hybridSurfelGi == parsed.hybridSurfelGi);
     CHECK("config", reparsed.hybridSurfelRaysPerSurfel == parsed.hybridSurfelRaysPerSurfel);
+    CHECK("config", reparsed.hybridSurfelRayBudget == 311u && reparsed.hybridSurfelRayGuiding);
     CHECK("config", std::fabs(reparsed.hybridSurfelCellSize - parsed.hybridSurfelCellSize) < 1e-3f);
     std::printf("ray_hybrid_surfel_gi[config]: PASS\n");
     return 0;
@@ -361,8 +367,8 @@ int RunCornellBoxBackend(GraphicsDeviceType deviceType, const char* label) {
     RenderGraphStats stats{};
     std::vector<std::uint8_t> finalRgba;
     CHECK(label, runFrame(stats, finalRgba));
-    // 5 shadow/AO passes plus allocate, resolve, trace, sample, temporal and 3 wavelets.
-    CHECK(label, stats.computePasses == 13u);
+    // 5 shadow/AO passes plus allocate, resolve, schedule, trace, sample, temporal and 3 wavelets.
+    CHECK(label, stats.computePasses == 14u);
 
     std::vector<float> frame0Gi;
     CHECK(label, hybrid.ReadOutputSurfelGi(frame0Gi, reason));
@@ -444,6 +450,63 @@ int RunCornellBoxBackend(GraphicsDeviceType deviceType, const char* label) {
     const auto metal = PatchMeanRgba8(finalRgba, W, centerX, centerY, 3);
     CHECK(label, metal[0] < 2.0f && metal[1] < 2.0f && metal[2] < 2.0f);
     hybrid.CommitFrame();
+
+    // Force oversubscription even on a cold cache, then let the guide train.
+    scene.config.hybridSurfelRayGuiding = true;
+    scene.config.hybridSurfelTimeSlice = 1u;
+    scene.config.hybridSurfelRayBudget = 37u;
+    scene.draws[backWall].material.metalness = 0.f;
+    constexpr auto slots = RayHybridRtResources::kSurfelTotalSlots;
+    constexpr auto guideBase = RayHybridRtResources::kSurfelGuideOffset;
+    constexpr auto guideWords = RayHybridRtResources::kSurfelGuideWords;
+    std::vector<std::uint32_t> words(guideBase + guideWords * slots);
+    using View = mikudancestudio::SurfelDebugView;
+    const View views[] = {View::Variance, View::Rays, View::Contributors, View::Freshness};
+    for (int f = 0; f < 10; ++f) {
+        scene.config.surfelDebug = f < 6 ? View::Off : views[f - 6];
+        CHECK(label, runFrame(stats, finalRgba));
+        CHECK(label, Graphics::ReadBuffer(hybrid.SurfelStampBuffer(), words.data(),
+                                          words.size() * sizeof(words[0]), reason));
+        unsigned rays = 0, variable = 0, learned = 0;
+        for (unsigned i = 0; i < slots; ++i) {
+            auto index = RayHybridRtResources::kSurfelStatsOffset + 4 * i;
+            float variance;
+            std::memcpy(&variance, &words[index + 2], sizeof(float));
+            CHECK(label, std::isfinite(variance) && variance >= 0.f);
+            variable += variance > 0.f;
+            auto actual = words[index + 3] & 63u;
+            CHECK(label,
+                  actual <= 32 &&
+                      actual <= (words[RayHybridRtResources::kSurfelRequestsOffset + i] & 63u));
+            rays += actual;
+            for (unsigned j = 0; j < guideWords; ++j)
+                learned += words[guideBase + i * guideWords + j] != 0;
+        }
+        const auto requested = words[guideBase - 1];
+        CHECK(label, rays == (std::min)(scene.config.hybridSurfelRayBudget, requested));
+        CHECK(label, learned > 0);
+        if (f == 0) {
+            CHECK(label, rays == 37 && variable == 0 && learned <= rays);
+            scene.config.hybridSurfelRayBudget = 100000u;
+        }
+        if (f >= 6) {
+            CHECK(label, variable > 0);
+            const auto w = hybrid.GiTraceWidth(), h = hybrid.GiTraceHeight();
+            std::vector<std::uint16_t> heat(w * h * 4);
+            CHECK(label, Graphics::ReadComputeTexture(hybrid.GiAtrousTexture(1), heat.data(), w * 8,
+                                                      heat.size() * 2, reason));
+            unsigned covered = 0;
+            for (std::size_t i = 0; i < heat.size(); i += 4) {
+                CHECK(label, heat[i + 3] == 0x3c00u);
+                covered += heat[i + 2] > 0;
+            }
+            CHECK(label, covered > 0);
+        }
+        hybrid.CommitFrame();
+    }
+    CHECK(label, hybrid.ReadOutputSurfelGi(denoisedGi, reason));
+    for (float v : denoisedGi)
+        CHECK(label, std::isfinite(v));
 
     std::printf("ray_hybrid_surfel_gi[%s]: PASS\n", label);
     return 0;

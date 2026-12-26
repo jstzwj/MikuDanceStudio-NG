@@ -332,6 +332,21 @@ int main(int argc, char** argv) try {
               session.DisplayOptions().hybridRt.enabled && hybridEnable->isChecked() &&
               hybridShadows->isEnabled() && hybridReset->isEnabled(),
           "enabling hybrid RT selects Ray-MMD and enables sub-toggles");
+    auto* surfel = window.findChild<QAction*>("render.hybridrt.surfelgi");
+    auto* debug = window.findChild<QMenu*>("menu.hybridrt.debug");
+    Check(surfel && debug && debug->isEnabled() && debug->actions().size() == 5,
+          "surfel diagnostics menu");
+    for (auto* action : debug->actions()) {
+        action->trigger();
+        Check(action->isChecked() && !action->text().isEmpty() &&
+                  int(session.DisplayOptions().hybridRt.surfelDebug) == action->data().toInt(),
+              "selecting a surfel diagnostic updates the viewport");
+    }
+    surfel->trigger();
+    Check(!debug->isEnabled() &&
+              session.DisplayOptions().hybridRt.surfelDebug == SurfelDebugView::Off,
+          "disabling GI restores the shaded viewport");
+    surfel->trigger();
     auto* ao = window.findChild<QMenu*>("menu.ao");
     auto* off = window.findChild<QAction*>("render.ao.off");
     auto* gtao = window.findChild<QAction*>("render.ao.gtao");

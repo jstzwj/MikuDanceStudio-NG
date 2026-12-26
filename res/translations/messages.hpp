@@ -1695,6 +1695,12 @@ inline constexpr TranslationMessage kTranslationMessages[] = {
     //% "RTAO"
     {QT_TRID_NOOP("menu.ao.rtao"), "RTAO"},
     //% "SurfelGI Diffuse GI"
+    {QT_TRID_NOOP("menu.hybridrt.debug"), "Surfel GI diagnostics"},
+    {QT_TRID_NOOP("menu.hybridrt.debug.off"), "Off"},
+    {QT_TRID_NOOP("menu.hybridrt.debug.variance"), "Luminance variance"},
+    {QT_TRID_NOOP("menu.hybridrt.debug.rays"), "Rays this frame"},
+    {QT_TRID_NOOP("menu.hybridrt.debug.contributors"), "Effective contributors"},
+    {QT_TRID_NOOP("menu.hybridrt.debug.freshness"), "Updated weight"},
     {QT_TRID_NOOP("menu.hybridrt.surfelgi"), "SurfelGI Diffuse GI"},
     //% "SSR + Out-of-Screen PT Fallback"
     {QT_TRID_NOOP("menu.hybridrt.ssrpt"), "SSR + Out-of-Screen PT Fallback"},

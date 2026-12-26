@@ -3437,6 +3437,30 @@ Najpierw dodaj bryłę.</translation>
             <source>RTAO</source>
             <translation>RTAO</translation>
         </message>
+        <message id="menu.hybridrt.debug">
+            <source>Surfel GI diagnostics</source>
+            <translation>Diagnostyka Surfel GI</translation>
+        </message>
+        <message id="menu.hybridrt.debug.off">
+            <source>Off</source>
+            <translation>Wyłączono</translation>
+        </message>
+        <message id="menu.hybridrt.debug.variance">
+            <source>Luminance variance</source>
+            <translation>Wariancja luminancji</translation>
+        </message>
+        <message id="menu.hybridrt.debug.rays">
+            <source>Rays this frame</source>
+            <translation>Promienie w tej klatce</translation>
+        </message>
+        <message id="menu.hybridrt.debug.contributors">
+            <source>Effective contributors</source>
+            <translation>Efektywna liczba punktów</translation>
+        </message>
+        <message id="menu.hybridrt.debug.freshness">
+            <source>Updated weight</source>
+            <translation>Zaktualizowana waga</translation>
+        </message>
         <message id="menu.hybridrt.surfelgi">
             <source>SurfelGI Diffuse GI</source>
             <translation>Rozproszone GI SurfelGI</translation>

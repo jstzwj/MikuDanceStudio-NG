@@ -843,6 +843,16 @@ unsigned PlaneCell(const Pixel& p, float size = CellSize, unsigned level = 0) {
 
 void TraceSurfels(RayHybridRtResources& rt) {
     FlatGraph g;
+    // Recompute requests after the test has injected receivers into the pool.
+    using Phase = RayHybridSurfelAllocatePass::Phase;
+    const auto pool = g.Buffer(rt.SurfelPoolInBuffer());
+    const auto stamp = g.Buffer(rt.SurfelStampBuffer());
+    g.graph.AddPass<RayHybridSurfelAllocatePass>("resolve", rt, g.normal, g.depth,
+                                                 g.Buffer(rt.SurfelResolveParamsBuffer()), pool,
+                                                 stamp, Phase::Resolve);
+    g.graph.AddPass<RayHybridSurfelAllocatePass>("schedule", rt, g.normal, g.depth,
+                                                 g.Buffer(rt.SurfelScheduleParamsBuffer()), pool,
+                                                 stamp, Phase::Schedule);
     g.graph.AddPass<RayHybridSurfelTracePass>(
         "trace", rt, g.Buffer(rt.SurfelTraceParamsBuffer()), g.Buffer(rt.SurfelPoolOutBuffer()),
         g.Buffer(rt.SurfelPoolInBuffer()), g.Buffer(rt.SurfelStampBuffer()),
@@ -851,7 +861,7 @@ void TraceSurfels(RayHybridRtResources& rt) {
         g.Buffer(rt.TriMaterialBuffer()), g.Buffer(rt.MaterialsBuffer()),
         g.graph.ImportTexture(rt.AlbedoAtlasTexture()),
         g.graph.ImportTexture(rt.DummyWhiteTexture()));
-    g.Run();
+    g.Run(3);
 }
 
 // Each live surfel contributes once, even when multiple cells share a bucket.
@@ -912,12 +922,12 @@ void AllocateSurfels(RayHybridRtResources& rt) {
     FlatGraph g;
     const auto pool = g.Buffer(rt.SurfelPoolInBuffer());
     const auto stamp = g.Buffer(rt.SurfelStampBuffer());
-    g.graph.AddPass<RayHybridSurfelAllocatePass>("allocate", rt, g.normal, g.depth,
-                                                 g.Buffer(rt.SurfelAllocateParamsBuffer()), pool,
-                                                 stamp, false);
-    g.graph.AddPass<RayHybridSurfelAllocatePass>("resolve", rt, g.normal, g.depth,
-                                                 g.Buffer(rt.SurfelResolveParamsBuffer()), pool,
-                                                 stamp, true);
+    g.graph.AddPass<RayHybridSurfelAllocatePass>(
+        "allocate", rt, g.normal, g.depth, g.Buffer(rt.SurfelAllocateParamsBuffer()), pool, stamp,
+        RayHybridSurfelAllocatePass::Phase::Allocate);
+    g.graph.AddPass<RayHybridSurfelAllocatePass>(
+        "resolve", rt, g.normal, g.depth, g.Buffer(rt.SurfelResolveParamsBuffer()), pool, stamp,
+        RayHybridSurfelAllocatePass::Phase::Resolve);
     g.Run(2);
 }
 
@@ -1024,12 +1034,17 @@ void CheckExpiry(RayHybridRtResources& rt, const RaySceneInputs& scene) {
     }
     const auto after = ReadBuffer<unsigned>(rt.SurfelStampBuffer(), Slots);
     const auto fresh = ReadBuffer<Surfel>(rt.SurfelPoolInBuffer(), Slots);
+    const auto stats =
+        ReadBuffer<unsigned>(rt.SurfelStampBuffer(), RayHybridRtResources::kSurfelRequestsOffset);
     unsigned recycled = 0;
     for (unsigned slot = 0; slot < Slots; ++slot) {
         if (before[slot] && after[slot] > before[slot]) {
             Require(fresh[slot].normalWeight[3] == 0 &&
                         fresh[slot].radianceAge == Pixel{0, 0, 0, float(after[slot])},
                     "recycled surfel retained stale history");
+            for (unsigned j = 0; j < 4; ++j)
+                Require(stats[RayHybridRtResources::kSurfelStatsOffset + slot * 4 + j] == 0,
+                        "recycled surfel retained temporal statistics");
             ++recycled;
         }
     }

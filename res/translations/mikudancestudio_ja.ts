@@ -3445,6 +3445,30 @@ Please add body first.</source>
             <source>RTAO</source>
             <translation>RTAO</translation>
         </message>
+        <message id="menu.hybridrt.debug">
+            <source>Surfel GI diagnostics</source>
+            <translation>Surfel GI デバッグ表示</translation>
+        </message>
+        <message id="menu.hybridrt.debug.off">
+            <source>Off</source>
+            <translation>オフ</translation>
+        </message>
+        <message id="menu.hybridrt.debug.variance">
+            <source>Luminance variance</source>
+            <translation>輝度の分散</translation>
+        </message>
+        <message id="menu.hybridrt.debug.rays">
+            <source>Rays this frame</source>
+            <translation>現フレームのレイ数</translation>
+        </message>
+        <message id="menu.hybridrt.debug.contributors">
+            <source>Effective contributors</source>
+            <translation>有効な寄与点数</translation>
+        </message>
+        <message id="menu.hybridrt.debug.freshness">
+            <source>Updated weight</source>
+            <translation>更新された重み</translation>
+        </message>
         <message id="menu.hybridrt.surfelgi">
             <source>SurfelGI Diffuse GI</source>
             <translation>SurfelGI 拡散GI</translation>

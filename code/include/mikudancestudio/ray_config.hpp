@@ -244,6 +244,7 @@ struct RayConfig {
     bool hybridRtShadows = false;
     bool hybridRtao = false;
     bool hybridSurfelGi = false;
+    SurfelDebugView surfelDebug = SurfelDebugView::Off; // viewport only
     bool hybridSsrPtFallback = false;
     bool hybridSvgf = true;
     bool hybridHalfRes = false;
@@ -262,6 +263,9 @@ struct RayConfig {
     float hybridSurfelCellSize = 0.5f;
     std::uint32_t hybridSurfelRaysPerSurfel = 6;
     std::uint32_t hybridSurfelTimeSlice = 1;
+    // Maximum primary hemisphere rays per frame. Zero selects the automatic budget.
+    std::uint32_t hybridSurfelRayBudget = 0;
+    bool hybridSurfelRayGuiding = false;
     float hybridSurfelGiIntensity = 1.0f;
     float hybridSurfelMaxRadiance = 12.0f;
     std::uint32_t hybridSsrPtSamples = 1;

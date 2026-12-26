@@ -3439,6 +3439,30 @@ Please add body first.</translation>
             <source>RTAO</source>
             <translation>RTAO</translation>
         </message>
+        <message id="menu.hybridrt.debug">
+            <source>Surfel GI diagnostics</source>
+            <translation>Surfel GI diagnostics</translation>
+        </message>
+        <message id="menu.hybridrt.debug.off">
+            <source>Off</source>
+            <translation>Off</translation>
+        </message>
+        <message id="menu.hybridrt.debug.variance">
+            <source>Luminance variance</source>
+            <translation>Luminance variance</translation>
+        </message>
+        <message id="menu.hybridrt.debug.rays">
+            <source>Rays this frame</source>
+            <translation>Rays this frame</translation>
+        </message>
+        <message id="menu.hybridrt.debug.contributors">
+            <source>Effective contributors</source>
+            <translation>Effective contributors</translation>
+        </message>
+        <message id="menu.hybridrt.debug.freshness">
+            <source>Updated weight</source>
+            <translation>Updated weight</translation>
+        </message>
         <message id="menu.hybridrt.surfelgi">
             <source>SurfelGI Diffuse GI</source>
             <translation>SurfelGI Diffuse GI</translation>

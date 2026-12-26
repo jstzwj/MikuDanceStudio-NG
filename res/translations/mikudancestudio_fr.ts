@@ -3437,6 +3437,30 @@ Ajoutez d’abord un corps.</translation>
             <source>RTAO</source>
             <translation>RTAO</translation>
         </message>
+        <message id="menu.hybridrt.debug">
+            <source>Surfel GI diagnostics</source>
+            <translation>Diagnostic Surfel GI</translation>
+        </message>
+        <message id="menu.hybridrt.debug.off">
+            <source>Off</source>
+            <translation>Désactivé</translation>
+        </message>
+        <message id="menu.hybridrt.debug.variance">
+            <source>Luminance variance</source>
+            <translation>Variance de luminance</translation>
+        </message>
+        <message id="menu.hybridrt.debug.rays">
+            <source>Rays this frame</source>
+            <translation>Rayons de cette image</translation>
+        </message>
+        <message id="menu.hybridrt.debug.contributors">
+            <source>Effective contributors</source>
+            <translation>Nombre effectif de points</translation>
+        </message>
+        <message id="menu.hybridrt.debug.freshness">
+            <source>Updated weight</source>
+            <translation>Poids actualisé</translation>
+        </message>
         <message id="menu.hybridrt.surfelgi">
             <source>SurfelGI Diffuse GI</source>
             <translation>GI diffuse SurfelGI</translation>

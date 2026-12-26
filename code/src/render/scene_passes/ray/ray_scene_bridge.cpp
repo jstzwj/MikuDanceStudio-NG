@@ -1356,6 +1356,21 @@ bool TryBuildRayHybridSceneFrame(const render::SceneRenderList& sceneList,
         });
     }
 
+    // Inspect the gather after storing the unmodified TAA / screen history.
+    if (handles.hybridGiTex && scene.config.surfelDebug != SurfelDebugView::Off) {
+        const auto diagnostics = rt.hybrid.GiAtrousTexture(1);
+        auto debug = graph.AddPass("RaySurfelDebugView");
+        debug.UseColorBuffer(handles.finalAa, 0, LoadOp::Clear, StoreOp::Store, Color{0, 0, 0, 1});
+        debug.AllowPassCulling(false);
+        const auto* lib = &rt.programs;
+        debug.SetRenderFunc([diagnostics, lib, width, height](RenderGraphContext& ctx) {
+            auto& cmd = ctx.Commands();
+            cmd.SetViewport(Viewport{0, 0, width, height, 0.f, 1.f});
+            cmd.SetTexture(0, diagnostics);
+            cmd.DrawMesh(lib->FullscreenMesh(), RayIdentityMatrix(), lib->CopyMat());
+        });
+    }
+
     if (!graph.End(reason))
         return false;
 
@@ -1693,6 +1708,8 @@ RayConfig ResolveRayConfig(const SceneDisplayOptions& display,
         if (cfg.hybridRtEnabled && cfg.hybridSsrPtFallback)
             cfg.enableSSR = true;
     }
+    if (cfg.hybridRtEnabled && cfg.hybridSurfelGi)
+        cfg.surfelDebug = display.hybridRt.surfelDebug;
     cfg.SetAoMode(display.hybridRt.ao);
     return cfg;
 }

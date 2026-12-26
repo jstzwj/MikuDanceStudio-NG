@@ -3437,6 +3437,30 @@ Please add body first.</source>
             <source>RTAO</source>
             <translation>RTAO</translation>
         </message>
+        <message id="menu.hybridrt.debug">
+            <source>Surfel GI diagnostics</source>
+            <translation>Surfel GI 디버그 보기</translation>
+        </message>
+        <message id="menu.hybridrt.debug.off">
+            <source>Off</source>
+            <translation>끄기</translation>
+        </message>
+        <message id="menu.hybridrt.debug.variance">
+            <source>Luminance variance</source>
+            <translation>휘도 분산</translation>
+        </message>
+        <message id="menu.hybridrt.debug.rays">
+            <source>Rays this frame</source>
+            <translation>현재 프레임 광선 수</translation>
+        </message>
+        <message id="menu.hybridrt.debug.contributors">
+            <source>Effective contributors</source>
+            <translation>유효 기여점 수</translation>
+        </message>
+        <message id="menu.hybridrt.debug.freshness">
+            <source>Updated weight</source>
+            <translation>갱신된 가중치</translation>
+        </message>
         <message id="menu.hybridrt.surfelgi">
             <source>SurfelGI Diffuse GI</source>
             <translation>SurfelGI 확산 GI</translation>

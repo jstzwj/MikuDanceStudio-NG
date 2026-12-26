@@ -58,7 +58,7 @@ public:
 
     // Lazily allocate or resize M2 SurfelGI pool, GI SVGF buffers, and programs.
     bool EnsureSurfelGiResources(std::uint32_t width, std::uint32_t height, std::string& reason,
-                                 bool halfRes = false);
+                                 bool halfRes = false, bool guiding = false);
 
     // Lazily allocate or resize M3 SSR PT fallback + Reflection SVGF resources and programs.
     bool EnsureSsrPtResources(std::uint32_t width, std::uint32_t height, std::string& reason,
@@ -196,6 +196,10 @@ public:
     }
     graphics::GraphicsBufferHandle SurfelTraceParamsBuffer() const { return surfelTraceParams_; }
     graphics::GraphicsBufferHandle SurfelSampleParamsBuffer() const { return surfelSampleParams_; }
+    graphics::GraphicsBufferHandle SurfelDebugParamsBuffer() const { return surfelDebugParams_; }
+    graphics::GraphicsBufferHandle SurfelScheduleParamsBuffer() const {
+        return surfelScheduleParams_;
+    }
     graphics::GraphicsBufferHandle GiSvgfTemporalParamsBuffer() const {
         return giSvgfTemporalParams_;
     }
@@ -258,6 +262,13 @@ public:
     static constexpr std::uint32_t kSurfelSlotsPerCell = 4;
     static constexpr std::uint32_t kSurfelTotalSlots = kSurfelHashCells * kSurfelSlotsPerCell;
     static constexpr std::uint32_t kSurfelTileSize = 4;
+    // Shared with ray_hybrid_surfel_gi.hlsl. Addresses are in uint32 words.
+    static constexpr std::uint32_t kSurfelStatsOffset = 2u * kSurfelTotalSlots;
+    static constexpr std::uint32_t kSurfelRequestsOffset =
+        kSurfelStatsOffset + 4u * kSurfelTotalSlots;
+    static constexpr std::uint32_t kSurfelGuideOffset =
+        kSurfelRequestsOffset + kSurfelTotalSlots + kSurfelTotalSlots / 64u + 1u;
+    static constexpr std::uint32_t kSurfelGuideWords = 6u * 6u / 2u;
 
 private:
     bool EnsurePrograms(std::string& reason);
@@ -351,6 +362,7 @@ private:
     std::uint32_t giTraceWidth_ = 0;
     std::uint32_t giTraceHeight_ = 0;
     bool giHalfRes_ = false;
+    bool giGuiding_ = false;
     std::uint32_t surfelPoolIndex_ = 0;
     std::uint32_t giHistoryIndex_ = 0;
     std::uint32_t surfelFrameStamp_ =
@@ -372,6 +384,8 @@ private:
     graphics::GraphicsBufferHandle surfelResolveParams_{};
     graphics::GraphicsBufferHandle surfelTraceParams_{};
     graphics::GraphicsBufferHandle surfelSampleParams_{};
+    graphics::GraphicsBufferHandle surfelDebugParams_{};
+    graphics::GraphicsBufferHandle surfelScheduleParams_{};
     graphics::GraphicsBufferHandle giSvgfTemporalParams_{};
     std::array<graphics::GraphicsBufferHandle, kMaxAtrousIterations> giSvgfAtrousParams_{};
     std::array<graphics::GraphicsBufferHandle, 2> giHistoryBuffers_{};
@@ -512,17 +526,23 @@ bool AddRayHybridShadowAoPasses(graphics::RenderGraph& graph, RayHybridRtResourc
                                 bool traceShadows, bool traceAo, std::string* reason = nullptr);
 
 // ============================================================================
-// M2 RenderGraphPasses: SurfelGI (Allocate -> Trace -> Sample -> GI SVGF)
+// M2 RenderGraphPasses: SurfelGI (Allocate -> Resolve -> Schedule -> Trace -> Sample -> GI SVGF)
 // ============================================================================
 
 class RayHybridSurfelAllocatePass final : public graphics::RenderGraphPass {
 public:
+    enum class Phase {
+        Allocate,
+        Resolve,
+        Schedule
+    };
+
     RayHybridSurfelAllocatePass(const RayHybridRtResources& resources,
                                 graphics::RenderGraphTextureHandle gbufferNormal,
                                 graphics::RenderGraphTextureHandle gbufferDepth,
                                 graphics::RenderGraphBufferHandle paramsBuf,
                                 graphics::RenderGraphBufferHandle surfelPool,
-                                graphics::RenderGraphBufferHandle surfelStamp, bool resolve);
+                                graphics::RenderGraphBufferHandle surfelStamp, Phase phase);
     void Setup(graphics::RenderGraphPassBuilder& builder) override;
     void Execute(graphics::RenderGraphContext& context) override;
 
@@ -533,7 +553,7 @@ private:
     graphics::RenderGraphBufferHandle paramsBuf_{};
     graphics::RenderGraphBufferHandle surfelPool_{};
     graphics::RenderGraphBufferHandle surfelStamp_{};
-    bool resolve_;
+    Phase phase_;
 };
 
 class RayHybridSurfelTracePass final : public graphics::RenderGraphPass {

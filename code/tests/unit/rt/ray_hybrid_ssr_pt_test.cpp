@@ -410,8 +410,8 @@ int RunBackend(GraphicsDeviceType devType, const char* label) {
     RenderGraphStats fullStats{};
     std::vector<std::uint8_t> fullRgba;
     CHECK(label, runFrame(scene, &hybrid, fullStats, fullRgba));
-    // 5 shadow/AO, 8 SurfelGI (including candidate resolve) and 5 reflection passes.
-    CHECK(label, fullStats.computePasses == 18u);
+    // 5 shadow/AO, 9 SurfelGI (including resolve and scheduling) and 5 reflection passes.
+    CHECK(label, fullStats.computePasses == 19u);
     hybrid.CommitFrame();
 
     // 3. Glossy reflection SVGF denoising (smoothness = 0.72, 1-spp GGX PT fallback, 4 frames).

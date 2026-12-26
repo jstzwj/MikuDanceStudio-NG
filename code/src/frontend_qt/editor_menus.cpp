@@ -368,7 +368,33 @@ void EditorWindow::BuildMenus() {
     addHybridToggle("render.hybridrt.shadows", "menu.hybridrt.shadows",
                     [](HybridRtDisplayOptions& o, bool checked) { o.rtShadows = checked; });
     addHybridToggle("render.hybridrt.surfelgi", "menu.hybridrt.surfelgi",
-                    [](HybridRtDisplayOptions& o, bool checked) { o.surfelGi = checked; });
+                    [](HybridRtDisplayOptions& o, bool checked) {
+                        o.surfelGi = checked;
+                        if (!checked)
+                            o.surfelDebug = SurfelDebugView::Off;
+                    });
+    auto* debug = hybridRt->addMenu(language_.Text("menu.hybridrt.debug"));
+    debug->setObjectName("menu.hybridrt.debug");
+    debug->setProperty("mmdTextId", "menu.hybridrt.debug");
+    auto* views = new QActionGroup(debug);
+    const auto addView = [&](SurfelDebugView view, const char* id) {
+        auto* action = debug->addAction(language_.Text(id));
+        action->setObjectName(id);
+        action->setProperty("mmdTextId", id);
+        action->setCheckable(true);
+        action->setData(int(view));
+        views->addAction(action);
+        connect(action, &QAction::triggered, this, [this, view] {
+            auto opts = session_.DisplayOptions().hybridRt;
+            opts.surfelDebug = view;
+            ApplyHybridRtOptions(opts);
+        });
+    };
+    addView(SurfelDebugView::Off, "menu.hybridrt.debug.off");
+    addView(SurfelDebugView::Variance, "menu.hybridrt.debug.variance");
+    addView(SurfelDebugView::Rays, "menu.hybridrt.debug.rays");
+    addView(SurfelDebugView::Contributors, "menu.hybridrt.debug.contributors");
+    addView(SurfelDebugView::Freshness, "menu.hybridrt.debug.freshness");
     addHybridToggle("render.hybridrt.ssrpt", "menu.hybridrt.ssrpt",
                     [](HybridRtDisplayOptions& o, bool checked) { o.ssrPtFallback = checked; });
     addHybridToggle("render.hybridrt.svgf", "menu.hybridrt.svgf",
@@ -492,6 +518,11 @@ void EditorWindow::RefreshMenus() {
     if (auto* ao = findChild<QMenu*>("menu.ao"))
         ao->setEnabled(requested == SceneRenderPath::RayDefault);
     syncHybridAction("render.hybridrt.surfelgi", hybridRt.surfelGi, hybridSubEnabled);
+    if (auto* debug = findChild<QMenu*>("menu.hybridrt.debug")) {
+        debug->setEnabled(hybridSubEnabled && hybridRt.surfelGi);
+        for (auto* action : debug->actions())
+            action->setChecked(action->data().toInt() == int(hybridRt.surfelDebug));
+    }
     syncHybridAction("render.hybridrt.ssrpt", hybridRt.ssrPtFallback, hybridSubEnabled);
     syncHybridAction("render.hybridrt.svgf", hybridRt.svgf, hybridSubEnabled);
     if (auto* reset = findChild<QAction*>("render.hybridrt.reset"))
